@@ -27,8 +27,7 @@ type LoadSequenceCheck struct {
 
 // ValidateAdvancedLoadSequence checks that every binTask name in the payload's
 // selected load sequence exists at each RDS location the payload is assigned to
-// (node_payloads → node.Name = RDS location). It implements the owner's split
-// rule (2026-07-18):
+// (node_payloads → node.Name = RDS location), by a split rule:
 //
 //   - A location that EXISTS in the RDS scene but is MISSING a configured key is
 //     a hard failure: Missing is populated and a non-nil error is returned so the

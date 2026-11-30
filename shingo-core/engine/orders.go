@@ -79,12 +79,11 @@ func (e *Engine) CancelOrder(orderID int64, actor string) error {
 		return fmt.Errorf("order not found")
 	}
 
-	// Refuse an ended order, and one whose cart is set down: there is nothing
-	// left to stop, and nothing is written. Set down is asked of where the cart
-	// is, not the status: the landing puts the cart down and releases its claim
-	// before the delivered write, so a landed order still reads in_transit. A
-	// cart a robot is carrying is still cancelled. One trip read, only for a
-	// live order that is not delivered and carries a cart.
+	// Refuse an ended order, and one whose cart is set down: nothing is left
+	// to stop, and nothing is written. Set down is asked of where the cart is,
+	// not the status: the landing releases the claim before the delivered
+	// write, so a landed order still reads in_transit. A carried cart is still
+	// cancelled. One read, only for a live undelivered order with a cart.
 	if protocol.IsTerminal(order.Status) {
 		return &OrderFinishedError{Status: order.Status}
 	}
@@ -96,47 +95,24 @@ func (e *Engine) CancelOrder(orderID int64, actor string) error {
 		return &OrderFinishedError{Status: order.Status, SetDown: true}
 	}
 
-	// ── THE UI DOOR CASCADES NOW, LIKE THE WIRE DOOR ─────────────────────────
-	//
-	// This was a bare Lifecycle().CancelOrder. It transitions the order and emits,
-	// and that is ALL it does — so cancelling a compound parent from the
-	// operations page left its children RUNNING: live vendor orders driving
-	// robots, bins still claimed, and a lane still held by a parent that no
-	// longer exists. The wire door (HandleOrderCancel) has cascaded
-	// unconditionally since a Queued parent was found orphaning its legs; the UI
-	// door was never given the same treatment, and the two are indistinguishable
-	// from the operator's side — the same button, in their mind, on a different
-	// page.
-	//
-	// CancelOrderWithCascade is the shared door: lane snapshot first, parent
-	// cancel, then the children, then the lane release and the wake. It is
-	// idempotent for a plain order — ListChildOrders returns nothing and the loop
-	// no-ops — so routing every cancel through it costs one SELECT and removes a
-	// whole class of "why is this robot still moving".
-	//
-	// THE ACTOR IS RECORDED AS THE ACTOR, not baked into the prose and dropped.
-	// It was being formatted into "cancelled by X" and then overwritten with
-	// "system:<station>" one frame down, so order_history said the station
-	// cancelled every order a person cancelled — on this door and the
-	// diagnostics CancelStuckOrder door above it. The prose is kept as it was:
-	// classifyCancelByDetail reads it for every row written before now.
+	// The UI door cascades like the wire door (HandleOrderCancel):
+	// CancelOrderWithCascade snapshots the lane, cancels the parent, then the
+	// children, then releases the lane and wakes the scanner, so a compound
+	// parent cancelled from the operations page leaves no leg driving. For a
+	// plain order it costs one SELECT. The actor is recorded as the actor.
 	e.dispatcher.CancelOrderWithCascade(order, order.Requester(), "cancelled by "+actor,
 		dispatch.CancelCause{Code: protocol.TermOperatorCancelled, Actor: actor})
 	return nil
 }
 
-// failOrderAndEmit fails an order in the DB AND emits EventOrderFailed so the
+// failOrderAndEmit fails an order in the DB and emits EventOrderFailed, so the
 // standard handler chain fires (wiring.go's failed subscribers: the Edge is
-// told, a compound leg's or a swap peer's unwind runs; no return order is made).
-//
-// Use this from any caller that previously did a bare db.FailOrderAtomic and
-// would otherwise leave the order silently failed in the DB. The fulfillment
-// scanner's structural-error path uses this to ensure scanner-driven failures
-// reach Edge via the same notification pipeline as fleet-driven failures.
-//
-// Looks up StationID and EdgeUUID from the order so the EventOrderFailed
-// payload is complete — without these fields populated, the wiring.go
-// handler's notification gate skips the edge push.
+// told, a compound leg's or a swap peer's unwind runs; no return order is
+// made). Use it wherever a bare db.FailOrderAtomic would leave an order
+// silently failed: the scanner's structural-error path is one. It reads
+// StationID and EdgeUUID from the order, without which the notification gate
+// skips the Edge push.
+// PIN: TestFailOrderAndEmit_PopulatesEventFromDB
 func (e *Engine) failOrderAndEmit(orderID int64, errorCode, detail string) {
 	order, err := e.db.GetOrder(orderID)
 	if err != nil {

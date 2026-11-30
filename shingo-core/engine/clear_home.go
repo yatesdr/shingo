@@ -15,32 +15,17 @@ import (
 	"shingocore/store/nodes"
 )
 
-// clear_home.go — the Edge's one request "clear home H with partial P" (the
-// clear_home ask, www.Doors.AskClearHome), and what answers it.
-//
-// The checks the Edge used to make before it touched anything moved here: the
+// clear_home.go: the Edge's one request "clear home H with partial P" (the
+// clear_home ask, www.Doors.AskClearHome), and what answers it. It checks the
 // node is a pinned home of a dedicated loader, its carrier holds stock, and a
-// buffer spot of the same loader holds a partial of the home's part that no
-// other order holds. Then, under ONE hold of the scanner's lock (the Door), in
-// this order:
-//
-//  1. the fence: a live clear of the home refuses the second — the ONLY 409
-//     (the parent row is the key, so it survives a restart and clears itself
-//     when the job ends). A request naming no clearable home is a 400;
-//  2. both arms' candidates read once. With no open spot, whether the trade
-//     can be born is asked too (dispatch.ClearTradeRefusal): a window that
-//     cannot take the other carrier is a 400, before anything is written;
-//  3. one transaction: the parent and the partial's move, the partial held,
-//     the carrier zeroed (dispatch.IssueClearTx, the bin manifest's clear);
-//  4. choose (dispatch.ChooseClearLocked): demand, then spot, then the trade;
-//     then the parent advanced, which sends the empty's move (both trade legs
-//     on the trade).
-//
-// Every confirm past the checks records the zero, and every answer that
-// follows a zero carries the carrier's id and new epoch for the station to
-// record.
-//
-// One round trip from the Pi: the request, the answer.
+// buffer spot holds an unheld partial of the home's part; then, in one round
+// trip and one hold of the scanner's lock (the Door): the fence (a live clear
+// of the home refuses a second, the only 409, keyed on the parent row); both
+// arms' candidates, read once, and with no open spot whether the trade can be
+// born (dispatch.ClearTradeRefusal, else a 400 before any write); one
+// transaction (dispatch.IssueClearTx); the choice (dispatch.ChooseClearLocked:
+// demand, spot, trade); the parent advanced. Answers carry the carrier's epoch.
+// PIN: TestClearHome_SecondTapRefused
 
 // ClearHomeAnswer is the door's answer and the HTTP status it goes with.
 type ClearHomeAnswer struct {

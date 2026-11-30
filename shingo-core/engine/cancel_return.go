@@ -1,37 +1,27 @@
-// cancel_return.go — a bin left riding a robot after its order was cancelled
-// goes back to where the plant will source it from next time.
+// cancel_return.go: a bin left riding a robot after its order was cancelled
+// goes back to where the plant will source it from next time. Branch B
+// (stranded_transit.go) puts the bin on the robot's carrier node and the
+// carried-bin watch keeps reading the jack; this is the automatic exit, and
+// it is narrow:
 //
-// An order cancelled after its pickup leaves the bin on the deck; branch B
-// (stranded_transit.go) moves the bin onto the robot's carrier node and the
-// carried-bin watch keeps reading the jack. Until this file, a person ended that
-// state: the bins page's Recover button, or a pallet jack. This is the
-// automatic exit, and it is deliberately narrow:
+//   - Only a cancelled order's bin (returnEligible): a failure says nothing
+//     trustworthy about what the robot holds, so a failed order's bin stays
+//     on the deck for an engineer.
+//   - Only into a place a claim declares, and only storage: a full to the
+//     inbound sources the claims name for its payload, an empty to where its
+//     type's empties are kept, the cancelled order's own line's places first
+//     (returnSources, store/return_sources.go). Where the order was taking or
+//     lifted the cart is neither a reason nor a bar. Not a press, a line or
+//     staging, and not a place the policy picked.
+//   - Once per episode, (bin, carrier order): a hold is final for it, and the
+//     Recover button is the retry.
+//   - Through the button's door (orderCarriedBinDown): only the policy and
+//     the audit verb differ.
 //
-//   - ONLY A CANCELLED ORDER'S BIN (returnEligible). A failed order keeps
-//     today's behaviour — the bin stays on the deck for an engineer — because a
-//     failure says nothing trustworthy about what the robot is holding.
-//   - ONLY INTO A PLACE SOMEBODY DECLARED, and only storage. A cancelled cart
-//     goes back to where it would be sourced from: a full to the inbound
-//     sources the claims name for its payload, an empty to where empties of
-//     its type are kept, the places the claims declare they go to and come
-//     from, the cancelled order's own line's places first (returnSources,
-//     store/return_sources.go). Where the cancelled order was taking the cart,
-//     and where it was lifted, are neither a reason nor a bar: a declared place
-//     is a declared place whichever it is (owner, 2026-11-12). Never a press, a
-//     line or staging, never a place the policy picked.
-//   - ONCE PER EPISODE. One attempt per (bin, carrier order); a hold is final
-//     for that episode, and the Recover button is the retry.
-//   - THROUGH THE BUTTON'S DOOR (orderCarriedBinDown), so the deck check, the
-//     stand-down, the robot gate, the pin, the uuid and the dispatch are the
-//     button's own and cannot drift. Only the policy and the audit verb differ.
-//
-// THE TRIGGER IS THE WATCH, NOT THE CANCEL. Nothing is added to the cancel
-// handler: a cancel can be emitted under the fulfillment scanner's lock (a
-// reshuffle dissolve), and the door takes onDeckMu, which ranks outside that
-// lock (internal/lockorder) — so an attempt from the handler would break the
-// lock order. The watch
-// (placeCarriedBinIfSettled) runs on the robot poll and the reconciliation
-// loop, neither of which holds that lock.
+// The trigger is the watch (placeCarriedBinIfSettled, on the robot poll and
+// the reconciliation loop), not the cancel: a cancel can be emitted under the
+// scanner's lock, and the door's onDeckMu ranks outside it (internal/lockorder).
+// PIN: TestCancelReturn_ACancelUnderTheScannerLockDoesNotDeadlock
 
 package engine
 
@@ -137,8 +127,7 @@ func (e *Engine) maybeReturnCarriedBin(bin *bins.Bin, robotID string, robot flee
 }
 
 // returnEligible: is this carrier's bin one the cancel-return policy returns.
-//
-// CANCELLED IS CANCELLED. Every producer of `cancelled` returns its bin:
+// Cancelled is cancelled: every producer of `cancelled` returns its bin.
 //
 //	person / station terminate     operator_cancelled             → returned
 //	fleet stop                     uncoded, "fleet order stopped"  → returned
@@ -147,22 +136,13 @@ func (e *Engine) maybeReturnCarriedBin(bin *bins.Bin, robotID string, robot flee
 //	reshuffle leg failed           uncoded, "reshuffle dissolved"  → returned
 //	swap-peer cascade              peer_terminal                   → returned
 //
-// (Core's own stuck-order sweep, removed, filed uncoded "abandoned: ..." rows;
-// they return the same way.)
-//
-// There is no reason classifier, and that is the ruling, not an omission. An
-// abandon is the system giving up on an order that waited past its window;
-// whether the bin it leaves on a deck is safe to order down is a question about
-// the ROBOT, and the trigger's physical gates answer it the same way for every
-// producer — a jack that reads certain and loaded, a robot that is not Busy, a
-// robot the fleet will dispatch. The telemetry's outcome bucket (the coded
-// idle send-back a cancel, the old sweep's uncoded rows a failure) says
-// nothing about what is on the deck. A FAILED order is a different status and
-// is not returned.
-//
-// THE EPISODE MUST BE FRESH: the terminal row inside the same window the
-// _TRANSIT sweep uses (terminalWithin). A carrier that ended hours ago is not
-// the job this deck is holding the bin for. The row is read for its timestamp.
+// There is no reason classifier: whether a bin left on a deck is safe to order
+// down is a question about the robot, which the trigger's physical gates
+// answer the same for every producer (a jack certain and loaded, a robot not
+// Busy, one the fleet will dispatch). A failed order is a different status and
+// is not returned. The episode must be fresh: the terminal row inside the
+// window the _TRANSIT sweep uses (terminalWithin).
+// PIN: TestReturnEligible_TheProducers
 func returnEligible(carrier *orders.Order, hist *orders.History, window time.Duration, now time.Time) (bool, string) {
 	if carrier == nil {
 		return false, "no order on record carried it"
@@ -403,25 +383,16 @@ func (e *Engine) fencedFor(src *nodes.Node, carrier *orders.Order) (bool, string
 	return false, ""
 }
 
-// storeInto: can this bin be stored at that source now, and where exactly. The
-// answer is a CONCRETE node chosen before any order exists, so a hold is "no
-// order" rather than an order parked on a group. With a node, the string is a
-// note for the audit row ("" or the overflow hop); without one, the refusal. Branches on the SOURCE's
-// class; a bare position that is none of these is refused, because a claim
-// naming one names a line-side place, not storage.
-//
-// A LANE IS NOT A SOURCE. Lines name node groups or loader positions, never
-// lanes (owner, 2026-10-03), and the config checks refuse a lane as a claim's
-// source. A lane that reaches here anyway is refused rather than resolved
-// through its group: a need that names a lane searches that lane only
-// (SourceFinder tier 1), so a bin set down in a sibling lane would be one its
-// line never finds.
-//
-// A CANCELLED ORDER'S CART OF A KANBAN'S LOOP GOES WHERE A PUSH OF IT WOULD HAVE GONE: the one
-// chooser (plan.Planner.ChoosePush), home first and then its sources, whichever order was
-// carrying it. Its read says whether the source is the loop's, and its refusal is the sentence.
-// A cart from elsewhere keeps the cap below. Pins: TestKanbanPin_ALoopCartLandsWithASlotFree,
-// TestKanbanDoor_ACancelledSwapsCartLands.
+// storeInto: can this bin be stored at that source now, and where exactly: a
+// concrete node chosen before any order exists, so a hold is "no order", not an
+// order parked on a group. With a node, the string is a note for the audit row
+// ("" or the overflow hop); without one, the refusal. A lane is not a source:
+// lines name node groups or loader positions, the config checks refuse a lane
+// as a claim's source, and a bin set down in a sibling lane is one its line
+// never finds. A cancelled cart of a kanban's loop goes where a push of it
+// would (plan.Planner.ChoosePush: home first, then its sources).
+// PIN: TestCancelReturn_WalkFallsToTheNextSourceAndALaneSourceIsRefused
+// PIN: TestKanbanPin_ALoopCartLandsWithASlotFree
 func (e *Engine) storeInto(src *nodes.Node, bin *bins.Bin, carrier *orders.Order) (*nodes.Node, string) {
 	if src == nil {
 		return nil, "it names no node Core knows"

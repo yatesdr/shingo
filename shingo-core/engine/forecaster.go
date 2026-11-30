@@ -15,29 +15,18 @@ import (
 	"shingocore/store/sourceability"
 )
 
-// forecaster.go — the forecast, written on the two-minute pass (D2, DESIGN-D2
-// §2–§4; v4 §2.2–2.4, §2.9).
-//
-// A PLACE is the grain of one demand record: a cell's (process, payload, role),
-// a loader binding's (node, payload). For each place that has no open demand the
-// pass keeps one forecast record: the pick the firing door would make (with no
-// order, holding nothing), the planner's verdict, and when the place will need
-// it. The forecast creates no order and holds no bin (law 1, law 2): its plan is
-// a belief, re-asked by predicate each pass (PlannedPickStands, asked as Anyone,
-// so a live order's soft hold makes it stale at once).
-//
-// COST. One read of the unsettled records; per place with a standing plan one
-// stale check; a re-plan only when the plan went stale, or when there is none
-// and the payload has stock; a write only when the plan's bin or node, the
-// verdict or the projection beyond its band changed. At rest: 1 + S reads and no
-// write. Never on the debounced path.
-//
-// Keeper places are not forecast (F4): there is no empties drain rate, so their
-// projection could never expire, and a forecast that cannot be scored is a
-// rumour.
+// forecaster.go: the forecast, written on the two-minute pass. A place is the
+// grain of one demand record: a cell's (process, payload, role), a loader
+// binding's (node, payload). For each place with no open demand the pass keeps
+// one forecast record: the pick the firing door would make (with no order,
+// holding nothing), the planner's verdict, and when the place will need it. It
+// creates no order and holds no bin; its plan is a belief, re-asked each pass
+// (PlannedPickStands, as Anyone, so a live order's soft hold makes it stale).
+// At rest it costs 1 + S reads and no write. Keeper places are not forecast:
+// with no empties drain rate, the projection could never expire.
 
-// forecastBand is the write predicate for a projection (F5, provisional, one
-// constant, measured on the sim and then ruled): a moved need_at is written
+// forecastBand is the write predicate for a projection (provisional, one
+// constant, measured on the sim): a moved need_at is written
 // when it moved by more than this share of the time remaining, or a minute,
 // whichever is more.
 const forecastBand = 0.10
@@ -150,7 +139,7 @@ func (m *SourceabilityMonitor) forecastPick(need dispatch.SourceNeed) (*domain.P
 }
 
 // forecastPlaces is the population: every running style's cell claim that is
-// not a loader position and has a level (F1 b), one place per cell key, its
+// not a loader position and has a level, one place per cell key, its
 // first claim by sequence; and every monitored loader binding, one per
 // threshold key. Read from what the pass already holds: no statement.
 func forecastPlaces(in sourceability.Inputs, stations map[string]string, bindings []demands.RegistryEntry,
@@ -190,7 +179,7 @@ func forecastPlaces(in sourceability.Inputs, stations map[string]string, binding
 			}}
 			if c.Role == protocol.ClaimRoleProduce {
 				// A produce cell's supply is an empty carrier, needed when the
-				// bin at the line fills to the level (F6 a: the produce rate).
+				// bin at the line fills to the level (the produce rate).
 				p.need = dispatch.SourceNeed{SourceNode: c.InboundSource, PayloadCode: c.PayloadCode,
 					DeliveryNode: c.CoreNodeName, ProcessNode: c.CoreNodeName, SetDownNode: c.CoreNodeName,
 					Intent: dispatch.IntentEmpty}
@@ -249,7 +238,7 @@ func cellFillAt(c plantclaims.ClaimRow, level int, in sourceability.Inputs, now 
 	return projectNeedAt(level, uop, sourceability.ProduceLineRate(c, in), now)
 }
 
-// projectNeedAt is now + max(0, remaining − level) / rate (v3.1 §4), arithmetic
+// projectNeedAt is now + max(0, remaining − level) / rate arithmetic
 // only. nil when there is no rate: unprojectable, never "now".
 func projectNeedAt(remaining, level int, ratePerSec float64, now time.Time) *time.Time {
 	if ratePerSec <= 0 {
@@ -268,7 +257,7 @@ func samePick(a, b *domain.PlannedPick) bool {
 	return a.BinID == b.BinID && a.Node == b.Node
 }
 
-// needAtMoved reports a projection that moved past the band (F5): by more than
+// needAtMoved reports a projection that moved past the band: by more than
 // forecastBand of the time remaining to the old projection, or a minute,
 // whichever is more; or that became known or unknown.
 func needAtMoved(old, cur *time.Time, now time.Time) bool {

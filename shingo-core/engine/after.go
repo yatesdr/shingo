@@ -11,31 +11,17 @@ import (
 	"shingocore/internal/lockorder"
 )
 
-// after.go — work a synchronous subscriber must not do on the emitter's
-// goroutine.
-//
-// The bus runs subscribers on the goroutine that emitted, and many emits happen
-// inside the scan lock: a door's OrderReceived, a pass's terminal events, the
-// lane gate's chapter end. A subscriber that acquires an order (AcquireOne,
-// RunOnce) or creates one that is then acquired (the threshold monitor's refill,
-// through acquireCoreAsk) needs that same lock, and a sync.Mutex taken twice on
-// one goroutine waits for itself: Core hears no Edge and starts no order until
-// it is restarted (carry-edge2, RULINGS-carry-and-core-freeze §2).
-//
-// The two count hooks hand their checks here too, for the other side of the
-// same wait: they run on the one inbound reader, and every message of every
-// station waited behind a refill's acquire (ThresholdMonitor.evaluateAfter).
-//
-// So such a subscriber hands its work here, and returns. One goroutine runs the
-// work in the order it was handed, after the emitter has gone on; when the
-// emitter held the scan lock, the work waits for it like any caller. Handing
-// over never blocks and takes only this queue's own leaf lock, so it is safe
-// under any lock. Zero statements: the same work runs, on another goroutine.
-//
-// The freeze alarm watches the drain: each piece of work is one turn, so a
-// piece that waits 30 s (for the scan lock, say) is reported. depth is the
-// work handed over and not yet finished, on the Core Health page. Atomic
-// stores only.
+// after.go: work a synchronous subscriber must not do on the emitter's
+// goroutine. Many emits happen inside the scan lock (a door's OrderReceived, a
+// pass's terminal events, the lane gate's chapter end), and a subscriber that
+// acquires an order, or creates one that is then acquired, needs that lock: a
+// sync.Mutex taken twice on one goroutine waits for itself, and Core freezes.
+// The two count hooks hand their checks here too, so the one inbound reader
+// does not wait behind a refill's acquire (ThresholdMonitor.evaluateAfter).
+// One goroutine runs the work in the order handed over; handing over never
+// blocks and takes only this queue's leaf lock. The freeze alarm watches the
+// drain, and depth (on Core Health) is the work not yet finished.
+// PIN: TestDoorPin_ABinUpdateInsideTheScanLockDoesNotFreezeCore
 type afterQueue struct {
 	mu    lockcheck.Mutex[lockorder.AfterQueue]
 	work  []func()

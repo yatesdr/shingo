@@ -1,21 +1,12 @@
-// carried_bin_recovery.go — asking the robot to put it down.
-//
-// stranded_transit.go's branch B parks a bin on the robot's own carrier node
-// when the deck reports loaded, and sweepCarriedBins places it as soon as the
-// deck reports empty. That is a WATCH: it waits for the robot to finish
-// whatever it is doing and set the bin down on its own.
-//
-// Sometimes it never will. The order that was carrying the bin is terminal, so
-// nothing is going to tell that robot to unload; it goes on to its next job
-// with a bin on its deck, and the only exits are an operator with a pallet jack
-// or the robot happening to unload somewhere Core can name. This file is the
-// third exit: a real order, pinned to that robot, whose whole content is "set
-// the bin down at X".
-//
-// It is NOT a second inference. Nothing here guesses where the bin is — it is
-// on that deck, which is the one thing branch B established for certain. What
-// it decides is where the bin should GO, and then the ordinary order lifecycle
-// observes where it actually went.
+// carried_bin_recovery.go: asking the robot to put it down. Branch B of
+// stranded_transit.go parks a bin on the robot's carrier node while the deck
+// reads loaded, and sweepCarriedBins places it when the deck reads empty: a
+// watch, which waits for the robot to set the bin down on its own. With the
+// carrying order ended, nothing tells the robot to unload, so this file is
+// the third exit beside an operator and luck: a real order, pinned to that
+// robot, whose whole content is "set the bin down at X". It guesses nothing
+// about where the bin is (on that deck); it decides where the bin should go,
+// and the ordinary order lifecycle observes where it went.
 
 package engine
 
@@ -39,11 +30,11 @@ import (
 // operator who pressed Recover on the bins page is owed the reason, and "ok, no"
 // is not one.
 //
-// TWO CALLERS, ONE DOOR (orderCarriedBinDown). The operator, through
-// www/handlers_diagnostics.go's recover_carried_bin action; and the watch, whose
-// loaded arm asks the cancel-return policy (cancel_return.go) to order a bin
-// down after its order was cancelled. The watch caller turns a refusal into a
-// carried_bin_return_held row rather than a sentence on a screen.
+// Two callers reach it through one door (orderCarriedBinDown): the operator,
+// through www/handlers_diagnostics.go's recover_carried_bin action, and the
+// watch, whose loaded arm asks the cancel-return policy (cancel_return.go) to
+// order a bin down after its order was cancelled; the watch turns a refusal
+// into a carried_bin_return_held row.
 type CarriedBinNotRecoverable struct {
 	BinID  int64
 	Reason string
@@ -60,29 +51,16 @@ func (s *RecoveryService) RecoverCarriedBin(binID int64, actor string) (*orders.
 	return s.engine.RecoverCarriedBin(binID, actor)
 }
 
-// RecoverCarriedBin is the bins page's Return button: the HUMAN trigger of the
-// same chooser the cancel-return watch uses (chooseDeclared,
-// engine/cancel_return.go). One policy, two triggers. The bin goes where a
-// claim declares it is used from, or it stays on the deck and the person is
-// told why — there is no ladder of its own, because every rung that had one
-// chose a place nobody declared, and an engineer who wants a bin at a specific
-// node has the bin move.
-//
-// What differs from the watch, and only this: no cancelled-order precondition
-// (a press is a person's ask, whatever the bin's last order was, and the door
-// already supersedes a parked order), no once-per-episode memo (a press is a
-// fresh ask), the actor is the person, and the audit verb is the button's. The
-// return is linked to the bin's last order when that order is over
-// (recoversTerminalCarrier), so the watch's restart guard and the station's
-// notice see it as that order's return.
-//
-// The DETAIL is returned and not only recorded: the person pressing the button
-// is owed which robot, which node and WHICH DECLARATION chose it.
-//
-// Every refusal is a *CarriedBinNotRecoverable naming the reason. None of them
-// are failures of this function — a robot that is charging, or a plant with no
-// free slot, is a legitimate "not now", and the caller retries later or shows
-// the sentence to the operator.
+// RecoverCarriedBin is the bins page's Return button: the person's trigger of
+// the chooser the cancel-return watch uses (chooseDeclared). The bin goes where
+// a claim declares it is used from, or stays on the deck and the person is
+// told why; an engineer who wants it at a specific node has the bin move. It
+// differs from the watch only in having no cancelled-order precondition and
+// no once-per-episode memo, the person as actor, and the button's audit verb;
+// the return links to the bin's last order when that order is over
+// (recoversTerminalCarrier). The detail is returned, naming the robot, the node
+// and the declaration that chose it. Every refusal is a
+// *CarriedBinNotRecoverable, a legitimate "not now" the caller can retry.
 func (e *Engine) RecoverCarriedBin(binID int64, actor string) (*orders.Order, string, error) {
 	if actor == "" {
 		return nil, "", fmt.Errorf("actor is required for a recovery order")
@@ -125,27 +103,15 @@ type onDeckRequest struct {
 }
 
 // orderCarriedBinDown is the door: a vehicle-pinned unload-only order for a bin
-// riding a robot's deck, to wherever req.choose says.
-//
-// robotID is the deck the caller saw the bin on, or "" for "whichever deck it is
-// on now" (the button, which is handed only a bin). A caller that names a robot
-// and finds the bin on another deck is refused: what it decided was about a
-// deck the bin has left.
-//
-// ONE CALL AT A TIME, ACROSS EVERY CALLER. The policy chooses a concrete slot
-// before the order exists, and the slot is only reserved further down, at the
-// issue (Need.Window) when it is one carrier's at a time and in
-// dispatchRecoveryOrder otherwise; between the two, the slot is free to anyone
-// else who asks. The callers are the button and both hosts of the watch (the robot poll
-// and the reconciliation sweep), each on its own goroutine, and the per-bin
-// attempt record serializes nothing across two bins. On the sim rig a swap
-// cancelled with both decks loaded put the two hosts on the two bins in the
-// same instant: both chose SMN_001, the second lost the reservation, and its
-// bin's one attempt was spent (evidence S2, 2026-10-02). Holding this across
-// choose-to-reserve makes the second caller choose after the first has
-// reserved. Nothing inside the door calls back into it — the lane park and
-// the cancel and fail handlers do not — and
-// attempts are rare, so the lock costs nothing in steady state.
+// riding a robot's deck, to wherever req.choose says. robotID is the deck the
+// caller saw the bin on, or "" for whichever deck it is on now (the button); a
+// bin found on another deck is refused. One call at a time across every
+// caller (onDeckMu): the policy chooses a slot before the order exists and
+// the slot is reserved only further down, so two callers (the button, the
+// watch on the robot poll and on the sweep) could choose one slot and the
+// second lose its reservation and its bin's one attempt. Nothing inside the
+// door calls back into it, and attempts are rare.
+// PIN: TestCancelReturn_TwoHostsOnTwoBinsNeverChooseOneSlot
 func (e *Engine) orderCarriedBinDown(binID int64, robotID string, req onDeckRequest) (*orders.Order, string, error) {
 	e.onDeckMu.Lock()
 	defer e.onDeckMu.Unlock()
@@ -153,16 +119,15 @@ func (e *Engine) orderCarriedBinDown(binID int64, robotID string, req onDeckRequ
 	if err != nil {
 		return nil, "", fmt.Errorf("read bin %d: %w", binID, err)
 	}
-	// A nil bin with a nil error is "no such row", not a failure to read. The
-	// combined branch formatted the nil through %w and put "%!w(<nil>)" on an
-	// operator-facing door.
+	// A nil bin with a nil error is "no such row", not a failure to read: it
+	// must not reach %w on an operator-facing door.
 	if bin == nil {
 		return nil, "", fmt.Errorf("bin %d does not exist", binID)
 	}
-	// ONLY A BIN ON A DECK. A bin at _TRANSIT is a bin nobody knows the location
-	// of, and pinning an unload to the robot that last carried it would be a
-	// guess wearing an order's clothes — the robot may have set it down hours
-	// ago. That population is the A/B/C inference's, and it stays there.
+	// Only a bin on a deck: a bin at _TRANSIT is one nobody knows the location
+	// of, and an unload pinned to the robot that last carried it would be a
+	// guess wearing an order's clothes. That population is the A/B/C
+	// inference's.
 	if !strings.HasPrefix(bin.NodeName, bins.CarrierNodePrefix) {
 		return nil, "", &CarriedBinNotRecoverable{BinID: binID,
 			Reason: fmt.Sprintf("it is at %s, not on a robot's deck — a recovery order can only "+
@@ -178,14 +143,10 @@ func (e *Engine) orderCarriedBinDown(binID int64, robotID string, req onDeckRequ
 			Reason: fmt.Sprintf("it is on %s's deck now, not %s's", onDeck, robotID)}
 	}
 	robotID = onDeck
-	// IDEMPOTENCE FIRST, because it is the more useful sentence. A dispatched
-	// recovery order has already CLAIMED the bin, so the claim check below
-	// would catch a second press too — and answer "order 7 already holds it",
-	// which reads like a conflict with somebody else's work. Asked in this
-	// order the operator is told the truth: the thing they are trying to do is
-	// already happening.
-	//
-	// The same read names the CARRIER for the policy (onDeckHistory).
+	// Idempotence first, because it is the more useful sentence: a dispatched
+	// recovery order has already claimed the bin, so the claim check below would
+	// also refuse a second press, but as a conflict with someone else's work.
+	// The same read names the carrier for the policy (onDeckHistory).
 	live, carrier, lerr := e.onDeckHistory(binID)
 	if lerr != nil {
 		return nil, "", fmt.Errorf("read orders for bin %d: %w", binID, lerr)
@@ -195,20 +156,11 @@ func (e *Engine) orderCarriedBinDown(binID int64, robotID string, req onDeckRequ
 			return nil, "", &CarriedBinNotRecoverable{BinID: binID,
 				Reason: fmt.Sprintf("recovery order %d is already in flight (%s)", live.ID, live.Status)}
 		}
-		// A PARKED ONE IS SUPERSEDED, NOT DEFERRED TO. An on-deck order waiting
-		// before dispatch (a lane that could not be read,
-		// queueRecoveryForUnreadableLane, or a destination not yet secured) never
-		// goes terminal on its own. A person
-		// pressing the button is the releaser that wait was promised: the press
-		// cancels it and this attempt runs its policy afresh. A dispatched one
-		// has a robot acting on it and still refuses above.
-		//
-		// CANCELLED BEFORE THE POLICY RUNS, because the parked order is aimed
-		// at its slot and every tier refuses a slot another live order is aimed
-		// at — asked first, the press could never choose the slot it was pressed
-		// to retry. The cost: a press whose policy then finds nowhere leaves the
-		// bin riding with no order, exactly as any refused press does, and says
-		// so.
+		// A parked one is superseded, not deferred to: an on-deck order
+		// waiting before dispatch never ends on its own, and a press is the
+		// releaser that wait was promised. Cancelled before the policy runs,
+		// because every tier refuses a slot another live order is aimed at;
+		// a press that then finds nowhere leaves the bin riding, and says so.
 		if cerr := e.cancelParkedOnDeckOrder(live, req.actor); cerr != nil {
 			return nil, "", &CarriedBinNotRecoverable{BinID: binID, Reason: cerr.Error()}
 		}
@@ -219,9 +171,8 @@ func (e *Engine) orderCarriedBinDown(binID int64, robotID string, req onDeckRequ
 		}
 	}
 	if bin.ClaimedBy != nil {
-		// Something else owns this bin. Two orders moving one bin is the shape
-		// that produces a phantom, and the live order is the one with a robot
-		// actually en route.
+		// Something else owns this bin: two orders moving one bin make a
+		// phantom, and the live order has a robot en route.
 		return nil, "", &CarriedBinNotRecoverable{BinID: binID,
 			Reason: fmt.Sprintf("order %d already holds it", *bin.ClaimedBy)}
 	}
@@ -244,43 +195,31 @@ func (e *Engine) orderCarriedBinDown(binID int64, robotID string, req onDeckRequ
 		return nil, "", fmt.Errorf("carrier node %s does not exist", bin.NodeName)
 	}
 
-	// STATION-LESS on purpose. No Edge asked for this order and no Edge should
-	// be shown it as one of its own; it is Core reconciling its own bookkeeping
-	// with the floor. So no station has a row for it, and Build writes it
-	// station-unaware: it goes pending -> dispatched (B3, under the orc's B2
-	// Stop 1 and 2 rulings).
-	//
-	// BUT A BIN LANDING AT A LINE IS THAT LINE'S TO BIND, so the order projects
-	// its material notices (order.delivered) to the station whose position it
-	// lands on, and to nobody else: recoveryStation. A recovery to storage
-	// projects nowhere (B3 close-out, stop 5).
+	// Station-less: no Edge asked for this order, so no station has a row for
+	// it and Build writes it station-unaware (pending -> dispatched). A bin
+	// landing at a line is that line's to bind, so its material notices
+	// (order.delivered) go to the station whose position it lands on
+	// (recoveryStation); a recovery to storage tells nobody.
 	need := dispatch.Need{
 		Type:     dispatch.OrderTypeMove,
 		Quantity: 1,
 		// The order is for the bin: its issue holds it softly, and the row's
-		// source is the carrier node the bin sits on. That node is recorded
-		// because it is true and because the lane and slot machinery below take a
-		// source node, NOT because a robot goes there: the on-deck plan has no
-		// pickup step at all (plan.UnloadOnlyLegs).
+		// source is the carrier node it sits on, recorded because it is true and
+		// the lane and slot machinery take a source, not because a robot goes
+		// there: the on-deck plan has no pickup step (plan.UnloadOnlyLegs).
 		Cart:        bin.ID,
 		By:          req.by,
 		PayloadCode: bin.PayloadCode,
-		// The pin: this robot and no other, in the INSERT (for every other order
-		// the column records the robot the fleet assigned). See
-		// dispatch.pinnedVehicleFor for why the intent and not robot_id alone is
-		// what makes this a pin.
+		// Pinned to this robot and no other, in the INSERT
+		// (dispatch.pinnedVehicleFor says why the intent makes it a pin).
 		Robot:        robotID,
 		SourceIntent: dispatch.SourceIntentOnDeck,
-		// NO_DEMAND, stamped at the literal like its siblings at the other
-		// caller-less doors. A recovery is Core reconciling its own books with
-		// the floor — it is not a place asking for material, so there is no
-		// episode and its absence is not a finding. Left blank it landed in the
-		// '' vacuum, which is worse than either honest answer: the no_demand
-		// bucket does not count it and the orphan surface does not show it.
+		// NO_DEMAND: a recovery is Core reconciling its own books with the
+		// floor, not a place asking for material, so there is no episode and its
+		// absence is not a finding (a blank class is counted by neither surface).
 		OriginClass: protocol.OriginClassNoDemand,
-		// ONE UUID FOR BOTH DOORS, per (bin, robot). It is what refuses the
-		// second of two concurrent creates (the watch's two hosts, or the
-		// watch and a press) at the unique index, and what makes the button's
+		// One uuid for both doors, per (bin, robot): it refuses the second of two
+		// concurrent creates at the unique index and makes the button's
 		// "already in flight" true of an automatic return too.
 		Ref:      recoveryEdgeUUID(binID, robotID),
 		Projects: e.recoveryStation(dest),
@@ -290,34 +229,21 @@ func (e *Engine) orderCarriedBinDown(binID int64, robotID string, req onDeckRequ
 		carrier != nil && protocol.IsTerminal(carrier.Status) {
 		need.Recovers = &carrier.ID
 	}
-	// AND ITS DROP, when the policy chose a position one carrier's at a time
-	// (dispatch.OneCarrierAt, the acquire's own rule): the drop is then the
-	// recovery's window, held from its issue (Need.Window), as a station's move
-	// holds its own. Another order holding it refuses the recovery with nothing
-	// written (CarriedBinNotRecoverable); a person's press takes a pending hold
-	// on it out loud, as it takes one on the bin.
+	// And its drop, when the policy chose a position one carrier's at a time
+	// (dispatch.OneCarrierAt): the drop is then the recovery's window, held
+	// from its issue (Need.Window). Another order holding it refuses the
+	// recovery with nothing written.
 	if held, _ := dispatch.OneCarrierAt(e.db, dest); held {
 		need.Window = dest
 	}
-	// FREE THE UUID A DEAD ATTEMPT IS HOLDING.
-	//
-	// recoveryEdgeUUID is deterministic per (bin, robot), which is what makes a
-	// racing double-create collide on idx_orders_uuid rather than put two robots
-	// on one bin. The cost is that there is exactly ONE such uuid per pair, so a
-	// terminal order still holding it makes this bin unrecoverable-by-order
-	// forever — and the refusals that terminalize one (slot_unavailable,
-	// lane_held, fleet_failed) are the ordinary "not now" path this function's
-	// own doc comment promises the caller can retry after.
-	//
-	// Only TERMINAL rows are cleared. A live order holding the uuid is the
-	// in-flight case, and it was already refused above with a better sentence;
-	// clearing it would be minting a second order for a bin somebody is already
-	// moving. The dead row itself is kept — status, error_detail and history are
-	// the record of the failed attempt — and only its index entry is released.
+	// Free the uuid a dead attempt holds. recoveryEdgeUUID is deterministic per
+	// (bin, robot), so a terminal order still holding it would make the bin
+	// unrecoverable by order for good, and the refusals that end one are the
+	// ordinary "not now". Only terminal rows are released, and only their index
+	// entry: the row stays as the record of the failed attempt.
 	if freed, cerr := e.db.ReleaseTerminalEdgeUUID(need.Ref); cerr != nil {
-		// Not fatal on its own: the create below either succeeds (nothing was
-		// holding the uuid) or fails with the constraint error, which is the
-		// same outcome as before and still names the problem.
+		// Not fatal: the create below succeeds, or fails on the constraint
+		// and names the problem.
 		e.dbg("engine: carried bin recovery: release terminal uuid %q for bin %d: %v",
 			need.Ref, binID, cerr)
 	} else if freed > 0 {
@@ -325,40 +251,27 @@ func (e *Engine) orderCarriedBinDown(binID int64, robotID string, req onDeckRequ
 			"so this attempt can be created; the earlier attempt(s) failed and their rows are kept",
 			binID, freed, need.Ref)
 	}
-	// THE ISSUE IS WHOLE AT ITS INSERT, the pin in the row (need.Robot), so it
-	// needs no scan lock around it: a pass that reaches the `pending` order
-	// before its dispatch takes it to the robot it names.
+	// The issue is whole at its INSERT, the pin in the row (need.Robot), so it
+	// needs no scan lock: a pass that reaches the pending order before its
+	// dispatch takes it to the robot it names.
 	order, unitErr := e.issueAndDispatchRecovery(need, bin, carrierNode, dest)
 	if unitErr != nil {
 		return nil, "", unitErr
 	}
-	// A REAL ORDER NOW OWNS THE QUESTION. Whatever the jack watch had frozen
-	// about where this bin might have been set down is superseded: this order
-	// names a destination somebody chose, and the ordinary arrival path will
-	// record where the bin actually landed. Leaving the older sample in place
-	// would let it compete with that answer if the order later fails.
+	// A real order now owns the question: whatever the jack watch froze about
+	// where this bin was set down is superseded, and would compete with the
+	// order's answer if the order later fails.
 	e.forgetDrop(binID)
 
-	// THE AUDIT ROW IS PART OF THE UNIT, not decoration. Its ACTION NAME is
-	// what distinguishes this from the inference beside it: transit_bin_on_robot
-	// means "Core worked out where the bin probably is", an *_ordered action
-	// means "Core asked the robot to put it somewhere", and which *_ordered verb
-	// it is says which policy chose where. Deduced versus commanded is exactly
-	// the question an operator investigating a misplaced bin is asking. The
-	// ACTOR is the request's — an operator's name belongs on an order they
-	// pressed a button for.
-	//
-	// A bin that moves with no operator behind it has to be explainable
-	// afterwards, and recovery_actions is where the rest of this subsystem
-	// already explains itself (parkOnCarrier writes transit_bin_on_robot through
-	// the same call). The detail line carries the robot, the destination and
-	// WHICH TIER chose it, because "why did it go there" is the question a
-	// misplaced bin raises and the tier is the whole answer.
+	// The audit row is part of the unit: its verb says commanded, not deduced
+	// (transit_bin_on_robot is the inference's), and which *_ordered verb says
+	// which policy chose. The actor is the request's, and the detail carries the
+	// robot, the destination and the tier: "why did it go there" is the
+	// question a misplaced bin raises.
 	detail := fmt.Sprintf("order %d: %s unloads at %s (%s)", order.ID, robotID, dest.Name, tier)
 	if aerr := e.db.RecordRecoveryAction(req.action, "bin", binID, detail, req.actor); aerr != nil {
-		// Logged, not fatal: the order exists and the robot is about to move.
-		// Failing here would leave a live order with no record, which is worse
-		// than a record-less log line.
+		// Logged, not fatal: the order exists and the robot is about to move,
+		// and a live order with no record is worse than a record-less log line.
 		e.logFn("engine: carried bin recovery: audit row for bin %d: %v", binID, aerr)
 	}
 	e.logFn("engine: carried bin recovery: %s", detail)
@@ -383,25 +296,20 @@ func (e *Engine) issueAndDispatchRecovery(need dispatch.Need, bin *bins.Bin, car
 		return nil, fmt.Errorf("create recovery order for bin %d: %w", binID, err)
 	}
 
-	// ── DISPATCHED HERE, WITH ITS OWN DISPOSITION ───────────────────────
-	//
-	// The order is issued `pending` with its bin stamped and its robot pinned,
-	// so a scanner pass that reaches it first takes it into the held-bin arm,
-	// which dispatches it to that robot (and then this call yields). This door
-	// dispatches it at once all the same, because a person is waiting on the
-	// answer, and the refusals are the door's to dispose of: a fleet refusal of
-	// a recovery stays terminal, where the scanner's arm parks.
+	// Dispatched here with its own disposition. A scanner pass that reaches the
+	// pending order first takes it into the held-bin arm and this call yields;
+	// the door dispatches at once all the same, because a person is waiting,
+	// and a fleet refusal of a recovery stays terminal where the arm parks.
 	if derr := e.dispatchRecoveryOrder(order, bin.ID, carrierNode); derr != nil {
 		return nil, derr
 	}
 	return order, nil
 }
 
-// isParkedOnDeckOrder: waiting (`queued`) and never handed to the fleet, and
-// Core is not asking the fleet for it (AwaitingFleet), so no robot is acting on
-// it and none is being asked for. A `pending` one is mid-door, about to be
-// asked, and is not parked (census delta §2); one with an ask open is a create
-// in flight, and cancelling it as parked would cancel that create.
+// isParkedOnDeckOrder: waiting (`queued`), never handed to the fleet, and with
+// no fleet ask open (AwaitingFleet), so no robot is acting on it. A `pending`
+// one is mid-door and about to be asked; one with an ask open is a create in
+// flight, and cancelling it as parked would cancel that create.
 func isParkedOnDeckOrder(o *orders.Order) bool {
 	return protocol.IsWaiting(o.Status) && o.AwaitingFleet()
 }
@@ -439,33 +347,25 @@ func (e *Engine) dispatchRecoveryOrder(order *orders.Order, binID int64, sourceN
 		return &CarriedBinNotRecoverable{BinID: binID, Reason: detail}
 	}
 	h, err := dispatch.HandHeld(e.dispatcher, order, binID, sourceNode)
-	// THE DESTINATION, OPERATOR-FACING. Every refusal used to collapse into
-	// "slot_unavailable / no slot at X right now", so a failed database read told
-	// the person holding the tablet to go and look at a slot that was probably
-	// empty, and an unresolved GROUP told them to look at one slot out of a set.
-	// The verdict names the cause; this maps it to the code and the sentence the
-	// operator sees.
+	// The destination refusal, operator-facing: the verdict names the cause and
+	// recoveryDropoffRefusal maps it to the code and the sentence.
 	if dest := h.Dropoff; dest.Refused() {
 		code, sentence := recoveryDropoffRefusal(dest.Cause, order.DeliveryNode)
 		return fail(code, fmt.Sprintf("%s: %v", sentence, dest.Err), dest.Err)
 	}
-	// The lane question: a robot driving to the destination is a robot in a
-	// lane. The SOURCE is synthetic and has no lane, and the destination's lane
-	// is marked (every lane is), so the robot stops at the mark and the gate
-	// decides its entry: no lane refuses this order here. What is left is a lane
-	// that could not be READ, which parks rather than kills.
+	// The lane: the source is synthetic and has no lane, and the destination's
+	// lane is marked, so the robot stops at the mark and the gate decides its
+	// entry. What is left is a lane that could not be read, which parks.
 	if h.Lanes != nil {
 		return e.queueRecoveryForUnreadableLane(order, h.Dropoff.Node, h.Lanes)
 	}
-	// THE HAND: slot, bin, occupancy and status in one transaction, then the
-	// fleet. It takes no lane hold for this order (the source has no lane), so a
-	// refusal is a slot or bin refusal, an ended order or a gone named bin: the
-	// claim failure. Either way the hand held nothing.
+	// The hand: slot, bin, occupancy and status in one transaction, then the
+	// fleet. It takes no lane hold (the source has no lane), so a refusal is a
+	// slot or bin refusal, an ended order or a gone named bin, and held nothing.
 	if dispatch.IsConcurrentTransition(err) {
-		// Another dispatcher took the order first and holds it (a scanner pass,
-		// with the pin in the row); the hand held nothing, so there is nothing to
-		// fail or undo (SYNTH §2.4: the loser yields). The order is returned as
-		// it now stands.
+		// Another dispatcher took the order first (a scanner pass, with the pin
+		// in the row) and the hand held nothing: the loser yields, and the order
+		// is returned as it now stands.
 		e.logFn("engine: recovery order %d was dispatched by another caller first — yielding", order.ID)
 		if fresh, rerr := e.db.GetOrder(order.ID); rerr == nil {
 			*order = *fresh
@@ -476,43 +376,24 @@ func (e *Engine) dispatchRecoveryOrder(order *orders.Order, binID int64, sourceN
 		return fail("claim_failed", fmt.Sprintf("could not claim bin %d and slot %s: %v", binID, h.Dropoff.Node.Name, err), err)
 	}
 	if err != nil {
-		// A FLEET REFUSAL STAYS TERMINAL (owner, 2026-10-24: "we want engineers to
-		// handle it; it's usually for a good reason"), and it is not the lane
-		// arm's twin. The person who pressed Recover is standing at the door
-		// awaiting the answer, and the robot system saying no is an answer. The
-		// lane arm above parks because a corridor clears on its own and something
-		// re-drives the order when it does; nothing re-drives a plant whose fleet
-		// is down, so a row left live here would be an orphan on the board wearing
-		// a cause with no releaser.
+		// A fleet refusal stays terminal: engineers handle it, and it is usually
+		// for a good reason. The person who pressed Recover is waiting, and the
+		// fleet's no is an answer; the lane arm parks because a corridor clears
+		// on its own, but nothing re-drives a plant whose fleet is down.
+		// PIN: TestRecoveryFleetRefusalStaysTerminal
 		return fail("fleet_failed", fmt.Sprintf("the fleet did not accept the order: %v", err), err)
 	}
 	return nil
 }
 
 // queueRecoveryForUnreadableLane parks a recovery order whose lane could not be
-// read, instead of killing it: Core declining to answer is the undetermined
-// family, a wait and not a fault. It used to be queueRecoveryForLane, which also
-// parked a refusal on a busy corridor; every lane is marked now, so no lane
-// refuses this order before dispatch and that arm is gone.
-//
-// ── WHAT RE-DRIVES IT ─────────────────────────────────────────────────
-//
-// A recovery order is born holding its cart (its row), so the scanner routes it
-// to dispatchHeldBin (fulfillment/scanner.go, the held-cart branch), which
-// reuses the held cart and never consults a finder:
-//
-//   - ListAcquiring selects {pending, queued}, so a parked recovery order is in
-//     the scan set (store/orders/orders.go).
-//   - It carries no StepsJSON and no parent, so it takes the plain path.
-//   - dispatchHeldBin resolves the SOURCE by name. The carrier node is a real
-//     row and `_ROBOT:<id>` carries no dot, so GetNodeByDotName falls through to
-//     GetByName and finds it (store/nodes/nodes.go).
-//   - It re-reserves the destination (owner-idempotent), re-asks the lane, and
-//     on success calls the same DispatchDirect this door would have called. The
-//     plan the scanner sends is the plan this door would have sent.
-//
-// The bin is SOFT (a pending reservation taken at its issue) and the
-// destination reservation is owner-idempotent, which is what that arm expects.
+// read, instead of killing it: Core declining to answer is a wait, not a fault.
+// The scanner re-drives it: born holding its cart, it goes to dispatchHeldBin
+// (fulfillment/scanner.go), which reuses the cart and consults no finder.
+// ListAcquiring selects {pending, queued}; with no StepsJSON and no parent it
+// takes the plain path; the carrier node `_ROBOT:<id>` has no dot, so
+// GetNodeByDotName finds it by name; the arm re-reserves the destination
+// (owner-idempotent), re-asks the lane and calls the same DispatchDirect.
 func (e *Engine) queueRecoveryForUnreadableLane(order *orders.Order, destNode *nodes.Node, aerr error) error {
 	code := protocol.QueueStorageRearranging
 	e.logFn("engine: carried bin recovery %d — lane admission could not be read: %v (holding)", order.ID, aerr)
@@ -541,21 +422,15 @@ func (e *Engine) queueRecoveryForUnreadableLane(order *orders.Order, destNode *n
 		return &CarriedBinNotRecoverable{BinID: cart,
 			Reason: fmt.Sprintf("the route to %s was not clear and the order could not be queued: %v", destNode.Name, err)}
 	}
-	// No scan trigger here: this park runs under the scan lock the door holds
-	// (a synchronous pass would deadlock on it). The periodic pass re-asks it.
+	// No scan trigger: the periodic pass re-asks it.
 	return nil
 }
 
-// robotCanTakeARecoveryOrder is the DISPATCHABLE-ROBOTS-ONLY gate.
-//
-// A pinned order goes to one robot or nowhere. Pinned to a robot the fleet will
-// not dispatch, it does not fall through to somebody else — it sits in the
-// fleet's queue indefinitely, holding the bin's claim and hiding the bin from
-// every finder, which is a worse state than the one it was trying to fix.
-//
-// So the checks are about DISPATCHABILITY, not health in general: a robot with
-// a low battery is fine (it will charge and then work), a robot the plant has
-// taken out of the dispatch pool is not.
+// robotCanTakeARecoveryOrder is the dispatchable-robots-only gate. A pinned
+// order goes to one robot or nowhere: pinned to a robot the fleet will not
+// dispatch, it sits in the fleet's queue holding the bin's claim and hiding
+// the bin from every finder. So it checks dispatchability, not health: a low
+// battery is fine, a robot taken out of the pool is not.
 func robotCanTakeARecoveryOrder(robotID string, robot fleet.RobotStatus, haveRobot bool) error {
 	if !haveRobot {
 		return fmt.Errorf("no telemetry for %s", robotID)
@@ -638,10 +513,6 @@ func recoveryEdgeUUID(binID int64, robotID string) string {
 // The chooser (chooseDeclared) puts the bin where a claim declares the line's
 // bins come from or its empties go: a storage group's slot, which tells nobody,
 // or a loader's position, which asks stationClaiming.
-//
-// Before B3 the recovery broadcast order.delivered to station "" and every Edge
-// tried to bind by delivery node; the one modelling the node did. This is that
-// Edge, named: one message instead of one per Edge.
 func (e *Engine) recoveryStation(dest *nodes.Node) string {
 	if dest == nil || dest.NodeTypeCode == protocol.NodeClassSTOR {
 		return ""

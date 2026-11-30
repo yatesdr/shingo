@@ -1,25 +1,14 @@
-// cleaning.go — the air-knife cleaning loop.
-//
-// A plant with an air knife sets up one mission on the Robots page (the
-// ordered scene points a robot drives through the knife, how often each robot
-// goes, the plant-local hours it may run, and a battery floor). Every minute
-// this loop finalizes the mission in flight, if any, and when none is in
-// flight sends the robot that has gone longest without one, if it is idle and
-// due. The knife is preventive and runs on a clock: no signal selects a robot.
-// A person can send one robot now (CleanNow) and opt a robot out.
-//
-// ZERO IN-MEMORY DECISION STATE (the keeper's lesson, kanban_keeper.go): every
-// tick re-reads the setup, the open missions and each robot's last dispatch
-// from the database, so a restart is an ordinary tick. What the runner keeps
-// is a memo of the points check, keyed by the setup's updated_at, and log-once
-// flags; neither decides anything a restart would decide differently.
-//
-// A CLEANING ORDER IS NOT A CORE ORDER. It is a pinned vendor order with no
-// bin task, and the only record of it is its cleaning_missions row. No orders
-// row is written and the tracker never sees it, which is what keeps it out of
-// the resolver, the boot census and every status path that reads the orders
-// table (R2-5). The sg-clean- prefix is a label for people reading RDS
-// history; nothing matches on it.
+// cleaning.go: the air-knife cleaning loop. A plant with an air knife sets up
+// one mission on the Robots page (the scene points a robot drives through the
+// knife, each robot's frequency, a battery floor), and it runs around the clock.
+// Every minute this finalizes the mission in flight, if any, and with none in
+// flight sends the robot longest without one, if idle and due; a person can
+// send one now (CleanNow) or opt a robot out. Every tick re-reads its state
+// from the database, so a restart is an ordinary tick. A cleaning order is not
+// a Core order: a pinned vendor order with no bin task, recorded only in
+// cleaning_missions, so no orders row and no tracker entry exist for the
+// resolver or any status path to see. The sg-clean- prefix is for people.
+// PIN: TestCleaning_TickSendsOnePinnedOrderAndNoOrdersRow
 package engine
 
 import (
@@ -56,7 +45,7 @@ const (
 
 // cleaningFrequencies are the only intervals the setup accepts: the Cleaning
 // tab offers them as a segment, and the server refuses anything else. There are
-// no active hours: the loop runs around the clock (owner, 2026-10-15), and a
+// no active hours: the loop runs around the clock, and a
 // robot is sent at most once per frequency counted from its last dispatch.
 var cleaningFrequencies = []time.Duration{4 * time.Hour, 8 * time.Hour, 12 * time.Hour, 24 * time.Hour}
 
@@ -123,7 +112,7 @@ func (c *cleaningRunner) pointProblems(s cleaning.Setup) map[string]string {
 	return c.memo
 }
 
-// tick is one pass: the brief's seven steps in order.
+// tick is one pass of the loop, its steps in order.
 func (c *cleaningRunner) tick(now time.Time, robots []fleet.RobotStatus) {
 	e := c.e
 	// 1. No mission set up, or one with no points: nothing at all runs. At a
@@ -213,17 +202,13 @@ func (e *Engine) finalizeCleaningMission(seam vendorOrderReader, m cleaning.Miss
 }
 
 // cleaningFinalState maps the vendor's answer for an open mission to its
-// final state, "" while it is still running. cancel is true when the mission
-// is closed for age, and the vendor must be told first.
-//
-// The vendor states are SEER's (rds.OrderState) and are matched as strings on
-// purpose: rds.OrderState.IsTerminal is FINISHED or STOPPED only, because
-// Core's dispatch treats FAILED as a grace state, and a cleaning mission has no
-// grace — FAILED is final here. STOPPED means someone or something stopped it,
-// which is not a finished pass through the knife.
-//
-// A read error leaves the mission open: one transient failure must not close
-// a mission that is running, and the age rule ends one that never answers.
+// final state, "" while it runs; cancel is true when the mission is closed for
+// age and the vendor must be told first. The vendor states (rds.OrderState)
+// are matched as strings on purpose: rds.OrderState.IsTerminal is FINISHED or
+// STOPPED only, since dispatch treats FAILED as a grace state, and a cleaning
+// mission has no grace. STOPPED is not a finished pass through the knife. A
+// read error leaves the mission open; the age rule ends one that never answers.
+// PIN: TestCleaningFinalState
 func cleaningFinalState(m cleaning.Mission, d *fleet.VendorOrderDetail, readErr error, now time.Time) (state string, cancel bool) {
 	if readErr == nil && d != nil {
 		switch d.State {
@@ -242,16 +227,11 @@ func cleaningFinalState(m cleaning.Mission, d *fleet.VendorOrderDetail, readErr 
 }
 
 // dispatchCleaning sends vehicle through points as one pinned vendor order and
-// records the mission.
-//
-// THE INVARIANT (R2-5): this writes no orders row and never calls the tracker.
-// Those two omissions, not the id prefix, are what keep a cleaning order out
-// of the resolver and every Core order path. No bin task on any block: the
-// robot drives the points and the fleet returns it to park on its own.
-//
-// If the fleet refuses the order nothing is recorded: there is no mission to
-// finalize, and a row for it would read as a dispatch and push the robot's
-// next turn back by a whole frequency.
+// records the mission. It writes no orders row and never calls the tracker,
+// which is what keeps a cleaning order out of every Core order path. No bin
+// task on any block: the fleet returns the robot to park on its own. A fleet
+// refusal records nothing, since a row would read as a dispatch and push the
+// robot's next turn back by a whole frequency.
 func (e *Engine) dispatchCleaning(vehicle string, points []string, reason string, now time.Time) error {
 	orderID := dispatch.VendorIDPrefix + "clean-" + uuid.New().String()
 	blocks := make([]fleet.OrderBlock, 0, len(points))
@@ -319,16 +299,12 @@ func pickCleaningRobot(now time.Time, s cleaning.Setup, robots []fleet.RobotStat
 }
 
 // CleanRefusal is why robot r may not be sent through the knife now, in words
-// for the robot pop-up, "" when it may. The loop, CleanNow and the pop-up's
-// disabled-with-reason Clean button all read this one function. Plain values,
-// not the store's view, because www may not import the store.
-//
-// It sits here rather than beside fleet.RobotStatus.NotDispatchableWhy because
-// the deck check is service.RobotCarryingBin, and fleet cannot import service.
-//
-// A deck whose state is uncertain (moving, mid-lift, failed, or no jack report)
-// counts as carrying: a knife pass with a bin on the deck is the one outcome
-// this guard exists to prevent, and an idle robot reports a definite state.
+// for the robot pop-up, "" when it may: the loop, CleanNow and the pop-up's
+// Clean button all read it. Plain values, as www may not import the store. It
+// sits here because the deck check is service.RobotCarryingBin, which fleet
+// cannot import. An uncertain deck (moving, mid-lift, failed, no jack report)
+// counts as carrying: a knife pass with a bin aboard is what this prevents.
+// PIN: TestCleanRefusal_EveryGuard
 func CleanRefusal(r fleet.RobotStatus, optedOut bool, minBattery int) string {
 	switch {
 	case !r.Connected:
@@ -376,7 +352,7 @@ type CleanNowFacts struct {
 // CleanNowRefusal is why a person may not send this robot through the knife
 // now, "" when they may. Manual cleaning skips the frequency and the robot's
 // opt-out, because a person decided: the opt-out says which robots the
-// interval sends, not which ones a person may (owner, 2026-10-15). Every
+// interval sends, not which ones a person may. Every
 // guard on the robot itself still holds.
 func CleanNowRefusal(f CleanNowFacts) string {
 	switch {
@@ -461,16 +437,12 @@ type LaneLookup interface {
 }
 
 // CleaningPointProblems checks a mission's points, keyed "points.<i>" (0-based)
-// so the setup block draws each under its own row. nil when every point is
-// fine; empty points is not a problem (it is "off").
-//
-// A point must be in the scene: the fleet terminates an order whose block
-// names a point it does not have. A point that is a Core node inside a lane is
-// refused: Core's lane census counts reservations, and a robot driving a lane
-// on a vendor-only order is invisible to it. No Core node of that name is
-// fine and the usual case — the knife's points are LocationMarks, which Core
-// never makes nodes of. A lookup that fails is a problem too: a check that
-// cannot say "fine" must not say it.
+// for the setup block's rows; nil when every point is fine, and empty points
+// is "off". A point must be in the scene (the fleet terminates an order naming
+// one it lacks). A Core node inside a lane is refused: the lane census counts
+// reservations, and a vendor-only order driving a lane is invisible to it. A
+// point with no Core node is the usual case (LocationMarks). A failed lookup is
+// a problem too: a check that cannot say "fine" must not say it.
 func CleaningPointProblems(points []string, pts CleaningPointLookup, lanes LaneLookup) map[string]string {
 	var out map[string]string
 	bad := func(i int, msg string) {
@@ -627,7 +599,7 @@ type CleaningWordsFacts struct {
 	CanReport     bool
 }
 
-// CleaningWords is the §33.2 live words for the clean mission's title:
+// CleaningWords is the live words for the clean mission's title:
 // "off" with no points, "stopped: <reason>" when the loop cannot send, else
 // "running". The reasons are the tick's own
 // stop conditions in the tick's order, except the fleet's connection: the page

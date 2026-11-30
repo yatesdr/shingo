@@ -25,41 +25,12 @@ import (
 // and moves the bin to its destination immediately so subsequent orders
 // see accurate occupancy.
 func (e *Engine) handleOrderDelivered(order *orders.Order) {
-	// Apply bin arrival FIRST so telemetry is accurate immediately. The
-	// previous order — sendToEdge then applyBinArrivalForOrder — let
-	// AutoConfirm Edge orders auto-confirm before the bin-arrival
-	// commit landed.
-	//
-	// ── FAIL LOUD, AND STOP ───────────────────────────────────────────────
-	// A refusal here means the robot arrived carrying something the ledger says
-	// belongs to someone else, and Core cannot tell what is actually on the deck.
-	// That is an integrity fault, not congestion, so wait-not-fail does not cover
-	// it: standing law 1's own carve-out is that genuine faults fail loud with a
-	// named message.
-	//
-	// THE LICENCE IS THE EVIDENCE, not an argument. The instrument read 121, then
-	// 2, then 1 as three successive extraction errors were corrected, and every
-	// surviving specimen was explained benign — the last being a terminal order
-	// whose bin had moved on, closed by the discriminator in arrival_guard.go. A
-	// refusal that survives all four cuts is a state nothing in the claim
-	// lifecycle should be able to produce, so the right response to seeing one is
-	// to stop and say so.
-	//
-	// Parking was the alternative and it loses on a fact discovered while
-	// building: Core does not know what the robot is holding. Parking keeps an
-	// order alive whose payload is unidentifiable, still holding a runtime slot —
-	// the dead-robot wedge — which is worse than a loud failure.
-	//
-	// IT RETURNS rather than falling through, because the rest of this function
-	// tells Edge the order was DELIVERED. Failing the order and then announcing
-	// its delivery in the same breath is the lie this whole thread has been
-	// unwinding.
-	//
-	// failOrderAndEmit, not a bare FailOrderAtomic: it routes through
-	// Lifecycle().Fail and fires EventOrderFailed, so the failure lands in the
-	// audit trail and reaches the station like every other failure. It also
-	// releases the order's bin claims, which is correct here — the bin it thought
-	// it held is demonstrably not its own.
+	// Apply the arrival first, so telemetry is accurate at once. A refusal
+	// means the robot arrived carrying a bin the ledger says is another's: an
+	// integrity fault, so the order fails loudly and returns, since the rest of
+	// this function tells the Edge it was delivered. failOrderAndEmit runs
+	// Lifecycle().Fail: the audit trail, the station's notice, the claims.
+	// PIN: TestDeliveredWithForeignCargo_FailsLoud
 	if refusal := e.applyBinArrivalForOrder(order); refusal != nil {
 		claimant := "nobody"
 		if refusal.ClaimedBy != nil {
@@ -103,8 +74,7 @@ func (e *Engine) handleOrderDelivered(order *orders.Order) {
 	// is broadcast to every Edge, so each can attempt the bin binding via the
 	// DeliveryNode fallback. No door is known to issue one: a Core page's manual
 	// move is station-unaware and returned above, and an aware Core actor's
-	// order goes to the actor's name (materialStation). This comment said
-	// manual moves broadcast; they never reached this line (2026-11-20).
+	// order goes to the actor's name (materialStation).
 	if stationID == "" {
 		stationID = protocol.StationBroadcast
 	}
@@ -113,8 +83,8 @@ func (e *Engine) handleOrderDelivered(order *orders.Order) {
 		DeliveredAt: clock.Now().UTC(),
 		// This Core announces every carrier's drop on transit.bin_landed, in
 		// the arrival's transaction (applyArrival above), so an Edge binds
-		// nothing from this message (H.5). The flag stays for a v0.19.0 Edge,
-		// which binds from it when it is unset.
+		// nothing from this message. The flag stays for a v0.19.0 Edge, which
+		// binds from it when it is unset.
 		LandingSent:  true,
 		BinID:        binID,
 		DeliveryNode: order.DeliveryNode,
@@ -126,12 +96,10 @@ func (e *Engine) handleOrderDelivered(order *orders.Order) {
 
 // materialStation is the station an order's material notices (order.delivered,
 // bin_picked_up) go to, and false when they go to nobody. A station-known order
-// sends to its requester, as it always did: its own station, or the Core actor
-// that asked (a name no Edge listens on, which keeps such an order out of the
-// broadcast below; pinned by the step-0 reader pins). A station-unaware one
-// sends to the station it projects to, if any (the orc's ruling on Stop 1's
-// delivery line).
-// The order is already read, so this adds no statement.
+// sends to its requester: its own station, or the Core actor that asked (a
+// name no Edge listens on, which keeps such an order out of the broadcast). A
+// station-unaware one sends to the station it projects to, if any. The order
+// is already read, so this adds no statement.
 func materialStation(order *orders.Order) (string, bool) {
 	if !order.StationUnaware {
 		return order.Requester(), true
@@ -146,8 +114,8 @@ func materialStation(order *orders.Order) (string, bool) {
 // the station has no row for, speaks as the station's order, one read, only
 // for that leg. A leg that only moves a blocker projects to nobody and is told
 // nobody (false). The landing names the same order in its own read
-// (plantclaims.ResolveLandingAddress). Pinned by
-// TestDigLegNotices_TheRetrieveLegSpeaksAsTheStationsOrder.
+// (plantclaims.ResolveLandingAddress).
+// PIN: TestDigLegNotices_TheRetrieveLegSpeaksAsTheStationsOrder
 func (e *Engine) materialNotice(order *orders.Order) (station, orderUUID string, ok bool) {
 	station, ok = materialStation(order)
 	if !ok {
@@ -184,8 +152,8 @@ func deliveredCart(order *orders.Order) (bin *int64, dest string, multi bool) {
 // delivery gate compares (dest == CoreNodeName).
 //
 // Returns nil when processNode is empty or no cart's last drop is there, so the
-// caller ships no bin and the Edge multi-bin backstop alarm (P2-C3) fires rather
-// than binding a guess.
+// caller ships no bin and the Edge's multi-bin backstop alarm fires rather than
+// binding a guess.
 func selectConsumingCart(order *orders.Order, finals []domain.Cart) *domain.Cart {
 	if order.ProcessNode == "" {
 		return nil
@@ -199,23 +167,17 @@ func selectConsumingCart(order *orders.Order, finals []domain.Cart) *domain.Cart
 }
 
 // applyBinArrivalForOrder moves the order's carts to where its plan sets each
-// one down last. Called from handleOrderDelivered (on fleet FINISHED) so that
-// telemetry is accurate immediately. handleOrderCompleted still runs on
-// confirmation but is idempotent — it skips a cart already at its drop. It
-// returns the first refusal when the claim guard declines a placement, so the
-// completion path can see that this order did not deliver what it says it did
-// (arrival_guard.go).
-//
-// ONE ARRIVAL, ONE CART OR SEVERAL. The carts are the order's rows, read with
-// the order (orders.SelectCols): a single-cart order is the one-row case of the
-// same settle, not a second path with a second spelling of "which cart goes
-// where". An order whose carts could not be read never got here: its read
-// failed, and the settle fails closed with it.
+// one down last, from handleOrderDelivered on fleet FINISHED, so telemetry is
+// accurate at once; handleOrderCompleted's net later skips a cart already at
+// its drop. It returns the first refusal when the claim guard declines a
+// placement (arrival_guard.go). The carts are the order's rows, read with the
+// order (orders.SelectCols): a single-cart order is the one-row case of the
+// same settle. An order whose carts could not be read never got here: its
+// read failed, and the settle fails closed with it.
 func (e *Engine) applyBinArrivalForOrder(order *orders.Order) *ArrivalRefusal {
 	if order.SourceNode == "" || order.DeliveryNode == "" {
-		// Bin-stuck-at-source diagnostic: previously a silent skip. Move-order
-		// post-mortem 2026-04-28 traced "delivered but bin still at source"
-		// scenarios that left no log line at all.
+		// Logged, not skipped silently: a "delivered but bin still at source"
+		// order otherwise leaves no trace.
 		e.logFn("delivery: order=%d type=%s carts=%d skipped arrival: missing source/delivery (source=%q delivery=%q)",
 			order.ID, order.OrderType, len(order.Carts), order.SourceNode, order.DeliveryNode)
 		return nil
@@ -247,26 +209,13 @@ func (e *Engine) applyBinArrivalForOrder(order *orders.Order) *ArrivalRefusal {
 	return nil
 }
 
-// noteEvictedGhosts announces the bins a placement displaced — in the journal,
-// and in the displaced bin's OWN history.
-//
-// AN EVICTION USED TO LEAVE NO TRACE ON ITS VICTIM. helpers.EvictStaleGhostBinsTx
-// moves the displaced rows to _TRANSIT with a raw UPDATE, and nothing emitted a
-// BinUpdatedEvent for them, so the audit subscriber (wiring.go) never wrote the row
-// the ARRIVING bin gets. The bin whose record was deleted is the one an operator
-// goes looking at, and its journal ended at whatever order last touched it —
-// hours or days earlier.
-//
-// Springfield 2026-08-26: CARRIER-0003 was evicted from SMN_016 by order 5560's
-// arrival, and its journal's last word was order 5514, a complex delivery from the
-// night before. Two separate reconstructions of that night were misled by the gap,
-// one of them inventing a double-occupancy at SMN_009 out of an inferred recovery
-// that had gone unaudited the same way.
-//
-// The action is "evicted", not "moved": a reader can then tell a displacement
-// from a delivery. (An older comment added that threshold replenishment keyed on "moved" — that
-// demand path was deleted in 2026-08; the distinction survives on its own
-// merits, and "moved" would also book CMS transfer rows for a displacement.)
+// noteEvictedGhosts announces the bins a placement displaced, in the journal
+// and in each displaced bin's own history: helpers.EvictStaleGhostBinsTx moves
+// the rows to _TRANSIT with a raw UPDATE and emits nothing, so without this the
+// audit subscriber (wiring.go) writes no row for the bin an operator goes
+// looking at. The action is "evicted", not "moved", so a reader can tell a
+// displacement from a delivery and CMS books no transfer row for it.
+// Scar: engine-eviction-audits-the-victim
 func (e *Engine) noteEvictedGhosts(evicted []int64, what string, byBinID int64, atNode string) {
 	if len(evicted) == 0 {
 		return
@@ -300,10 +249,6 @@ func (e *Engine) noteEvictedGhosts(evicted []int64, what string, byBinID int64, 
 // settleCarts places each of the order's carts at its last drop (finals,
 // domain.Order.FinalDrops), at delivery time, all or nothing.
 //
-// Note: previously this path forced staged=false for complex orders with
-// WaitIndex > 0 ("operatorConfirmed"). Override removed 2026-04-14 — carts
-// arriving at lineside stage like any other arrival.
-//
 // It returns one refusal per cart the claim guard declined (arrival_guard.go).
 // A two-cart order can be refused for SOME of its carts, which is why this is a
 // slice; and a refusal writes nothing at all (below).
@@ -318,13 +263,11 @@ func (e *Engine) settleCarts(order *orders.Order, finals []domain.Cart) []*Arriv
 
 	for _, c := range finals {
 		destName := domain.StepNode(order, *c.DropStep)
-		// Claim-based teleport guard: a late-arriving FINISHED on a stale order,
-		// or a cart reclaimed between FINISHED and the engine's processing of
-		// it, must NOT be teleported to its drop. Compound children
-		// (ParentOrderID != nil) skip the guard: a reshuffle's legs overlap
-		// claims by design (each leg claims its bin at its handover,
-		// store.ClaimCompoundLegBinTx, sibling-scoped), and the compound
-		// dispatcher serializes them.
+		// Claim-based teleport guard: a late FINISHED on a stale order, or a cart
+		// reclaimed between FINISHED and Core processing it, is not moved to its
+		// drop. A compound child is exempt (refuseArrival): a reshuffle's legs
+		// overlap claims by design, each claimed at its handover
+		// (store.ClaimCompoundLegBinTx).
 		guardBin, err := e.db.GetBin(c.BinID)
 		if err != nil {
 			e.logFn("engine: order %d bin %d get for delivery guard: %v", order.ID, c.BinID, err)
@@ -337,13 +280,11 @@ func (e *Engine) settleCarts(order *orders.Order, finals []domain.Cart) []*Arriv
 			e.logFn("engine: order %d bin %d dest node %q not found on delivery: %v", order.ID, c.BinID, destName, err)
 			continue
 		}
-		// ALREADY THERE IS NOT A PLACEMENT. Asked BEFORE ownership: a cart at its
-		// drop is a finished delivery whoever holds the claim by now (an
-		// intermediate set-down recorded at its block, or a repeat `delivered`
-		// event — the at-least-once shape — whose claim is already released).
-		// Skipping does not strand the claim: TerminalizeOrderWithReason
-		// releases every claim this order holds and stamps anomaly_at only on
-		// carts still at _TRANSIT, which a landed cart is not.
+		// Already there is not a placement. Asked before ownership: a cart at its
+		// drop is a finished delivery whoever holds the claim (an intermediate
+		// set-down recorded at its block, or a repeated `delivered`). Skipping
+		// strands no claim: TerminalizeOrderWithReason releases them all.
+		// PIN: TestMultiBinSettle_LandedBinGetsNoInstruction
 		if binAlreadyAt(guardBin, destNode.ID) {
 			continue
 		}
@@ -360,16 +301,11 @@ func (e *Engine) settleCarts(order *orders.Order, finals []domain.Cart) []*Arriv
 		dests = append(dests, destNode)
 	}
 
-	// ── A PARTIAL SETTLEMENT IS CORRUPTION, SO NOTHING COMMITS ───────────────
-	//
-	// This used to place the carts that passed and THEN hand the refusals back,
-	// so a swap whose second leg was refused had its first leg written, the
-	// order failed, and Edge was never told about the cart that did land (D4).
-	// R.26 settled the policy on a plant fact: a dig works LANES and never
-	// reclaims a leg of another process's in-flight order, so one cart of a
-	// settlement belonging to somebody else is an integrity failure. The right
-	// response is to stop loudly with nothing written. It is an assert placed
-	// before the commit, not a compensation after it.
+	// A partial settlement is corruption, so nothing commits: a dig works lanes
+	// and never reclaims a leg of another process's in-flight order, so one
+	// refused cart is an integrity failure, and the order stops loudly with
+	// nothing written (an assert before the commit, not a compensation after).
+	// PIN: TestMultiBinSettle_RefusalWritesNothing
 	if len(refusals) > 0 {
 		for _, r := range refusals {
 			e.logFn("ASSERT: order %d settlement refused for bin %d (%s; %s) — NOTHING IS WRITTEN. "+
@@ -385,8 +321,8 @@ func (e *Engine) settleCarts(order *orders.Order, finals []domain.Cart) []*Arriv
 		return nil
 	}
 
-	// Through BinService so each cart set down at a seat is announced in the
-	// settle's transaction (Lane H, H.2).
+	// Through BinService, so each cart set down at a seat is announced in the
+	// settle's transaction.
 	evictedGhosts, err := e.binService.ApplyMultiBinArrival(order.ID, instructions)
 	if err != nil {
 		e.logFn("engine: delivery arrival for order %d: %v", order.ID, err)

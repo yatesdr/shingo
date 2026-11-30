@@ -1,69 +1,12 @@
-// threshold_monitor.go — UOP-threshold replenishment, Core side.
-// See shingo/docs/uop-threshold-replenishment.md for the design
-// overview.
-//
-// The C-push architecture in one paragraph:
-//
-//   Core owns loader config (the bin_loaders aggregate) and the per-(loader,
-//   payload) thresholds derived from it. On any activity for a monitored
-//   payload — a BinUOPDelta, a LinesideBucketLevel, or a non-delta bin
-//   mutation — Core re-reads the AUTHORITATIVE combined in-loop UOP for
-//   that payload (SystemUOPForPayload = SUM(bins.uop_remaining) + active
-//   lineside piles) and evaluates it against the configured threshold.
-//   When the total is below the threshold for a (loader, payload) pair,
-//   Core creates the retrieve orders itself (see fireSignalCached —
-//   the 2026-07-31 cutover). Nothing replenishment-related crosses the
-//   wire to Edge any more.
-//
-// Reads the source of truth, holds no private tally. The monitor used to
-// keep its own incremental in-memory UOP total (uopCache), moved by each
-// delta and re-baselined by a 60s reconcile sweep. That tally was a
-// second copy of the same number that could — and did — silently drift
-// from DB truth (Springfield 2026-07-21: cache stuck ~139 while DB was
-// 31, so a threshold nudge fired nothing; 2026-07-23: cache stuck high
-// after a direct-DB reassign suppressed ordering). F-1 benchmarked the
-// authoritative read at ~0.43 ms/payload at plant scale, so the monitor
-// now just READS it on every evaluation. That deletes the drift failure
-// category outright: there is no cached belief left to diverge.
-//
-// Debounce policy: 15-second window per place — (core_node_name, payload),
-// the episode key's grain. In-memory state (lost on Core restart — that's
-// intentional; the startup sweep handles the restart case). The debounce timer
-// is reset when the threshold value for the place changes, so a newly-applied
-// threshold engages immediately.
-//
-// Startup sweep: on Run() the monitor walks every binding with threshold > 0
-// once, seeds the cold-start warm-up allowance, and evaluates each against the
-// authoritative DB read. There is no ongoing reconcile sweep for the level —
-// every evaluation already reads the truth.
-//
-// IT KEEPS NO COPY OF ANYTHING A TABLE HOLDS. Which places are monitored, at
-// what threshold, comes from demand_registry on every evaluation; whether a
-// place already has an open demand, and which one, comes from demand_origins
-// on every evaluation. Memory holds only what this process is doing: debounce
-// and warm-up timers, log throttles (the contradiction log's included). See the
-// ThresholdMonitor struct for the history of the copies it used to hold.
-//
-// There is no longer a second path to dedup against. The legacy bin-count
-// DemandSignal route was removed entirely (2026-08): Core no longer emits
-// it and no handler exists on Edge, so the two-signals-race case this used
-// to describe cannot happen. Core still sends no LoopBelowThresholdSignal
-// for a pair with threshold = 0 — that pair is simply not monitored, and its
-// loader is stocked by the operator push instead.
-//
-// WHAT DEDUPS THE ORDERS IS THE EPISODE, and it is worth saying here because
-// this comment used to name the Edge's reservation seam (withLoaderBudget),
-// which was deleted with the Edge's half of replenishment. For a while the
-// answer to "what stops this firing twice for the same demand" was a function
-// that no longer existed, and the real answer was "nothing" — Springfield
-// 2026-08-03, 241 duplicate orders at one window. The debounce below is a rate
-// limit, not a dedup: it decides how often it is worth ASKING, never whether the
-// ask is already outstanding. That question is answered in
-// dispatch.ReplenishLoader, which subtracts the episode's own live orders from
-// the ask before creating any.
-//
-// Out of scope: iterate-all-claims for inactive styles (R3),
-// queued-retrieve safety net at Edge.
+// threshold_monitor.go: UOP-threshold replenishment, Core side
+// (docs/uop-threshold-replenishment.md). Core owns loader config and the
+// per-place thresholds derived from it (demand_registry). On any activity for
+// a monitored payload (a BinUOPDelta, a LinesideBucketLevel, a bin update) it
+// re-reads Core's count, SystemUOPForPayload (bins plus active lineside piles),
+// and orders for a place below its threshold itself (fireSignalCached). It
+// keeps no copy of anything a table holds: memory is debounce and warm-up
+// timers and log throttles. The debounce is a rate limit, not a dedup:
+// dispatch.ReplenishLoader subtracts the episode's live orders from the ask.
 
 package engine
 
@@ -83,20 +26,15 @@ import (
 	"shingocore/store/demands"
 )
 
-// thresholdDebounceWindow is the per-(loader, payload) suppression
-// window for order creation (it guarded the LoopBelowThresholdSignal
-// this monitor used to send). v5 brief: 15 seconds. Faster
-// than v4's 30s for legitimate-crossing response, still long enough to
-// absorb bursts from rapid bin-move / bucket-delta sequences.
+// thresholdDebounceWindow is how often a place may order: short enough to
+// answer a real crossing, long enough to absorb a burst of bin moves and
+// bucket deltas.
 const thresholdDebounceWindow = 15 * time.Second
 
-// warmUpFloor is the floor in the per-binding warm-up cap formula
-// max(2, ceil(threshold / C)). The capacity C is per-claim and isn't
-// trivially queryable from Core, so for Phase 1 we apply only the
-// floor — at least 2 fires on cold start so Springfield's fresh-
-// start scenario lands one bin in supermarket + one in flight while
-// the line consumes the initial bin. A later phase can lift C from
-// claim config and apply the ceiling.
+// warmUpFloor is how many fires a place below threshold at boot may make past
+// the debounce: the floor of max(2, ceil(threshold / C)), the per-claim
+// capacity C not being read here, so one bin can land in the market and one
+// be in flight while the line consumes the first.
 const warmUpFloor = 2
 
 // negativeLogWindow throttles the negative-count warning line. The warning is
@@ -106,11 +44,9 @@ const warmUpFloor = 2
 // binding is enough to keep the condition visible without becoming the noise.
 const negativeLogWindow = 60 * time.Second
 
-// swapContradictionWindow is the throttle window for the manual-swap-vs-ledger
-// contradiction's log line (P2-C9). A human requesting a swap for a payload the
-// ledger reads as fully stocked is a standing condition, not a per-request
-// event. (It was also how long a Replenishment Health chip showed it; that page
-// and its chip went on 2026-10-29, and the log is what remains.)
+// swapContradictionWindow throttles the manual-swap-vs-ledger contradiction's
+// log line, and the duplicate-binding line: both are standing conditions, not
+// per-request events.
 const swapContradictionWindow = 15 * time.Minute
 
 // thresholdEntry is one monitored place — (core_node_name, payload) — with its
@@ -123,27 +59,18 @@ type thresholdEntry struct {
 	coreNodeName string
 	payloadCode  string
 	threshold    int
-	loaderID     int64 // the owning loader (cutover); 0 for legacy pre-cutover bindings → no LoaderKey on the signal
+	loaderID     int64 // the owning loader; 0 for a binding with none, which LoadReplenishConfig finds nothing for
 }
 
 // ThresholdMonitor creates retrieve orders when a monitored place drops below
-// its configured threshold. It no longer emits a wire signal — the
-// LoopBelowThresholdSignal it used to send was deleted with the Edge's half of
-// replenishment (2026-08-02); see fireSignalCached.
-//
-// WHAT IT HOLDS IS WHAT IT IS DOING, AND NOTHING A TABLE KNOWS. Four copies
-// have come off this struct, and all four ran the same arc: introduced to save
-// a hot-path read, then fixed at the doors that forgot to update them, then
-// bounded by a reconciler or a rehydrate, then deleted. The uopCache tally went
-// first (1e8d542c, net -145 lines). belowThresholdSince went next — its key set
-// was openOrigins' and its value had no reader. Then thresholdsByPayload, a
-// copy of demand_registry that kept ordering against a withdrawn binding until
-// a sweep noticed (Springfield 2026-08-19), and openOrigins, a copy of the open
-// rows in demand_origins that kept stamping an origin another pass had closed
-// (865 threshold episodes, 195 orders). Both are now read at the point of
-// decision: one indexed lookup of the payload's bindings, one indexed probe of
-// the place's open episode. Before adding a rehydrate, resync or reconcile to a
-// field here, `git log -S` the fields that are gone.
+// its configured threshold (fireSignalCached). It holds what it is doing and
+// nothing a table knows: which places are monitored comes from
+// demand_registry, and a place's open episode from demand_origins, at the
+// point of decision. Every copy once kept here (a UOP tally, the registry, the
+// open origins) drifted from its table; before adding a rehydrate, resync or
+// reconcile to a field here, `git log -S` the fields that are gone.
+// PIN: TestReadThrough_RegistryDeletedUnderARunningMonitor
+// PIN: TestReadThrough_EpisodeClosedBehindTheMonitorsBack
 type ThresholdMonitor struct {
 	eng *Engine
 
@@ -181,21 +108,13 @@ type ThresholdMonitor struct {
 	// throttles the contradiction log.
 	swapContradiction map[string]time.Time
 
-	// now supplies every timestamp this monitor measures an interval against.
-	//
-	// It exists because all four of them used to call bare time.Now() while
-	// everything they gate moves in SIM time: sim startup installs a
-	// fast-forward clock globally (clock.BuildSimClock → clock.SetDefault,
-	// newSimBackend in cmd/shingocore/sim_enabled.go) and the rest of the engine reads
-	// clock.Now(). So in the sim the 15s debounce, the 60s negative-log window
-	// and the 15-minute contradiction window all ran on WALL time while the
-	// activity they throttle ran 15× faster — one debounce covering fifteen
-	// times more simulated work than it would at a plant. The hysteresis
-	// margins get tuned on that sim.
-	//
-	// Defaults to clock.Now, which IS time.Now in production. Tests that need
-	// to drive it set the field; the ones that back-date the maps directly
-	// (threshold_monitor_test.go) keep working untouched.
+	// now supplies every timestamp this monitor measures an interval against,
+	// so its windows run on sim time: sim startup installs a fast-forward clock
+	// globally (clock.BuildSimClock → clock.SetDefault, newSimBackend in
+	// cmd/shingocore/sim_enabled.go), and on wall time the debounce would
+	// cover many times the simulated work it covers at a plant. Defaults to
+	// clock.Now (time.Now in production); tests that drive it set the field.
+	// PIN: TestThresholdMonitor_WindowsRunOnTheInjectedClock
 	now func() time.Time
 }
 
@@ -248,13 +167,11 @@ func (m *ThresholdMonitor) Run(ctx context.Context) {
 	m.startupSweep(ctx)
 }
 
-// readTotal reads the authoritative in-loop UOP total for one payload straight
-// from the DB (SystemUOPForPayload = SUM(bins.uop_remaining) over the lifecycle
-// filter + active lineside piles). This is the single source of truth the
-// monitor evaluates on EVERY firing decision; there is no cached belief that
-// can drift from it. F-1 benchmarked it at ~0.43 ms/payload at plant scale.
-// Returns (0, nil) when there is no engine/inventory service (pure unit
-// harness) so callers behave as "zero on-hand" rather than panicking.
+// readTotal reads Core's in-loop UOP total for one payload from the DB
+// (SystemUOPForPayload: SUM(bins.uop_remaining) over the lifecycle filter plus
+// active lineside piles), the one number every firing decision reads; about
+// 0.43 ms a payload at plant scale. (0, nil) with no engine or inventory
+// service (the pure unit harness), read as zero on hand.
 func (m *ThresholdMonitor) readTotal(ctx context.Context, payloadCode string) (int, error) {
 	if m.eng == nil || m.eng.inventoryService == nil {
 		return 0, nil
@@ -299,24 +216,15 @@ func (m *ThresholdMonitor) evaluatePayload(payloadCode, reason string) {
 }
 
 // decisionTotalFor reads the total a fire is judged against: Core's count,
-// SystemUOPForPayload — bins plus active lineside piles, the replica the
-// Edge's bin deltas and pile levels keep; a stranded pile never counts. Every path into checkBindings calls it, so the boot
-// pass, a manual-swap recheck, the notification doors and the delta path judge
-// a payload against the same number.
-//
-// ONE COUNT, AND IT IS CORE'S (seat-count round 1 §5, 2026-09-23; the owner
-// ruled that loaders are a Core function). From 2026-07-24 the default was to
-// decide off an Edge-report-adjusted total instead (R1, the
-// lineside_decision_mode knob). That blend is deleted: the Edge's count is
-// Core's seed plus the Edge's ticks, and the ticks are what the delta and
-// level streams carry into this total. The Edge's lineside report is now a checksum Core
-// compares on ingest (service/lineside_divergence.go); a disagreement opens a
-// report_divergence episode and decides nothing. Rolling back is the previous
-// build, not a knob.
-//
-// ok=false means "evaluate nothing": a total that could not be read decides
-// nothing — no open, no close, no order — at every path. site names the caller
-// in the log line.
+// SystemUOPForPayload (bins plus active lineside piles, the replica the Edge's
+// bin deltas and pile levels keep; a stranded pile does not count). Every path
+// into checkBindings calls it, so the boot pass, a manual-swap recheck, the
+// notification doors and the delta path judge a payload against one number.
+// Loaders are a Core function, so Core's count decides; the Edge's lineside
+// report is a checksum compared on ingest (service/lineside_divergence.go)
+// that opens a report_divergence episode and decides nothing. ok=false (the
+// total could not be read) decides nothing; site names the caller in the log.
+// PIN: TestDecisionTotal_EveryPathReadsCoresCount
 func (m *ThresholdMonitor) decisionTotalFor(ctx context.Context, payload, site string) (int, bool) {
 	total, err := m.readTotal(ctx, payload)
 	if err != nil {
@@ -338,20 +246,14 @@ func (m *ThresholdMonitor) monitoredPlaces(payloadCode string) ([]thresholdEntry
 	return m.collapsePlaces(entries), nil
 }
 
-// collapsePlaces turns registry rows into one binding per place.
-//
-// ONE PLACE IS ONE DEMAND, whatever the registry says. demand_registry is a
-// plant-wide derivation copied once per station, so the same (node, payload)
-// can appear under two station ids — Hopkinsville holds every one of its
-// pairs twice, one copy under a station last heard from in August. Treating
-// each row as a binding gave one place two debounce budgets and two mints, the
-// second of which the partial unique index refused on every evaluation, and
-// the refused one then fired with no origin at all.
-//
-// The row that stands for the place is the first by station id, so the choice
-// is the same on every evaluation and every restart. The collision is logged,
-// throttled per place, because it is two configs claiming one place and a
-// person should decide which is real.
+// collapsePlaces turns registry rows into one binding per place: one place is
+// one demand. demand_registry is a plant-wide derivation copied once per
+// station, so a (node, payload) can appear under two station ids; as two
+// bindings it had two debounce budgets and two mints, and the second, refused
+// by the partial unique index, fired with no origin. The first row by station
+// id stands for the place, the same on every evaluation and restart; the
+// collision is logged, throttled per place, for a person to decide.
+// PIN: TestReadThrough_OnePlaceUnderTwoStations
 func (m *ThresholdMonitor) collapsePlaces(entries []demands.RegistryEntry) []thresholdEntry {
 	byPlace := map[string][]demands.RegistryEntry{}
 	var order []string
@@ -405,20 +307,13 @@ func (m *ThresholdMonitor) logDuplicateBinding(key string, rows []demands.Regist
 }
 
 // startupSweep evaluates every monitored place once at boot, seeding the
-// cold-start warm-up allowance for the ones already below threshold.
-//
-// IT READS THE OPEN SET ONCE and hands it down for this one pass, rather than
-// probing demand_origins per place: ListOpenThresholdEpisodes is one statement
-// for the whole plant. The map lives for this function call and no longer, so
-// it is not a copy anything else can consult. It is also why a restart does not
-// mint a second demand for a place that is still hungry — the open row is read
-// before anything is decided. There used to be a rehydrate here that loaded
-// the same rows into a map the monitor then trusted for the life of the
-// process; that map is gone.
-//
-// A read failure — the bindings, the open set — evaluates nothing, and the
-// next delta re-reads. A place that is below threshold and receives no delta
-// stays unevaluated until one arrives or a door (reconnect, config edit) asks.
+// cold-start warm-up allowance for the ones already below threshold. It reads
+// the open set once (ListOpenThresholdEpisodes, one statement) and hands it
+// down for this pass only, so a restart does not mint a second demand for a
+// place still hungry. A read failure (the bindings, the open set) evaluates
+// nothing; a hungry place that gets no delta waits for one, or for a door
+// (reconnect, config edit), to ask.
+// PIN: TestReadThrough_RestartMidEpisode
 func (m *ThresholdMonitor) startupSweep(ctx context.Context) {
 	entries, err := m.eng.db.ListDemandThresholds()
 	if err != nil {
@@ -457,15 +352,11 @@ func (m *ThresholdMonitor) startupSweep(ctx context.Context) {
 		if !ok {
 			continue
 		}
-		// Warm-up is the sweep's own cold-start concern (Springfield's fresh
-		// start wants one bin in the supermarket and one in flight), not a fire
-		// decision, and it is seeded only for places below threshold. It must be
-		// seeded BEFORE the decision because allow() is what consumes it.
-		//
-		// It is also the one thing a restart changes about WHEN Core orders:
-		// warmUpFloor fires per hungry place bypass the debounce window, the
-		// sweep's own and one more. Both carry the open origin read above, so
-		// dispatch.ReplenishLoader subtracts the first from the second.
+		// Warm-up is the sweep's cold-start concern, seeded only for places
+		// below threshold and before the decision, since allow() consumes it.
+		// It is the one thing a restart changes about when Core orders: up to
+		// warmUpFloor fires bypass the debounce, all carrying the open origin,
+		// so dispatch.ReplenishLoader subtracts the first from the second.
 		m.mu.Lock()
 		for _, b := range places {
 			if total < b.threshold {
@@ -518,21 +409,15 @@ func (m *ThresholdMonitor) handleBinUpdated(ev BinUpdatedEvent) {
 	m.evaluatePayload(ev.PayloadCode, "below_threshold")
 }
 
-// NoteSwapRequestContradiction is the P2-C9 contradiction check. Called when a
-// manual swap request (a complex order — the shape the incident's operator
-// swap took) arrives for a payload. If the monitor's ledger reads that payload
-// as fully stocked (in-loop total at or above its highest binding threshold)
-// yet a human at the line is requesting a swap, that is a contradiction — the
-// SNF3 CARRIER-0024 shape, where Core held a 150-UOP phantom on-hand while the
-// operator's tile read 46 and the line starved. It logs a
-// manual_request_vs_ledger warning and immediately re-evaluates the payload.
-//
-// With the private tally gone, "re-evaluate" is simply "re-read" — the only
-// mode there is now. It creates NO orders: the re-read fires the normal
-// (debounced) signal only if the ledger is genuinely below threshold, which is
-// the non-contradiction case; when it reads stocked, nothing fires. The
-// contradiction log is throttled to once per swapContradictionWindow per
-// payload, so a burst of complex orders can't spam it.
+// NoteSwapRequestContradiction is called when a manual swap request (a
+// complex order) arrives for a payload. If the ledger reads that payload as
+// fully stocked (in-loop total at or above its highest binding threshold)
+// while a person at the line asks for a swap, that is a contradiction, the
+// shape of a phantom on-hand starving a line: it logs a
+// manual_request_vs_ledger warning, throttled per payload to once per
+// swapContradictionWindow, and re-reads the payload. It creates no orders: the
+// re-read fires the normal debounced order only if the ledger is below.
+// PIN: TestThresholdMonitor_SwapContradiction_RecordedWhenStocked
 func (m *ThresholdMonitor) NoteSwapRequestContradiction(payloadCode string) {
 	if payloadCode == "" || m.eng == nil || m.eng.db == nil {
 		return
@@ -600,31 +485,11 @@ func (m *ThresholdMonitor) decide(bindings []thresholdEntry, total int, reason s
 	if m.eng == nil || m.eng.db == nil {
 		return
 	}
-	// A NEGATIVE TOTAL NO LONGER SUPPRESSES REPLENISHMENT.
-	//
-	// It used to. The reasoning was "a negative total is a broken ledger, so
-	// refusing to act on it is input validation" — and that is exactly
-	// backwards on a plant floor.
-	//
-	// What a negative count actually means, per the people who run the line:
-	// a press overpacked, or a fork truck delivered parts outside ShinGo and
-	// nobody told it, or some other human intervention it cannot see. It is a
-	// data-quality problem for a person to look at. It is NOT a reason to stop
-	// the plant.
-	//
-	// And the direction is wrong too. A negative reading is too LOW, not too
-	// high — so the honest response to it is "order material", which is what
-	// the threshold check below already does. Suppressing instead produced the
-	// worst possible pairing: a number saying the line is empty, and a system
-	// answering by ordering nothing. Springfield logged that refusal 1,119
-	// times a DAY, and it is the first link in the 2026-07-21 chain —
-	// ledger negative, replenishment silent, payload genuinely dry, changeover
-	// arming onto a dry source.
-	//
-	// So: fall through and evaluate normally. The count still gets flagged for
-	// a human — loudly here, and as a row on /inventory's doubt line —
-	// but the line keeps getting material while they sort it out. Over-ordering
-	// is recoverable. Starving a line because a count was wrong is not.
+	// A negative total does not suppress replenishment: it means a press
+	// overpacked or parts arrived outside ShinGo, a count for a person to fix,
+	// and it reads too low, so the honest answer is to order. It is logged,
+	// throttled per place, and the evaluation falls through.
+	// PIN: TestThresholdMonitor_NegativeTotal_StillEmitsSignal
 	if total < 0 {
 		for _, b := range bindings {
 			if b.threshold <= 0 {
@@ -657,29 +522,23 @@ func (m *ThresholdMonitor) decide(bindings []thresholdEntry, total int, reason s
 			continue
 		}
 		if total >= b.threshold {
-			// THE RISING EDGE. Until the demand grain existed this branch did
-			// nothing at all — recovery was simply the absence of firing, which
-			// is why there was no way to say when a demand ENDED, and therefore
-			// no way to say what one had cost.
+			// The rising edge closes the place's open episode.
 			if originID != "" {
 				m.closeThresholdEpisodeByID(originID, key, protocol.CloseReasonRecovered, protocol.ClosedByNotification)
 			}
 			continue
 		}
-		// THE FALLING EDGE, AND IT IS MINTED BEFORE THE DEBOUNCE GATE ON
-		// PURPOSE. The episode is the DEMAND; the fire is the ACTION taken
-		// about it. Debounce decides how often it is worth acting — it must not
-		// decide whether the need is recorded, or a demand that fired once and
-		// then stayed suppressed for hours would look like it lasted an
-		// instant. The episode opens when the place goes hungry.
+		// The falling edge, minted before the debounce gate: the episode is the
+		// demand and the fire is the action. Debounce decides how often to act,
+		// not whether the need is recorded.
+		// PIN: TestReadThrough_DebounceSuppressesTheFireNotTheOpen
 		if originID == "" {
 			originID = m.openThresholdEpisode(key, b, total)
 		}
-		// NO EPISODE, NO ORDER. An order with no origin is one the next ask
-		// cannot subtract — dispatch.ReplenishLoader counts the episode's live
-		// orders by origin, and a blank one counts nothing — which is how
-		// never-2N's sizing arm comes undone (Springfield 2026-08-03, 241
-		// orders at one window). openThresholdEpisode has already logged why.
+		// No episode, no order: dispatch.ReplenishLoader counts the episode's
+		// live orders by origin, so an order with a blank origin is one the next
+		// ask cannot subtract. openThresholdEpisode has already logged why.
+		// PIN: TestReadThrough_BlankOriginFiresNothing
 		if originID == "" {
 			continue
 		}
@@ -701,10 +560,10 @@ func (m *ThresholdMonitor) openOrigin(key string, open map[string]string) (strin
 	return m.eng.db.OpenOriginForKey(key)
 }
 
-// shouldLogNegative reports whether the broken-ledger refusal should be logged
-// for this binding now, stamping it when it should. Pure log-volume control —
-// it never touches debounce or warm-up, so refusing to signal on a garbage
-// total costs the binding nothing once the total is real again.
+// shouldLogNegative reports whether the negative-count warning should be
+// logged for this place now, stamping it when it should. Log volume only: it
+// touches neither debounce nor warm-up, so the warning costs the place no fire.
+// PIN: TestReadThrough_NegativeLogThrottleDoesNotGateOrdering
 func (m *ThresholdMonitor) shouldLogNegative(key string) bool {
 	now := m.nowFn()
 	m.mu.Lock()
@@ -736,27 +595,13 @@ func (m *ThresholdMonitor) allow(key string) bool {
 	return true
 }
 
-// fireSignalCached decides a loader's replenishment from a cached threshold
-// entry. checkBindings is its only caller — the startup sweep used to reach it
-// directly with a thresholdEntry it built inline, and stopped, so that every
-// fire decision goes through one set of guards (see startupSweep).
-//
-// THIS IS THE CUTOVER. It used to build a LoopBelowThresholdSignal and send it
-// to the Edge, which then worked out how many carriers were needed and where
-// they should go. That split is what this whole program exists to end: the two
-// halves counted different things, and only one of them could see the plant.
-// On 2026-07-31 a loader at Springfield ordered far more carriers than it had
-// places to put them, because the half that sized the ask could not see that
-// the windows were full.
-//
-// Core now decides the whole thing. It sizes the ask from the same reading, it
-// resolves which windows may take a carrier, and it creates one order per free
-// window — so the bound is the window list, and a reading that asks for a
-// hundred carriers at a three-window loader creates three.
-//
-// This is the ONE construction-and-send site, and every path reaches it through
-// checkBindings → allow() → here, so it is post-debounce and the per-bin
-// capacity read added below is per-fire rather than per-tick.
+// fireSignalCached decides a loader's replenishment for a place below its
+// threshold. decide calls it after allow(), so every fire passes one set of
+// guards and the per-bin capacity read is per fire, not per tick. Core decides
+// the whole thing from one reading: it sizes the ask, resolves which windows
+// may take a carrier and creates one order per free window, so a reading that
+// asks for a hundred carriers at a three-window loader creates three
+// (dispatch.ReplenishLoader).
 func (m *ThresholdMonitor) fireSignalCached(b thresholdEntry, total int, reason, originID string) {
 	if m.fireHook != nil {
 		m.fireHook(b, total, reason, originID)
@@ -801,10 +646,7 @@ func (m *ThresholdMonitor) fireSignalCached(b thresholdEntry, total int, reason,
 		Threshold:      b.threshold,
 		CurrentUOP:     total,
 		PerBinCapacity: perBin,
-		// The demand episode the orders belong to. On the old wire path this
-		// travelled with the LoopBelowThresholdSignal and came back on the
-		// Edge's orders; now the order is created here, so it is simply
-		// stamped.
+		// The demand episode the orders belong to, stamped on each.
 		OriginID:    originID,
 		OriginClass: string(protocol.OriginClassAttached),
 	}, cfg)
@@ -822,18 +664,14 @@ func (m *ThresholdMonitor) fireSignalCached(b thresholdEntry, total int, reason,
 		b.stationID, b.loaderID, b.payloadCode, total, b.threshold, reason, len(res.Created), res.Want, res.HeldBy)
 }
 
-// OnThresholdChanges is the loader config-edit door. Called by
-// service/loader_service.go after the registry derive returns its change list.
-// For every place whose threshold value moved it clears the debounce and
-// warm-up state, closes the open episode (the denominator moved, or the
-// binding went), and evaluates the affected payloads.
-//
-// It EVALUATES, and does not wait for a delta, because a newly-added or
-// raised threshold on a payload with no stock moving would otherwise stay
-// silent until something else woke it — the Springfield 6883 case, a threshold
-// configured and never triggered because no delta arrived. A failed read here
-// is side-effect-free like everywhere else: the door no longer fires off a
-// fabricated zero.
+// OnThresholdChanges is the loader config-edit door, called by
+// service/loader_service.go after the registry derive returns its change
+// list. For every place whose threshold moved it clears debounce and warm-up,
+// closes the open episode (the denominator moved, or the binding went), and
+// evaluates the affected payloads now, so a new or raised threshold on a
+// payload with no stock moving engages without waiting for a delta. A failed
+// read decides nothing.
+// PIN: TestThresholdEngage_ThresholdChangeEvaluates
 func (m *ThresholdMonitor) OnThresholdChanges(changes []demands.RegistryChange) {
 	if len(changes) == 0 {
 		return
@@ -864,16 +702,12 @@ func (m *ThresholdMonitor) OnThresholdChanges(changes []demands.RegistryChange) 
 
 // Resync is the Edge (re)connect door: Core has just re-derived the station's
 // registry from the loader aggregate, so every place the station is bound to
-// has its debounce and warm-up cleared and is evaluated now — a binding seeded
-// or edited while the station was away engages without waiting for a delta.
-//
-// THERE IS NO DROP HALF ANY MORE, because there is no memory to drop from. A
-// binding that vanished while the station was away is simply not in the
-// registry, so nothing evaluates it and nothing can mint for it; its open
-// episode, if it had one, is closed `threshold_removed` by the reconciling
-// sweep (reconcileThresholdBindings), which reads the same table.
-//
-// A READ FAILURE IS NOT AN EMPTY BINDING SET: it logs and does nothing.
+// has its debounce and warm-up cleared and is evaluated now. A binding that
+// vanished while the station was away is not in the registry, so nothing
+// evaluates it; its open episode is closed threshold_removed by the
+// reconciling sweep (reconcileThresholdBindings). A read failure is not an
+// empty binding set: it logs and does nothing.
+// PIN: TestThresholdEpisode_ResyncReadErrorIsNotAnEmptyBindingSet
 func (m *ThresholdMonitor) Resync(stationID string) {
 	if m.eng == nil || m.eng.db == nil {
 		return

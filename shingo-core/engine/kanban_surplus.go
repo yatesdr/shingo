@@ -9,31 +9,17 @@ import (
 	"shingocore/store/nodes"
 )
 
-// kanban_surplus.go — the arm: the keeper re-typing a cart of its own family.
-//
-// A TYPE IS SHORT INSIDE A WHOLE FAMILY. Short of the type, net of asks, comings and what the
-// walk has lit at the windows, and a same-family cart standing in the kanban above its want:
-// the oldest arrival of the type with the largest surplus goes to a free window of the
-// kanban's own unloader. The walk lights it as the short type, CLEAR re-types it, and its
-// send-out lands as that type. The keeper keeps the loop whole; this keeps the mix.
-//
-// NEVER THE LAST FREE WINDOW, so the process's fulls have somewhere to land
-// (dispatch.SurplusToWindows). NEVER A WINDOW THE OPEN CHANGEOVER'S EVACS STILL NEED: a line cart
-// standing past its type's cover is on its way to a window, and at a START the arm runs before
-// the line's legs exist. With every free window spoken for it still sends one, if none of its
-// carts is out: a change that needs a re-type before its first swap would otherwise wait on the
-// very windows that wait on it.
-//
-// ONE COUNT OF ONE GAP. A cart the arm moved reads as what the walk lights it, so the keeper and
-// the arm do not both fill one gap. Idle with the mix whole there is no shortfall, no read and
-// no move.
-//
-// WHAT IT READS. Its precondition is the tick's reads. Firing adds the windows, the surplus
-// list and the move. Pin: TestKanbanCost_SurplusArm.
-//
-// NO MEMORY. The row's prefix is all a restart needs: the keeper reads its moves back from the
-// orders, and the scanner and the fleet drive them as they do any other. Pin:
-// TestKanbanSurplus_ARestartMidMoveIsNotStranded.
+// kanban_surplus.go: the arm, the keeper re-typing a cart of its own family.
+// When a type is short inside a whole family (short net of asks, comings and
+// what the walk has lit at the windows, with a same-family cart above its
+// want), the oldest arrival of the type with the largest surplus goes to a
+// free window of the kanban's own unloader; the walk lights it as the short
+// type, CLEAR re-types it, and its send-out lands as that type. Not the last
+// free window (dispatch.SurplusToWindows), nor one the open changeover's evacs
+// still need. A cart the arm moved reads as what the walk lights it, so keeper
+// and arm do not both fill one gap. No memory: the keeper reads its moves back.
+// PIN: TestKanbanCost_SurplusArm
+// PIN: TestKanbanSurplus_ARestartMidMoveIsNotStranded
 
 // surplusShort is a type short inside a family, and how many more it needs.
 type surplusShort struct {

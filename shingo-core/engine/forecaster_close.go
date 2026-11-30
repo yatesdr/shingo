@@ -7,16 +7,16 @@ import (
 	"shingocore/domain"
 )
 
-// forecaster_close.go — a forecast that will not open is closed by the thing
-// that wrote it, and the close is the score (D2.2; v4 §2.2; DESIGN-D2 §4).
+// forecaster_close.go: a forecast that will not open is closed by the thing
+// that wrote it, and the close is the score.
 //
 // Only the forecaster closes a forecast. A place that opens is not closed at
 // all: the door changes the record's tense and it goes on to settle as a
 // demand. The three reasons are Core's own and never cross the wire.
 
 // forecastExpiryGrace is how long past its projected need a forecast may stay
-// unopened before it is a miss (F5's companion: provisional, one constant,
-// measured on the sim and then ruled).
+// unopened before it is a miss: provisional, one constant, measured on the
+// sim.
 const forecastExpiryGrace = 10 * time.Minute
 
 // forecastClose decides whether a place's forecast closes this pass, and why:

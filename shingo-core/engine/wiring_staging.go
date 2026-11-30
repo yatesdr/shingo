@@ -12,15 +12,11 @@ import (
 
 // resolveNodeStaging determines if a destination node should receive bins
 // as "staged" (lineside nodes) or "available" (storage slots under LANEs).
-//
-// STAGING DOES NOT EXPIRE. A staged bin is not sourceable, and that is the
-// point of staging it: it was delivered for the node it stands on. There was a
-// timer (staging.ttl) after which a staged bin became available, and any
-// line's plant-wide pull could then take it off the node it was delivered to;
-// for a line that keeps a staged spare, that was the spare leaving. The timer
-// is retired: no arrival stamps an expiry, whatever staging.ttl says, and
-// nothing releases a staged bin on a clock. A staged bin is released by the
-// next claim on it or by a person.
+// Staging does not expire: a staged bin was delivered for the node it stands
+// on and is not sourceable, so a line's plant-wide pull cannot take a staged
+// spare. No arrival stamps an expiry, whatever staging.ttl says; a staged bin
+// is released by the next claim on it or by a person.
+// PIN: TestStaging_ABinDeliveredToALinesideNodeNeverExpires
 func (e *Engine) resolveNodeStaging(destNode *nodes.Node) (staged bool) {
 	return !e.isStorageSlot(destNode.ID)
 }

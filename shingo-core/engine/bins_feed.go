@@ -4,20 +4,14 @@ import (
 	"shingo/protocol/eventbus"
 )
 
-// bins_feed.go — the bus events that can change what an Edge's watched nodes
-// hold, pointed at the bins feed's push (messaging/bins_feed.go). No new event
-// type: a bin event names the bin and the nodes it touched; a lift names the
-// bin and the node it left; an order is seen
-// when it is received and dispatched (its delivery, then its source and
-// destination) and when it ends, however it ends.
-//
-// main subscribes these on messaging's behalf, after Start and before the web
-// layer's (cmd/shingocore/main.go), so they come after every subscription of
-// the engine's own and before the screens' (TestSubscriberCensus). They are a
-// method on the engine so that a harness can make the same eight.
-//
-// The subscribers do map work and arm a timer; the bus is synchronous and they
-// run inside the emitter.
+// bins_feed.go: the bus events that can change what an Edge's watched nodes
+// hold, pointed at the bins feed's push (messaging/bins_feed.go). A bin event
+// names the bin and its nodes, a lift the bin and the node it left, and an
+// order is seen when received, dispatched and ended. main subscribes these on
+// messaging's behalf after Start and before the web layer's
+// (cmd/shingocore/main.go), so they follow the engine's own subscriptions
+// (TestSubscriberCensus); a method on the engine, so a harness makes the same
+// eight. They do map work and arm a timer, inside the emitter.
 
 // BinsFeedHooks are the three entry points of the bins feed's push.
 type BinsFeedHooks struct {

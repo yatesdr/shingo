@@ -19,25 +19,14 @@ import (
 const fleetStopDetail = domain.FleetStopDetail
 
 // fleetStopReason renders why the fleet stopped an order, in the fleet's own
-// words when it gave any.
-//
-// Until 2026-11-04 this was the literal "fleet order stopped" whatever RDS
-// said. HK's 400t press lost seven swaps in an hour that morning (core orders
-// 3166–3191) to RDS 60009 "Cannot find path to new block target [PLN_05]" — RDS
-// stopped each evac about four seconds after its release appended the next
-// blocks, and recorded the reason on the order's errors[]. The poll snapshot
-// carried that list into handleVendorStatusChange and the cancel threw it away,
-// so the order row, its history, the Edge and the swap partner all said the
-// same four words, and the cause was one /orderDetails call away the whole time.
-//
-// ONE error, the newest, with a count of the rest: this string is toasted on
-// the press and shown on the order page, and the owner's rule for those is short
-// and searchable — the code and node a person looks up, not a paragraph. The
-// full list stays on the mission telemetry row.
-//
-// Without errors (no snapshot, or a hand terminate in RoboShop, which carries
-// none) it is the bare four words it always was: an absent reason is not dressed
-// up as a sentence (owner ruling, 2026-11-04).
+// words when it gave any: the newest error on the order's errors[] (the poll
+// snapshot carries it into handleVendorStatusChange), with a count of the
+// rest. One error, because this string is toasted on the press and shown on
+// the order page, where a person looks up a code and a node, not a paragraph;
+// the full list stays on the mission telemetry row. With no errors (no
+// snapshot, or a hand terminate in RoboShop) it is the bare "fleet order
+// stopped": an absent reason is not dressed up as a sentence.
+// PIN: TestFleetStopReason
 func fleetStopReason(snap *fleet.OrderSnapshot) string {
 	if snap == nil {
 		return fleetStopDetail

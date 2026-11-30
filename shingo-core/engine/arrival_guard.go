@@ -10,47 +10,22 @@ import (
 	"shingocore/store/orders"
 )
 
-// ── THE ARRIVAL CLAIM GUARD ───────────────────────────────────────────────
-//
-// One question, asked by every writer that moves a bin to an order's
-// destination: MAY THIS ORDER PLACE THIS BIN?
-//
-// It exists because of the SMN_001 / SMN_002 teleports: an order whose bin was
-// re-claimed and moved between the fleet's FINISHED and Core processing it would
-// otherwise drag that bin's record to its own destination, teleporting a bin that
-// was physically somewhere else.
-//
-// IT USED TO BE FOUR COPIES. Delivery-time and completion-time, each in a
-// single-bin and a multi-bin flavour, every one re-deriving the same predicate
-// inline. Four copies of a rule is four places for it to drift, and they had
-// already drifted in the way that mattered most: two logged through logFn and two
-// through dbg — a nil-able debug hook — so with debug off HALF THE REFUSALS WERE
-// INVISIBLE. A guard nobody can hear is indistinguishable from a guard that isn't
-// there (standing law 9).
-//
-// AND ALL FOUR WERE VOID. Each logged and returned; none reported the refusal to
-// anything. The completion path runs on the fleet receipt and never learned that
-// the arrival it was completing had been refused, so an order could be told "you
-// did not deliver this" and go `confirmed` two seconds later. Observed on the rig
-// 2026-08-11: bin 17 refused twice, for two different orders, 76s apart, both
-// refusals silent, both orders confirmed, the bin left at _TRANSIT (PLAN §R.5).
-//
-// WHAT HAPPENS TO A REFUSED ORDER IS NOT DECIDED HERE. Whether it should fail or
-// park in a needs-attention state is an open owner ruling, deliberately deferred
-// until the post-fix count below exists — the population that prompted the
-// question was one bin two orders both owned, and its cause is now fixed
-// upstream. This file makes the refusal SAYABLE and COUNTABLE. It does not act on
-// it beyond declining the move, which is the behaviour that was always correct.
+// The arrival claim guard: every writer that moves a bin to an order's
+// destination asks one question, may this order place this bin? An order
+// whose bin was re-claimed and moved between the fleet's FINISHED and Core
+// processing it would otherwise drag the bin's record to its own destination,
+// teleporting a bin that is physically elsewhere. Every refusal is counted
+// and logged at a level that is always on (recordArrivalRefusal); the
+// delivery writer then fails the order loudly instead of reporting it
+// delivered.
+// PIN: TestArrivalGuard_OneSpelling
+// PIN: TestDeliveredWithForeignCargo_FailsLoud
 
 // ArrivalRefusal is a refused placement: the order tried to move a bin it does
-// not own. Site names the writer that refused, so a count can be read back to a
-// path without grepping.
-//
-// It carries the bin's POSITION and the intended destination as well as the
-// claim, because the one survivor of the corrected soak could not be diagnosed
-// afterwards: `order_bins` rows are deleted at terminal, and there is no bin
-// position history, so by the time anyone reads the line the evidence is gone.
-// A tripwire that fires and leaves nothing behind buys a count and no diagnosis.
+// not own. Site names the writer that refused, so a count reads back to a path
+// without grepping. It carries the bin's position and the intended destination
+// as well as the claim, so the log line can be diagnosed afterwards: there is
+// no bin position history.
 type ArrivalRefusal struct {
 	OrderID   int64
 	BinID     int64
@@ -113,102 +88,42 @@ func refuseArrival(order *orders.Order, bin *bins.Bin, destNodeID int64, site st
 	}
 }
 
-// binAlreadyAt answers "is there anything left to place?" — one question, asked
-// by both settle sites, spelled once so they cannot drift (law 3's rider: one
-// spelling OF ONE QUESTION; these two genuinely ask the same one).
-//
-// It is NOT the whole of either site's decision, which is why it is a small
-// predicate and not a shared guard: reapplyRefused wraps it in a terminal cut it
-// alone needs, and the delivery-time loop asks it for a reason of its own (see
-// applyMultiBinArrivalForOrder). What both need is the same test, in the same
-// place — BEFORE the ownership question — because a bin that already landed is a
-// finished delivery whoever holds the claim by now, and asking about ownership
-// first is what made this instrument unreadable twice (121, then 2).
-//
-// A nil node_id — the bin is at _TRANSIT or unplaced — is NOT "already there".
+// binAlreadyAt answers "is there anything left to place?", spelled once for
+// both settle sites. It is not the whole of either decision: reapplyRefused
+// wraps it in a terminal cut, and the delivery-time loop asks it for a reason
+// of its own (applyMultiBinArrivalForOrder). Both ask it before the ownership
+// question, because a bin that already landed is a finished delivery whoever
+// holds the claim by now. A nil node_id (at _TRANSIT, or unplaced) is not
+// "already there".
+// PIN: TestBinAlreadyAt
 func binAlreadyAt(bin *bins.Bin, destNodeID int64) bool {
 	return bin != nil && bin.NodeID != nil && *bin.NodeID == destNodeID
 }
 
-// reapplyRefused is the COMPLETION-TIME question, and it is not the same
-// question as refuseArrival even though the two share an ownership test.
-//
-// A delivery-time writer is ABOUT TO PLACE, so it must own the bin and any
-// mismatch is a refusal. The completion safety net asks something else — is
-// there anything left to re-apply? — and its three answers were already written
-// out at the call site long before this extraction:
-//
-//   - claimed_by == this  → re-apply; the arrival was missed.
-//   - claimed_by == nil   → ApplyArrival ALREADY RAN and released the claim (or
-//     the order failed/cancelled). Nothing to do. This is
-//     the SUCCESS case and it is the common one.
-//   - claimed_by == other → a newer order owns the bin now. Re-applying would
-//     clobber it — the SMN_001/SMN_002 teleport. A real
-//     refusal.
-//
-// Extracting on the shape of the predicate instead of on the question it
-// answers made every ordinary completion count as a refusal: 121 of them in a
-// nine-minute rig soak, against an instrument whose whole value is reading zero.
-//
-// ── THE ARRIVED CHECK COMES FIRST, AND IT LIVES IN HERE ───────────────────
-// Asking about ownership before asking whether the bin ALREADY LANDED is what
-// made the count unreadable, and a first correction only silenced the nil arm —
-// which left the `other` arm counting a second benign shape: bin delivered,
-// claim released, the NEXT order claims it, and a repeat completion firing sees
-// the new owner. Nothing is wrong in that sequence either.
-//
-// So the destination is a parameter and the arrived test is the first thing
-// asked. Reaching the ownership question therefore MEANS THE BIN DID NOT ARRIVE,
-// and only then is a claim that is not ours a finding. The ordering is inside
-// this function rather than left to the two call sites on purpose: an ordering
-// that must be remembered is an ordering that will eventually be forgotten.
-//
-// Past that gate the question is exactly the delivery writers' question, so it
-// is answered by the same refuseArrival rather than a second spelling of it —
-// including the nil arm, which at that point means the order lost its claim AND
-// its bin never landed. That is the bin-17 shape (PLAN §R.5).
-//
-// A COMPOUND CHILD IS ASKED THE SAME TWO CUTS. Its exemption is from the
-// ownership question only, and refuseArrival carries it. It used to return
-// before both cuts, so the net re-applied every leg's landed cart on the leg's
-// delivered and again on its confirm, and each re-apply announced the landing
-// to the station: a dig's retrieve leg landed three times
-// (TestDigLegNotices_TheRetrieveLegSpeaksAsTheStationsOrder).
+// reapplyRefused is the completion-time question, which is not refuseArrival's
+// though the two share an ownership test: a delivery-time writer is about to
+// place, so any mismatch is a refusal, while the completion safety net asks
+// whether anything is left to re-apply. It asks, in order: is the order ended
+// (orderIsTerminal: skip, its bin may have moved on to a successor); has the
+// bin landed at destNodeID (skip, a delivery that worked); and only then, not
+// landed, is the claim another's (refuseArrival, whose compound-child
+// exemption applies). The order lives in here, not at the two call sites.
+// PIN: TestReapplyRefused_ArrivedCheckComesFirst
+// PIN: TestReapplyRefused_TerminalOrderHasNoSafetyNetWork
 func reapplyRefused(order *orders.Order, bin *bins.Bin, destNodeID int64, site string) (skip bool, refusal *ArrivalRefusal) {
 	if order == nil || bin == nil {
 		return false, nil
 	}
-	// ── A TERMINAL ORDER'S SAFETY NET HAS NO WORK TO DO ───────────────────
-	// The completion handler fires twice: on (X → delivered) and again on
-	// (delivered → confirmed). `delivered` is NOT terminal — it has an outgoing
-	// transition — so the first firing still runs the net and still recovers a
-	// missed arrival. That is the firing the net exists for.
-	//
-	// The LATER firings are the problem. By then the order is done and its bin has
-	// often, correctly, moved on to a successor that claimed it — so "not at my
-	// destination, owned by someone else" is the expected state of a finished
-	// order, not a defect. It was the fourth benign shape to reach this counter,
-	// and the only one the arrived check below cannot catch: a completed order's
-	// bin has genuinely left. Specimen: order 7 (confirmed, dest LSD_023) against
-	// bin 62, already held by live order 67 at LSD_022 (PLAN §R.12).
-	//
-	// Skipping HERE and not at the call sites is deliberate: the completion net
-	// settles every cart of the order in one pass, and an early return up there
-	// would skip the others. Skip the bin's work, not the handler's.
-	//
-	// orderIsTerminal, not a bare protocol.IsTerminal: the fail-closed arm for an
-	// unset status lives inside the predicate, spelled once, and its reasoning is
-	// written out there. This site used to carry that arm inline while its twin at
-	// the end's junction-row delete (gone: an order's rows are kept after it ends)
-	// did not — one rule, two spellings, and the fail-open one guarding the
-	// destructive act (D3).
+	// A terminal order's net has no work: the completion handler fires on
+	// (X → delivered), which is not terminal and is the firing the net exists
+	// for, and again on (delivered → confirmed), by when the bin has often moved
+	// on to a successor. Skipped per bin, not at the call sites, so the net
+	// still settles the order's other carts.
 	if orderIsTerminal(order) {
 		return true, nil
 	}
 	if binAlreadyAt(bin, destNodeID) {
-		// It landed. There is nothing to re-apply and nothing to report — this is
-		// the ordinary outcome of a delivery that worked, whoever holds the claim
-		// by now.
+		// It landed: nothing to re-apply or report, whoever holds the claim.
 		return true, nil
 	}
 	if r := refuseArrival(order, bin, destNodeID, site); r != nil {
@@ -223,14 +138,9 @@ const (
 	arrivalSiteCompletionNet = "completion safety-net"
 )
 
-// arrivalRefusalTally counts refusals per site for the run. It is the number the
-// deferred fail-vs-park ruling waits on: if it stays at zero once the upstream
-// causes are fixed, a refusal is an impossible state and failing loud is cheap
-// and right; if it keeps climbing, it is a real recurring population and parking
-// has to earn a releaser and a floor.
-//
-// In-process and reset-on-restart ON PURPOSE — it is a tripwire reading, not a
-// fact anything recovers from. The durable evidence is the log line.
+// arrivalRefusalTally counts refusals per site for the run; it should read
+// zero. In-process and reset on restart on purpose: it is a tripwire reading,
+// not a fact anything recovers from, and the log line is the durable evidence.
 var arrivalRefusalTally = struct {
 	mu     lockcheck.Mutex[lockorder.ArrivalTally]
 	bySite map[string]int
@@ -270,12 +180,9 @@ func resetArrivalRefusalTally() {
 }
 
 // ArrivalRefusalMarker is the per-event line's search string, named once so the
-// emitter, the periodic tally and the guard test share one definition.
-//
-// The tally line must NOT contain it. A should-be-zero that quotes its own grep
-// pattern is counted by that grep, so the number read back is
-// tally-lines-plus-events and the counter reads non-zero forever — `grep -c` on
-// this exact string returned 148 against a true count of 2 (PLAN §R.9).
+// emitter, the periodic tally and the guard test share it. The tally line must
+// not contain it: a should-be-zero that quotes its own grep pattern is counted
+// by that grep, and reads non-zero forever.
 const ArrivalRefusalMarker = "arrival refused at"
 
 // recordArrivalRefusal is what every call site uses: count it, and say it at a

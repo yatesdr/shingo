@@ -21,57 +21,17 @@ import (
 	"shingocore/store/nodes"
 )
 
-// kanban_keeper.go — the kanban level keeper.
-//
-// A kanban is a node group whose EMPTY-CARRIER level Core holds: so
-// many unclaimed carriers of each declared type, at all times, near the
-// equipment that consumes them. This is the thing that holds it.
-//
-// ── A PLAIN PERIODIC TICK, AND EMPHATICALLY NOT THE THRESHOLD MONITOR ───────
-//
-// The threshold monitor is event-driven with a debounce, a warm-up, and an
-// in-memory below-since map, because a LEVEL has no memory and minting on one
-// would produce a fresh "demand" every window. None of that machinery is
-// imported here, and the reason is not taste:
-//
-//   - Its event path is structurally blind to empties (evaluatePayload
-//     short-circuits on a blank payload code), so it could not see this demand
-//     even if it were asked to.
-//   - CORRECT SUBTRACTION MAKES RE-RUNNING HARMLESS. This tick subtracts what it
-//     has already asked for from what it wants, so running it twice produces the
-//     same answer as running it once. A debounce exists to damp a miscounting
-//     loop; count properly and there is nothing to damp.
-//
-// ── ZERO IN-MEMORY EPISODE STATE ───────────────────────────────────────────
-//
-// No openOrigins map, no belowThresholdSince, no rehydrate-on-boot. The open set
-// is read from the database every tick, which makes the entire
-// restart-duplication failure class UNREACHABLE rather than handled: a restart
-// is indistinguishable from an ordinary tick, because the tick never believed
-// anything it had not just read. Round 2 chose this over map-and-rehydrate, and
-// it is why the restart test is cheap.
-//
-// ── LIVE-CAPABLE, GATED ONLY BY CONFIG ─────────────────────────────────────
-//
-// There is no shadow flag and no on/off: a group with levels, supports and a
-// station has a keeper. The per-tick subtraction line is the floor diagnostic, not
-// a mode.
-//
-// ── THE KNOWN EXPOSURE: A WIPED CORE, FOR AT MOST ONE HEARTBEAT ────────────
-//
-// The keeper's empties come from the shared empty finders, whose cell arm keeps
-// a carrier on any of a claim's positions (core, paired) out of
-// the pool. The only Core record that ties a cell position to its Edge is the
-// claims mirror the Edges publish; node_stations is an admin allow-list, empty
-// on every rig plant, and a node carries no kind. A Core restart that keeps its
-// database keeps the mirror and is not exposed. A WIPED Core has no mirror until
-// each Edge re-registers and republishes its claims, which it does on every
-// registration (shingo-edge/cmd/shingoedge/main.go): at most one heartbeat,
-// about 60 s. Inside that window a cell's carrier reads as a free empty, and the
-// consequence is one recoverable move. Accepted, with no guard (the orc's
-// ruling on the B3 close-out, stop 6): a wiped Core is an incident, not an
-// operating mode, and keying the arm on node_stations would guard nothing on the
-// rig and the wrong nodes at a plant.
+// kanban_keeper.go: the kanban level keeper. A kanban is a node group whose
+// empty-carrier level Core holds: so many unclaimed carriers of each declared
+// type, near the equipment that consumes them. It is a plain periodic tick,
+// not the threshold monitor: the monitor's event path skips a blank payload
+// code, so it cannot see empties, and a tick that subtracts what it already
+// asked for answers the same however often it runs. It keeps no episode state:
+// the open set is read every tick, so a restart is an ordinary tick. Known
+// exposure: a wiped Core has no claims mirror until each Edge re-registers
+// (one heartbeat), and inside that window a cell's carrier reads as a free
+// empty; one recoverable move, accepted with no guard.
+// PIN: TestKanbanKeeper_RestartMintsNoDuplicate
 
 // keeperTickInterval is the cadence. Slow on purpose: this is a level
 // keeper, not a reflex. A carrier takes minutes to arrive, the subtraction
@@ -224,17 +184,15 @@ func (m *KanbanKeeper) Ticks() int {
 	return m.ticks
 }
 
-// Tick is one full pass over every kanban.
-//
-// PURE READ UNTIL IT DECIDES. Every count comes from the database, nothing is
-// remembered between passes, and a pass that decides to create nothing has
-// written nothing.
-//
-// THREE STATEMENTS WHEN NOTHING IS OUT, WHATEVER THE PLANT'S SIZE: the picture, the open
-// episodes with their asks, one read of the loops. A family short of its pool adds a forecast,
-// an asking kanban one read of its slot state, its properties and its children's types, and an
-// ask what its birth costs; a type short with a family member above it adds what the arm reads.
-// Pin: TestKanbanCost_KeeperTick.
+// Tick is one full pass over every kanban. It is a pure read until it decides:
+// every count comes from the database, nothing is remembered between passes,
+// and a pass that creates nothing writes nothing. Three statements when
+// nothing is out, whatever the plant's size: the picture, the open episodes
+// with their asks, one read of the loops. A family short of its pool adds a
+// forecast; an asking kanban, one read of its slot state, properties and
+// children's types, and an ask what its birth costs; a type short with a
+// family member above it, what the arm reads.
+// PIN: TestKanbanCost_KeeperTick
 func (m *KanbanKeeper) Tick() {
 	if m.eng == nil || m.eng.db == nil {
 		return
@@ -305,18 +263,16 @@ func (m *KanbanKeeper) Tick() {
 	m.mu.Unlock()
 }
 
-// tickKanban is one kanban's lines and families, and whether it asked. A disabled group has no
-// lines. A kanban runs a keeper when it has supports and a station. With no supports it declares
-// what it holds and other kanbans' unloaders refill it, so it counts and shows its shortfall,
-// and opens and asks nothing. With supports and no station its asks would be invisible on every
-// Edge board (the phantom-order family): the save refuses that, a migrated row can hold it, and
-// it is skipped out loud. Pins: TestKanban_ANoSupportsKanbanRunsNoKeeper,
-// TestKanbanKeeper_RefusesAGroupWithNoStation.
-//
-// TWO GRAINS. The keeper keeps the loop: it asks outside only for the family's deficit, pool
-// less found less asked. A type short inside a whole family is never an outside ask, it is the
-// arm's: a keeper that asked per type would raid a supermarket through every changeover and end
-// the loop past its pool.
+// tickKanban is one kanban's lines and families, and whether it asked. A
+// disabled group has no lines. A kanban runs a keeper when it has supports and
+// a station: with no supports it declares what it holds (other kanbans'
+// unloaders refill it), so it counts and shows its shortfall and asks nothing;
+// with supports and no station its asks would show on no Edge board, so it is
+// skipped out loud. The keeper asks outside only for the family's deficit
+// (pool less found less asked); a type short inside a whole family is the
+// arm's, or a per-type keeper would raid a supermarket at every changeover.
+// PIN: TestKanban_ANoSupportsKanbanRunsNoKeeper
+// PIN: TestKanbanKeeper_RefusesAGroupWithNoStation
 func (m *KanbanKeeper) tickKanban(rows []store.KanbanPictureRow, openByKey map[string]store.KeeperEpisode,
 	counts *store.KanbanCounts, configured map[string]bool) ([]KanbanLineState, []KanbanFamilyState, bool) {
 
@@ -564,12 +520,11 @@ func (m *KanbanKeeper) tickLine(l *keeperLine, ask *kanbanAsks, family int64, wa
 			m.eng.logFn("keeper: DEMAND OPENED origin=%s group=%s type=%s want=%d resident=%d",
 				origin.OriginID, ask.group.Name, lv.BinTypeCode, lv.Want, c.Resident)
 		}
-		// NOTHING TO SOURCE, NOTHING ASKED. An ask is pre-resolved to a free
-		// position and holds it while it waits for a carrier, so asking past the
-		// carts that exist speaks for positions an unloader's empty-out needs. The
-		// episode stays open (the family is short, and says so) and HeldBy says why
-		// nothing was asked. Pin:
-		// TestKanbanKeeper_MintsNoAskForATypeNothingOutsideCanSource.
+		// Nothing to source, nothing asked: an ask is pre-resolved to a free
+		// position and holds it while it waits, so asking past the carts that
+		// exist takes positions an unloader's empty-out needs. The episode stays
+		// open and HeldBy says why.
+		// PIN: TestKanbanKeeper_MintsNoAskForATypeNothingOutsideCanSource
 		if want > 0 {
 			st.Created, st.HeldBy = m.createAsks(ask, lv, l.episode.OriginID, want)
 		} else {
@@ -585,18 +540,12 @@ func (m *KanbanKeeper) tickLine(l *keeperLine, ask *kanbanAsks, family int64, wa
 		st.HeldBy = fmt.Sprintf("%d at the unloader's windows coming back as %s", st.Lit, lv.BinTypeCode)
 
 	case c.Resident+c.Held >= lv.Want && c.Asked == 0:
-		// ── THE SETTLE EDGE, NOT THE RISING EDGE ──────────────────────────
-		//
-		// Closing the moment the level touches want re-opens the duplicate
-		// window: asks are still in flight, the episode closes, the level dips, a
-		// NEW origin mints, and CountLiveRootsByOrigin(new) is zero — so the
-		// keeper re-asks for carriers already on their way. That is the
-		// 241-duplicates shape arriving through the close.
-		//
-		// Requiring BOTH conditions makes "never a live ask on a closed episode"
-		// structural. The cost is accepted and stated: a permanently unsourceable
-		// ask holds its episode open forever, which is the honest record and the
-		// row the operator surface renders.
+		// The settle edge, not the rising edge: closing the moment the level
+		// touches want, with asks in flight, lets a dip mint a new origin
+		// whose live count is zero and re-ask for carriers on their way.
+		// Both conditions make a live ask on a closed episode impossible; an
+		// unsourceable ask holds its episode open, the honest record.
+		// PIN: TestKanbanKeeper_ClosesOnTheSettleEdgeNotTheRisingEdge
 		if l.episode.OriginID != "" {
 			m.closeEpisode(l.episode.DemandOrigin, protocol.CloseReasonRecovered, st.GroupNode, lv.BinTypeCode)
 			l.episode = store.KeeperEpisode{}
@@ -645,19 +594,12 @@ func (m *KanbanKeeper) refreshParked(states []KanbanLineState) {
 }
 
 // createAsks runs the pre-resolve loop: one ask per free typed slot, bounded by
-// the resolver rather than by a clamp.
-//
-// PRE-RESOLVE, AND THE THREE THINGS IT BUYS (round 2's ruling over
-// derive-at-admit): resolveSyntheticDestination becomes a no-op for these orders
-// because the destination is already concrete; the never-re-resolved window is
-// unreachable by construction, since planTransport's re-resolution gate never
-// sees a group-named delivery from here; and the ask count is bounded by PHYSICAL
-// FREE SLOTS through ResolveStore's own per-child count+inflight>=1 check — the
-// proven ReplenishLoader shape. A clamp above that loop would be unreachable code
-// written as a guard.
-//
-// N ASKS, NOT ONE. Serial filling of a four-deep buffer takes four drive-times,
-// which defeats the point of a rate-mismatch buffer.
+// the resolver rather than by a clamp. Pre-resolving makes the destination
+// concrete, so resolveSyntheticDestination is a no-op for these orders,
+// planTransport's re-resolution gate never sees a group-named delivery, and
+// the ask count is bounded by physical free slots (ResolveStore's per-child
+// count+inflight check, the ReplenishLoader shape). N asks, not one: serial
+// filling of a four-deep buffer takes four drive-times.
 func (m *KanbanKeeper) createAsks(ask *kanbanAsks, lv store.KanbanLevel, originID string,
 	gap int) (created int, heldBy string) {
 
@@ -688,12 +630,9 @@ func (m *KanbanKeeper) createAsks(ask *kanbanAsks, lv store.KanbanLevel, originI
 			// make the keeper source from the group it is trying to fill.
 			SourceNode:   "",
 			DeliveryNode: res.Node.Name,
-			// THE BOARD CARD, and it names the GROUP rather than only the type.
-			// DeliveryNode beside it is the concrete position the pre-resolve
-			// chose (PRESS-BUFFER-A-P02), which is where the robot goes but not
-			// what the operator is looking at the board to learn. Group names
-			// happen to prefix position names in the demo plant; nothing
-			// enforces it, so the card says it rather than relying on it.
+			// The board card names the group, not only the type: DeliveryNode
+			// is the concrete position the pre-resolve chose, where the robot
+			// goes but not what the operator reads the board to learn.
 			PayloadDesc: "empty " + lv.BinTypeCode + " → " + g.Name,
 			OriginID:    originID,
 			OriginClass: protocol.OriginClassAttached,
@@ -735,23 +674,13 @@ func (m *KanbanKeeper) closeEpisode(episode store.DemandOrigin, reason, group, b
 		episode.OriginID, group, binType, reason)
 }
 
-// closeWithdrawn closes every open kanban episode the CONFIG no longer calls
-// for — a level line deleted, or a kanban's station or supports cleared.
-//
-// THE PRECONDITION IS THE CONFIG, NOT THE LEVEL, the same distinction
-// reconcileThresholdBindings draws. The settle edge already owns the level close
-// and owns it well; a second opinion on that question would race it, closing
-// episodes the next tick re-opens. What no other path owns is a declaration that
-// vanished.
-//
-// A READ FAILURE IS NOT AN EMPTY CONFIG SET. Tick returns early on either list
-// error before reaching here, so this is only ever called with a set that was
-// actually read — otherwise a transient database blip would close every open
-// intent in the plant as though somebody had deleted the configuration.
-// THE SET DIFFERENCE IS SHARED with the threshold paths — staleEpisodeKeys —
-// rather than written a second time here. The lesson it carries (compare live
-// keys, not "is the set empty") was learned once on the threshold side, and a
-// separate copy would be free to un-learn it.
+// closeWithdrawn closes every open kanban episode the config no longer calls
+// for: a level line deleted, or a kanban's station or supports cleared. The
+// precondition is the config, not the level (the settle edge owns the level
+// close). A read failure is not an empty config set: Tick returns early on
+// either list error, so this only sees a set that was read. The set
+// difference is shared with the threshold paths (staleEpisodeKeys).
+// PIN: TestKanbanKeeper_ConfigWithdrawnClosesAsRemoved
 func (m *KanbanKeeper) closeWithdrawn(open []store.KeeperEpisode, configured map[string]bool) {
 	// Keyed by episode key, which is lossless: the partial unique open-key index
 	// permits exactly one OPEN episode per key, so two rows here cannot collide.

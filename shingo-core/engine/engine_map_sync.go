@@ -8,30 +8,17 @@ import (
 	"shingocore/store/sceneversion"
 )
 
-// ── Map sync (robot .smap → DB), and the scene gate that belongs beside it ──
-//
-// THIS IS THE LOOP COMMIT 3 WAS MISSING. The client, the parser, the versioner
-// and the store all landed and nothing called them, so every lane sat on its
-// first open-lower-bound version forever, no diff was ever detected, and
-// /api/map/areas and /api/map/reflectors answered [] on a live plant. Every
-// piece below already existed; what was absent was the thing that decides WHEN.
-//
-// TWO TRANSPORTS, TWO GATES, ONE LOOP.
+// Map sync (robot .smap to DB), and the scene gate beside it: the loop that
+// decides when the map client, parser, versioner and store run. Two transports,
+// two gates, one loop:
 //
 //	areas + reflectors   the robot's own .smap, gated by current_map_md5
 //	lanes                RDS /scene, gated by scene_md5
 //
-// Both hashes already arrive on the /robotsStatus poll Core makes every two
-// seconds — the map hash per robot, the scene hash on the envelope — so
-// neither gate costs a request. That is the whole reason the design refused a
-// second connection to every robot: RDS already aggregates, and the cheap half
-// of the decision is already in hand.
-//
-// A DAILY FLOOR UNDER BOTH. A gate that only fires on change cannot tell "the
-// map is stable" from "the hash stopped arriving", and the second is a silent
-// stop. Re-reading once a day is one 7 MB transfer against an idempotent
-// writer: the same map observed twice writes one version row and no diff, so
-// the floor costs a transfer and never pollutes the diff log.
+// Both hashes arrive on the /robotsStatus poll Core already makes, so neither
+// gate costs a request. A daily floor sits under both: a gate that fires only
+// on change cannot tell a stable map from a hash that stopped arriving, and
+// the writer is idempotent, so the floor costs a transfer and no diff row.
 
 const (
 	// mapSyncInterval is how often the GATE is evaluated, not how often a map
@@ -73,25 +60,18 @@ type fleetMap struct {
 	md5  string
 	// vehicle is a robot currently running this map — the one #4011 is asked.
 	vehicle string
-	// minority counts robots on some OTHER map. Non-zero is the Hopkinsville
-	// state: eleven robots on Hop_20 and AMR-11 on Hop_21, connected, held
+	// minority counts robots on some other map: connected, and held
 	// undispatchable by RDS.
 	minority int
 }
 
-// majorityMap picks the map most of the fleet is running.
-//
-// THE MAJORITY, NOT EVERY MAP, AND THAT IS A SCHEMA CONSTRAINT RATHER THAN A
-// PREFERENCE. scene_areas carries no map name — its identity is area_name, with
-// one open version per area enforced by a partial unique index. Two maps synced
-// into it would fight over the same rows: area "01" from one map would close
-// area "01" from the other, and the diff log would fill with edits nobody made
-// as the two took turns. Until an area row knows which map it came from, one
-// map is the only honest thing to store.
-//
-// A robot on a minority map is not ignored, it is COUNTED and logged — and the
-// roll-up already quarantines its samples through the same majority rule
-// (FleetMapMode), so the two agree by construction rather than by coincidence.
+// majorityMap picks the map most of the fleet is running. One map, by schema:
+// scene_areas carries no map name (one open version per area_name, by a
+// partial unique index), so two maps synced into it would close each other's
+// areas and fill the diff log with edits nobody made. A robot on a minority
+// map is counted and logged, and the roll-up quarantines its samples by the
+// same majority rule (FleetMapMode).
+// PIN: TestMajorityMap_PicksTheMapMostOfTheFleetIsOn
 func majorityMap(robots []fleet.RobotStatus) (fleetMap, bool) {
 	type tally struct {
 		n       int
@@ -105,23 +85,11 @@ func majorityMap(robots []fleet.RobotStatus) (fleetMap, bool) {
 		if r.VehicleID == "" || r.CurrentMap == "" || r.MapMD5 == "" {
 			continue
 		}
-		// A DISCONNECTED ROBOT STILL REPORTS ITS LAST MAP, AND CANNOT SERVE IT.
-		//
-		// RDS keeps publishing a robot's cached basic_info after the link drops,
-		// so an offline robot looks like a perfectly good source: name, map,
-		// hash, all present. Ask it for its map through the proxy and RDS tries,
-		// times out after ~3 s, and answers {"code":0,"msg":"ok"} -- a success
-		// envelope for a robot that is not there.
-		//
-		// Measured at Springfield 2026-08-07: AMR-01 was connection_status 0 and
-		// returned exactly that for every Robokit call, while AMR-03 and AMR-08
-		// returned the whole 7.3 MB map in under three seconds. Picking the
-		// wrong one is the difference between a working sync and a permanent
-		// silent failure.
-		//
-		// It is excluded from the VOTE as well as from serving, because its map
-		// hash is a memory of whenever it dropped -- during a fleet-wide map
-		// push, a stale vote is a vote for the old map.
+		// A disconnected robot still reports its last map and cannot serve
+		// it: RDS keeps publishing cached basic_info, and a proxied map ask
+		// times out into a success envelope with no map. It is excluded from
+		// the vote too: its hash is a memory of whenever it dropped.
+		// PIN: TestMajorityMap_SkipsDisconnectedRobots
 		if !r.Connected {
 			continue
 		}
@@ -157,16 +125,12 @@ func majorityMap(robots []fleet.RobotStatus) (fleetMap, bool) {
 }
 
 // mapFetchReason decides whether to pull the map, and says which of the three
-// reasons fired.
-//
-// THE THREE ARE KEPT APART BECAUSE THEY ARE DIFFERENT FACTS. "Never fetched"
-// and "unchanged" produce the same empty diff log, and a plant sitting in the
-// first one — no areas, no reflectors, every localization question
-// unanswerable — looks exactly like a stable plant unless the reason is
-// carried. The daily floor is the third: it exists so that a hash which stopped
-// arriving is distinguishable from a map that stopped changing.
-//
-// Pure so the decision can be tested without a database or a robot.
+// reasons fired, because they are different facts: "never fetched" and
+// "unchanged" produce the same empty diff log, and a plant with no areas would
+// look stable unless the reason is carried; the daily floor tells a hash that
+// stopped arriving from a map that stopped changing. Pure, so it is tested
+// without a database or a robot.
+// PIN: TestMapFetchReason
 func mapFetchReason(prev sceneversion.MapVersionState, found bool, wireMD5 string, now time.Time) (string, bool) {
 	switch {
 	case !found:
@@ -182,10 +146,8 @@ func mapFetchReason(prev sceneversion.MapVersionState, found bool, wireMD5 strin
 
 // lastSeen is when the current version was last known to be what the robot
 // runs: archived, or confirmed identical by a later fetch. The floor is
-// measured from it. Until 2026-09-24 it was measured from the archive time
-// alone, and an unchanged fetch recorded nothing, so after the first day every
-// 5-minute pass pulled the full .smap from a robot and threw it away: 156 a
-// day at Hopkinsville (16 MB each), 233 at Springfield.
+// measured from it, so a stable map is fetched once per floor, not every pass.
+// PIN: TestMapSync_StableMapIsFetchedOncePerFloor
 func lastSeen(prev sceneversion.MapVersionState) time.Time {
 	if prev.ConfirmedAt.After(prev.SyncedAt) {
 		return prev.ConfirmedAt
@@ -229,13 +191,8 @@ func (e *Engine) mapSyncPass(now time.Time) {
 	}
 	parsed, err := scenemap.Parse(raw)
 	if err != nil {
-		// STOP HERE. This used to log and fall through to ApplyMapSnapshot on
-		// the reasoning that "the raw bytes are still archived -- a body we
-		// cannot split is still evidence". THAT WAS FALSE: ApplyMapSnapshot
-		// refuses a nil parse outright, so the call could only ever return a
-		// second error. A comment promising a guarantee the code does not make
-		// is worse than no comment, and this one cost two log lines per pass
-		// instead of one.
+		// Stop here: ApplyMapSnapshot refuses a nil parse, so the call could
+		// only return a second error.
 		e.noteMapSyncFailure(fm.name, reason, err)
 		return
 	}
@@ -274,17 +231,9 @@ func (e *Engine) mapSyncPass(now time.Time) {
 }
 
 // sceneSyncPass runs SceneSync when the RDS scene hash has moved, or when the
-// daily floor has elapsed.
-//
-// SCENE SYNC USED TO HAVE NO SCHEDULE AT ALL. It fired on fleet reconnect,
-// which is restart-shaped rather than edit-shaped: it runs often when Core is
-// unstable and never when Core is healthy, which is exactly backwards for
-// something whose job is to notice map edits. scene_md5 is what makes it
-// edit-shaped, and it has been on the /robotsStatus envelope all along.
-//
-// An unchanged scene is cheap by construction: ApplyLaneDiff rolls its whole
-// transaction back when nothing moved, so a floor-driven pass on a stable plant
-// writes nothing and leaves no diff row.
+// daily floor has elapsed: scene_md5 makes the sync edit-shaped, where fleet
+// reconnect alone is restart-shaped. An unchanged scene writes nothing:
+// ApplyLaneDiff rolls its transaction back when nothing moved.
 func (e *Engine) sceneSyncPass(now time.Time) {
 	p, ok := e.fleet.(fleet.SceneStateProvider)
 	if !ok {
@@ -326,20 +275,12 @@ func (e *Engine) sceneSyncPass(now time.Time) {
 	e.logFn("engine: scene sync (%s) complete", reason)
 }
 
-// ── Failure reporting that does not train people to ignore the log ─────────
-//
-// TWO ERRORS EVERY FIVE MINUTES, FOREVER, IS HOW A LOG STOPS BEING READ. The
-// map-sync gate re-evaluates on a timer, so a PERSISTENT failure -- a proxy
-// that is not relaying, which is the live state at Springfield -- reports
-// identically to a transient one and does so 288 times a day. That is the
-// "gate clean" pattern rebuilt in operations: a signal that is always present
-// carries no information, and the real failure arrives to an audience that
-// stopped looking months ago.
-//
-// So a repeat of the SAME failure is counted, not reprinted. The first
-// occurrence logs in full; after that only an escalating summary, at
-// exponentially spaced repeats. A change of failure resets it, because a
-// different error is news.
+// Failure reporting that does not train people to ignore the log. The gate
+// re-evaluates on a timer, so a persistent failure would print identically
+// every pass, and a signal always present carries no information. A repeat of
+// the same failure is counted, not reprinted: the first logs in full, then an
+// escalating summary at exponentially spaced repeats; a different failure
+// resets it, because it is news.
 const mapSyncFailureFirstQuiet = 4
 
 func (e *Engine) noteMapSyncFailure(mapName, reason string, err error) {
@@ -380,13 +321,8 @@ func (e *Engine) clearMapSyncFailure() {
 }
 
 // noteSceneSyncFailure / clearSceneSyncFailure are the same throttle for the
-// SCENE half, which had none: sceneSyncPass logged one unthrottled line per
-// five-minute tick, 288 a day, for a failure that does not change.
-//
-// It matters more here than it looks. scene_points is where the station alias
-// lives, so this log line is the freshness signal for the table a bin placement
-// now resolves through — and a signal printed 288 times a day is one nobody
-// reads on the day it starts meaning something.
+// scene half. scene_points holds the station alias a bin placement resolves
+// through, so this line is that table's freshness signal.
 func (e *Engine) noteSceneSyncFailure(reason string, err error) {
 	key := err.Error()
 	e.sceneGateMu.Lock()

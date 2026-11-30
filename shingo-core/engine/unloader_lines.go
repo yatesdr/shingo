@@ -8,36 +8,23 @@ import (
 	"shingocore/store"
 )
 
-// unloader_lines.go — an unloader's group line: what the outbound group of an
-// unloader wants, and what each cart standing at the unloader's windows is
-// asked to go back as.
-//
-// THE KEEPER'S ARITHMETIC. A level type's shortfall is the keeper's own
-// (store.KanbanCounts: the effective want less resident, asked and coming), read
-// against the same open kanban episodes KanbanKeeper.Tick reads. Nothing here is
-// a fifth term. The walk over the carts is kanban.AssignAcross.
-//
-// KEYED ON LEVELS, NOT ON TOTE NUMBERS. A group with no levels gets no line and
-// costs no statement; a group with levels gets an assignment for every bin
-// type, numbers or none.
+// unloader_lines.go: an unloader's group line, what the outbound group of an
+// unloader wants and what each cart at the unloader's windows is asked to go
+// back as. A level type's shortfall is the keeper's own (store.KanbanCounts:
+// the effective want less resident, asked and coming), read against the same
+// open kanban episodes KanbanKeeper.Tick reads; the walk is
+// kanban.AssignAcross. Keyed on levels, not tote numbers: a group with no
+// levels gets no line and costs no statement.
 
-// UnloaderGroupLines answers the lines of a snapshot build's outbound groups, in
-// the order asked. An ask's Levels are as the picture returns them (their order
-// breaks ties); its Windows are the rows of the bins at the unloader's windows in
-// the plant's order (bin_loader_homes.sort_order), unoccupied windows included or
-// not.
-//
-// A group with no levels has no line, and with none anywhere there is no statement.
-// A failed read is an error and no line: never a line built on a count that was not
-// made.
-//
-// THREE STATEMENTS PER CALL, however many groups and levels: the open kanban
-// episodes with their asks, the types in play (the level types, the sources' and the
-// window carts' types, each with its family and the groups' layer wants,
-// ListTypesInPlay), and the loops (store.DB.ReadKanbanCounts, whose rows carry what a
-// wanted height reads). The sources ride the same reads as their
-// kanbans, whether the walk comes to ask them or not, so a whole kanban costs nothing
-// more. A STOP in the brief to add one per kanban. Pin: TestKanbanCost_SnapshotBuild.
+// UnloaderGroupLines answers the lines of a snapshot build's outbound groups,
+// in the order asked. An ask's Levels are as the picture returns them (their
+// order breaks ties); its Windows are the window bins' rows in the plant's
+// order (bin_loader_homes.sort_order). A group with no levels has no line, and
+// with none anywhere there is no statement; a failed read is an error and no
+// line. Three statements per call, however many groups and levels: the open
+// kanban episodes with their asks, the types in play (ListTypesInPlay), and
+// the loops (store.DB.ReadKanbanCounts); the sources ride the same reads.
+// PIN: TestKanbanCost_SnapshotBuild
 func (e *Engine) UnloaderGroupLines(asks []store.GroupLineAsk) ([]protocol.NodeBinsGroup, error) {
 	ids, codes := groupLineScope(asks)
 	if len(ids) == 0 {

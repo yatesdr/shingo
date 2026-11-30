@@ -18,12 +18,9 @@ import (
 
 // recordMissionEvent captures a state transition with robot position snapshot for telemetry.
 func (e *Engine) recordMissionEvent(ev OrderStatusChangedEvent) {
-	// Same fallback as finalizeMissionTelemetry below, for the same reason:
-	// terminal and sim transitions routinely carry no robot on the EVENT, so
-	// taking it from the event alone left mission_events.robot_id blank — and
-	// robot_x/y/angle/battery/station NULL, because the position snapshot is
-	// gated on the same id. The fix landed in one of the two places; this is
-	// the other one. No reviewer across three rounds caught it.
+	// The robot falls back to the order's, as in finalizeMissionTelemetry:
+	// terminal and sim transitions often carry no robot on the event, which
+	// left robot_id blank and the gated position snapshot NULL.
 	robotID := ev.RobotID
 	if robotID == "" {
 		if order, err := e.db.GetOrder(ev.OrderID); err == nil && order != nil {
@@ -85,16 +82,11 @@ func (e *Engine) finalizeMissionTelemetry(ev OrderStatusChangedEvent) {
 		return
 	}
 
-	// The robot comes from the ORDER, not the event — every other field here
-	// already does. Terminal transitions routinely carry no robot on the
-	// event: the simulator's completion path passes "" outright
-	// (SimulatorBackend.DriveState, fleet/simulator/transitions.go) and the RDS poller can only pass
-	// detail.Vehicle if the vendor happened to include it on the terminal
-	// poll. The result was a blank robot_id on every summary row, which
-	// silently disabled three things — the per-robot breakdown returned zero
-	// rows, the robot filter had nothing to filter, and the robot-alarm
-	// snapshot below is gated on this same id, so the failure Pareto never
-	// had an alarm to classify a hardware fault from.
+	// The robot comes from the order, not the event: terminal transitions
+	// often carry none (the simulator's completion path passes "",
+	// SimulatorBackend.DriveState, and the RDS poller only when the vendor
+	// includes it), and a blank robot_id empties the per-robot breakdown and
+	// gates off the robot-alarm snapshot below.
 	robotID := order.RobotID
 	if robotID == "" {
 		robotID = ev.RobotID

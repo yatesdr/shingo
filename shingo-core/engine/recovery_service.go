@@ -82,7 +82,7 @@ func (s *RecoveryService) ReapplyOrderCompletion(orderID int64, actor string) er
 		events = append(events, moved{bin: c.BinID, from: e.stepNodeID(order, c.PickStep), to: dest})
 	}
 
-	// The repair announces its drops like any arrival (Lane H, H.2): it may be
+	// The repair announces its drops like any arrival: it may be
 	// the only record that a cart came to rest there.
 	if err := s.db.RepairConfirmedOrderCompletion(order.ID, places, e.binService.LandingHook(order.ID)); err != nil {
 		return err
@@ -123,20 +123,13 @@ func (s *RecoveryService) ReapplyOrderCompletion(orderID int64, actor string) er
 	return nil
 }
 
-// ForceConfirmDelivered advances a delivered order through confirm →
-// complete immediately, the same transition the 5-minute auto-confirm
-// loop performs. Used when the operator is stuck — the bin has been
-// moved elsewhere or the arrival side effects never propagated — and
-// waiting 5 minutes isn't acceptable.
-//
-// Routes through dispatch.LifecycleService.ConfirmReceipt so the
-// transition goes through the order state machine. ConfirmReceipt
-// handles the CompleteOrder write, fires fireCompleted → EmitOrderCompleted
-// (notifies Edge), and is idempotent on already-completed orders.
-// handleOrderCompleted runs as part of that emit chain via the
-// engine's event subscription, so there's no separate manual fire
-// here — its claim-based teleport guard ensures the bin isn't snapped
-// back if it no longer claims this order.
+// ForceConfirmDelivered advances a delivered order through confirm and
+// complete at once, the transition the auto-confirm loop makes, for an
+// operator who cannot wait. It routes through
+// dispatch.LifecycleService.ConfirmReceipt (the CompleteOrder write, then
+// fireCompleted and EmitOrderCompleted to the Edge; idempotent on a completed
+// order), and handleOrderCompleted runs from that emit, its claim guard
+// keeping a bin that no longer claims this order where it is.
 func (s *RecoveryService) ForceConfirmDelivered(orderID int64, actor string) error {
 	e := s.engine
 	order, err := s.db.GetOrder(orderID)
@@ -231,7 +224,7 @@ func (s *RecoveryService) RecoverFaultedOrder(orderID int64, actor string) error
 // terminate failed. Returns the error from the fleet adapter (NOT
 // log-and-continue; the operator is asking to retry).
 //
-// Cancelled was added 2026-11-05: every cancel terminates at the fleet
+// Cancelled orders too: every cancel terminates at the fleet
 // (LifecycleService.CancelOrder) and only logs a refusal, so a cancelled order
 // is the commonest one this is for. The order page offers it when the fleet
 // still reports the order live (can_reissue_terminate); the automatic re-sends

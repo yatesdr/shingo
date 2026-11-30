@@ -1,14 +1,11 @@
-// wiring_lane_gate.go — the lane-gate release trigger set.
-//
-// A robot dwelling at a lane's wait point is waiting on ONE thing: the lane
-// becoming safe to enter. Every event below is a way that can happen, and each
-// one asks the dispatcher to re-evaluate the affected lane's GROUP (C2c ruling 4).
-//
-// The handler is deliberately dumb — it resolves "which lane just changed" and
-// calls EvaluateGroupReleases, which derives everything else from live state.
-// Nothing here decides anything, so a duplicate event is harmless, a dropped one
-// costs only latency until the next firing, and the trigger set can be generous
-// without any of these subscribers having to agree about ordering.
+// wiring_lane_gate.go: the lane-gate release trigger set. A robot dwelling at
+// a lane's wait point waits on one thing, the lane becoming safe to enter;
+// every event below is a way that can happen, and each asks the dispatcher to
+// re-evaluate the affected lane's group once (EvaluateGroupReleases, which
+// derives everything from live state). Nothing here decides anything, so a
+// duplicate event is harmless, a dropped one costs latency until the next
+// firing, and the set can be generous without its subscribers agreeing on
+// ordering.
 
 package engine
 
@@ -27,22 +24,11 @@ func (e *Engine) wireLaneGateHandlers() {
 	if e.dispatcher == nil {
 		return
 	}
-	// gateKeys is one event's gate work over its keys: every GROUP the event
-	// touched evaluated ONCE, and the held compound legs of every lane it touched
-	// re-driven (C2c ruling 4: "evaluated once per group per event"; the
-	// dispatcher owns the keys: GroupIDForLane and GateKeysForNode one at a time
-	// through gate below, GateKeysForOrder for a terminal order in one read).
-	//
-	// It used to be two closures and two passes: the lane's own evaluation (and
-	// its held legs), then the DWELLER's half — the group fan-out over every lane
-	// of the same group that held a waiter, because an outbound dweller waits for
-	// a shuffle slot to free ANYWHERE IN THE GROUP and an inbound one can be
-	// re-aimed to a sibling. A pickout evaluated the lane the bin left twice. The
-	// waiters are keyed by their group now, so the group's one pass sees all of
-	// them, entrants and dwellers alike.
-	//
-	// Nothing here decides anything, so a duplicate is harmless and a miss costs
-	// only latency until the 60-second floor.
+	// gateKeys is one event's gate work: every group it touched evaluated once
+	// (waiters are keyed by group, so entrants and dwellers alike), and the held
+	// compound legs of every lane it touched re-driven. The dispatcher owns the
+	// keys (GroupIDForLane, GateKeysForNode, GateKeysForOrder). A miss costs
+	// latency until the lane liveness floor.
 	gateKeys := func(lanes, nodeKeys []dispatch.GateKey) {
 		done, redriven := map[int64]bool{}, map[int64]bool{}
 		pass := func(groupID int64) {
@@ -51,19 +37,11 @@ func (e *Engine) wireLaneGateHandlers() {
 				e.dispatcher.EvaluateGroupReleases(groupID)
 			}
 		}
-		// A COMPOUND LEG HELD AT THIS LANE IS WAITING ON THE SAME FACT.
-		// It is not gate-staged and has no vendor order, so the evaluator
-		// cannot see it — its candidate query keys on IsGateStaged. Its
-		// dispatch path names a sibling's dropoff as its releaser, and with
-		// no sibling in flight nothing was ever going to come back. These
-		// are the events that actually free a lane, whoever caused it.
-		//
-		// Separate call rather than a branch inside the evaluator because
-		// the two act on different POPULATIONS and do different things: the
-		// evaluator appends a tail to a waybill the fleet already holds,
-		// this dispatches a leg for the first time. (It is NOT because the
-		// evaluator is gated-lane-only — that gate was deleted by
-		// F-05. See RedriveHeldCompoundLegs.) Once per lane per event.
+		// A compound leg held at this lane waits on the same fact, and the
+		// evaluator cannot see it (it is not gate-staged and has no vendor
+		// order). A separate call because it acts on another population:
+		// the evaluator appends a tail to a waybill the fleet holds, this
+		// dispatches a leg for the first time (RedriveHeldCompoundLegs).
 		redrive := func(laneID int64) {
 			if laneID != 0 && !redriven[laneID] {
 				redriven[laneID] = true
@@ -101,28 +79,18 @@ func (e *Engine) wireLaneGateHandlers() {
 		gateKeys(laneKeys, nodeKeys)
 	}
 
-	// PLACEMENT — the primary release signal. A store's dropoff block reaching
-	// FINISHED is the moment its bin is down and its inbound mouth row is deleted
-	// (handleStoreBlockCompleted → ReleaseInboundLaneForOrder), which is precisely
-	// when it stops blocking a shallower entrant.
-	//
-	// REGISTRATION ORDER IS LOAD-BEARING, for the same reason as the A′ scanner
-	// trigger: the bus dispatches synchronously in registration order, so this must
-	// come AFTER the handleBlockCompleted subscription that drops the row. Ahead of
-	// it, the evaluator would read the placer as still holding the mouth and decline
-	// to release — correct but a firing late. wireLaneGateHandlers is called after
-	// every releasing handler in wireEventHandlers to guarantee it; only the
-	// window pulls, which release nothing, are registered after it.
+	// Placement, the primary release signal: a store's dropoff block reaching
+	// FINISHED deletes its inbound mouth row (handleStoreBlockCompleted →
+	// ReleaseInboundLaneForOrder), when it stops blocking a shallower entrant.
+	// It must come after the handleBlockCompleted subscription, as the bus runs
+	// subscribers in registration order (wireEventHandlers calls this last).
 	eventbus.SubscribeTyped(e.Events, func(evt eventbus.TypedEvent[EventType, BlockCompletedEvent]) {
 		gate([]int64{e.dispatcher.LaneIDForNodeName(evt.Payload.Location)})
 	}, EventBlockCompleted)
 
-	// PICKOUT — a bin left a lane slot: an outbound holder released its mouth row,
-	// and the slot itself is now free. Both can unblock a dwelling entrant.
-	//
-	// AND IT IS THE DWELLER'S PRIMARY SIGNAL: a bin leaving any slot in the group
-	// is a shuffle slot becoming available, which is the one thing a leg holding a
-	// blocker with nowhere to put it is waiting for.
+	// Pickout: a bin left a lane slot, so an outbound holder released its mouth
+	// row and the slot is free. It is also the dweller's primary signal: a bin
+	// leaving any slot in the group is a shuffle slot becoming available.
 	eventbus.SubscribeTyped(e.Events, func(evt eventbus.TypedEvent[EventType, BinEnteredTransitEvent]) {
 		gate(nil, evt.Payload.FromNodeID)
 	}, EventBinEnteredTransit)
@@ -137,15 +105,11 @@ func (e *Engine) wireLaneGateHandlers() {
 		gate([]int64{e.dispatcher.LaneIDsForGateEvent(ev.ToNodeID)}, ev.FromNodeID)
 	}, EventBinUpdated)
 
-	// TERMINAL — a lane worker died holding a mouth row. TerminalizeOrder releases
-	// its reservations in the same tx as the status write, so by the time these
-	// fire the lane is already freer than the dwelling order last saw it.
-	//
-	// A TERMINAL ORDER ALSO GIVES BACK ITS DESTINATION, and that is a capacity
-	// event with no bin movement behind it: CheckDropoffCapacity counts in-flight
-	// orders BY delivery_node, so a leg that dies on its way to a shuffle slot
-	// frees that slot for a dweller without anything physically moving. Nothing
-	// else in this set fires for that.
+	// Terminal: TerminalizeOrder releases a lane worker's reservations in the
+	// status write's transaction, so by these events the lane is freer than the
+	// dweller last saw. A terminal order also gives back its destination:
+	// CheckDropoffCapacity counts in-flight orders by delivery_node, so a dead
+	// leg frees its shuffle slot with nothing moving, and nothing else here fires.
 	terminal := func(orderID int64) {
 		gateKeys(e.dispatcher.GateKeysForOrder(orderID))
 	}
@@ -162,13 +126,11 @@ func (e *Engine) wireLaneGateHandlers() {
 		terminal(evt.Payload.OrderID)
 	}, EventOrderSkipped)
 
-	// VACATE HOLDS (PopVacateHeld, dispatch/vacate_hold.go). The lift is the
-	// event, narrowed to the holds that name the lifted bin and to the lifting
-	// order itself when its plan holds after its lift; the order-terminal
-	// events re-ask every hold, because a lifter's moot end releases its
-	// sibling's and a cancel or failure is written on the row. Each re-asks the
-	// fact from the lift's own column, so a replayed pickup that moves nothing
-	// releases nothing, and the CAS under the append refuses a second release.
+	// Vacate holds (PopVacateHeld, dispatch/vacate_hold.go): the lift is the
+	// event, narrowed to holds naming the lifted bin and to the lifter when its
+	// plan holds after its lift; terminal events re-ask every hold. Each reads
+	// the lift's own column, so a replayed pickup releases nothing, and the CAS
+	// under the append refuses a second release.
 	eventbus.SubscribeTyped(e.Events, func(evt eventbus.TypedEvent[EventType, BinEnteredTransitEvent]) {
 		e.dispatcher.RedriveVacateOnLift(evt.Payload.BinID, evt.Payload.OrderID)
 	}, EventBinEnteredTransit)

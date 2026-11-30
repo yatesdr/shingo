@@ -1,41 +1,13 @@
-// wiring_block_completed.go — Phase 2 of the bin-transit-state project.
-//
-// Engine handler for EventBlockCompleted (fired by the rds.Poller when a
-// per-block state transitions to FINISHED while the parent order is
-// still mid-flight). For pickup blocks, drives the bin claimed at that
-// step onto the synthetic _TRANSIT node so the source slot is freed
-// immediately — the slot-vacancy signal queued orders need to unblock.
-//
-// WHAT A BLOCK WAS is read from Core's own record, never from its binTask: the
-// order's block_actions, written as the blocks were sent (the create's vendor
-// write and the append's claim), names each block's action by its id. An order
-// sent before the record existed (block_actions NULL) is read by its block names
-// for its whole life (legacyBlockAction); a block the record does not name does
-// nothing but its leg row.
-//
-// Block-kind routing:
-//
-//   - pickup: bin transitions to _TRANSIT.
-//   - dropoff: INTERMEDIATE dropoffs (a midway storage slot, not the
-//     order's final delivery) fire bin arrival immediately via
-//     handleStoreBlockCompleted, so the slot reflects the physical bin the
-//     moment the store completes — and a mid-flight cancel leaves the bin at
-//     its slot instead of stranded at _TRANSIT (with the slot reading empty,
-//     a double-store hazard). The FINAL delivery is still driven by
-//     handleOrderDelivered when the whole order reaches FINISHED (that path
-//     is robust, idempotent, and also sends the Edge OrderDelivered
-//     notification), so we deliberately do not race it here.
-//   - wait, or a block of no step's kind (the turns of an advanced load
-//     sequence around its lift): no arm; a wait counts its step.
-//
-// Idempotence: BinService.Lift moves nothing (Lift.Moved false) when the bin is
-// already at _TRANSIT, so duplicate or replayed events are safe; the tote hook
-// runs only on a lift that moved the bin.
-//
-// Which cart a block moves is the order's row for that lift (an order's carts
-// are a row per lift: resolvePickupBinRow, resolveDropoffBin). A block no row
-// names moves nothing: we log and drop, and the cart moves to its drop at
-// whole-order FINISHED, the pre-Phase-2 behavior.
+// wiring_block_completed.go: the EventBlockCompleted handler. The poller and
+// the simulator fire it when one block of a running order finishes. What a
+// block was is read from Core's own record (orders.block_actions, written as
+// the blocks were sent), not from its binTask; an order sent before the
+// record existed is read by its block names for life (legacyBlockAction). A
+// pickup moves its row's cart to _TRANSIT, freeing the source slot; an
+// intermediate dropoff lands its cart at the slot (handleStoreBlockCompleted);
+// the final delivery waits for the whole order (handleOrderDelivered); a wait
+// counts its step. Replays are safe: BinService.Lift moves nothing for a bin
+// already at _TRANSIT, and the tote hook runs only on a lift that moved one.
 
 package engine
 
@@ -65,15 +37,10 @@ func (e *Engine) handleBlockCompleted(ev BlockCompletedEvent) {
 		order = nil
 	}
 	action := e.finishedAction(ev, order)
-	// Record the observation before routing it. This handler was the sole
-	// subscriber and it threw the block away after moving the bin, so every
-	// leg the fleet reported — travel-to-source, load, travel-to-dest, unload —
-	// existed for the duration of one function call and was never written down.
-	//
-	// A block already recorded is a replay (a restarted poller reports every
-	// finished block again): it is counted once, the first time. The bin
-	// handlers below see it again, as they always did; they are idempotent on
-	// the bin's own state.
+	// Record the leg before routing it. A block already recorded is a replay
+	// (a restarted poller reports every finished block again) and is counted
+	// once; the bin handlers below see it again and are idempotent on the
+	// bin's own state.
 	if e.recordBlockLeg(ev, order, action) {
 		e.countStepDone(ev, order, action)
 	}
@@ -109,22 +76,13 @@ func (e *Engine) finishedAction(ev BlockCompletedEvent, order *orders.Order) str
 }
 
 // BlockLegState is the mission_events.new_state marker for a per-block
-// completion.
-//
-// Deliberately NOT a vendor OrderState value. These rows are a finer grain
-// than the order-level transitions beside them, so a reader filtering on real
-// vendor states must not pick them up by accident — and one that wants legs
-// can select exactly this.
-//
-// EXPORTED so the mission-detail handler can recognise a leg row without
-// re-spelling the string. There was a second spelling — a literal in
-// mission-detail.js — and the page now asks the server instead (is_leg on the
-// event view), so this constant is the only place the value appears.
-//
-// That matters more than tidiness. A leg row's new_state is NOT a vendor state,
-// so putting it through fleet.MapState takes the unrecognised-value arm, which
-// answers "dispatched" and logs a line. Every leg row of every mission would
-// have acquired a status it never had, and printed a log line for the privilege.
+// completion. It is not a vendor OrderState value: these rows are a finer
+// grain than the order transitions beside them, so a reader filtering on
+// vendor states skips them and one that wants legs selects exactly this.
+// Exported so the mission page recognises a leg row (is_leg on the event
+// view) without spelling the string: put through seerrds.MapState, a leg's
+// new_state would take the unrecognised-value arm, read as "dispatched" and
+// log a line.
 const BlockLegState = "BLOCK_FINISHED"
 
 // blockLeg is the per-block record stored in mission_events.blocks_json.
@@ -191,24 +149,13 @@ func (e *Engine) countStepDone(ev BlockCompletedEvent, order *orders.Order, acti
 	}
 }
 
-// recordBlockLeg writes one mission_events row per completed block — roughly
-// two rows per order, into a JSONB column that already exists, so no schema
-// change and no new table.
-//
-// This is the leg decomposition the design has wanted since round 1. It was
-// recorded as blocked on the vendor not reporting per-block times; the times
-// were on the wire the whole time and rds.BlockDetail simply had no fields to
-// hold them.
-//
-// It reports whether the block is new: false only when the order already has
-// the block's row, the replay of a block counted before. A row that cannot be
-// written is new, so a lost telemetry row never stops a step from counting.
-//
-// The leg carries action, what the handler read the block as, so its readers
-// never read the block's name for it (LegBlocks).
-//
-// Best-effort: a failure here logs and returns. Losing a telemetry row must
-// never stop the bin from moving.
+// recordBlockLeg writes one mission_events row per completed block, with the
+// action the handler read the block as, so its readers do not read the
+// block's name for it (LegBlocks). It reports whether the block is new: false
+// only when the order already has the block's row (a replay of a block
+// counted before). A row that cannot be written counts as new, so a lost
+// telemetry row does not stop a step from counting, and a failure logs and
+// returns, so it does not stop the bin from moving.
 func (e *Engine) recordBlockLeg(ev BlockCompletedEvent, order *orders.Order, action string) bool {
 	leg := blockLeg{
 		BlockID:       ev.BlockID,
@@ -230,11 +177,9 @@ func (e *Engine) recordBlockLeg(ev BlockCompletedEvent, order *orders.Order, act
 		return true
 	}
 
-	// The robot comes from the ORDER. Block events carry no vehicle at all —
-	// neither the poller's EmitBlockCompleted nor the simulator's has ever had
-	// one — so without this every leg row would have a blank robot_id and the
-	// per-robot leg breakdown would be empty for the same reason the mission
-	// summaries were.
+	// The robot comes from the order: block events carry no vehicle
+	// (BlockCompletedEvent), so without it every leg row would have a blank
+	// robot_id and the per-robot leg breakdown would be empty.
 	robotID := ""
 	if order != nil {
 		robotID = order.RobotID
@@ -288,20 +233,10 @@ func (e *Engine) handlePickupBlockCompletedFor(ev BlockCompletedEvent, order *or
 		return
 	}
 
-	// Item 11: notify Edge that the bin was physically picked up. The
-	// SEND PARTIAL BACK flow needs this signal to flush the released
-	// bin's delta accumulator and advance the active claim. We publish
-	// for every pickup (not just partial-back) — the Edge handler
-	// no-ops gracefully when the order doesn't match a tracked bin.
-	//
-	// THE LIFT AND ITS NOTICE ARE ONE TRANSACTION (Lane H, DECISIONS D11
-	// (i)): the lift ends a streamed bin's generation, and the pickup message
-	// carrying the new Epoch and the lift time is that bump's announcement. It
-	// used to be the UPDATE, then a separate outbox row after it; a crash
-	// between them moved the bin and told nobody.
-	// Addressed and named as the order's other material notices are
-	// (materialNotice): a dig's retrieve leg as the station's order, a leg that
-	// only moves a blocker to nobody.
+	// Tell the Edge of every pickup; it no-ops on an order it does not track.
+	// The lift and its notice are one transaction (BinService.Lift): the lift
+	// ends a streamed bin's generation, and the notice carrying the new Epoch
+	// announces it. Addressed as materialNotice addresses the order's notices.
 	notice := service.PickupNotice{OrderID: ev.OrderID, Location: ev.Location}
 	notice.Station, notice.OrderUUID, _ = e.materialNotice(order)
 	binID := bin.ID
@@ -359,40 +294,16 @@ func (e *Engine) resolvePickupBin(orderID int64, location string) (binID int64, 
 	return bin.ID, stepIndex, fromNodeID, true
 }
 
-// resolvePickupBinRow is the cart a pickup block at location lifts, as its row
-// stood before the lift (the lift's tote hook judges the cart on it), the plan
-// step that lifts it, and the node it is leaving.
-//
-// ONE READ OVER THE ORDER'S ROWS. The order's carts are a row per lift (read
-// with the order, no statement); the candidates are the rows whose pick step
-// happens at location (domain.StepNode), and the one statement asks which of
-// those carts is still recorded THERE — the lift has not happened yet. The
-// earliest such pick wins. A relay's re-lift has its own row (the single_robot
-// swap's fresh cart re-lifted at inbound staging), so nothing is inferred from
-// what the order happens to have claimed at the node.
-//
-// THE BIN'S RECORD MUST STAND ON THE BLOCK'S NODE. A lift writes last_lift_at,
-// and that is the fact a vacate hold releases on (bins.LeftSince), so naming a
-// cart that stands elsewhere — a replayed pickup after a restart, a re-pickup
-// whose cart is parked at another node — releases a hold for a lift that never
-// happened. Measured on the demo plant, 2026-09-06, order 8 at ALN_004: a
-// re-pickup at inbound staging resolved to the spent carrier parked at outbound
-// staging, put it on the line with its own count, and wedged the cell
-// (ISSUE-sim-position-hold-deadlock-2026-09-06.md). Pinned by
-// TestPickupBlock_FallbackDoesNotLiftABinRecordedElsewhere.
-//
-// AN ORDER THAT HAS ENDED STILL LIFTS. A Core cancel untracks nothing, and the
-// poller diffs blocks before it checks the order's state (rds/poller.go), so a
-// pickup that finished on the floor reaches here after the order is cancelled.
-// Its row survives the end, and the lift is recorded where the cart physically
-// is: on _TRANSIT, unclaimed, for the stranded sweep. Refusing it would leave
-// the cart recorded at its slot while it rides a robot (finding 7).
-//
-// A LIFT WITH NO ROW AT THIS NODE (an appended pickup the plan grew after its
-// rows were written) lifts the one cart the order has claimed here, and writes
-// that lift's row in its own statement: the plan's first pickup at this node
-// with no row, set down at the plan's next dropoff after it, open when there is
-// none.
+// resolvePickupBinRow is the cart a pickup block at location lifts (its row as
+// it stood before the lift), the plan step that lifts it, and the node it
+// leaves: of the rows whose pick step is at location (domain.StepNode), the
+// earliest whose cart is still recorded there, in one statement. A cart
+// recorded elsewhere (a replayed pickup) is not lifted: a lift writes
+// last_lift_at, which releases a vacate hold (bins.LeftSince). An ended order
+// still lifts, since the poller diffs blocks before it checks the order
+// (rds/poller.go), and the cart lands on _TRANSIT for the stranded sweep. A
+// pickup with no row here lifts the one cart claimed here (appendedLift).
+// PIN: TestPickupBlock_FallbackDoesNotLiftABinRecordedElsewhere
 func (e *Engine) resolvePickupBinRow(order *orders.Order, location string) (bin *bins.Bin, stepIndex int, fromNodeID int64, ok bool) {
 	// Trim only — NOT case-fold; case mismatch is a real config error. The
 	// location is an un-normalized RDS vendor string (same contract as
@@ -490,77 +401,44 @@ func (e *Engine) appendedLift(order *orders.Order, loc string, claimed []*bins.B
 	return b, pick, from, true
 }
 
-// handleStoreBlockCompleted records a bin at its destination slot the moment
-// an INTERMEDIATE dropoff block finishes — the store dual of the
-// pickup→_TRANSIT transition. Without it, a bin dropped at a midway storage
-// slot (the "store the full bin, then go retrieve" leg of a complex swap)
-// stays recorded at _TRANSIT until the WHOLE order reaches FINISHED. For the
-// duration the slot reads empty, and if the order is cancelled mid-flight the
-// bin is stranded at _TRANSIT while a downstream order can dispatch a second
-// bin into the physically-occupied slot (the Hopkinsville #130/#132 divergence).
-//
-// Scope is deliberately narrow:
-//   - Only an intermediate set-down is recorded here, for any order: a cart
-//     whose row sets it down at this node and that is in hand. A set-down no
-//     row names (a drop the order makes with nothing of its own in hand) is
-//     left to the completion path.
-//   - The FINAL delivery (location == order.DeliveryNode) is skipped — it is
-//     driven by handleOrderDelivered at whole-order FINISHED, which also ships
-//     the Edge OrderDelivered notification; racing it here would buy nothing.
-//
-// Idempotent: resolveDropoffBin returns only a bin still claimed by this
-// order, so an already-delivered (unclaimed) bin or a replayed block event is
-// a no-op.
+// handleStoreBlockCompleted lands a cart at its slot the moment an
+// intermediate dropoff block finishes, the store dual of the pickup's
+// _TRANSIT move. Without it a cart stored mid-order stays on _TRANSIT until
+// the whole order finishes: the slot reads empty, a mid-flight cancel strands
+// the cart, and another order can store into the occupied slot. Only a
+// set-down a row names, with its cart in hand (resolveDropoffBin), lands
+// here; the final delivery is left to handleOrderDelivered, which also tells
+// the Edge. A replay is a no-op: a cart already set down is not in hand.
+// PIN: TestHandleStoreBlockCompleted_RecordsIntermediateStore
+// PIN: TestHandleStoreBlockCompleted_SkipsFinalDelivery
 func (e *Engine) handleStoreBlockCompleted(ev BlockCompletedEvent) {
 	order, err := e.db.GetOrder(ev.OrderID)
 	if err != nil || order == nil {
 		return
 	}
 	location := strings.TrimSpace(ev.Location)
-	// Lane mouth gate (§4): release the order's inbound hold on the drop lane as
-	// soon as the dropoff completes — BEFORE the delivery-node early-return below,
-	// or a simple store's final drop (drop == delivery) would never early-release
-	// its lane. A no-op when the gate is off or the drop is not into a lane.
+	// Release the order's inbound hold on the drop lane as soon as the dropoff
+	// completes, before the delivery-node return below, or a simple store's
+	// final drop (drop == delivery) would never release it early. A no-op when
+	// the gate is off or the drop is not into a lane.
 	e.dispatcher.ReleaseInboundLaneForOrder(ev.OrderID, location)
-	// Hold B: the leg has PLACED its bin, so it is out of the lane it was
-	// working.
-	//
-	// NO LONGER THE ONLY RELEASE, and the reason it used to be is now recorded as
-	// wrong: "released here and not at pickup — after a pickup the robot is still
-	// in the lane holding the bin" is true only when the dropoff is in the SAME
-	// lane as the pickup. For every other shape the robot picks, drives out, and
-	// the row outlives its presence — which jammed five robots in front of an
-	// empty lane on the rig (see HandleTransitForLaneGate).
-	//
-	// The exit release is there, on the pickup. This stays because it is still
-	// the right release for the dropoff end: an order that PLACES into a lane was
-	// never going to hit the pickup path for it, and a store's only visit ends
-	// here.
+	// The leg has placed its bin, so it is out of the lane it was working. The
+	// exit release rides the pickup (HandleTransitForLaneGate); this one is for
+	// an order that places into a lane, which never takes the pickup path for it.
 	e.dispatcher.ReleaseLaneOccupancy(ev.OrderID)
-	// ...and the lane just became free, so re-drive the reshuffle NOW rather than
-	// waiting for this leg to reach a terminal status.
-	//
-	// THIS IS WHERE THE GAIN ACTUALLY COMES FROM, and without it removing the
-	// sibling-in-flight guard changes nothing observable. A leg's occupancy ends
-	// at its dropoff, but the ORDER ends later, at whole-order FINISHED; the only
-	// caller of AdvanceCompoundOrder was child completion, so nothing ever
-	// dispatched during the window between the two. The guard was gone and the
-	// serialization remained, just enforced somewhere else.
-	//
-	// Re-driving here is what puts a second leg into the lane while the first is
-	// still driving back. It is safe to call spuriously: AdvanceCompoundOrder
-	// refuses a child whose lane is occupied, and refuses to dispatch any child
-	// that already carries a VendorOrderID.
+	// The lane just freed, so re-drive the parent now: a leg's occupancy ends
+	// at its dropoff but the order ends later, and this is what puts a second
+	// leg into the lane while the first drives back. Safe to call spuriously:
+	// AdvanceCompoundOrder refuses a child whose lane is occupied or that
+	// already carries a VendorOrderID.
 	if order.ParentOrderID != nil {
 		if err := e.dispatcher.AdvanceCompoundOrder(*order.ParentOrderID); err != nil {
 			e.logFn("engine: advance compound %d after a leg cleared its lane: %v", *order.ParentOrderID, err)
 		}
 	}
 	if location == "" || location == strings.TrimSpace(order.DeliveryNode) {
-		// Final delivery is recorded at whole-order FINISHED, and its landing
-		// goes with it (applyArrival writes it in that move's transaction, Lane
-		// H, H.2): the reason for returning here stands, and the bind gap it
-		// left (no Bound for the final drop) is closed there.
+		// The final delivery is recorded at whole-order FINISHED, and its
+		// landing with it (applyArrival writes it in that move's transaction).
 		return
 	}
 
@@ -579,15 +457,10 @@ func (e *Engine) handleStoreBlockCompleted(ev BlockCompletedEvent) {
 	}
 
 	staged := e.resolveNodeStaging(destNode)
-	// The bin physically leaves _TRANSIT — a real, addressable node — so the
-	// event says so. This used to emit FromNodeID 0 to keep threshold replenishment's
-	// produce-on-storage-exit check from firing, but that subscriber was
-	// deleted in 2026-08: the zero silenced nobody while making "arrives from
-	// _TRANSIT" indistinguishable from "emitter did not know". Verified at
-	// 3098a615 that no live reader's behaviour changes: _TRANSIT resolves to
-	// no CMS boundary (FindCMSBoundary) and no lane (LaneForNode), and the
-	// other subscribers read PayloadCode or nothing. Pinned by
-	// TestHandleStoreBlockCompleted_IntermediateDropoffCarriesRealFromNode.
+	// The cart leaves _TRANSIT, a real node, so the event says so: _TRANSIT
+	// resolves to no CMS boundary (material.FindCMSBoundary) and no lane
+	// (LaneForNode), and the other subscribers read PayloadCode or nothing.
+	// PIN: TestHandleStoreBlockCompleted_IntermediateDropoffCarriesRealFromNode
 	transit, terr := e.db.GetNodeByDotName(domain.TransitNodeName)
 	if terr != nil || transit == nil {
 		e.logFn("transit: order %d dropoff @ %s — cannot resolve %s for the From side: %v",
@@ -627,21 +500,11 @@ func (e *Engine) handleStoreBlockCompleted(ev BlockCompletedEvent) {
 			OrderID:     order.ID,
 		}})
 
-		// The Edge hears of this placement from the landing ApplyIntermediateStore
-		// wrote in the move's own transaction (Lane H, H.2; service.announceLanding),
-		// addressed to the station claiming the node, or the order's (H.3). This
-		// used to be a UOPAdjustment{Bound} broadcast here, after the commit: a
-		// crash between the two left the carrier on the line unbound. It is still
-		// the PLACEMENT RECORD half of a leg's departure (the Edge's
-		// settleCellPlacement hangs off the bind; shingo-edge/engine/
-		// leg_departure.go, docs/order-lifecycle.md § Departed legs and
-		// cell-done).
-		//
-		// The old comment's facts stand for the landing: a single_robot swap's
-		// fresh carrier is placed on the line as an INTERMEDIATE drop and the
-		// whole-order delivered lands at the market, so this is the only bind it
-		// gets; and a staging node that is no station's position is told nothing
-		// worth binding (the Edge binds by the node's name).
+		// The Edge hears of this placement from the landing
+		// ApplyIntermediateStore wrote in the move's transaction
+		// (service.announceLanding), addressed to the node's station or the
+		// order's: for a single_robot swap's fresh carrier on the line it is
+		// the only bind (docs/order-lifecycle.md, "Departed legs and cell-done").
 	}
 }
 
@@ -649,58 +512,18 @@ func (e *Engine) handleStoreBlockCompleted(ev BlockCompletedEvent) {
 // whose rebind announcement Core could not send.
 const lineRebindUnannouncedAction = "line_rebind_unannounced"
 
-// noteUnannouncedLineRebind makes resolveDropoffBin's decline AUDIBLE when the
-// dropoff it declined is the order's own process node.
-//
-// ── WHAT GOES SILENT WITHOUT IT ────────────────────────────────────────────
-//
-// A single_robot consume swap places the fresh carrier on the line at step 7 of
-// nine, and that placement is an INTERMEDIATE dropoff (the order ends at the
-// market at step 9). The rebind rides the landing ApplyIntermediateStore writes,
-// and that happens only if resolveDropoffBin resolved a cart. Since the set-down
-// is resolved by its own row (an order's carts are a row per lift), a lost
-// earlier store event no longer makes it decline; it declines when the cart its
-// row names is NOT IN HAND — its lift was never recorded (the pickup block was
-// lost), or it was set down already.
-//
-// The decline returns quietly. Edge never hears the announcement, and every arm
-// of HandleUOPAdjustment that could bind an empty slot refuses one on purpose,
-// so the cell is left with a full carrier standing on it, active_bin_id NULL,
-// and no releaser. The only trace is the e.dbg line above: nothing at info,
-// nothing durable, no alarm naming the node. One missed step five steps earlier,
-// and silence.
-//
-// ── WHY IT IS A recovery_actions ROW AND NOT DeliveredNotBound ─────────────
-//
-// DeliveredNotBound is the right FAMILY — it exists for "a bin arrived at a node
-// we own and nothing bound", and it carries exactly the instruction an operator
-// needs here. It lives on the EDGE (shingo-edge/engine/wiring_delivered.go), and
-// this decline is known only to CORE. There is no Core→Edge alarm subject on the
-// wire to carry it across, and inventing one to reach a handler is a wire change
-// that should be decided rather than assumed.
-//
-// So the alarm is raised where the fact is, through Core's established durable
-// surface for "something that should have happened did not" — the same table the
-// lane liveness floor, the chapter floor and the dig standoff tripwire write to.
-// It carries the SAME operator instruction, so the front door the operator is
-// sent to is unchanged, and that door genuinely works: a count correction lands
-// as a UOPAdjustment and binds through HandleUOPAdjustment's repair arm.
-//
-// ── NARROW, BECAUSE A FLOOR THAT CRIES WOLF STOPS BEING READ ───────────────
-//
-// Only a decline at the order's OWN PROCESS NODE is alarmed. The identical
-// decline at a staging or supermarket slot is ordinary — the order is coming
-// back for that bin, and two existing tests cover those shapes — and stays at
-// debug. Alarming those would put a row on the board for every intermediate
-// store in the plant, which is how the one row that matters gets skipped.
-//
-// Best-effort: a failure to record must never stop the handler. Nothing about
-// the bind seam's behaviour changes here — this path already returned without
-// binding, and it still does. All that is added is that it says so.
-//
-// The alarm stays a BACKSTOP: what is left to decline is a set-down whose cart's
-// lift Core never heard, which no row can repair. The operator's "Record Count"
-// is the recovery for that.
+// noteUnannouncedLineRebind makes resolveDropoffBin's decline audible when the
+// declined dropoff is the order's own process node. A single_robot consume
+// swap places the fresh carrier on the line as an intermediate dropoff, and
+// the rebind rides the landing ApplyIntermediateStore writes, so a decline
+// (the cart's lift never recorded, or it was set down already) leaves the cell
+// with a full carrier and nothing bound, with only a debug line. The alarm is a
+// recovery_actions row, Core's durable "should have happened and did not"
+// surface, carrying the Edge's DeliveredNotBound instruction: no Core-to-Edge
+// alarm subject exists to carry that family. A decline at a staging or market
+// slot is ordinary (the order comes back for that cart) and stays at debug.
+// PIN: TestSingleRobotSwap_UnresolvedLineRebindRaisesAnAlarm
+// PIN: TestStoreBlockDecline_AtAStagingSlotStaysQuiet
 func (e *Engine) noteUnannouncedLineRebind(order *orders.Order, location string) {
 	if order == nil || order.ProcessNode == "" || location != order.ProcessNode {
 		return
@@ -717,32 +540,16 @@ func (e *Engine) noteUnannouncedLineRebind(order *orders.Order, location string)
 	}
 }
 
-// resolveDropoffBin finds the cart this order just set down at `location`: the
+// resolveDropoffBin finds the cart this order just set down at location: the
 // cart of the order's row whose drop step happens there, claimed by the order
-// and in the robot's hands (on _TRANSIT or a robot's carrier node). A cart
-// already set down is not in hand, which makes the caller idempotent against
-// duplicate and replayed block events.
-//
-// ── THE ROW SAYS WHICH CART; THE PLANT SAYS WHETHER IT IS IN HAND ──────────
-//
-// The set-down is asked by its step, not inferred. This used to count the
-// order's claimed bins at _TRANSIT and decline unless exactly one stood there,
-// so an earlier step that did not land — a store event lost — left two carts
-// in transit and the next set-down gave up silently (its own TODO,
-// 2026-09-10, asked for the dropoff step to carry the cart it places; a row per
-// lift does). Measured on the lane-stress rig 2026-08-11 before that: orders 1,
-// 7 and 10 staged from the first minute of the run, each holding an AMR,
-// because a set-down at an intermediate staging node matched no row whose
-// (since dropped) dest_node was the cart's final drop.
-//
-// Which cart is in the forks is a fact about the plant (bins.InHandAmong), never
-// stamped on the row: of two candidates in hand, the one lifted last is the one
-// being set down. One statement; none when the order's plan sets nothing down
-// here.
-//
-// FAILS CLOSED: no candidate in hand means there is nothing to place, and a
-// wrong location is worse than a late one (the order-FINISHED path still
-// catches the honest case).
+// and in the robot's hands (on _TRANSIT or a robot's carrier node). Which cart
+// is in the forks is a fact about the plant (bins.InHandAmong), not stamped
+// on the row: of two candidates in hand, the one lifted last is being set
+// down. One statement, none when the plan sets nothing down here. It fails
+// closed: no candidate in hand places nothing, and the order-FINISHED path
+// still catches the honest case. A cart already set down is not in hand, so
+// the caller is idempotent against replayed block events.
+// PIN: TestHandleStoreBlockCompleted_StagingDropResolvesThroughItsRow
 func (e *Engine) resolveDropoffBin(order *orders.Order, location string) (int64, bool) {
 	loc := strings.TrimSpace(location)
 	var ids []int64
@@ -764,22 +571,15 @@ func (e *Engine) resolveDropoffBin(order *orders.Order, location string) (int64,
 	return bin, ok
 }
 
-// legacyBlockAction is the action a block of binTask did, read from the name:
-// the rule every finished block was read by before Core recorded what it sent
-// (orders.block_actions), kept for the one population that predates the record
-// and changed by nothing since. It reads:
-//
-//   - the blocks of an order whose block_actions is NULL (sent before v179, or
-//     unreadable), for that order's whole life: finishedAction;
-//   - a leg row written before legs carried their action: LegBlocks, for the
-//     stranded sweep, soakstat and the mission page.
-//
-// Both can only hold names Core sent before the record, JackLoad, JackUnload,
-// Wait and a load sequence's names, which this reads exactly as the handler
-// did. No live path reads a name for meaning. Pickup: one of the exact names,
-// or a name holding "load" or "pick" and none of "unload", "drop", "release";
-// dropoff: one of the exact names, or a name holding one of those three; wait:
-// Wait, ignoring case; "" otherwise. Pinned by TestLegacyBlockAction.
+// legacyBlockAction is the action a block of binTask did, read from its name:
+// the rule finished blocks were read by before Core recorded what it sent
+// (orders.block_actions). Its readers: finishedAction, for an order whose
+// block_actions is NULL (sent before v179, or unreadable), for that order's
+// life; and LegBlocks, for a leg row written before legs carried their action.
+// Pickup: one of the exact names, or a name holding "load" or "pick" and none
+// of "unload", "drop", "release"; dropoff: an exact name or one holding one of
+// those three; wait: Wait, ignoring case; "" otherwise.
+// PIN: TestLegacyBlockAction
 func legacyBlockAction(binTask string) string {
 	if binTask == "" {
 		return ""

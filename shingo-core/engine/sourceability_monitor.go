@@ -1,19 +1,12 @@
-// sourceability_monitor.go — the always-on sourceability recompute, Core side.
-//
-// The plant-wide sourceability computation (store/sourceability) answers, for
-// every configured (process, style), whether it can be sourced now. This monitor
-// keeps that answer fresh WITHOUT polling: bin / order / reservation changes mark
-// the affected styles dirty via the plant.claims payload→styles index, and one
-// batched recompute runs per debounce window. A periodic full recompute is the
-// safety net (and reconciles styles that were added or removed).
-//
-// It is a pure READ, like the computation it drives — it counts availability and
-// never acquires or reserves anything.
-//
-// State is in-memory (rebuilt by the startup + periodic full recompute), matching
-// the SOFT freshness requirement: a skipped cycle is acceptable, and a Core
-// restart re-derives everything from the DB. The outbound feed and the Core page
-// (later work) read Snapshot().
+// sourceability_monitor.go: the always-on sourceability recompute, Core side.
+// The plant-wide computation (store/sourceability) answers, for every
+// configured (process, style), whether it can be sourced now. This monitor
+// keeps the answer fresh without polling: bin, order and reservation changes
+// mark the affected styles dirty through the plant.claims payload-to-styles
+// index, one batched recompute runs per debounce window, and a periodic full
+// recompute is the safety net (and picks up added or removed styles). It is a
+// pure read, and its state is in memory: a skipped cycle is acceptable, and a
+// restart re-derives everything from the DB.
 
 package engine
 
@@ -147,17 +140,12 @@ func (m *SourceabilityMonitor) publish(station string, r protocol.SourcingStateR
 	m.publishFn(station, r)
 }
 
-// ── WHERE A VERDICT GOES ──────────────────────────────────────────────────
-//
-// Each Edge reads the sourcing verdicts of its OWN processes and nothing else
-// (ListSourcingStateForProcess), and it used to be sent the whole plant's every
-// two minutes — a DELETE of its cache plus an INSERT per style in the plant,
-// on every Pi, for rows nothing there reads (SYNTH §4). Now a verdict goes to
-// the station that published its process (process_styles.station_uid). A process
-// with no recorded station — every one in the first minutes after the
-// migration, and every one an older Edge publishes — goes to every station, as
-// before; it is in every station's snapshot too, so each Edge's full replace
-// stays complete for what it reads.
+// Where a verdict goes: each Edge reads the verdicts of its own processes only
+// (ListSourcingStateForProcess), so a verdict goes to the station that
+// published its process (process_styles.station_uid). A process with no
+// recorded station (an older Edge's, or any in the first minutes after the
+// migration) goes to every station, and is in every station's snapshot too,
+// so each Edge's full replace stays complete for what it reads.
 
 // stationOf is where a process's verdicts go: its recorded station, or every
 // station when none is recorded. Caller holds m.mu.
@@ -345,13 +333,13 @@ func (m *SourceabilityMonitor) begin() bool {
 }
 
 // stop ends the monitor with the engine (Engine.Stop). The debounce is an
-// AfterFunc, outside the Run context, so cancelling that context never reached
-// it: a flush armed by a bin event just before Stop fired after it, read a
-// database the caller had closed, and logged through a logger whose owner was
-// gone (a race under -race: CI, 2026-11-18). After stop nothing arms or fires,
-// and a recompute already running finishes before it returns. The add in
-// flush and begin is under mu, the same lock that sets stopped, so it is
-// ordered before the Wait.
+// AfterFunc outside the Run context, which cancelling that context does not
+// reach, so a flush armed just before Stop would read a closed database. After
+// stop nothing arms or fires, and a recompute already running finishes before
+// it returns. The add in flush and begin is under mu, the lock that sets
+// stopped, so it is ordered before the Wait.
+// PIN: TestSourceabilityMonitor_StopCancelsAnArmedDebounce
+// PIN: TestSourceabilityMonitor_StopWaitsForARunningRecompute
 func (m *SourceabilityMonitor) stop() {
 	m.mu.Lock()
 	m.stopped = true
@@ -400,42 +388,23 @@ func (m *SourceabilityMonitor) recomputeKeys(keys []plantclaims.ProcessKey) {
 	// chatter). Only the styles whose verdict actually changed go out, as a
 	// delta, each to the station its process belongs to.
 	m.publishDeltas(changed)
-	// This is the path that runs on a real plant change — the debounced,
-	// scoped recompute. recomputeAll is the periodic safety net. Both persist,
-	// or the history only ever records what the two-minute sweep happened to
-	// catch.
+	// This is the path a real plant change runs, the debounced scoped
+	// recompute; recomputeAll is the safety net. Both persist, or the history
+	// would record only what the periodic sweep happened to catch.
 	m.persistChanges(persist)
 	m.emitSourcingUpdated(len(changed))
 }
 
 // loaderSamples builds one projection per monitored loader binding: the
-// payload's whole in-loop total against the rate the plant burns it at.
-//
-// ON THE FULL PASS ONLY, like the cell samples beside it, and for the same
-// reason — the debounced path reacts to a bin moving and must not carry a read
-// that exists for history.
-//
-// BINDINGS COME FROM THE DATABASE. demand_registry is the record this pass and
-// the threshold monitor both read; the monitor used to keep a copy of it in
-// memory, and this pass was written not to depend on where that copy's
-// reconciliation happened to be. The copy is gone, and the rule is the same.
-//
-// THE TOTAL IS THE LEDGER'S. SystemUOPForPayload sums bins plus lineside
-// buckets — what Core believes is in the loop — and it is the number every
-// threshold decision is made against (seat-count round 1 §5: one count, Core's).
-// Where the Edge disagrees, the lineside report opens a report_divergence
-// episode; the sample does not fold that in, so the score shows the difference
-// rather than hiding it inside the numerator.
-//
-// ONE CALL WITH EVERY PAYLOAD, not one per payload: SystemUOPForPayload is two
-// statements whatever the list length (one bins sum, one buckets sum), so the
-// whole set costs two and a per-payload loop would cost twice the bindings.
-//
-// BEST-EFFORT. A failed read logs and returns nothing: the verdict publish and
-// the cell samples are not this function's to lose.
-//
-// It returns the bindings and the in-loop totals it read too: the forecaster
-// plans the same loader places from them, for no statement of its own.
+// payload's whole in-loop total against the rate the plant burns it at. On
+// the full pass only: the debounced path reacts to a bin moving and carries no
+// read that exists for history. Bindings come from demand_registry, the record
+// the threshold monitor reads too. The total is Core's (SystemUOPForPayload,
+// bins plus lineside buckets, the number threshold decisions read); an Edge
+// disagreement opens a report_divergence episode and is not folded in. One
+// call for every payload (two statements whatever the list). Best-effort: a
+// failed read logs and returns nothing. It returns the bindings and totals
+// too, so the forecaster plans the same places for no statement of its own.
 func (m *SourceabilityMonitor) loaderSamples(in sourceability.Inputs) ([]sourceability.TTESample, []demands.RegistryEntry, map[string]int) {
 	bindings, err := m.eng.db.ListDemandThresholds()
 	if err != nil {
@@ -496,16 +465,12 @@ type verdictChange struct {
 	prevStatus         string
 }
 
-// persistChanges writes verdict movements to sourceability_events.
-//
-// This is the whole point of Phase 5: the diff has existed since the monitor
-// was written, has been broadcast to every Edge, and has never been persisted
-// — so the root physical condition of 2026-07-21 (zero system stock on
-// SYN-PART07A.06) was known continuously and recorded nowhere.
-//
-// Edge-triggered, so steady state writes nothing. Best-effort: a failed write
-// is logged, never fatal — losing a history row must not stop the monitor
-// telling Edge what it can source.
+// persistChanges writes verdict movements to sourceability_events, so a
+// condition the monitor knows (zero system stock for a style) is recorded, not
+// only broadcast. Edge-triggered, so steady state writes nothing. Best-effort:
+// a failed write is logged, and a lost history row must not stop the monitor
+// telling the Edge what it can source.
+// PIN: TestSourceabilityEvents_OneRowPerTransitionNotPerTick
 func (m *SourceabilityMonitor) persistChanges(changes []verdictChange) {
 	for _, c := range changes {
 		if err := sourceability.RecordChange(m.eng.db.DB, c.processID, c.styleID, c.state, c.prevStatus); err != nil {
@@ -541,12 +506,11 @@ func (m *SourceabilityMonitor) recomputeAll() {
 		return
 	}
 
-	// Where each process's verdicts go, read with the plant. It is swapped in
-	// AFTER the diff below, so a style that disappeared is routed by where it
-	// was being sent, not by a map that no longer names its process. A failed
-	// read keeps the last map: a wrong route for two minutes is a delta to the
-	// wrong Pi's unread rows, not a lost one, and a process it cannot place
-	// still goes to every station.
+	// Where each process's verdicts go, read with the plant, swapped in after
+	// the diff so a style that disappeared is routed by where it was being
+	// sent. A failed read keeps the last map: a wrong route for one pass is a
+	// delta to the wrong Pi's unread rows, and an unplaced process still goes
+	// to every station.
 	stations, serr := m.eng.db.ProcessStations()
 	if serr != nil {
 		m.eng.logFn("sourceability: read process stations: %v — keeping the last routing", serr)
@@ -565,34 +529,18 @@ func (m *SourceabilityMonitor) recomputeAll() {
 
 	states, samples := sourceability.ComputeWithSamples(in, m.cfg, time.Now())
 
-	// A LOADER PLACE GETS A SAMPLE TOO. Measured at Springfield 2026-09-21: 22
-	// monitored bindings, NONE at a node any style claim names for that payload,
-	// against a history of 2,931 threshold episodes to 937 cell ones. So the
-	// score's threshold arm had nothing to join and three quarters of the
-	// plant's demand was unscoreable for the whole collection window — not
-	// because the forecast was wrong but because no forecast was ever recorded
-	// about the places the demand came from.
-	//
-	// A sample that is not taken cannot be recovered. A scorer can be fixed
-	// later against kept rows, so this takes the sample and leaves the scoring
-	// arithmetic alone.
+	// A loader place gets a sample too: without it no forecast is recorded
+	// about the places threshold demand comes from, so the score's threshold
+	// arm has nothing to join. A sample not taken cannot be recovered; a
+	// scorer can be fixed later against kept rows.
+	// PIN: TestLoaderSample_ThresholdEpisodeAtALoaderNodeIsScoreable
 	loaderRows, bindings, totals := m.loaderSamples(in)
 	samples = append(samples, loaderRows...)
 
-	// KEEP THE PROJECTION THIS PASS ALREADY MADE. lineTTE has run on every full
-	// pass since the monitor was written and the number has been discarded every
-	// time — surfaced only for GREEN/YELLOW styles, and only with the yellow
-	// tier on, which it is at neither plant. So the forecast the near tier will
-	// be built on has never once been checked against what actually happened.
-	//
-	// ON THE FULL PASS ONLY. recomputeKeys is the 300 ms debounce, fired by bin
-	// movement: writing there would put a DB round trip on the path that reacts
-	// to a bin moving, at a cadence set by plant traffic, for samples that would
-	// be near-duplicates of each other. The two-minute pass is the right grain
-	// and it is already paid for.
-	//
-	// Best-effort, like persistChanges: a lost history row must not stop the
-	// monitor telling Edge what it can source.
+	// Keep the projection this pass already made (lineTTE), so the forecast
+	// can be checked against what happened. On the full pass only: on the
+	// debounced path, fired by bin movement, it would put a round trip on the
+	// path that reacts to a bin moving. Best-effort, like persistChanges.
 	if len(samples) > 0 {
 		if err := sourceability.RecordTTESamples(m.eng.db.DB, samples, sourceability.TTERetention); err != nil {
 			m.eng.logFn("sourceability: record tte samples: %v", err)
@@ -695,13 +643,10 @@ func wireChanged(a, b sourceability.StyleState) bool {
 	if !equalStrings(a.Absent, b.Absent) {
 		return true
 	}
-	// THE FLAGGED PAYLOAD LIST, NOT THE COUNTS. Whether a missing payload has
-	// stock in an undeclared carrier changes the operator's ACTION, so it is an
-	// operator-visible change. How MANY such bins there are is magnitude — the
-	// same class as time-to-empty drift, which this function deliberately
-	// ignores. The number rides the sentence (Reason), which the feed's digest
-	// covers, so a changed count reaches the Edge by the heartbeat compare's
-	// snapshot, not by a delta.
+	// The flagged payload list, not the counts: whether a missing payload has
+	// stock in an undeclared carrier changes the operator's action; how many
+	// is magnitude, which rides the sentence (Reason) to the digest.
+	// PIN: TestWireChanged_FollowsTheFlaggedPayloadListNotTheCount
 	if !equalStrings(undeclaredPayloads(a), undeclaredPayloads(b)) {
 		return true
 	}
@@ -782,13 +727,11 @@ func reasonFor(s sourceability.StyleState) string {
 		// the system knows nothing about whether it could be sourced.
 		return "Not set up — no sourceability claims configured for this style."
 	case sourceability.StatusRed:
-		// TWO FACTS, TWO SENTENCES. "There is no stock" and "the stock is in a
-		// carrier the part may not travel in" have different actions — make
-		// more, versus resolve the bin type — and an operator who reads them as
-		// one sentence takes the first action for the second problem. The
-		// payload stays in the missing list because it genuinely is missing:
-		// every sourcing reader refuses that carrier. The second sentence says
-		// why, and names the person who can fix it by naming the fix.
+		// Two facts, two sentences: no stock, and stock in a carrier the part
+		// may not travel in, call for different actions (make more, or resolve
+		// the bin type). The payload stays missing, since every sourcing reader
+		// refuses that carrier; the second sentence names the fix.
+		// PIN: TestReasonFor_NamesTheFlaggedStockInASecondSentence
 		return "Cannot change over — missing " + strings.Join(s.Missing, ", ") + "." +
 			undeclaredCarrierSentence(s.UndeclaredCarriers)
 	case sourceability.StatusYellow:

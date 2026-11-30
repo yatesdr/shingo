@@ -12,47 +12,25 @@ import (
 	"shingocore/store/demands"
 )
 
-// threshold_episodes.go — the demand grain, Core side.
-//
-// Core owns two of the episode kinds, threshold and kanban; this file is the
-// threshold monitor's. A threshold episode is a continuous period during which
-// a place's plant-wide in-loop total for a payload sat below its configured
-// threshold. Cell and changeover episodes are authored on Edge and arrive
-// through the state-transfer seam.
-//
-// WHY AN EDGE AND NOT A LEVEL. checkBindings is level-triggered — "total <
-// threshold" is true continuously, for as long as it is true — and a level has
-// no memory. Mint an origin on the level and you get a fresh "demand" every
-// debounce window: an id per ORDER, which is the paperwork-counting failure the
-// whole grain argument was against. The open row converts it into an edge:
-// its presence answers "already below", and the period between the edges is
-// the demand.
-//
-// THE STATE IS THE TABLE. Whether a place has an open episode, and which one,
-// is read from demand_origins at the moment it is needed — one probe of the
-// partial unique index on episode_key. The monitor used to keep that answer in
-// a map, rehydrated at boot and cleared on close, and every path that closed a
-// row without clearing the map (the childless pass, a hand edit, a close whose
-// UPDATE failed) left the map stamping a closed origin on new orders. Reading
-// the row cannot disagree with the row.
-//
-// ONE GRAIN: the episode key, (core_node_name, payload). demand_registry can
-// carry the same place under two station ids; the episode key cannot, and
-// neither can anything keyed here.
+// threshold_episodes.go: the demand grain, Core side, for the threshold
+// monitor (Core owns threshold and kanban episodes; cell and changeover
+// episodes are authored on the Edge). A threshold episode is a continuous
+// period during which a place's in-loop total sat below its threshold. The
+// check is level-triggered, and minting on a level would make a demand per
+// debounce window, so the open row turns it into an edge: its presence answers
+// "already below". The state is the table: an open episode is read from
+// demand_origins when needed (the partial unique index on episode_key), so it
+// cannot disagree with the row. One grain: (core_node_name, payload).
+// PIN: TestThresholdEpisode_OneEpisodeAcrossManyEvaluations
 
 // openThresholdEpisode records the falling edge: it mints an episode for a place
-// that has none open and returns its origin id, or "" when it could not, after
-// logging why.
-//
-// The partial unique index is the arbiter of a race: two evaluations that both
-// read "none open" both try, one wins, and the loser's write returns
-// store.ErrEpisodeAlreadyOpen. That is "already open, re-read" — the loser
-// joins the winner's episode. It is deliberately not ON CONFLICT DO NOTHING,
-// which would also swallow the failure that is not a race; the store's
-// conflict arm only promotes a forecast at the key (store.OpenCoreEpisode).
-//
-// CALLED WITH m.mu NOT HELD. A mint is a write to Postgres, and holding the
-// monitor's mutex across it would serialise every evaluation behind one INSERT.
+// that has none open and returns its origin id, or "" after logging why it
+// could not. The partial unique index arbitrates a race: the loser's write
+// returns store.ErrEpisodeAlreadyOpen and it joins the winner's episode (not
+// ON CONFLICT DO NOTHING, which would also swallow a real failure; the store's
+// conflict arm only promotes a forecast, store.OpenCoreEpisode). Called with
+// m.mu not held: holding it across the INSERT would serialise every evaluation.
+// PIN: TestReadThrough_ConcurrentFallingEdgeOpensOne
 func (m *ThresholdMonitor) openThresholdEpisode(key string, b thresholdEntry, total int) string {
 	if m.eng == nil || m.eng.db == nil {
 		return ""
@@ -68,12 +46,11 @@ func (m *ThresholdMonitor) openThresholdEpisode(key string, b thresholdEntry, to
 		StationUID:   b.stationID,
 		CoreNodeName: b.coreNodeName,
 		PayloadCode:  b.payloadCode,
-		// THE RECORD'S CLOCK, NOT THE MONITOR'S. demand_origins is stamped in
-		// wall time by every other writer (the Edge's opens, the keeper, the
-		// forecaster's projections), and its readers measure against it. The
-		// monitor's intervals run on the process clock, which a sim runs ahead;
-		// stamping the record with it scored threshold places hours late (the D2
-		// run at 1f623a65). In production the two clocks are the same.
+		// The record's clock, not the monitor's: demand_origins is stamped in
+		// wall time by every writer and its readers measure against it, while
+		// the monitor's intervals run on the process clock, which a sim runs
+		// ahead. In production the two are the same.
+		// PIN: TestThresholdEpisode_StampedInWallTime
 		OpenedAt:              time.Now().UTC(),
 		OpenedTotal:           total,
 		Threshold:             b.threshold,
@@ -167,55 +144,33 @@ func (m *ThresholdMonitor) closeThresholdEpisodesNotIn(candidates map[string]str
 }
 
 // reconcileThresholdBindings is the sweep's threshold pass: close every open
-// threshold episode whose place no longer has a monitored binding. CLOSE-ONLY:
-// it never evaluates a level and never creates an order.
-//
-// THE PRECONDITION IS THE BINDING, NOT THE LEVEL, and that is a deliberate
-// narrowing rather than an oversight. The rising edge in checkBindings already
-// owns the level close and it owns it well — it runs on every delta, and it
-// says `recovered`, which is the true reason. A sweep that also read the total
-// would be a second opinion on a question that already has an answer, and the
-// two would race: the sweep closing an episode the next delta immediately
-// re-opens, filling the surface with false short episodes.
-//
-// What no notification path owns is a binding that vanished with nothing
-// firing. SyncRegistry replaces a station's whole registry and emits a
-// RegistryChange only when a threshold VALUE moved; a reconnect's derive
-// discards its change list; seeddev is a separate process; and a row deleted
-// by hand announces itself to nobody. You cannot wire up an absence; you can
-// only notice it afterwards.
-//
-// IT CAN NO LONGER OSCILLATE, which is why it no longer needs a second half.
-// Both of its inputs are the database — the live set from demand_registry, the
-// candidates from demand_origins — and so is everything that could re-open what
-// it closes: a place with no binding is not evaluated at all. Under the copies
-// the monitor kept, a close here re-armed a falling edge the next delta minted
-// again (Springfield 2026-08-19: 411 opens, 405 closes), and a later pass had
-// to rebuild the monitor's memory as well. There is no memory left to rebuild.
-//
-// KEYED BY PLACE, the episode key's grain: an episode stays open while ANY
-// station's registry row still monitors its place.
+// threshold episode whose place no longer has a monitored binding. Close-only:
+// it never evaluates a level or creates an order. The precondition is the
+// binding, not the level: the rising edge owns the level close (`recovered`),
+// and a second opinion would race it. What no notification path owns is a
+// binding that vanished with nothing firing (a derive that reports no change,
+// a row deleted by hand). Both inputs are the database, and a place with no
+// binding is not evaluated, so nothing re-opens what it closes. Keyed by
+// place: an episode stays open while any station's row still monitors it.
+// PIN: TestThresholdEpisode_RemovedBindingClosesEvenWhenPayloadSurvives
+// PIN: TestThresholdEpisode_SweepReadErrorIsNotAnEmptyBindingSet
 func (m *ThresholdMonitor) reconcileThresholdBindings() int {
 	if m.eng == nil || m.eng.db == nil {
 		return 0
 	}
 	entries, err := m.eng.db.ListDemandThresholds()
 	if err != nil {
-		// A READ FAILURE IS NOT AN EMPTY BINDING SET. Treating it as one would
-		// close every open threshold episode in the plant on a transient
-		// Postgres blip — the sweep's worst possible failure mode, and one that
-		// would look exactly like a very effective sweep.
+		// A read failure is not an empty binding set: treated as one it would
+		// close every open threshold episode on a transient Postgres blip,
+		// looking exactly like a very effective sweep.
 		m.eng.logFn("demand_reconciler: list demand thresholds: %v", err)
 		return 0
 	}
 	live := make(map[string]bool, len(entries))
 	for _, e := range entries {
-		// A threshold of 0 is the documented OPT-OUT. ListDemandThresholds
-		// already filters `replenish_uop_threshold > 0` in SQL; this is here
-		// because "live" is the set this sweep CLOSES against, and a silent
-		// widening of that query would turn opted-out bindings into reasons to
-		// keep episodes open forever. The predicate belongs next to the
-		// decision it drives.
+		// A threshold of 0 is the opt-out. ListDemandThresholds already filters
+		// it in SQL; it is checked here too because "live" is the set this sweep
+		// closes against, and a widened query would keep opted-out episodes open.
 		if e.ReplenishUOPThreshold <= 0 {
 			continue
 		}
@@ -235,20 +190,14 @@ func (m *ThresholdMonitor) reconcileThresholdBindings() int {
 }
 
 // closeThresholdEpisodesForChangedBindings ends the episodes whose binding was
-// edited — the denominator moved, or the binding stopped existing.
-//
-// A threshold change closes the episode and lets the next evaluation open a new
-// one. Continuing the old episode across the change would make its cost_ratio a
-// division by a number that was never in force for most of its life. Both rows
-// then record the transition honestly.
-//
-// A NEW THRESHOLD OF ZERO IS NOT A NEW DENOMINATOR. SyncRegistry reports a
-// binding that vanished as a change to zero — that is how a retired loader
-// arrives here — and zero is also the documented opt-out. Either way the place
-// is no longer watched, which is `threshold_removed`: the same word
-// reconcileThresholdBindings uses when it finds the same state by sweeping.
-//
-// A newly ADDED binding has no open episode, so this is a no-op for it.
+// edited: the denominator moved, or the binding went. The next evaluation
+// opens a new one; carrying the old across the change would divide its
+// cost_ratio by a threshold not in force for most of its life. A new
+// threshold of zero (a vanished binding arrives as one, and zero is the
+// opt-out) is not a new denominator: the place is no longer watched, so the
+// close is `threshold_removed`, as the sweep's. A newly added binding has no
+// open episode, so this is a no-op for it.
+// PIN: TestThresholdEpisode_ThresholdChangeClosesAndReopens
 func (m *ThresholdMonitor) closeThresholdEpisodesForChangedBindings(changes []demands.RegistryChange) {
 	for _, c := range changes {
 		if c.OldThreshold == c.NewThreshold {
@@ -262,18 +211,13 @@ func (m *ThresholdMonitor) closeThresholdEpisodesForChangedBindings(changes []de
 	}
 }
 
-// expectedOrdersForThreshold is the system's own stated intent at the falling
-// edge: ceil((threshold - opened_total) / capacity).
-//
-// OPENED_TOTAL IS CLAMPED AT 0. Without the clamp a -443 reading produces
-// ceil(455/18) = 26 computed entirely from garbage, and the ratio that comes
-// out the other end is a division by a number that was never true.
-//
-// NULL, NOT 0 AND NOT 1, WHEN CAPACITY IS UNKNOWABLE. A payload with no
-// uop_capacity gives a denominator nobody can compute, and both 0 and 1 render
-// as a real ratio somebody would draw a conclusion from. A demand whose
-// denominator is unknowable is a different state from one whose denominator is
-// 1, and the surface shows a dash for it.
+// expectedOrdersForThreshold is the system's stated intent at the falling edge:
+// ceil((threshold - opened_total) / capacity). opened_total is clamped at 0, or
+// a negative reading makes a count from garbage. NULL, not 0 or 1, when the
+// capacity is unknowable: both would render as a real ratio, and the surface
+// shows a dash.
+// PIN: TestThresholdEpisode_NegativeTotalClampsTheDenominator
+// PIN: TestThresholdEpisode_UnknowableDenominatorIsNull
 func (m *ThresholdMonitor) expectedOrdersForThreshold(b thresholdEntry, total int) (*int, string) {
 	p, err := m.eng.db.GetPayloadByCode(b.payloadCode)
 	if err != nil {

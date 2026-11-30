@@ -44,19 +44,13 @@ func (e *Engine) auditOrderNote(orderID int64, action, detail string) {
 	e.logFn("engine: order %d: %s", orderID, detail)
 }
 
-// terminateChaseLoop runs chaseUnterminatedOrders every minute.
-//
-// WHY A SWEEP, and not the status event. LifecycleService.CancelOrder ends the
-// order in Core whether or not the fleet took the terminate (it must: the order
-// is over for shingo either way) and only logs a refusal. The poller keeps
-// polling the vendor order, but it EMITS ONLY ON A STATE CHANGE — a robot the
-// fleet just keeps running produces one "Core refused cancelled -> in_transit"
-// log line and then silence. Silence cannot be subscribed to, so the condition
-// is checked directly (house rule: be able to notice, not only be told).
-//
-// The attempt counts are this goroutine's own and are never shared, so they
-// need no lock. Losing them on restart re-arms the chase, which is the safe
-// direction.
+// terminateChaseLoop runs chaseUnterminatedOrders every minute. A sweep, not
+// the status event: LifecycleService.CancelOrder ends the order in Core
+// whether or not the fleet took the terminate, and the poller emits only on a
+// state change, so a robot the fleet keeps running is one log line and then
+// silence, which cannot be subscribed to. The attempt counts are this
+// goroutine's own (no lock); losing them on restart re-arms the chase.
+// PIN: TestTerminateChase
 func (e *Engine) terminateChaseLoop() {
 	vc, ok := e.fleet.(fleet.VendorCommander)
 	if !ok {

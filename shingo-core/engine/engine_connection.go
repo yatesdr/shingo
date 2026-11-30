@@ -17,12 +17,10 @@ func (e *Engine) checkConnectionStatus() {
 	// Fleet
 	if err := e.fleet.Ping(); err == nil {
 		if e.fleetConnected.CompareAndSwap(false, true) {
-			// Take the pre-disconnect availability baseline before any
-			// downstream subscriber or goroutine has a chance to mutate
-			// state. Passing it through as a function argument decouples
-			// auto-resume from the 2-second refresh loop — which is about
-			// to start polling again now that fleetConnected is true and
-			// would otherwise race the resume handler for robotsCache.
+			// Take the pre-disconnect baseline before any subscriber can
+			// mutate state, and pass it as an argument: the refresh loop polls
+			// again now that fleetConnected is true and would otherwise race
+			// the resume handler for robotsCache.
 			baseline := e.takeReconnectBaseline()
 			e.Events.Emit(Event{Type: EventFleetConnected, Payload: ConnectionEvent{Detail: e.fleet.Name() + " connected"}})
 			e.loops.spawn(func() {
@@ -121,34 +119,17 @@ func (e *Engine) takeReconnectBaseline() map[string]bool {
 	return baseline
 }
 
-// autoResumeAfterFleetReconnect un-parks robots that RDS forced into
-// undispatchable state during a fleet-disconnect window. RDS auto-
-// parks every connected robot when its link drops; once RDS comes
-// back the robots stay parked until something explicitly resumes
-// them. Before this, every RDS blip (network hiccup, RDS restart)
-// required a manual click per robot in the operator UI to bring them
-// back online — otherwise they sat idle until someone noticed.
-//
-// Scope is intentionally narrow: a robot is only resumed when the
-// baseline shows it was Available=true before the disconnect AND it
-// is currently Available=false. Operator-paused robots
-// (Available=false before the blip) stay paused; robots in legitimate
-// fleet-side holds (low battery → typically Connected=false, etc.)
-// aren't touched because their pre-disconnect Available was already
-// false.
-//
-// baseline is captured synchronously at disconnect-detect (see
-// captureDisconnectBaseline) and handed in here, so this function is
-// a pure consumer of its argument — no hidden coupling to robotsCache
-// or robotRefreshLoop's 2-second polling cadence. A nil/empty
-// baseline (first connect after startup, or no robots tracked
-// before the disconnect) is the explicit no-op signal: refuse to
-// blanket-wake on cold boot.
-//
-// Failure modes log and continue. The baseline has already been
-// consumed by the caller, so this is a single attempt per reconnect
-// — operator UI is the manual fallback for any robot that didn't
-// auto-resume.
+// autoResumeAfterFleetReconnect un-parks robots RDS forced undispatchable
+// during a fleet-disconnect window: RDS parks every connected robot when its
+// link drops and leaves them parked when it returns. A robot is resumed only
+// if the baseline shows it Available before the disconnect and it is not now,
+// so operator-paused robots stay paused. baseline is captured at
+// disconnect-detect (captureDisconnectBaseline) and is this function's only
+// input; nil or empty (a cold boot) is a no-op, never a blanket wake. One
+// attempt per reconnect: failures log and continue, and the operator UI is
+// the fallback.
+// PIN: TestAutoResumeAfterFleetReconnect_ResumesOnlyPreviouslyAvailable
+// PIN: TestAutoResumeAfterFleetReconnect_NilBaselineNoOps
 func (e *Engine) autoResumeAfterFleetReconnect(baseline map[string]bool) {
 	if len(baseline) == 0 {
 		return

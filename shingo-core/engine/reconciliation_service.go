@@ -16,18 +16,13 @@ import (
 	"shingocore/store/recovery"
 )
 
-// ReconciliationService runs the periodic reconciliation loop plus
-// auto-confirm-stuck-delivered logic. db is declared as the
-// ReconciliationStore interface (see reconciliation_store.go); *store.DB
-// satisfies it structurally so engine wiring is unchanged.
-//
-// confirmDelivered is a late-bound callback the engine wires up after
-// the dispatcher is constructed (engine.New → engine.Start ordering).
-// AutoConfirmStuckDeliveredOrders calls it once per stuck order; the
-// production binding routes through dispatch.LifecycleService.ConfirmReceipt
-// so the (Delivered → Confirmed) actionMap entry fires fireCompleted →
-// EmitOrderCompleted. The old direct-DB path bypassed that emit, which
-// left Edge stranded at delivered.
+// ReconciliationService runs the periodic reconciliation loop and the
+// auto-confirm of stuck delivered orders. db is the ReconciliationStore
+// interface (reconciliation_store.go), which *store.DB satisfies. The
+// callbacks are late-bound by the engine once the dispatcher exists:
+// confirmDelivered, called once per stuck order, routes through
+// dispatch.LifecycleService.ConfirmReceipt so (Delivered → Confirmed) fires
+// fireCompleted and EmitOrderCompleted, and the Edge leaves delivered.
 type ReconciliationService struct {
 	db    ReconciliationStore
 	logFn LogFunc
@@ -55,14 +50,10 @@ type ReconciliationService struct {
 	burialTally func() service.BurialTally
 	// strandedBinSweep re-runs the A/B/C drop-point inference over every bin
 	// left at _TRANSIT with no claim, and re-checks every bin riding a robot's
-	// deck. Late-bound in engine.New like the callbacks above.
-	//
-	// THIS IS THE GUARANTEE; the terminal-event hook is the fast path
-	// (docs/ground-rules.md). A hook fires once and can be missed — a crash between the
-	// terminalize and the event, an Edge-driven cancel Core never saw as an
-	// event, a bin stranded by a code path nobody has thought of. This sweep
-	// asks the question of the world instead of of an event, so it also clears
-	// whatever was already stranded before any of this shipped.
+	// deck. Late-bound in engine.New like the callbacks above. It is the
+	// guarantee and the terminal-event hook the fast path: a hook fires once
+	// and can be missed (a crash between the terminalize and the event, a
+	// cancel Core never saw as an event), and this asks the world instead.
 	strandedBinSweep func()
 	// lastFolderShadow is the previous folder-recognition reading, so the sweep
 	// only speaks when the number has MOVED. See logFolderShadow.
@@ -128,11 +119,9 @@ func (s *ReconciliationService) Loop(stopCh <-chan struct{}, interval, autoConfi
 		// Its one caller passes cfg.Staging.SweepInterval (engine_lifecycle.go).
 		interval = config.DefaultStagingSweepInterval
 	}
-	// clock.Default(), not time.NewTicker. The cutoff comparison below already
-	// moved to clock.Now() and its comment explains why; the loop that drives
-	// it stayed on the wall. Half a conversion is what left auto-confirm (and
-	// the stuck-order abandon, since removed) firing at 1x against sim-time
-	// deadlines.
+	// clock.Default(), not time.NewTicker: the cutoff below compares against
+	// clock.Now(), and a loop on the wall clock would fire auto-confirm at 1x
+	// against sim-time deadlines.
 	ticker := clock.Default().NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -146,13 +135,10 @@ func (s *ReconciliationService) Loop(stopCh <-chan struct{}, interval, autoConfi
 				continue
 			}
 			if summary.Status != "ok" {
-				// `expired_staged_bins`, NOT `staged`. This field counts BINS whose
-				// staging expired (the staged_bin_expired anomaly); it has nothing to do
-				// with orders in status `staged`, which sit two fields to its left under
-				// `stuck`. The short label cost a live diagnosis on 2026-08-10: a pure
-				// staging deadlock — eight orders in status `staged`, robots parked at
-				// marks — was read off this line as `stuck=8 staged=0`, and the 0 was
-				// taken to mean no order was staged. It meant no BIN had expired.
+				// expired_staged_bins, not `staged`: it counts bins whose staging
+				// expired (the staged_bin_expired anomaly), not orders in status
+				// `staged`, which sit under `stuck`. A short label once read a staging
+				// deadlock (eight staged orders) as "staged=0".
 				s.logFn("engine: reconciliation status=%s anomalies=%d stuck=%d expired_staged_bins=%d stale_edges=%d outbox=%d dead_letters=%d",
 					summary.Status,
 					summary.TotalAnomalies,
@@ -191,19 +177,13 @@ func (s *ReconciliationService) Loop(stopCh <-chan struct{}, interval, autoConfi
 	}
 }
 
-// logBurialShadow reports the burial instrument, and it reports two different
-// kinds of thing on one line.
-//
-// The SOFT count is data: placements that buried a plan, which the design says
-// happen and the held-bin path turns into digs. It is silent at zero — a plant
-// where nothing ever buries a plan should not spend a line every sweep saying so,
-// and no burial-shadow lines in a week of journal is itself an answer.
-//
-// The BYPASS count is a should-be-zero, and it sits here beside the other
-// should-be-zeros for that reason. The burial guard refuses a placement in front
-// of a hard claim at the store-slot selector, so a non-zero bypass means a
-// placement path reached a lane without consulting it. It is logged even when the
-// soft count is zero, and it says so loudly.
+// logBurialShadow reports the burial instrument: two kinds of thing on one
+// line. The soft count is data (placements that buried a plan, which the
+// held-bin path turns into digs) and is silent at zero. The bypass count is a
+// should-be-zero: the burial guard refuses a placement in front of a hard
+// claim at the store-slot selector, so a non-zero bypass means a placement
+// path reached a lane without consulting it, logged loudly even when the soft
+// count is zero.
 func (s *ReconciliationService) logBurialShadow() {
 	if s.burialTally == nil {
 		return // not wired (tests, or a build without BinService)
@@ -218,13 +198,10 @@ func (s *ReconciliationService) logBurialShadow() {
 			"for %q followed by %q — split here so this line stays out of its own results.",
 			t.Bypass, head, tail)
 	}
-	// Non-zero and NOT a defect, so it is reported apart and without an
-	// expected-zero sentence. Until the PLAN §R.4 split, these were counted as
-	// bypasses and carried the "find the placement path" instruction, which was
-	// false for most of them: nothing to find, the claim did not exist yet. A
-	// should-be-zero that is never zero for reasons nobody can act on stops being
-	// read (law 9 from the other direction), and every BYPASS=3..5 reading since
-	// §R.4 was this population wearing the wrong sentence.
+	// Non-zero and not a defect, so reported apart, with no expected-zero
+	// sentence: there is nothing to find, the claim did not exist yet. A
+	// should-be-zero that is never zero for reasons nobody can act on stops
+	// being read.
 	if t.Churn > 0 {
 		s.logFn("burial-shadow CHURN=%d — approved-then-invalidated: the buried claim arrived AFTER "+
 			"the placing order was committed and driving, so no check at any Core moment could have "+
@@ -250,24 +227,12 @@ func (s *ReconciliationService) logBurialShadow() {
 		t.Soft, t.SoftLongestHeld.Round(time.Second), t.DigUncovered)
 }
 
-// logFolderShadow reports the folder-recognition window (§R.96 stage 0d), which
-// is what ARMS it: the tally is an in-process map, and until this existed
-// FolderShadowReport, FolderShadowTally and FolderShadowSampled had ZERO
-// readers anywhere in the tree. An instrument nobody can read is not running,
-// it is compiling — and the stage-1 cutover was going to be justified by a
-// number that could not be obtained.
-//
-// IT SPEAKS WHEN THE READING MOVES, not every sweep. Emitting the same three
-// numbers every reconciliation for a whole window is how a line stops being
-// read (law 9); emitting only on change means the LAST such line in the journal
-// is always the current reading, which is exactly what the cutover needs to
-// quote.
-//
-// AND IT SPEAKS AT ZERO SAMPLES, once, deliberately. Three of the seven sites
-// have unverified reachability, so "no site sampled" is a finding and not
-// silence — it distinguishes an instrument that is running and has seen nothing
-// from one that is not running at all, which is the distinction a check that
-// cannot tell whether it had input never makes.
+// logFolderShadow reports the folder-recognition window, which is what arms it:
+// the tally is an in-process map, and FolderShadowReport, FolderShadowTally and
+// FolderShadowSampled have no other reader. It speaks when the reading moves,
+// so the last such line in the journal is the current reading; and at zero
+// samples, once, since some sites have unverified reachability and "no site
+// sampled" is a finding that tells a running instrument from a dead one.
 func (s *ReconciliationService) logFolderShadow() {
 	line := service.FolderShadowLine()
 	if line == s.lastFolderShadow {
@@ -293,21 +258,12 @@ func (s *ReconciliationService) logFolderShadow() {
 		total, line, head, tail)
 }
 
-// logArrivalRefusals reports the arrival claim guard, and it belongs beside
-// logBurialShadow because it is the same kind of thing: a should-be-zero.
-//
-// A refusal means an order reached its destination carrying a bin the ledger says
-// it does not own — two orders pointed at one bin. Both known causes are fixed
-// (the swap-rebind clobber that mis-aimed a leg, and the ghost eviction that wiped
-// a live claim), so a non-zero count here is either a third cause or a regression
-// of one of those.
-//
-// Silent at zero, like the soft-burial count: a plant where this never fires
-// should not spend a line every sweep saying so, and no arrival-refusal lines in a
-// week of journal is itself the answer. THIS IS THE NUMBER the deferred
-// fail-vs-park disposition waits on (see arrival_guard.go) — if it stays zero, a
-// refusal is an impossible state and failing loud is cheap and right; if it
-// climbs, parking has to earn a releaser and a floor.
+// logArrivalRefusals reports the arrival claim guard, beside logBurialShadow
+// because it is the same kind of thing: a should-be-zero. A refusal means an
+// order reached its destination carrying a bin the ledger says it does not own;
+// both known causes (the swap-rebind clobber, the ghost eviction that wiped a
+// live claim) are fixed, so a non-zero count is a third cause or a regression.
+// Silent at zero. A refused delivery fails its order (arrival_guard.go).
 func (s *ReconciliationService) logArrivalRefusals() {
 	tally := ArrivalRefusalTally()
 	total := 0
@@ -395,31 +351,17 @@ func (s *ReconciliationService) AutoConfirmStuckDeliveredOrders(timeout time.Dur
 	return confirmed, nil
 }
 
-// AdvanceStuckReshuffleParents is the liveness backstop for compound (reshuffle)
-// parents left in `reshuffling` after ALL their children reached a terminal status —
-// a state that should be transient (a child→parent terminal event re-drives the
-// parent) but strands FOREVER when that event is missed: a Core crash between the
-// last child's terminal transition and AdvanceCompoundOrder, or the cancelled-child
-// vector, which has no child→parent event arm at all. For each such parent it
-// re-drives AdvanceCompoundOrder, which resumes (coordinated) / completes (plain) /
-// fails (a failed-or-cancelled child) the parent per the children's terminal states.
-// Idempotent: a parent advanced out of `reshuffling` is not re-selected next pass.
-//
-// OPEN PARENTS ARE NOT STUCK, they are mid-dig, so the predicate excludes them.
-// "All children terminal" stops meaning "finished" under the fold, where it is
-// the ordinary state between two moves of one reshuffle — and this sweep runs on
-// the PERIODIC ticker, not only at boot, so it would find each of those gaps
-// within a pass and complete a half-dug lane.
-//
-// This is the SECOND of the two guards, and not the load-bearing one.
-// AdvanceCompoundOrder refuses an open parent itself, and the poller and event
-// paths reach that refusal without ever coming through here — so correctness
-// does not rest on this line. What rests on it is the forensic record: without
-// it the sweep re-drives every open parent every pass and writes a
-// RecordRecoveryAction below claiming it rescued a stranded reshuffle. A
-// recovery log that fires when nothing was recovered destroys the same thing an
-// alarm that cannot fire destroys — the next reader's ability to believe it —
-// and it is arguably worse, because somebody will eventually count these.
+// AdvanceStuckReshuffleParents is the liveness backstop for compound
+// (reshuffle) parents left in `reshuffling` after all their children ended,
+// stranded when the child-to-parent event is missed (a crash before
+// AdvanceCompoundOrder) or never fires (a cancelled child has no such arm). It
+// re-drives AdvanceCompoundOrder for each, which resumes, completes or fails
+// the parent by its children's states; idempotent, since an advanced parent is
+// not re-selected. Open parents are mid-dig and excluded: AdvanceCompoundOrder
+// refuses one too, so what this exclusion keeps is the forensic record, a
+// recovery row written only when something was rescued.
+// PIN: TestAdvanceStuckReshuffleParents_ReDrivesOnlyStranded
+// PIN: TestAdvanceStuckReshuffleParents_SkipsOpenParent
 func (s *ReconciliationService) AdvanceStuckReshuffleParents() (int, error) {
 	rows, err := s.db.Query(`
 		SELECT p.id
@@ -460,13 +402,10 @@ func (s *ReconciliationService) AdvanceStuckReshuffleParents() (int, error) {
 		return 0, nil
 	}
 
-	// A THIRD REASON A PARENT IN THIS SET WAS NOT STUCK used to be filtered here:
-	// a service dig held its lane past its last blocker until the bin it uncovered
-	// was collected, which put it in `reshuffling`, sealed, with every child
-	// terminal — every clause of the SELECT above and none of the meaning. That
-	// hold is gone. A finished dig hands its corridor to the order collecting the
-	// bin and terminates on the ordinary path, so a dig appearing here is stuck in
-	// the plain sense this sweep was written for, and re-driving it is right.
+	// A finished dig hands its corridor to the order collecting the bin and
+	// ends on the ordinary path, so a dig in this set is stuck in the plain
+	// sense, and re-driving it is right.
+	// PIN: TestAdvanceStuckReshuffleParents_RescuesADigThatNamesATarget
 	advanced := 0
 	for _, id := range parentIDs {
 		if err := s.advanceCompound(id); err != nil {
