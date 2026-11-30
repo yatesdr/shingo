@@ -21,33 +21,16 @@ import (
 	"shingocore/store/reservations"
 )
 
-// scanner_pass_budget_docker_test.go — what one fulfillment scanner pass costs
-// in STATEMENTS, at a plant-shaped config. EVIDENCE, NOT A PIN.
+// scanner_pass_budget_docker_test.go: what one fulfillment scanner pass costs in
+// statements at a plant-shaped config, logged under a BUDGET: prefix. Evidence,
+// not a pin, except TestBudget_C2cGateEventLikeForLike, which asserts and runs
+// in every docker job. The fixture is a small plant: six storage slots (four
+// holding one payload), seven line nodes, six retrieves and one move into
+// storage, measured over three passes (the dispatching pass, a re-ask, the
+// steady state). TestBudget_ScannerPass, TestBudget_C2cQueuedGroupDrops and
+// TestBudget_C2cGroupGateEvent skip unless BUDGET_COUNTS is set:
 //
-// The numbers are logged under a BUDGET: prefix and recorded, with the phase
-// they were taken at, in the Stage A BUDGETS.md. Most of the file asserts no
-// count: a cost is measured once and written down, and a pin exists only for a
-// statement a change ADDS. The exception is TestBudget_C2cGateEventLikeForLike,
-// which fails when the group's slot state is read more than once in one event. The unification phases change what a pass does
-// (one-step acquire, then a new ladder), so this harness is the before-and-after
-// instrument for that and nothing more.
-//
-// THE FIXTURE is shaped like a small plant rather than a unit case: six storage
-// slots (four holding bins of one payload, two empty), seven line nodes, six
-// retrieves to six lines and one move of a bin off a line into storage, all
-// waiting for the scanner. Three passes are measured. The first finds material
-// for some and not the rest, so it is the pass that dispatches; the second
-// re-asks and can still dispatch an order that lost a race inside the first; the
-// third is the steady state, where what is left is waiting.
-//
-// THE THREE THAT ASSERT NOTHING RUN ON DEMAND: TestBudget_ScannerPass,
-// TestBudget_C2cQueuedGroupDrops and TestBudget_C2cGroupGateEvent skip unless
-// BUDGET_COUNTS is set (skipUnlessBudgetCounts), as the Edge's choreography
-// budgets and TestReleaseCosts do. Their only checks are their fixtures' (each
-// MustNoErr, quiesce's Fatalf, `fixture: occupy lane`), so no gate run could
-// fail on a number they print. TestBudget_C2cGateEventLikeForLike asserts, and
-// runs in every docker step and every CI docker job. To read the BUDGET: lines:
-// BUDGET_COUNTS=1 go test -tags docker -count=1 -run TestBudget_ -v ./engine/
+//	BUDGET_COUNTS=1 go test -tags docker -count=1 -run TestBudget_ -v ./engine/
 
 // budgetCountsEnv runs the instruments that assert nothing (the file header).
 // The Edge's choreography budgets read the same name.
@@ -176,26 +159,19 @@ func TestBudget_ScannerPass(t *testing.T) {
 	}
 }
 
-// ── C2c (Lane C): TWO MORE SCENARIOS FOR THIS HARNESS (DESIGN-C2c §8) ──────
+// Two more scenarios for this harness, evidence rather than pins, for what the
+// flat fixture above does not exercise (the lane gate, asIntent's group
+// re-choice):
 //
-// EVIDENCE, NOT PINS, written before Lane C's source (D13 "cost check before
-// source") and counted at the base. The flat fixture above exercises neither
-// the lane gate nor asIntent's group re-choice, which are what C2c changes.
+//	(i)  ten queued complex orders, each with one group drop into a two-lane
+//	     marked group, parked on a named pickup that has no bin: asIntent
+//	     should stay at or under +3 reads per queued order per pass;
+//	(ii) N waiters at one group's waiting spot, each refused at its own lane,
+//	     then one pickout from another lane through the real subscriber: the
+//	     group's slot state should be read once per group per gate event.
 //
-// (i)  C2b item 7's shape (REPORT-wedge-rulings-2026-10-08 §3): ten queued
-//      complex orders, each with one group drop into a two-lane marked group,
-//      parked on a named pickup that has no bin. The C2b harness that produced
-//      "101 steady / 10 per queued order per pass" was not found in the tree, so
-//      it is rebuilt here. The budget it serves: asIntent at or under +3 reads per
-//      queued order per pass (brief, Lane C costs).
-// (ii) N waiters at one group's waiting spot, each refused at its own lane, then
-//      ONE pickout from another lane of the group through the engine's real
-//      subscriber. The budget it serves: the group's slot state read once per
-//      group per gate event (DESIGN-C2c §8: ActiveGateCandidates scans N+2 today,
-//      1 under C2c).
-//
-// They run on demand (see the file header):
-// BUDGET_COUNTS=1 go test -tags docker -count=1 -run TestBudget_C2c -v ./engine/
+// They run on demand:
+//	BUDGET_COUNTS=1 go test -tags docker -count=1 -run TestBudget_C2c -v ./engine/
 
 // c2cBudgetGroup is a group marked by its spot (testdb.MarkGroup: <group>-WAIT)
 // with `lanes` lanes of `depth` slots each, [0] the mouth.
@@ -382,28 +358,20 @@ func TestBudget_C2cGroupGateEvent(t *testing.T) {
 	c2cBudgetOutcomes(t, db, "budg-waiter-")
 }
 
-// ── RULINGS-C2c-run-through §3.3: the gate event's reads, like for like ──────
-//
-// TestBudget_C2cGroupGateEvent above measured two different events (at the
-// base its pickout released nobody, after C2c it released one), so its two
-// numbers were not a comparison. These are: one fixture, two events, each the
-// same event at the base and after.
+// The gate event's reads, like for like: one fixture, two events.
 //
 //	releases-nobody  N waiters at G's spot, each pencilled in its own lane and
 //	                 each lane holding another robot; the last lane full and
 //	                 holding a robot too. Its mouth bin leaves (the pickout):
 //	                 every lane a waiter could take is occupied, so nobody goes.
 //	releases-one     the same, and the event is lane 0's robot finishing (its
-//	                 order completes): waiter 0 goes into lane 0 — at the base by
-//	                 the lane's re-bind and its append, after C2c by the group's
-//	                 choice and the release hand — and the others stay.
+//	                 order completes): waiter 0 goes into lane 0 by the group's
+//	                 choice and the release hand; the others stay.
 //
-// AND THE PIN THE RULING ASKS FOR: the group's slot state is read ONCE per
-// event, however many waiters ask (the per-pass cache serves every waiter after
-// the first at 0 reads). A statement that reads the group's per-lane store slots
-// is counted, either spelling: the per-owner read it replaced (one per
-// waiter, deleted by the rework) and the one read
-// (nodes.ReadGroupSlotState). RED at 56a702c6: four per event.
+// It pins that the group's slot state is read once per event, however many
+// waiters ask (the per-pass cache serves the rest at 0 reads), counting every
+// statement that reads the group's per-lane store slots
+// (nodes.ReadGroupSlotState).
 
 // c2cGateEventFixture builds the like-for-like fixture and returns the counting
 // engine's store, its counter and backend, the group's lanes and slots, the

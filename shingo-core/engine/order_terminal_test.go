@@ -8,13 +8,10 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestOrderIsTerminal_FailsClosed pins the arm that made this worth extracting.
-//
-// protocol.IsTerminal("") is TRUE — the empty string has no outgoing transitions
-// — so every caller that reads a status straight off a row it did not verify is
-// one bad load away from treating an unknown order as finished. Two callers in
-// this package act on that answer irreversibly, and only one of them carried the
-// check.
+// TestOrderIsTerminal_FailsClosed pins orderIsTerminal's fail-closed arm: a nil
+// order and an unset status are not terminal, though protocol.IsTerminal("")
+// is true. reapplyRefused skips its re-apply on a terminal order, so an order
+// row that did not load must not read as finished.
 func TestOrderIsTerminal_FailsClosed(t *testing.T) {
 	// The premise, asserted rather than assumed: if this ever stops being true the
 	// predicate below is redundant and this test says so instead of quietly passing.

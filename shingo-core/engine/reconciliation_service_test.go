@@ -118,27 +118,12 @@ func TestAdvanceStuckReshuffleParents_ReDrivesOnlyStranded(t *testing.T) {
 	}
 }
 
-// TestAdvanceStuckReshuffleParents_SkipsOpenParent is the SECOND sealedness
-// guard, and deliberately not the load-bearing one — AdvanceCompoundOrder
-// refuses an open parent itself, and the poller and event paths reach that
-// refusal without coming through this sweep at all.
-//
-// What rests on this predicate is the forensic record. Without it the sweep
-// selects every open parent on every pass — it runs on the periodic ticker, not
-// only at boot — re-drives it into a refusal, and writes a RecordRecoveryAction
-// saying it rescued a reshuffle stranded in `reshuffling`. Nothing was
-// stranded and nothing was rescued. An alarm that fires when nothing happened
-// costs the same thing as one that cannot fire when something did: the next
-// reader stops believing it. Somebody will eventually count these rows.
-//
-// DESIGN §16 rule 7: the open parent here satisfies every other clause of the
-// predicate — status `reshuffling`, has children, all of them terminal — so
-// sealedness is the only thing that can exclude it. A fixture with a pending
-// child would be excluded by the clause that already existed and would pass
-// with this guard removed.
-//
-// The parent is opened through the production writer; nothing opens one on its
-// own until the fold lands (5c), so the fixture is ahead of the trigger.
+// TestAdvanceStuckReshuffleParents_SkipsOpenParent pins the second sealedness
+// guard: AdvanceCompoundOrder refuses an open parent itself, so what rests on
+// this predicate is the forensic record, a recovery row written only when a
+// stranded reshuffle was rescued. The open parent satisfies every other clause
+// (reshuffling, children, all terminal), so sealedness alone can exclude it;
+// it is opened through the production writer.
 //
 // MUTATION (verified): drop `AND NOT p.open_for_children` from the predicate.
 // This fires with advanced = [open, sealed] — both selected — and the message
@@ -181,28 +166,12 @@ func TestAdvanceStuckReshuffleParents_SkipsOpenParent(t *testing.T) {
 	}
 }
 
-// TestAdvanceStuckReshuffleParents_RescuesADigThatNamesATarget is the deletion
-// of a carve-out, pinned so it cannot come back by accident.
-//
-// A service dig used to hold its lane past its last blocker until the bin it
-// uncovered was collected, which left it sealed, in `reshuffling`, with every
-// child terminal — every clause of this sweep's SELECT and none of its meaning.
-// So the sweep learned to skip such a parent, or it would have re-driven a
-// working dig into AdvanceCompoundOrder's refusal and written an
-// advance_stuck_reshuffle recovery row every pass, forever.
-//
-// THE HOLD IS GONE. A finished dig hands its corridor to the live demand in the
-// episode it was raised for and terminates on the ordinary path, so a dig
-// sitting in `reshuffling` with every child terminal is stuck in exactly the
-// plain sense this sweep was written for — and re-driving it is the rescue, not
-// a false record of one.
-//
-// THE FIXTURE IS THE OLD TEST'S, UNCHANGED, AND THE EXPECTATION IS INVERTED.
-// Both parents name a target slot and differ only in whether a bin is still
-// standing there, which was the whole of the deleted predicate. Both must now be
-// re-driven: the sweep does not ask that question any more, and a parent whose
-// target bin is still standing would otherwise be the one row it silently
-// refused to rescue.
+// TestAdvanceStuckReshuffleParents_RescuesADigThatNamesATarget pins that a
+// dig naming a target is re-driven like any stranded parent: a finished dig
+// hands its corridor to the live demand and ends on the ordinary path, so one
+// in reshuffling with every child ended is stuck. Both parents name a target
+// slot and differ only in whether a bin still stands there; both must be
+// re-driven.
 //
 // MUTATION: restore the `if owes { continue }` arm. This fires with advanced =
 // [collected] alone — the parent whose target bin is still standing is skipped,
@@ -284,14 +253,10 @@ func TestReconciliationService_Summary_StuckOrderDegrades(t *testing.T) {
 	testdb.SetupTestData(t, db)
 	svc := newReconService(t, db)
 
-	// Seed an order the fleet has (`dispatched`, naming its job) and backdate it
-	// past the stuck-age threshold (30 minutes). Must be older than
-	// stuckOrderAge in store/reconciliation.go.
-	//
-	// BOTH CLOCKS, and the second one is the one that counts: the detector reads
-	// the last STATUS TRANSITION (an order_history row), falling back to
-	// created_at for an order that has never transitioned, which this is. An
-	// updated_at-only fixture describes an order that has just progressed.
+	// Seed an order the fleet has (`dispatched`, naming its job), older than
+	// stuckOrderAge (store/reconciliation.go). Both clocks: the detector reads
+	// the last status transition (an order_history row), falling back to
+	// created_at for an order that never transitioned, as this one.
 	order := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID = "stuck-uuid"
 		o.StationUID = "line-1"
@@ -385,12 +350,9 @@ func TestReconciliationService_ListAnomalies_StuckOrder(t *testing.T) {
 		o.StationUID = "line-1"
 		o.OrderType = "retrieve"
 	}, testdb.FleetHas("sg-anom-uuid"))
-	// AGE IS AGE SINCE THE LAST TRANSITION. active_order_stuck keys on an
-	// order_history row now, with orders.created_at as the fallback for one that
-	// has never transitioned — which this is — so backdating updated_at alone
-	// describes an order that has JUST progressed and correctly raises nothing.
-	// Same translation store/reconciliation's own fixtures took; this package was
-	// not run when they did, so these two went red on main unnoticed.
+	// Age is age since the last transition: active_order_stuck keys on an
+	// order_history row, falling back to orders.created_at, so backdating
+	// updated_at alone describes an order that just progressed.
 	if _, err := db.Exec(
 		`UPDATE orders SET updated_at = NOW() - INTERVAL '2 hours',
 		                   created_at = NOW() - INTERVAL '2 hours' WHERE id = $1`, order.ID); err != nil {
@@ -797,14 +759,9 @@ func TestReconciliationService_AutoConfirm_SkipsNonDelivered(t *testing.T) {
 
 func TestReconciliationService_AutoConfirm_NoHookIsSafe(t *testing.T) {
 	t.Parallel()
-	// If confirmDelivered is nil (service built outside Engine), the
-	// auto-confirm path must not panic — it logs and returns 0. The
-	// status transition is the callback's job; without one wired,
-	// there's nothing to do. Production always wires it from
-	// engine.New (see engine.go), so this branch is purely defensive
-	// for bare unit fixtures and the Loop's first tick before Start
-	// completes (the Loop is itself started inside Start, but the
-	// invariant is still worth guarding).
+	// With confirmDelivered nil (a service built outside Engine), auto-confirm
+	// must not panic: it logs and returns 0. Production wires it in engine.New;
+	// this guards bare fixtures and a first Loop tick before Start completes.
 	db := testDB(t)
 	testdb.SetupTestData(t, db)
 	svc := newReconService(t, db)

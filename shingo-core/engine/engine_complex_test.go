@@ -20,18 +20,11 @@ import (
 // Each test exercises a failure mode or edge case specific to complex orders
 // (StepsJSON-based fleet block generation, ApplyComplexPlan, wait/release).
 
-// --- Test: Complex order cancel mid-transit ---
-//
-// Scenario: A complex order (pickup → dropoff → wait → pickup → dropoff) is
-// dispatched and the robot is in transit (RUNNING). The operator cancels the
-// order. The bin was claimed by ApplyComplexPlan and is physically on the robot.
-//
-// Expected: The order is cancelled. The bin claim is released. An auto-return
-// order is created to bring the bin back to its origin. No bin is permanently
-// stuck.
-//
-// Why this matters: Operators cancel orders regularly. If the cancel path doesn't
-// release the claim and create a return, the bin becomes invisible to the system.
+// TestComplexOrder_CancelMidTransit pins an operator cancel of a complex order
+// (pickup → dropoff → wait → pickup → dropoff) while the robot is RUNNING with
+// the bin ApplyComplexPlan claimed on its deck: the order ends cancelled, the
+// claim is released, and no auto-return order is created; the bin is left
+// unclaimed for recovery.
 func TestComplexOrder_CancelMidTransit(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -120,7 +113,7 @@ func TestComplexOrder_CancelMidTransit(t *testing.T) {
 // Scenario: A complex order is dispatched, robot starts moving (RUNNING),
 // then the fleet reports FAILED (robot breakdown, obstacle, emergency stop).
 //
-// Expected (post failed-order-recovery, commit bdd6f9b): rds.StateFailed
+// Expected: rds.StateFailed
 // maps to StatusFaulted (non-terminal grace-period). Bin claim persists
 // while the order is in grace; auto-return is still suppressed (bin
 // position is uncertain mid-transit). Terminal transition to StatusFailed
@@ -260,22 +253,13 @@ func TestComplexOrder_EmptyPostWaitRelease(t *testing.T) {
 	}
 }
 
-// --- Test: Complex order redirect doesn't update StepsJSON (TC-48) ---
-//
-// OBSERVATIONAL TEST: This test always passes. It uses t.Logf (not t.Errorf)
-// to document current redirect-vs-StepsJSON behavior. When the underlying
-// bug is fixed, convert the Logf calls to assertions.
-//
-// Scenario: A complex order with a wait (pickup A → dropoff B → wait →
-// pickup B → dropoff C) is dispatched. While the order is staged (dwelling),
-// the operator sends a redirect to change delivery from C to D.
-// HandleOrderRedirect updates DeliveryNode in the DB, but StepsJSON still
-// has "dropoff C" in the post-wait steps. When HandleOrderRelease fires,
-// it reads StepsJSON and creates fleet blocks with the OLD destination.
-//
-// Expected: This test documents the bug — the fleet gets blocks with old
-// node C, not new node D. The test verifies whether the redirect actually
-// takes effect in the post-wait phase.
+// TestComplexOrder_RedirectStaleStepsJSON is observational: it always passes,
+// logging with t.Logf what a redirect does to a staged complex order's
+// post-wait steps. A complex order (pickup A → dropoff B → wait → pickup B →
+// dropoff C) dwells, and the operator redirects delivery from C to D:
+// HandleOrderRedirect updates DeliveryNode, but StepsJSON still names C, which
+// HandleOrderRelease reads to build the post-wait blocks. When that is fixed,
+// turn the Logf calls into assertions.
 func TestComplexOrder_RedirectStaleStepsJSON(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -337,26 +321,15 @@ func TestComplexOrder_RedirectStaleStepsJSON(t *testing.T) {
 	}
 }
 
-// --- Test: Ghost robot — supply pickup finds no bin (TC-49) ---
+// TestComplexOrder_GhostRobotNoBin pins a complex order whose pickup node has
+// no bins at all (the source emptied before the scanner reached it): the
+// pre-wait supply pickup parks the order queued, waiting_for_material, and the
+// scanner re-runs the widening each tick. The ghost-robot guards hold under
+// the park: the order is not terminal, BinID is nil, no vendor order and no
+// auto-return order is created.
 //
-// Scenario: A complex order specifies a pickup at a node, but the node
-// has no bins at all — the source was emptied externally before this
-// dispatch tick (plant case: operator pulled the bin to quality hold
-// after the order was queued but before the scanner picked it up).
-//
-// Expected (C(ii) supply widening): the pre-wait supply pickup PARKS the
-// order queued/waiting_for_material — material may yet arrive, and the
-// scanner re-runs the widening every tick until it does (or the operator
-// abandons). This replaced the terminal-skip disposition (which itself
-// replaced Failed): the skip fed the swap-peer cancel cascade and the
-// autoreorder re-fire loop (Springfield 2026-07-21).
-//
-// The ghost-robot guards are the part that must never regress, and they
-// hold under the park exactly as they did under the skip:
-// 1. Order stays queued with code waiting_for_material (no terminal lie)
-// 2. BinID = nil
-// 3. No vendor order created (no fleet interaction while parked)
-// 4. No auto-return order created
+// Scar: the earlier terminal-skip disposition fed the swap-peer cancel cascade
+// and the auto-reorder re-fire loop at Springfield.
 func TestComplexOrder_GhostRobotNoBin(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -384,12 +357,9 @@ func TestComplexOrder_GhostRobotNoBin(t *testing.T) {
 
 	order := testdb.RequireOrder(t, db, "cx-ghost-1")
 
-	// Source genuinely empty → PARK, not a terminal. The order waits for
-	// material with the scoped queue code; the scanner retries it every
-	// tick and the operator can abandon a changeover-linked one.
-	// A complex order is born `pending` and parks `queued` when the hand is
-	// short, which is exactly what a dry source means. What this test is about is
-	// that it PARKED rather than terminalized, and under which code.
+	// A dry source parks rather than terminalizes: the order is born
+	// `pending` and parks `queued`, waiting for material under the scoped
+	// queue code; the scanner retries it every tick.
 	if !protocol.IsAcquiring(order.Status) {
 		t.Fatalf("status = %q, want it waiting (dry supply source must park as waiting_for_material, never terminal)", order.Status)
 	}
@@ -467,13 +437,9 @@ func TestComplexOrder_ConcurrentSameNodeDoubleClaimRace(t *testing.T) {
 		t.Errorf("order1 status = %q, want dispatched", order1.Status)
 	}
 
-	// Second order must NOT have claimed the bin — that's the load-bearing
-	// invariant this test guards (no ghost robot, no double-claim). The parking
-	// SHAPE has evolved: Phase 4 queued order2 at the dropoff-capacity gate;
-	// the reserve/confirm split makes the reserve find the sole bin already taken
-	// and park order2 `queued` (hold-and-retry — the contested bin frees when order1
-	// completes). Either failed or queued is acceptable — what matters
-	// is that the bin and order2 are NOT double-claimed.
+	// The second order must not have claimed the bin (no ghost robot, no
+	// double claim). The reserve finds the sole bin taken and parks order2
+	// `queued` until order1 completes; failed or queued is acceptable.
 	if order2.Status != dispatch.StatusFailed && order2.Status != dispatch.StatusQueued {
 		t.Errorf("order2 status = %q, want failed/queued (no bin available after order1 claimed it)", order2.Status)
 	}
@@ -623,19 +589,13 @@ func TestComplexOrder_SequentialBackfill(t *testing.T) {
 	}
 }
 
-// --- TC-56: Sequential Removal (Order A) — wait/release lifecycle ---
-//
-// Pattern from BuildSequentialRemovalSteps:
-//
-//	wait(CoreNode) → pickup(CoreNode) → dropoff(OutboundDest)
-//
-// Robot drives to line and holds (RDS BinTask=Wait), operator releases, picks
-// up old bin, delivers to outbound destination. ApplyComplexPlan iterates ALL
-// steps (including post-wait) and finds the pickup(lineNode) step, claiming
-// the bin there.
-//
-// Expected: 1 pre-wait block (Wait), staged order. After release: 3 total blocks.
-// After completion: bin at outbound dest.
+// TestComplexOrder_SequentialRemoval pins the wait/release lifecycle of
+// BuildSequentialRemovalSteps, wait(CoreNode) → pickup(CoreNode) →
+// dropoff(OutboundDest): the robot holds at the line (RDS BinTask=Wait), the
+// operator releases, it lifts the old bin and delivers it. ApplyComplexPlan
+// reads every step, post-wait included, and claims the bin at the line. One
+// pre-wait block and a staged order; three blocks after release; the bin at
+// the outbound destination after completion.
 func TestComplexOrder_SequentialRemoval(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -829,18 +789,11 @@ func TestComplexOrder_TwoRobotSwap_Resupply(t *testing.T) {
 	}
 }
 
-// --- TC-58: Two-Robot Swap Removal (Order B) ---
-//
-// Pattern from BuildTwoRobotSwapSteps orderB:
-//
-//	wait(CoreNode) → pickup(CoreNode) → dropoff(OutboundDest)
-//
-// Same structure as sequential removal but in the two-robot context.
-// Robot drives to node and holds (RDS BinTask=Wait). ApplyComplexPlan
-// finds the post-wait pickup and claims the bin.
-//
-// Expected: 1 pre-wait block (Wait), staged. After release: 3 blocks.
-// After completion: bin at outbound dest.
+// TestComplexOrder_TwoRobotSwap_Removal pins BuildTwoRobotSwapSteps' order B,
+// wait(CoreNode) → pickup(CoreNode) → dropoff(OutboundDest), the sequential
+// removal's shape in the two-robot context: one pre-wait block and staged,
+// three blocks after release, the bin at the outbound destination after
+// completion.
 func TestComplexOrder_TwoRobotSwap_Removal(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1022,35 +975,17 @@ func TestComplexOrder_StagingAndDeliver(t *testing.T) {
 	}
 }
 
-// --- TC-60: Single-Robot 9-Step Swap ---
-//
-// Pattern from BuildSingleSwapSteps — the most complex production pattern:
+// TestComplexOrder_SingleRobotSwap pins BuildSingleSwapSteps, one robot
+// swapping two bins in one trip:
 //
 //	pickup(source) → dropoff(inStaging) → wait(line)
 //	→ pickup(line) → dropoff(outStaging) → pickup(inStaging)
 //	→ dropoff(line) → pickup(outStaging) → dropoff(outDest)
 //
-// One robot swaps two bins in a single trip. It stages the new bin at inbound
-// staging, drives to line and holds (RDS BinTask=Wait), operator releases,
-// swaps old for new, then delivers the old bin to outbound destination.
-//
-// This test validates the order_bins junction table fix for multi-bin
-// complex orders. Two bins are tracked:
-//   - newBin: storage → inStaging → lineNode (final dest, step 7)
-//   - oldBin: lineNode → outStaging → outboundDest (final dest, step 9)
-//
-// The fix:
-//   - ApplyComplexPlan populates order_bins with per-bin destinations computed
-//     by resolvePerBinDestinations (bin flow simulation through the step list)
-//   - handleMultiBinCompleted moves each bin to its per-step destination via
-//     ApplyMultiBinArrival (single atomic transaction)
-//   - Both bins are unclaimed on the success path
-//
-// Previously failed (OPEN defect) because Order.BinID is *int64 (single bin)
-// and handleOrderCompleted only processed one bin via BinService.ApplyArrival.
-//
-// Expected: 3 pre-wait blocks, staged order. After release: 9 total blocks.
-// Both bins at correct destinations, both unclaimed.
+// The new bin goes storage → inStaging → line (its last drop, step 7) and the
+// old one line → outStaging → outboundDest (step 9), each settled at its own
+// drop by its row. Three pre-wait blocks and staged; nine after release; both
+// bins at their drops and unclaimed.
 func TestComplexOrder_SingleRobotSwap(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1171,10 +1106,8 @@ func TestComplexOrder_SingleRobotSwap(t *testing.T) {
 		t.Fatalf("status = %q, want confirmed", order.Status)
 	}
 
-	// Fixed Defect 1: newBin should be at lineNode (step 8 destination).
-	// The order_bins junction table records per-bin destinations computed by
-	// resolvePerBinDestinations. handleMultiBinCompleted moves each bin to
-	// its correct destination instead of using Order.DeliveryNode.
+	// newBin is at lineNode, its row's last drop, not Order.DeliveryNode:
+	// each cart settles where its own row sets it down.
 	newBin, _ = db.GetBin(newBin.ID)
 	if newBin.NodeID == nil {
 		t.Error("new bin has no node after completion")
@@ -1186,15 +1119,9 @@ func TestComplexOrder_SingleRobotSwap(t *testing.T) {
 		t.Errorf("new bin claimed_by = %v, want nil (claim released by ApplyMultiBinArrival)", newBin.ClaimedBy)
 	}
 
-	// Lineside delivery: bin must be "staged" (not "available").
-	// resolveNodeStaging marks lineside bins as staged so FindSourceBinFIFO
-	// can't poach them; the bin stays staged until the next cycle's
-	// ApplyComplexPlan claims it (ApplyComplexPlan intentionally allows
-	// staged bins per TC-24a) or operator action releases it.
-	//
-	// Previously the WaitIndex>0 override forced this to "available", which
-	// allowed unloader/loader auto-requests to grab lineside bins via
-	// FindSourceBinFIFO. Override removed 2026-04-14.
+	// A lineside delivery is "staged", not "available": resolveNodeStaging
+	// marks it so FindSourceBinFIFO cannot poach it, and it stays staged until
+	// the next cycle's ApplyComplexPlan claims it or a person releases it.
 	if newBin.Status != "staged" {
 		t.Errorf("new bin status = %q, want staged (lineside delivery — protected from FindSourceBinFIFO)", newBin.Status)
 	}
@@ -1221,34 +1148,20 @@ func TestComplexOrder_SingleRobotSwap(t *testing.T) {
 	}
 }
 
-// =============================================================================
-// Double-wait complex order — Phase 3 evacuate flow prerequisite
+// TestComplexOrder_DoubleWait pins a complex order with two waits, the
+// evacuate changeover's shape:
 //
-// This test verifies that a complex order with TWO wait steps is handled
-// correctly by the Core dispatcher. The evacuate changeover flow requires:
+//	pickup(Storage) → dropoff(Line) → wait₁ → pickup(Line) → dropoff(Storage) → wait₂ → pickup(Storage) → dropoff(Line)
 //
-//   pickup(Storage) → dropoff(Line) → wait₁ → pickup(Line) → dropoff(Storage) → wait₂ → pickup(Storage) → dropoff(Line)
-//
-// Expected lifecycle:
-//   1. Dispatch: 2 pre-wait blocks (pickup Storage, dropoff Line), order staged
-//   2. Drive RUNNING → WAITING: status "staged"
-//   3. First release: appends 2 blocks (pickup Line, dropoff Storage), order
-//      remains staged (second wait still ahead)
-//   4. Drive RUNNING → WAITING: status "staged" again
-//   5. Second release: appends 2 blocks (pickup Storage, dropoff Line), order
-//      marked complete
-//   6. Drive RUNNING → FINISHED: order "delivered"
-//
-// If this test FAILS, the dispatcher's wait-splitting logic only handles a
-// single wait and Phase 3 evacuate orders cannot ship safely.
-// =============================================================================
-
+// Two pre-wait blocks and staged; the first release appends two blocks and the
+// order stays staged (a wait is still ahead); the second appends two and
+// marks it complete; FINISHED makes it delivered.
 func TestComplexOrder_DoubleWait(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	_, lineNode, bp := testdb.SetupTestData(t, db)
 	// A store holding two bins, so not a STOR slot: a STOR node is one
-	// carrier's at a time for a complex step as for a plain order (2026-10-25),
+	// carrier's at a time for a complex step as for a plain order,
 	// and a drop there while the second bin still stands would wait.
 	storageNode := &nodes.Node{Name: "DW-STORE", Enabled: true}
 	testutil.MustNoErr(t, db.CreateNode(storageNode), "the store")

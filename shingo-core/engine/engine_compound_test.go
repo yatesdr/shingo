@@ -30,27 +30,15 @@ import (
 // Each test exercises the NGRP lane reshuffle pipeline: buried bin detection,
 // PlanReshuffle, AdvanceCompoundOrder, lane locks, and child lifecycle management.
 
-// driveLegRunToFinish drives one leg the way the FLEET drives it, including the
-// state a dwelling robot actually reports.
-//
-// ── WHY "WAITING" IS NOT AN EMBELLISHMENT ─────────────────────────────────
-//
-// A dig leg ships UNSEALED under the outbound dwell: [pickup, wait] and no
-// destination. The robot picks, comes to the shallowest slot of the lane it is
-// digging, and parks on the Wait block — which RDS reports as WAITING, which
-// MapState turns into `staged`, which is what makes Core choose a destination and
-// append the tail. A fixture that jumps RUNNING → FINISHED skips the only moment
-// at which the leg acquires somewhere to go, so the bin lands nowhere and the
-// compound stalls with a leg that "finished" without moving anything.
-//
-// It is asked of the ORDER rather than assumed of the leg: a retrieve tail is
-// sealed and never parks, and driving a wait state for it would be a fixture
-// telling a lie about the fleet. IsGateStaged is the same predicate the evaluator
-// and the floor use, so the fixture and production agree on who dwells.
-//
-// The pickup block finishes before the robot parks on the Wait block, as it
-// does at the plant: the blocker is lifted into transit first, and a dig leg is
-// released only once it has lifted.
+// driveLegRunToFinish drives one leg the way the fleet does, including the
+// state a dwelling robot reports. A dig leg ships unsealed under the outbound
+// dwell ([pickup, wait], no destination): the robot parks on the Wait block,
+// RDS reports WAITING, MapState makes it `staged`, and that is when Core
+// chooses a destination and appends the tail, so a RUNNING → FINISHED jump
+// would land the bin nowhere. It asks the order (IsGateStaged, the evaluator's
+// and the floor's predicate) rather than assuming the leg dwells: a sealed
+// retrieve tail never parks. The pickup block finishes before the park, as a
+// dig leg is released only once it has lifted.
 func driveLegRunToFinish(t *testing.T, db *store.DB, sim *simulator.SimulatorBackend, childID int64, vendorID string) {
 	t.Helper()
 	sim.DriveState(vendorID, "RUNNING")
@@ -70,18 +58,12 @@ func driveLegRunToFinish(t *testing.T, db *store.DB, sim *simulator.SimulatorBac
 // Buried bin reshuffle through engine pipeline
 // =============================================================================
 
-// --- Buried bin: FIFO triggers reshuffle of buried bin via compound order ---
-//
-// Setup: NGRP -> LANE -> 3 slots. Blocker at depth 1 (newer), target at depth 2 (older).
-// FIFO detects buried target as older than any accessible bin -> BuriedError ->
-// planBuriedReshuffle -> compound order with child steps:
-//  1. unbury: move blocker (depth 1) -> shuffle slot
-//  2. retrieve: move target (depth 2) -> line node
-//
-// No restock — the blocker lies in the shuffle slot where the unbury parked it.
-//
-// Drives each child through the fleet simulator lifecycle, verifying that the
-// compound order advances correctly and the target bin arrives at the line.
+// TestBuriedBin_ReshuffleViaEngine pins a buried FIFO target reshuffled through
+// the engine: NGRP -> LANE -> 3 slots, the blocker at depth 1 (newer), the
+// target at depth 2 (older), so FIFO raises a BuriedError and the planner
+// writes a compound of an unbury (blocker to a shuffle slot) and a retrieve
+// (target to the line), with no restock. Each child is driven through the
+// simulator and the target must arrive at the line.
 func TestBuriedBin_ReshuffleViaEngine(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -273,22 +255,16 @@ func TestReshuffle_ChildAutoConfirmsWithoutReceipt(t *testing.T) {
 	}
 }
 
-// --- Test: Compound children dispatch sequentially, one robot at a time ---
+// TestCompound_SequentialChildDispatch_NoDeliveredCascade pins that FINISHED
+// advances a compound by exactly one child: robot-internal children
+// auto-confirm on Delivered, and fireCompleted fires on both (*, Delivered) and
+// (Delivered, Confirmed), so a double advance would launch two robots into one
+// corridor. Three children (two unburies, one retrieve), walked across all.
 //
-// Replays the 2026-05-27 compound #51 production scenario, now 3 children
-// (2 unbury + 1 retrieve; no restock). fireCompleted fires on BOTH
-// (*, Delivered) and (Delivered, Confirmed), so before the
-// sibling-in-flight guard each child caused two AdvanceCompoundOrder
-// calls — one when the fleet reported FINISHED, another when the edge
-// confirmed receipt. Combined with the redundant advanceCompound call
-// in planning_service.go, three robots dispatched into the same
-// cross-aisle corridor at compound creation.
-//
-// Pinning behavior (post-#3): robot-internal children auto-confirm on
-// Delivered, so FINISHED advances the compound by exactly one child. The
-// immediate next child dispatches; the one AFTER it must stay Pending until
-// its own predecessor finishes. Walked across all 3 children; if the
-// double-advance regresses, two robots launch into the corridor at once.
+// Scar: a production compound of this shape once dispatched three robots into
+// one cross-aisle corridor at creation: each child advanced the parent twice,
+// on FINISHED and again on the Edge's confirm, plus a redundant advance at
+// planning.
 func TestCompound_SequentialChildDispatch_NoDeliveredCascade(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -390,19 +366,10 @@ func TestCompound_SequentialChildDispatch_NoDeliveredCascade(t *testing.T) {
 			}
 		}
 
-		// AT MOST ONE CHILD INSIDE THE LANE. This replaces the cascade guard,
-		// which asserted that child i+2 still had an empty VendorOrderID while
-		// child i+1 was in flight — i.e. that no two children were ever
-		// dispatched at once. That property is deliberately retired: two legs of
-		// one reshuffle overlapping is the point of the change, and
-		// TestCompound_TwoChildrenInFlightAtOnce asserts the overlap positively.
-		//
-		// What must NOT happen is two legs inside the lane together, and that is
-		// a statement about the lane, so it is read from the lane: the occupancy
-		// rows, which are taken at dispatch and released when a leg places its
-		// bin. The 2026-05-27 failure it inherits — several robots sent into one
-		// corridor — is caught here exactly as it was before, while legitimate
-		// overlap no longer trips it.
+		// At most one child inside the lane: two legs of one reshuffle may
+		// overlap (TestCompound_TwoChildrenInFlightAtOnce), but not inside the
+		// lane together, so it is read from the lane's occupancy rows, taken
+		// at dispatch and released when a leg places its bin.
 		occupants, oerr := reservations.OccupantsOf(db.DB, sc.Lane.ID)
 		if oerr != nil {
 			t.Fatalf("read lane occupants after sibling %d: %v", child.Sequence, oerr)
@@ -421,20 +388,13 @@ func TestCompound_SequentialChildDispatch_NoDeliveredCascade(t *testing.T) {
 	}
 }
 
-// --- Test: Compound child failure mid-reshuffle — blocker stranding ---
-//
-// Scenario: A 2-step reshuffle is in progress (unbury blocker → retrieve
-// target; no restock). Step 1 completes: blocker moved to shuffle slot. Step 2
-// (retrieve target) fails — robot breaks down. The fleet's FAILED puts the leg
-// in faulted, a grace period, and nothing has terminated yet.
-//
-// Key question: The blocker bin is now physically at the shuffle slot (moved by
-// completed step 1). Its claim was released on completion. Is it visible to
-// normal operations? Can it be retrieved? Or is it orphaned?
-//
-// Expected, during that grace period: the blocker bin is at the shuffle slot,
-// the parent is not terminal and the lane stays locked. What follows the
-// grace's expiry is not driven here.
+// TestCompound_ChildFailureMidReshuffle_BlockerStranding pins the grace period
+// after a reshuffle's second step fails: a 2-step reshuffle (unbury, then
+// retrieve) whose retrieve robot breaks down after the unbury completed. The
+// fleet's FAILED puts the leg in faulted, so nothing has terminated: the
+// blocker must stand at its shuffle slot, visible and unclaimed, the parent
+// must not be terminal, and the lane stays locked. What follows the grace's
+// expiry is not driven here.
 func TestCompound_ChildFailureMidReshuffle_BlockerStranding(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -531,13 +491,9 @@ func TestCompound_ChildFailureMidReshuffle_BlockerStranding(t *testing.T) {
 		t.Logf("child %d (seq %d): status=%s", c.ID, c.Sequence, c.Status)
 	}
 
-	// KEY CHECK: blocker bin at shuffle slot — step 1 completed cleanly,
-	// so the blocker should be parked at the shuffle slot regardless of
-	// the step-2 failure. Under the new contract (failed-order-recovery,
-	// commit bdd6f9b) RDS FAILED maps to faulted (non-terminal) so claims
-	// on the in-flight target bin persist during grace; the blocker
-	// however was claimed by step 1 which is already confirmed, so its
-	// claim should have been released at step-1 completion.
+	// The blocker stands at its shuffle slot whatever step 2 did: RDS FAILED
+	// maps to faulted (non-terminal), so the target's claim persists through
+	// grace, but the blocker's claim was released when step 1 confirmed.
 	blockerBin, _ = db.GetBin(blockerBin.ID)
 	t.Logf("blocker final: node=%v claimed=%v status=%s", blockerBin.NodeID, blockerBin.ClaimedBy, blockerBin.Status)
 	if blockerBin.NodeID == nil || *blockerBin.NodeID != shuffleSlot.ID {
@@ -556,24 +512,13 @@ func TestCompound_ChildFailureMidReshuffle_BlockerStranding(t *testing.T) {
 	}
 }
 
-// --- Test: Two-robot swap full lifecycle (3-step compound) ---
-//
-// Scenario: An NGRP lane has 3 bins. The target is at depth 3 (deepest),
-// with 2 blockers at depth 1 and 2. FIFO detects the buried target and
-// triggers a reshuffle with 3 steps:
-//  1. Unbury blocker-1 (depth 1) → shuffle-1
-//  2. Unbury blocker-2 (depth 2) → shuffle-2
-//  3. Retrieve target (depth 3) → line node
-//
-// No restock — the blockers lie in the shuffle slots the unbury parked them in.
-// Deepest-first shuffle-slot selection (findShuffleSlots) keeps the lane packed
-// without a restock pass. FIFO is unaffected because FindSourceFIFO keys on
-// loaded_at age, not slot depth, so a bin in a different slot keeps its order.
-//
-// This is the full two-robot swap pattern. The test verifies:
-// - All 3 children created and dispatched sequentially
-// - Target arrives at line, both blockers out of their lane slots
-// - All claims released, lane lock freed, parent completed
+// TestCompound_TwoRobotSwap_FullLifecycle pins a 3-step reshuffle end to end:
+// an NGRP lane of 3 bins, the target deepest, two blockers above it, so the
+// plan is unbury, unbury, retrieve, with no restock (findShuffleSlots picks
+// deepest-first, and FindSourceFIFO keys on loaded_at, so FIFO order holds).
+// All 3 children dispatch in turn, the target reaches the line, both blockers
+// leave their lane slots, every claim is released, the lane lock freed and
+// the parent completed.
 func TestCompound_TwoRobotSwap_FullLifecycle(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -677,19 +622,11 @@ func TestCompound_TwoRobotSwap_FullLifecycle(t *testing.T) {
 	}
 }
 
-// --- Test: Cancel parent compound order while child is in-flight ---
-//
-// Scenario: A reshuffle compound order is in progress. Child 1 (unbury) is
-// dispatched and the robot is RUNNING. The operator cancels the parent order
-// (not the child). Does the in-flight child's fleet order get cancelled?
-// Does the lane lock release?
-//
-// This exercises the cancel path for compound parents, which is different
-// from HandleChildOrderFailure (that's triggered by fleet failure on a child).
-//
-// Expected: Parent and all children cancelled. Lane lock released. Bins
-// unclaimed. The child's fleet order should be cancelled (or at minimum,
-// the order record is marked cancelled).
+// TestCompound_CancelParentWhileChildInFlight pins the cancel path for a
+// compound parent, apart from HandleChildOrderFailure (a fleet failure on a
+// child): child 1 (an unbury) is RUNNING when the operator cancels the parent.
+// The parent and every child must end cancelled, the lane lock released and
+// the bins unclaimed, the child's fleet order cancelled or at least its row.
 func TestCompound_CancelParentWhileChildInFlight(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -774,22 +711,14 @@ func TestCompound_CancelParentWhileChildInFlight(t *testing.T) {
 	}
 }
 
-// --- Test: AdvanceCompoundOrder skips failed children — premature completion (TC-51) ---
-//
-// Scenario: a two-leg dig (unbury the blocker, retrieve the target). While the
-// unbury is out, the retrieve leg waits its turn with no vendor order, and its
-// source node is cleared, as a damaged row would have it. The unbury's landing
-// advances the compound, which fails that leg ("missing source node") and
-// advances past it to the chapter's end.
-//
-// Expected: the parent does not complete over the failed leg, and is not left
-// in reshuffling either. The demand goes back to be re-planned, and the blocker
-// lies at its shuffle slot, unclaimed.
-//
-// Scope: the failed leg is the chapter's last one. This test does not cover a
-// failed leg with another still pending behind it. Nor does it pin the advance
-// that follows the failure inside advanceCompound: the unbury's own completion
-// re-drives the compound, so the test stays green with that advance removed.
+// TestCompound_AdvanceSkipsFailedChild_PrematureCompletion pins that a parent
+// does not complete over a failed leg: a two-leg dig whose waiting retrieve
+// leg loses its source node (a damaged row), so the unbury's landing advance
+// fails it ("missing source node"). The parent must not complete nor stay in
+// reshuffling: the demand goes back to be re-planned, the blocker at its
+// shuffle slot, unclaimed. Scope: the failed leg is the chapter's last, and
+// the advance after the failure is not pinned (the unbury's completion also
+// re-drives the compound).
 //
 // MUTATION (verified), in dispatch/compound.go:
 //   - skip the stopped-short arm of advanceCompoundChapterEnd: the parent
@@ -848,7 +777,7 @@ func TestCompound_AdvanceSkipsFailedChild_PrematureCompletion(t *testing.T) {
 
 	// The re-planned parent may already be pending, dispatched or on its robot.
 	// Its chapter closes on the engine's re-drive of the failed leg, off the
-	// goroutine that ended it (study round 5, section 2, point 2), so wait for
+	// goroutine that ended it, so wait for
 	// it to leave reshuffling before reading it.
 	testutil.AssertEventually(t, 5*time.Millisecond, 30*time.Second, func() bool {
 		return testdb.RequireOrder(t, db, "skip-reshuffle-1").Status != dispatch.StatusReshuffling
@@ -887,27 +816,18 @@ func blankNodeName(t *testing.T, db *store.DB, nodeID int64) {
 	testutil.MustNoErr(t, err, "blank the node's name")
 }
 
-// --- Test: a dig through a nameless slot in a lane (docket B1) ---
+// TestCompound_DigThroughANamelessSlotInALane pins how the advance ends a leg
+// through a nameless slot: a lane three deep, full, the wanted bin deepest;
+// under the open dig the middle slot loses its name (blankNodeName) and its
+// unbury its pickup, the leg the planner now refuses to write
+// (TestCompound_NoBinIsMovedForADigThroughANamelessSlot). Its turn ends it
+// through the failure door naming the slot by id, the retrieve behind it is
+// cancelled unsent, and the order fails with that sentence once the first
+// unbury has set its bin down.
 //
-// Scenario: a lane three deep with a bin on every slot, the wanted bin
-// deepest. The buried bin is requested, and under the open dig the middle
-// slot loses its name (blankNodeName) and its unbury its pickup: the leg a
-// plan through a nameless slot wrote before the planner refused one
-// (TestCompound_NoBinIsMovedForADigThroughANamelessSlot), which the advance
-// still has to end. The first unbury is driven to its landing.
-//
-// The middle unbury has no pickup and its slot no name, so no re-plan can give
-// it one. Its turn ends it through the failure door with the slot named by id,
-// the retrieve behind it is cancelled and never sent, and the order fails with
-// that sentence once the first unbury has set its bin down (study round 5,
-// section 2).
-//
-// Before B1's fix this order planned the same dig again and again with no
-// timer (pinned 2026-11-25, 6 of 6: pending and reshuffling alternating, three
-// legs and then two a re-plan, no robot sent after the first), its own row
-// saying the plan went stale: the nameless leg was ended by a store write that
-// told nobody, and the advance went on to the retrieve, which admission refused
-// behind the nameless slot's bin.
+// Scar: the order re-planned the same dig with no timer, pending and
+// reshuffling alternating, no robot sent after the first: the nameless leg was
+// ended by a store write that told nobody, and admission refused the retrieve.
 func TestCompound_DigThroughANamelessSlotInALane(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1001,18 +921,12 @@ func TestCompound_DigThroughANamelessSlotInALane(t *testing.T) {
 	testdb.AssertBinUnclaimed(t, db, sc.TargetBin.ID)
 }
 
-// --- Test: a dig whose first move is through a nameless slot, from the intake (docket B1) ---
-//
-// The lane two deep, the front slot with no name, the wanted bin behind it. The
-// request's acquire plans inside the scanner's lock (the intake runs in
-// Scanner.Door), and the planner refuses the dig: no leg is written, the order
-// fails naming the slot by id, nothing moves and the lane is not taken.
-//
-// It was the lock-context check study round 5 asked for before B1's fix: at
-// ed166e4c the planner still wrote this dig, so its first leg was ended through
-// the failure door, and the door's subscribers ran, under scanMu, green under
-// -tags docker,lockcheck. Since the planner's refusal that path is not reached
-// from a nameless slot; under lockcheck this now covers the refusal at intake.
+// TestCompound_ANamelessFrontSlotFailsTheOrderBeforeAnyMove pins the refusal
+// at intake: a lane two deep, the front slot nameless, the wanted bin behind
+// it. The request's acquire plans inside the scanner's lock (Scanner.Door), and
+// the planner refuses the dig: no leg is written, the order fails naming the
+// slot by id, nothing moves and the lane is not taken. Under
+// -tags docker,lockcheck it covers that path's lock context too.
 func TestCompound_ANamelessFrontSlotFailsTheOrderBeforeAnyMove(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1050,9 +964,8 @@ func TestCompound_ANamelessFrontSlotFailsTheOrderBeforeAnyMove(t *testing.T) {
 	testdb.AssertBinUnclaimed(t, db, sc.TargetBin.ID)
 }
 
-// --- Test: no bin is moved for a dig through a nameless slot (docket B1, point 5) ---
-//
-// The lane pin's lane: three deep, a bin on every slot, the wanted bin deepest,
+// TestCompound_NoBinIsMovedForADigThroughANamelessSlot pins the planner's
+// refusal on the lane pin's lane: three deep, a bin on every slot, the wanted bin deepest,
 // the middle slot with no name before the bin is asked for. A dig through it
 // cannot finish (its unbury would copy the blank), so the planner refuses it,
 // as it refuses a blocker on a switched-off node, and the order fails at once
@@ -1106,22 +1019,13 @@ func legsByID(t *testing.T, db *store.DB, parentID int64) []*orders.Order {
 	return legs
 }
 
-// --- Test: a dig's last leg names a node that is not there (docket B1, pin 3) ---
-//
-// Scenario: a two-leg dig (unbury the blocker, retrieve the target). While the
-// unbury is out, the line's node is renamed, so the retrieve leg names a
-// delivery node that no longer resolves. The unbury is driven to its landing.
-// (Not the target's slot: a lane's re-drive finds a held leg by its node's
-// name, ListHeldLegParentsInLane, so a leg whose pickup was renamed is reached
-// only at the unbury's landing, after the carry this pin is about.)
-//
-// Expected, and the rule that must hold through B1's fix: a leg that can never
-// be built fails the order with the leg's own sentence, and a person can read
-// which node to fix on the order itself. The blocker lies at its shuffle slot.
-//
-// AND THE ORDER WAITS FOR THE UNBURY (study round 5, section 2, point 3): the
-// retrieve is refused once the unbury has left the lane with its bin, and the
-// order is failed, and its lane let go, only once the unbury has set it down.
+// TestCompound_UnknownNodeOnTheLastLeg_FailsTheOrderWithTheLegsSentence pins a
+// leg that can never be built: a two-leg dig whose line node is renamed while
+// the unbury is out, so the retrieve names a node that no longer resolves (not
+// the target's slot: a held leg is re-driven by its node's name,
+// ListHeldLegParentsInLane). The order fails with the leg's own sentence, the
+// blocker at its shuffle slot, and only once the unbury has left the lane and
+// set its bin down is the order failed and its lane let go.
 func TestCompound_UnknownNodeOnTheLastLeg_FailsTheOrderWithTheLegsSentence(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1211,16 +1115,13 @@ func TestCompound_UnknownNodeOnTheLastLeg_FailsTheOrderWithTheLegsSentence(t *te
 	testdb.AssertBinUnclaimed(t, db, sc.TargetBin.ID)
 }
 
-// --- Test: the fleet fails a leg while a sibling carries its bin (docket B1, pin 4) ---
-//
-// Scenario: a two-leg dig. The unbury lifts the blocker and leaves the lane
-// with it, which lets the retrieve go out behind it. The fleet then fails the
-// retrieve (FAILED, and the grace expiring) with the unbury still carrying.
-//
-// Expected, and what B1's fix must not change (gate 1): the carrying leg is
-// not cancelled and sets its bin down; the order is not failed. It goes back to
-// be planned, saying which leg failed, and its own acquire sends it for the
-// bin, which nothing stands in front of any more.
+// TestCompound_FleetFailsALegWithASiblingCarrying_TheOrderReplans pins a fleet
+// failure behind a carrying leg: in a two-leg dig the unbury leaves the lane
+// with the blocker, the retrieve goes out behind it, and the fleet fails the
+// retrieve (FAILED, the grace expiring) with the unbury still carrying. The
+// carrying leg is not cancelled and sets its bin down; the order is not
+// failed but goes back to be planned, saying which leg failed, and its own
+// acquire sends it for the now-unblocked bin.
 func TestCompound_FleetFailsALegWithASiblingCarrying_TheOrderReplans(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1455,9 +1356,8 @@ func materialNotices(t *testing.T, db *store.DB) []materialNotice {
 	return out
 }
 
-// TestDigLegNotices_TheRetrieveLegSpeaksAsTheStationsOrder is the owner's
-// ruling on a dig leg's notices (seventh answers A4, STOPS 10): split by what
-// the leg carries. A station's retrieve finds its bin behind two others in a
+// TestDigLegNotices_TheRetrieveLegSpeaksAsTheStationsOrder pins a dig leg's
+// notices, split by what the leg carries. A station's retrieve finds its bin behind two others in a
 // lane, and Core digs: two legs move the blockers to the group's shuffle slots
 // and the third brings the station's bin to the line. Every leg's UUID is one
 // Core minted, which the station has no row for.
@@ -1525,13 +1425,11 @@ func TestDigLegNotices_TheRetrieveLegSpeaksAsTheStationsOrder(t *testing.T) {
 		t.Fatalf("the station's retrieve is %s after the dig, want %s", parent.Status, dispatch.StatusConfirmed)
 	}
 
-	// toStation is what the station's order was told, each distinct notice
-	// once; counts is how many of each kind were sent. The landing is sent
-	// once too: the completion net, which runs on the leg's delivered and
-	// again on its confirm, finds the bin already at its drop and then the leg
-	// ended, and re-applies nothing (reapplyRefused asks a child as it asks
-	// any order). Each re-apply used to announce the landing again, three in
-	// all, which the Edge takes as re-landings of the bin it bound (H.4).
+	// toStation is each distinct notice the station's order was told, once;
+	// counts is how many of each kind were sent. The landing is sent once: the
+	// completion net runs on the leg's delivered and its confirm, and finds the
+	// bin at its drop, then the leg ended (reapplyRefused), and the Edge would
+	// take a repeat as a re-landing of the bin it bound.
 	var toStation []string
 	counts := map[string]int{}
 	for _, n := range materialNotices(t, db) {
@@ -1569,17 +1467,13 @@ func TestDigLegNotices_TheRetrieveLegSpeaksAsTheStationsOrder(t *testing.T) {
 	}
 }
 
-// TestSpeaksAs_OneAnswerForEveryAsker is "which order a notice about an order
-// names", asked by every reader that asks it: the engine's notices
-// (orderTheEdgeHolds: a dig leg's lift and delivered, a bin's return after a
-// cancel), the landing's read (plantclaims.ResolveLandingAddress) and the bins
-// feed (orders.ListInFlightByDeliveryNodes). A station-unaware child, a dig
-// leg, whose UUID Core minted and the station holds no row for, names its
-// parent, the order the station placed; every other order names itself. A
-// home clear's leg is station-known: the station is sent its row
-// (dispatch AfterClearIssue), so it names itself. It was three spellings: the
-// engine walked any child to its root, the landing made one hop for a leg that
-// projects to a station, and the feed named any child's parent.
+// TestSpeaksAs_OneAnswerForEveryAsker pins one answer to "which order a notice
+// about an order names" for every reader that asks: the engine's notices
+// (orderTheEdgeHolds), the landing's read (plantclaims.ResolveLandingAddress)
+// and the bins feed (orders.ListInFlightByDeliveryNodes). A station-unaware
+// child (a dig leg, its UUID Core-minted) names its parent, the order the
+// station placed; every other order names itself, a home clear's leg included
+// (the station is sent its row, dispatch AfterClearIssue).
 func TestSpeaksAs_OneAnswerForEveryAsker(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

@@ -47,20 +47,11 @@ func TestHandleStoreBlockCompleted_RecordsIntermediateStore(t *testing.T) {
 	}
 	testutil.MustNoErr(t, db.CreateOrder(ord), "create complex order")
 
-	// The full line bin being stored and the empty being retrieved — both
-	// claimed by the order (in flight). Each cart's row names its lift and its
-	// set-down in the plan.
-	//
-	// THE STORED BIN IS SEEDED AT _TRANSIT, because that is where a bin about to
-	// be dropped actually is. It was seeded at the LINE node — its source — which
-	// is a state that cannot occur: a dropoff places a bin the robot is holding,
-	// and holding it is exactly what the pickup handler in this file records by
-	// moving it to _TRANSIT. The fixture was modelling a bin being put down
-	// without ever having been picked up, and it passed only because the resolver
-	// it exercised never asked where the bin was.
-	//
-	// The retrieve bin stays at the line node: it has NOT been picked yet, which
-	// is the whole point of the last two assertions.
+	// The full line bin being stored and the empty being retrieved, both
+	// claimed by the order, each row naming its lift and set-down. The stored
+	// bin is seeded at _TRANSIT, where a bin about to be dropped is (the
+	// pickup handler puts it there); the retrieve bin stays at the line node,
+	// not yet picked, which the last two assertions read.
 	var transitID int64
 	testutil.MustNoErr(t, db.DB.QueryRow(`SELECT id FROM nodes WHERE name='_TRANSIT'`).Scan(&transitID),
 		"lookup _TRANSIT")
@@ -90,26 +81,11 @@ func TestHandleStoreBlockCompleted_RecordsIntermediateStore(t *testing.T) {
 	testdb.RequireBinAtNode(t, db, binRetr.ID, lineNode.ID)
 	testdb.RequireBinClaimedBy(t, db, binRetr.ID, ord.ID)
 
-	// Idempotent: replaying the same store block is a no-op, and retaining the
-	// claim does not weaken that. resolveDropoffBin resolves by "the bin at
-	// _TRANSIT under this order's claim" — a bin that has been set down is no
-	// longer at _TRANSIT, so the replay matches nothing regardless of who holds
-	// it. Idempotency is a property of WHERE the bin is, not of whether it is
-	// claimed.
-	//
-	// Worth stating because it was not obvious: keeping the claim looked like it
-	// must break this, and an explicit "already at this node, skip" guard was
-	// written here on that assumption. Disabling the guard changed no observable
-	// behaviour, which is how the assumption was found to be wrong. The guard is
-	// gone; this assertion is what stands in its place.
-	//
-	// Asserted on updated_at rather than on the end state, because the end state
-	// is identical either way: a re-applied store would move the bin to the node
-	// it is already on. The row's timestamp is the only DB-visible difference —
-	// and it stands in for the one that actually costs something, the duplicate
-	// UOP adjustment this handler sends to Edge on every non-skipped pass. That
-	// send has no observation seam in these tests (newTestEngine runs with
-	// MsgClient nil), so this is the closest available pin on the same path.
+	// Idempotent: a replayed store block is a no-op, the claim kept or not,
+	// because resolveDropoffBin wants the bin in hand and a set-down bin is
+	// not. Asserted on updated_at, the only DB-visible difference (the end
+	// state is the same either way), standing in for the duplicate UOP
+	// adjustment a re-applied store would send, which has no seam here.
 	var beforeReplay time.Time
 	testutil.MustNoErr(t, db.DB.QueryRow(`SELECT updated_at FROM bins WHERE id=$1`, binStore.ID).Scan(&beforeReplay),
 		"read updated_at before replay")
@@ -131,20 +107,15 @@ func TestHandleStoreBlockCompleted_RecordsIntermediateStore(t *testing.T) {
 	}
 }
 
-// TestHandleStoreBlockCompleted_StagingDropResolvesThroughItsRow is the
-// three-pinned-robots wedge, reproduced.
+// TestHandleStoreBlockCompleted_StagingDropResolvesThroughItsRow pins that a
+// set-down at an intermediate staging node resolves through its row's drop
+// step: a two_robot swap drops its bin at the cell's inbound staging node on
+// the way and picks it up again from there.
 //
-// A two_robot swap drops its bin at the cell's INBOUND STAGING node on the way
-// to the cell, then picks it up again from staging. The junction records PICKUP
-// rows only — node_name is where a bin is picked, dest_node where it finally
-// goes — so NO row's dest_node is ever the staging node. The old resolver
-// matched on dest_node, found nothing, logged "no in-flight claimed bin matched"
-// and returned: the bin was never recorded at staging, the order's OWN next step
-// (a pickup there) had nothing to pick, and it sat at its wait holding an AMR.
-// Every lift is a row now, so the set-down at staging is a row's drop step.
-//
-// Measured on the lane-stress rig 2026-08-11: orders 7 and 10 staged from the
-// first minute of the run to the end of the soak, one robot each.
+// Scar: the resolver matched on the junction's dest_node, which is never the
+// staging node, so the bin was never recorded at staging, the order's own next
+// pickup had nothing to pick, and on the lane-stress rig orders sat at their
+// wait holding an AMR from the first minute of the run to the end.
 //
 // MUTATION (fires): resolve by matching a junction row whose dest_node equals
 // the location, and the bin is never recorded at staging.
@@ -271,27 +242,14 @@ func TestHandleStoreBlockCompleted_SkipsFinalDelivery(t *testing.T) {
 }
 
 // TestBinRoundTrip_IntermediateStoreThenFinalDelivery pins the whole journey a
-// swap's carrier actually makes: picked, PUT DOWN at staging, picked up again,
-// delivered to the line. Nothing covered both halves before, and that gap is
-// exactly how fe252c57 shipped.
+// swap's carrier makes: picked, set down at staging, picked up again,
+// delivered to the line. A store is not a handoff: the order is still
+// responsible for the carrier and coming back for it, so it must not lose the
+// bin by setting it down mid-plan.
 //
-// That commit fixed the first half — resolveDropoffBin had not matched these
-// shapes, so the intermediate store silently no-op'd and the bin never landed
-// at staging. Recording the store correctly then broke the second half:
-// ApplyArrival unclaims, and applyBinArrivalForOrder's teleport guard refuses
-// an unclaimed bin. The bin stopped stranding at staging and started stranding
-// at _TRANSIT instead — one symptom traded for a worse one.
-//
-// Measured on the lane-stress rig, same plant and window, clean seed both ways:
-//
-//	                     5077373e (pre)   78824192 (post)
-//	teleport skips             1                10
-//	bins stranded              1                13
-//	unrecorded stores         12                 0
-//
-// The invariant this test defends is that an order does not lose its bin by
-// setting it down mid-plan. A store is not a handoff: the order is still
-// responsible for that carrier and is coming back for it.
+// Scar: recording the intermediate store correctly broke the second half:
+// ApplyArrival unclaimed the bin and the delivery's teleport guard refused it,
+// so bins stopped stranding at staging and stranded at _TRANSIT instead.
 func TestBinRoundTrip_IntermediateStoreThenFinalDelivery(t *testing.T) {
 	t.Parallel()
 
@@ -345,31 +303,17 @@ func TestBinRoundTrip_IntermediateStoreThenFinalDelivery(t *testing.T) {
 	testdb.RequireBinAtNode(t, db, carried.ID, lineNode.ID)
 }
 
-// TestResolvePickupBin_IntermediateRePickupTakesTheBinThatIsThere is the
-// regression for the wrong-bin resolution that wedged both single_robot cells
-// of the demo plant within three minutes of every seeded run.
+// TestResolvePickupBin_IntermediateRePickupTakesTheBinThatIsThere pins that a
+// re-pickup names the cart standing there: a single_robot swap parks the fresh
+// carrier at inbound staging (step 2) and collects it at step 6, and parks the
+// spent one at outbound staging (step 5) and collects it at step 8; each
+// re-lift has its own row (domain.Lifts). The step-6 pickup must move the
+// fresh carrier to _TRANSIT and leave the spent one where it is.
 //
-// THE SHAPE. A single_robot swap is one order carrying two bins. It parks the
-// FRESH carrier at InboundStaging (step 2) and collects it again at step 6; it
-// parks the SPENT one at OutboundStaging (step 5) and collects it again at step
-// 8. The junction was written at ALLOCATION time and named the allocator's
-// endpoints, so neither re-pickup had a junction row — and the single-bin
-// fallback answered with order.BinID WITHOUT ASKING WHERE THAT BIN IS. The walk
-// writes every lift as a row now (domain.Lifts), the re-lifts included, so the
-// re-pickup at InboundStaging names the fresh carrier by its own row.
-//
-// So the step-6 pickup at InboundStaging resolved to the spent carrier sitting
-// at OutboundStaging, and the step-7 dropoff then recorded the SPENT carrier
-// onto the line — with the spent carrier's count, which is what Edge binds and
-// charges PLC ticks against. Worse for the cell: step 8 lifted that same bin
-// off again, so the line position read EMPTY from step 8 onward and the level
-// sweep minted a bare move into a position physically holding the fresh
-// carrier. The move holds there forever and the cell never swaps again.
-//
-// RED at the tree before the fix: bin SPENT moves to _TRANSIT and bin FRESH
-// stays at inbound staging — the exact inversion measured as
-// "transit: bin 24 entered _TRANSIT (order 8, block sg-8-…-b7 @ SLN_005)"
-// while bin 24 was at SLN_006 and bin 7 was the one at SLN_005.
+// Scar: with no row for a re-lift, the fallback named order.BinID wherever it
+// was, so the spent carrier went onto the line with its own count, the line
+// read empty from step 8, and both single_robot cells of the demo plant wedged
+// within three minutes of every seeded run.
 func TestResolvePickupBin_IntermediateRePickupTakesTheBinThatIsThere(t *testing.T) {
 	t.Parallel()
 
@@ -460,22 +404,11 @@ func TestResolvePickupBin_ASingleCartLiftsThroughItsRow(t *testing.T) {
 }
 
 // TestHandleStoreBlockCompleted_IntermediateDropoffCarriesRealFromNode pins
-// the From side of the intermediate-dropoff BinUpdatedEvent.
-//
-// This emitter used to send FromNodeID 0 deliberately, to keep "threshold replenishment's
-// produce-on-storage-exit check" from firing — a subscriber that was deleted
-// in 2026-08, so the zero silenced nobody. Worse, 0 is not a real node id: a
-// reader cannot tell "arrives from _TRANSIT" from "emitter did not know", and
-// the CMS subscriber grew its EITHER-END guard partly around that ambiguity.
-// The bin genuinely leaves _TRANSIT — a real, addressable node — so the event
-// now says so, and this test holds it to that.
-//
-// The lane gate is the one live reader of FromNodeID (it evaluates the lane on
-// either side of a move); _TRANSIT resolves to no lane, so the behavioural
-// delta of this change is nil — verified per subscriber at 3098a615. The pin
-// exists because "nil either way" is exactly the kind of fact a later refactor
-// re-derives from the zero and gets wrong: reverting to 0 would reintroduce a
-// sentinel that means nothing, silently.
+// the From side of the intermediate-dropoff BinUpdatedEvent: the bin leaves
+// _TRANSIT, a real node, and the event says so; 0 would be a sentinel a reader
+// cannot tell from "emitter did not know". The lane gate, the one live reader
+// of FromNodeID, resolves _TRANSIT to no lane, so the value changes no
+// behaviour today, which is why it needs a pin.
 //
 // MUTATION: restore `FromNodeID: 0` at the emit site and this fails.
 func TestHandleStoreBlockCompleted_IntermediateDropoffCarriesRealFromNode(t *testing.T) {

@@ -146,27 +146,12 @@ func mustGetOrigin(t *testing.T, db *store.DB, originID string) *store.DemandOri
 	return got
 }
 
-// THE SWEEP'S ENTIRE REASON TO EXIST, and the test is built to be able to fail.
-//
-// SyncRegistry replaces a station's whole demand_registry in one transaction
-// and emits a RegistryChange only when a threshold VALUE moved. Two of its
-// three call sites discard the change list outright, and a row deleted by hand in
-// Postgres emits nothing at all. What is reproduced here is the general shape: the
-// registry loses a binding and no notification path is invoked — not broken with
-// a flag or a stub, simply never called. You cannot wire up an absence.
-//
-// THIS USED TO BE THE STALE-EDGE REAPER SPECIFICALLY, and that reaper no longer
-// exists: a silent Edge is not evidence that Core's own loader derivation
-// changed, so the stale pass leaves demand_registry alone (see
-// engine/demand_stale_station_test.go, which pins that it does). The
-// SyncDemandRegistry(station, nil) below is still the right STIMULUS — it is the
-// cheapest way to make a binding vanish with nothing firing — but it now stands
-// for the general shape rather than for a production path that empties a station
-// on a timer.
-//
-// Without the sweep this episode stays open forever: the monitor's rising edge
-// only runs for bindings that still exist, the doors only evaluate payloads
-// somebody told them about, and nothing else looks.
+// TestDemandReconciler_ClosesWhatNoNotificationPathEverSees pins the sweep's
+// reason to exist: the registry loses a binding with no notification path
+// invoked (SyncDemandRegistry(station, nil), the cheapest way to make a
+// binding vanish with nothing firing), and the open episode must still close.
+// Without the sweep it stays open: the rising edge runs only for bindings that
+// exist, and the doors evaluate only payloads somebody named.
 func TestDemandReconciler_ClosesWhatNoNotificationPathEverSees(t *testing.T) {
 	t.Parallel()
 
@@ -219,21 +204,11 @@ func TestDemandReconciler_ClosesWhatNoNotificationPathEverSees(t *testing.T) {
 	}
 }
 
-// A SWEEP THAT CLOSES EVERYTHING PASSES THE TEST ABOVE. This is the other
-// direction, and §11 is explicit that it is the more dangerous one: a
-// reconciler that closes live episodes is worse than none, because the
-// notification paths re-open them and the surface fills with false short
-// episodes nobody can distinguish from real thrash.
-//
-// Both halves of the precondition rule are asserted here.
-//
-// The binding is present, so the episode stays open — that is the rule.
-//
-// And the LEVEL HAS RECOVERED while the episode is still open, which is the
-// half that is easy to get wrong. The rising edge in checkBindings owns the
-// level close; a sweep that also read the total would be a second opinion on a
-// question that already has an answer, and the two would race — the sweep
-// closing what the next delta re-opens. The sweep must not care.
+// TestDemandReconciler_LeavesAnEpisodeWhosePreconditionHolds pins the other
+// direction, since a sweep that closes everything passes the test above: the
+// binding is present, so the episode stays open, even with the level already
+// recovered. The rising edge owns the level close; a sweep reading the total
+// would race it and fill the surface with false short episodes.
 func TestDemandReconciler_LeavesAnEpisodeWhosePreconditionHolds(t *testing.T) {
 	t.Parallel()
 
@@ -358,24 +333,13 @@ func TestDemandReconciler_ChildlessOnAnUnreachableEdgeIsNotAFinding(t *testing.T
 	}
 }
 
-// REACHABILITY IS A POSITIVE ASSERTION, NOT AN ABSENT FLAG.
-//
-// The sweep's licence to close a childless episode rests entirely on Core being
-// able to say it WOULD have received a child if one had been created. The first
-// version of that check asked `edge_registry.status == 'active'` — and status is
-// written 'active' by Register and by every heartbeat, and moved off 'active' by
-// exactly one thing: MarkStaleEdges, a 60-second loop in CoreHandler, a
-// different service from the one running this sweep.
-//
-// So the check inferred "this Edge is fine" from the ABSENCE OF A MARK, and a
-// staleness tracker that is unstarted, misconfigured or itself broken reads
-// identically to a healthy plant — at which point the sweep closes EVERY OPEN
-// CELL EPISODE IN THE PLANT on the strength of a signal that was never computed.
-// A check must know whether it had the input to check, and that rule applies to
-// the tiebreak's own input.
-//
-// Both halves are broken here WITHOUT breaking any code: the tree is exactly
-// what production leaves behind when the stale loop does not run.
+// TestDemandReconciler_ReachabilityIsAPositiveAssertionNotAnAbsentFlag pins that
+// the licence to close a childless episode is a heartbeat timestamp, not
+// `edge_registry.status == 'active'`: that flag leaves 'active' only when
+// MarkStaleEdges runs, so a staleness tracker that never ran would read as a
+// healthy plant and every open cell episode would close. Nothing is broken in
+// code here: the tree is what production leaves when the stale loop does not
+// run.
 func TestDemandReconciler_ReachabilityIsAPositiveAssertionNotAnAbsentFlag(t *testing.T) {
 	t.Parallel()
 
@@ -437,26 +401,12 @@ func TestDemandReconciler_ReachabilityIsAPositiveAssertionNotAnAbsentFlag(t *tes
 	}
 }
 
-// THE A1 RIDER, ASSERTED RATHER THAN ASSUMED.
-//
-// Core closing a childless CELL episode is Core ending something it does not
-// own: the precondition lives in Edge's claims, and Core cannot evaluate it. The
-// only thing that makes that safe is that the close is PROVISIONAL — three
-// specific facts, all three load-bearing, none of them previously pinned:
-//
-//   - close_reason `unattributed`, because what Core actually knows is that no
-//     order was ever attributed to this demand, not that the demand recovered or
-//     was cancelled;
-//   - closed_by `sweep`, because the sweep's share of the closing is the only
-//     signal that would say the notification paths have silently stopped firing;
-//   - THE REVISION DOES NOT MOVE. Edge's real close arrives carrying the
-//     revision Edge stamped on it. If Core's guess bumped, that close would lose
-//     `WHERE revision < EXCLUDED.revision`, be discarded without an error, and
-//     Core's guess would outrank the owner's truth forever.
-//
-// The no-bump rule may already hold via the general inferred-close path. "May
-// already hold" is not the standard, and a rule nothing asserts is one refactor
-// from being gone.
+// TestDemandReconciler_ChildlessCellCloseIsProvisional pins that Core's close
+// of a childless cell episode, which it does not own, is provisional:
+// close_reason `unattributed` (no order was attributed, not that it recovered),
+// closed_by `sweep` (the signal that the notification paths stopped firing),
+// and the revision unmoved, or the Edge's real close would lose
+// `WHERE revision < EXCLUDED.revision` and be discarded.
 func TestDemandReconciler_ChildlessCellCloseIsProvisional(t *testing.T) {
 	t.Parallel()
 
@@ -489,18 +439,12 @@ func TestDemandReconciler_ChildlessCellCloseIsProvisional(t *testing.T) {
 	}
 }
 
-// CORE'S INFERENCE MUST NOT OUTRANK EDGE'S TRUTH.
-//
-// Edge authors cell and changeover episodes and stamps a monotonic revision on
-// every change; Core's upsert applies a message only when it is strictly newer.
-// So an aging close that bumped the revision would push Core past the number
-// Edge is about to send, and the REAL close — the one that says
-// claim_removed, or changeover_complete — would lose the comparison and be
-// discarded in silence. The surface would then permanently report
-// `unattributed`/`sweep` for an episode whose owner knows exactly how it ended.
-//
-// This is the same reasoning SupersedeOpenEpisode is built on, and it is why
-// the aging close is a placeholder by construction rather than by intent.
+// TestDemandReconciler_InferredCloseStepsAsideForTheRealOne pins that Core's
+// inference does not outrank the Edge's truth: the Edge stamps a monotonic
+// revision on every change to the episodes it authors, and the upsert applies
+// only a strictly newer one, so an inferred close leaves the revision alone
+// and the real close (claim_removed, changeover_complete) replaces it. The
+// same reasoning as SupersedeOpenEpisode.
 func TestDemandReconciler_InferredCloseStepsAsideForTheRealOne(t *testing.T) {
 	t.Parallel()
 
@@ -645,20 +589,12 @@ func orderClassCounts(t *testing.T, db *store.DB) map[string]int {
 	return counts
 }
 
-// THE CHILDLESS SWEEP IS EXEMPT FROM KANBAN EPISODES, and this test pins the
-// reason rather than the exemption: zero children is not evidence for a demand
-// whose orders Core creates itself.
-//
-// A kanban with no free position opens an episode on the gap and then
-// pre-resolves nothing, because there is nowhere to put a carrier. That is a
-// group that is FULL — a steady state that can last a shift — and the sweep
-// reading it as a stranded demand would close an episode the keeper re-opens
-// sixty seconds later, forever, filling the demand surface with short
-// unattributed episodes describing nothing that ever happened.
-//
-// The threshold half of the test is the control: the same pass, same grace, same
-// live Edge, still closes a genuinely stranded threshold episode. Without it
-// this test would also pass if the sweep had simply stopped working.
+// TestDemandReconciler_LeavesKanbanEpisodesToTheKeeper pins the reason for the
+// kanban exemption: zero children is not evidence for a demand whose orders
+// Core creates. A kanban with no free position opens an episode and
+// pre-resolves nothing (the group is full, which can last a shift), and the
+// keeper would re-open a closed one each tick. The control is a stranded cell
+// episode of the same age, which the same pass still closes.
 func TestDemandReconciler_LeavesKanbanEpisodesToTheKeeper(t *testing.T) {
 	t.Parallel()
 

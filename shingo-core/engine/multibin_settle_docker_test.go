@@ -73,22 +73,16 @@ func reloadOrder(t *testing.T, db *store.DB, id int64) *orders.Order {
 	return o
 }
 
-// TestMultiBinSettle_RefusalWritesNothing is the R.26 assert: a settlement that
-// finds one leg's bin no longer belonging to the order commits NOTHING.
+// TestMultiBinSettle_RefusalWritesNothing pins that a settlement which finds
+// one leg's bin no longer the order's commits nothing: a dig works lanes and
+// never reclaims a leg of another process's in-flight order, so a foreign bin
+// in a settlement is an integrity failure, asserted before the commit. The
+// good bin staying put is the whole assertion: it is the one a partial
+// settlement would have written.
 //
-// The old shape placed the bins that passed, returned the refusals, and let
-// handleOrderDelivered fail the order — so a swap lost half a delivery into the
-// ledger and Edge was never told about the bin that landed (D4). Wrong under every
-// disposition the round considered, which is why the mechanics were fixed
-// regardless of how the policy landed.
-//
-// The policy landed on a plant fact: digs work LANES and never reclaim a leg of
-// another process's in-flight order, so a foreign bin inside a settlement is not a
-// race the design permits — it is an integrity failure. Assert, do not compensate.
-//
-// The GOOD bin staying put is the whole assertion. It is the one that would have
-// been written under the old shape, and its position is the only durable evidence
-// that nothing was half-committed.
+// Scar: settleCarts placed the bins that passed and then returned the
+// refusals, so a swap lost half a delivery into the ledger and the Edge was
+// never told of the bin that landed.
 //
 // MUTATION: delete the `if len(refusals) > 0 { return refusals }` guard and the
 // good bin lands — a partial settlement, exactly as before.
@@ -125,25 +119,11 @@ func TestMultiBinSettle_RefusalWritesNothing(t *testing.T) {
 	// somebody else and sitting nowhere near the destination.
 	foreign := &bins.Bin{BinTypeID: bt.ID, Label: "PARTIAL-FOREIGN", NodeID: &src.ID, Status: "available"}
 	testutil.MustNoErr(t, db.CreateBin(foreign), "create foreign bin")
-	// THE RIGHTFUL OWNER MUST BE LIVE *AND* INVISIBLE TO THE SCANNER, and the
-	// second half is what this fixture was missing.
-	//
-	// testdb.CreateOrder defaults to `queued` with no payload code. `queued` is in
-	// the acquiring set, so the running engine's fulfillment scanner picks the
-	// order up, finds it has no payload to source against, and STRUCTURALLY FAILS
-	// it — and failing an order releases its bin claims. The assertion at the end
-	// of this test then reads a nil claim and reports that the carrier stole it,
-	// which is not what happened at all.
-	//
-	// It is a race, not a certainty: it only bites when the scanner wins before the
-	// assertion. Locally it never did; CI under -race is slower and it did (job
-	// 94088537674 at 35445099, "order 1 failed: structural - order has empty
-	// payload_code"). Latent since this fixture was written.
-	//
-	// `in_transit` fixes it by being MORE faithful rather than less: a bin claimed
-	// by a live order that is not acquiring is exactly the real situation this test
-	// describes — a robot already en route to it — and it is outside
-	// IsAcquiring{queued, sourcing}, so nothing sweeps it.
+	// The rightful owner must be live and invisible to the scanner: a `queued`
+	// order with no payload code is acquired by the running scanner, failed
+	// structurally, and its claims released, which would read as the carrier
+	// stealing it. `in_transit` is the real shape (a robot en route) and is
+	// outside IsAcquiring, so nothing sweeps it.
 	thief := testdb.CreateOrder(t, db, func(o *orders.Order) { o.Status = "in_transit" })
 	if protocol.IsAcquiring(thief.Status) {
 		t.Fatalf("fixture: the rightful owner is %q, which is in the acquiring set — the fulfillment "+
@@ -216,15 +196,13 @@ func TestMultiBinSettle_RefusalWritesNothing(t *testing.T) {
 	}
 }
 
-// TestMultiBinSettle_TheCompletionNetDeletesNoRow: an order's carts are kept
-// after it ends, so the completion net deletes no row, whatever the order's
-// status reads — unset (D3: protocol.IsTerminal("") is TRUE, and an order whose
-// status did not load was once treated as finished and lost its rows) or
-// genuinely terminal.
+// TestMultiBinSettle_TheCompletionNetDeletesNoRow pins that the completion net
+// deletes no row, whatever the order's status reads: unset
+// (protocol.IsTerminal("") is true) or genuinely terminal. An order's carts are
+// its record for its whole life and after.
 //
-// D3's evidence argument now covers every order: the rows deleted at the end
-// were exactly the evidence two specimens needed (PLAN §R.5's bin 17, §R.9's bin
-// 20), and an order's carts are its record for its whole life and after.
+// Scar: an order whose status did not load was treated as finished and its
+// rows deleted, the evidence two specimens later needed to be reconstructed.
 //
 // MUTATION: put a DeleteOrderBins back into the net and either arm fires.
 func TestMultiBinSettle_TheCompletionNetDeletesNoRow(t *testing.T) {
@@ -248,26 +226,12 @@ func TestMultiBinSettle_TheCompletionNetDeletesNoRow(t *testing.T) {
 }
 
 // TestMultiBinSettle_LandedBinGetsNoInstruction pins the arrived check at the
-// DELIVERY-TIME settle, and the regression guard beside it.
-//
-// The completion-time sibling has asked "did it already land?" before asking
-// about ownership since cb7ed41d, and the reasoning is written out at
-// reapplyRefused. This loop asked nothing: it built an instruction for every
-// junction row and re-placed every bin at order_bins.dest_node — a value written
-// once at allocation and updated by nothing (D2). That is the loop that can write
-// over a position the fleet already reported.
-//
-// It also removes a benign shape from this site's refusal tally. On a repeat
-// `delivered` event — the at-least-once shape — the first settle has already
-// released the claim, so an ordinary completed delivery reached refuseArrival
-// with claimed_by = nil and was logged as a refusal against an instrument whose
-// whole value is reading zero. That is the same mistake the completion site made
-// 121 times in a nine-minute soak.
-//
-// SKIPPING DOES NOT STRAND THE CLAIM, which is the thing worth checking before
-// believing this is safe: TerminalizeOrderWithReason clears claimed_by for every
-// bin this order holds, unconditionally across every terminal, and stamps
-// anomaly_at only on bins still parked at _TRANSIT — which a landed bin is not.
+// delivery-time settle: a bin already at its drop gets no instruction, so the
+// settle cannot write over a position the fleet reported, and a repeated
+// `delivered` (the at-least-once shape, claim already released) is not logged
+// as a refusal. Skipping strands no claim: TerminalizeOrderWithReason clears
+// claimed_by for every bin the order holds and stamps anomaly_at only on bins
+// still at _TRANSIT.
 //
 // MUTATION: delete the binAlreadyAt skip and the landed bin's claim assertion
 // fires — the settle re-places it and unclaims it.
@@ -320,39 +284,14 @@ func TestMultiBinSettle_LandedBinGetsNoInstruction(t *testing.T) {
 	}
 }
 
-// TestMultiBinSettle_CompoundChildScopesItsUnclaim is THE ONE TEST that settles
-// whether store/order_bins.go's unclaim is guarded-by-caller or live. The
-// source-of-truth round split on it — one reading called it a drifted copy of
-// the pre-445f79eb shape, the other called it safe by caller precondition — and
-// a dispute about what a caller permits is answered by running the caller, not
-// by reading the SQL. Reading the SQL only ever answers "is this UPDATE
-// scoped", which is a narrower question that looks exactly like the one asked.
+// TestMultiBinSettle_CompoundChildScopesItsUnclaim pins that
+// ApplyMultiBinArrival's unclaim is live, by running its caller: refuseArrival
+// exempts a compound child, so a dig leg reaches the writer with whatever
+// claim is on the bin. A stranger's claim must survive; a same-compound
+// sibling's must be released, or re-reservation stalls.
 //
-// SO IT RUNS THE CALLER. settleCarts is the delivery-time
-// settle, and its guard is refuseArrival.
-//
-// THE VERDICT IS: BOTH READINGS WERE PARTLY RIGHT, AND IT IS LIVE.
-//
-// For an ORDINARY order the caller precondition is complete. refuseArrival
-// refuses any bin whose claimed_by is not that order, and the R.26 assert
-// commits NOTHING when any leg is refused — so the unclaim provably cannot meet
-// a foreign claim by that door. That is the safe-by-caller reading, and within
-// its population it holds.
-//
-// But refuseArrival's first line is `if order.ParentOrderID != nil { return
-// nil }`. A compound child skips the ownership question ENTIRELY. The exemption
-// was written for siblings, whose claims legitimately overlap — and it does not
-// ask whether the claim it is waving through belongs to a sibling. So a dig leg
-// reaches the writer holding whatever claim was on the bin, which is the
-// lane-stress scenario 445f79eb was written for (order 9 setting bin 6 down at
-// LSD_010 and wiping order 1's claim) arriving through the multi-bin door
-// instead of the single-bin one that got fixed.
-//
-// TWO ARMS, because the fix has two ways to be wrong and only one of them is
-// the obvious one. Over-tightening is the other: scope strictly to the placer
-// and a sibling's claim survives the whole compound, stalling re-reservation of
-// bins the dig has finished with — which is why 445f79eb exempts same-compound
-// and why that exemption is asserted here rather than assumed.
+// Scar: on the lane-stress rig a dig leg setting a bin down wiped another
+// order's claim on it, through the single-bin door first.
 //
 // MUTATION (verified): make the claimed_by predicate in ApplyMultiBinArrival
 // always true — i.e. restore the unconditional unclaim — and the STRANGER arm
@@ -425,13 +364,10 @@ func TestMultiBinSettle_CompoundChildScopesItsUnclaim(t *testing.T) {
 
 	refusals := eng.settleCarts(child, child.FinalDrops())
 
-	// THE SETTLING OBSERVATION, and it is this assertion rather than the claim
-	// ones that answers the round's question. Zero refusals on a batch where
-	// BOTH bins are claimed by somebody other than the placer is the caller
-	// precondition being absent: the writer is reached with foreign claims in
-	// hand, so its unclaim is the only thing standing between a stranger's claim
-	// and the floor. If this ever reads non-zero the guard has been tightened
-	// and the writer's scoping is belt-and-braces rather than the guarantee.
+	// Zero refusals on a batch where both bins are claimed by someone other
+	// than the placer is the caller precondition being absent: the writer's
+	// unclaim is the only guard. If this reads non-zero the guard has been
+	// tightened and the writer's scoping is belt-and-braces.
 	if len(refusals) != 0 {
 		t.Fatalf("refusals = %d, want 0 — refuseArrival exempts compound children "+
 			"(order.ParentOrderID != nil) from the ownership question entirely, so this batch "+

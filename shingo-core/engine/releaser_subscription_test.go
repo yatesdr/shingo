@@ -9,35 +9,12 @@ import (
 	"shingocore/dispatch"
 )
 
-// TestDeclaredReleaserEventsAreSubscribed is the SUBSCRIPTION half of the
-// releaser inventory: an event named in causeReleasers must actually be wired to
-// the re-driver that serves the population claiming it.
-//
-// ── WHY THE TABLE CANNOT CHECK ITSELF ─────────────────────────────────────
-//
-// dispatch declares which events release which population, and cannot verify a
-// word of it: engine owns the subscriptions and imports dispatch, so the
-// dependency only runs one way. A table asserting "EventBinUpdated releases the
-// gate-staged set" while nobody subscribes EventBinUpdated to the evaluator
-// would be exactly the kind of confident, wrong documentation F-12 hid behind
-// for a whole audit — and the totality test would still pass, because totality
-// only asks whether a row EXISTS.
-//
-// ── WHAT IT PROVES, AND WHAT IT DOES NOT ──────────────────────────────────
-//
-// It reads the wiring source and requires, for each population, that its
-// re-driver is called inside a wiring function AND that every event the table
-// names appears as a subscription in that same function. That is a structural
-// claim, in the style the four authority_exceptions_test.go guards already use
-// here.
-//
-// It does NOT prove the handler passes the right lane, or that the bus delivers,
-// or that the re-driver does anything useful — behavioural tests cover those
-// (lane_gate_release_docker_test.go, compound_unlock_wakes_docker_test.go). What
-// it catches is the drift this table is most exposed to: a subscription deleted
-// or an event renamed while the table goes on claiming coverage. That is a real
-// failure mode and it has happened here — F-05 deleted a mode gate and left two
-// comments citing it as a live reason for months.
+// TestDeclaredReleaserEventsAreSubscribed is the subscription half of the
+// releaser inventory: an event named in causeReleasers must be wired to the
+// re-driver that serves the population claiming it; dispatch declares the
+// table and cannot check it, as engine owns the subscriptions. It reads the
+// wiring source: each population's re-driver is called in a wiring function
+// that subscribes every event the table names for it.
 //
 // MUTATION: delete the EventBinEnteredTransit subscription from
 // wireLaneGateHandlers — this fires naming the event, both lane populations, and
@@ -45,12 +22,10 @@ import (
 func TestDeclaredReleaserEventsAreSubscribed(t *testing.T) {
 	t.Parallel()
 
-	// Where each population's re-driver is wired. Two files, because the lane
-	// populations and the acquiring set are wired separately and deliberately.
-	// The table turn's is not an eventbus subscription at all: it is called
-	// from the staged arm of the vendor status handler and from the robot poll,
-	// behind its hash test. Each of its events must appear in one of its files,
-	// and every one of its files must call it.
+	// Where each population's re-driver is wired: the lane populations and the
+	// acquiring set separately. The table turn's is no bus subscription (the
+	// vendor status handler's staged arm and the robot poll call it); each of
+	// its events must appear in one of its files, and each file must call it.
 	wiringFor := map[string][]string{
 		"Dispatcher.EvaluateGroupReleases":   {"wiring_lane_gate.go"},
 		"Dispatcher.RedriveHeldCompoundLegs": {"wiring_lane_gate.go"},
@@ -74,12 +49,9 @@ func TestDeclaredReleaserEventsAreSubscribed(t *testing.T) {
 	}
 
 	for _, pop := range dispatch.DeclaredWaitPopulations() {
-		// STATION-OWNED POPULATIONS HAVE NO SUBSCRIPTION TO FIND. Their releaser
-		// is a wire message the station sends (protocol.TypeOrderRelease), handled
-		// in the messaging layer — not an eventbus event Core subscribes to. This
-		// test asks "is the declared event really subscribed"; for these the
-		// honest answer is that the question does not apply, and skipping on the
-		// OWNER rather than on the population's name means a second station-owned
+		// Station-owned populations have no subscription to find: their releaser
+		// is a wire message the station sends (protocol.TypeOrderRelease). Skipped
+		// on the owner, not the population's name, so a new station-owned
 		// population is covered the day it is added.
 		if pop.Owner == string(dispatch.OwnerStation) {
 			continue
