@@ -14,9 +14,10 @@ import (
 // doorbell_test.go — every Edge enqueue rings the outbox drainer. The drainer
 // wakes on Notify and otherwise waits out its interval
 // (config.DefaultOutboxDrainInterval). No enqueue site rings it itself; each
-// reaches Enqueue, EnqueueSnapshot or EnqueueIn, so the sites are pinned here
-// as two facts: those ring (EnqueueIn through its caller's NotifyEnqueued), and
-// nothing else writes an outbox row.
+// reaches Enqueue, EnqueueSnapshot or EnqueueIn, so this file asserts two
+// facts: those ring (EnqueueIn through its caller's NotifyEnqueued), and
+// nothing else writes an outbox row
+// (TestDoorbell_OnlyTheStoreInsertsIntoOutbox).
 
 func countRings(t *testing.T) *int {
 	t.Helper()
