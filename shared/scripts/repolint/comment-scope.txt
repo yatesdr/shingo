@@ -51,3 +51,4 @@ shingo-core/store/loaders
 shingo-core/store/payloads
 shingo-core/store/registry
 shingo-core/store/robotconfidence
+shingo-core/store/scene
