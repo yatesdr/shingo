@@ -7,8 +7,8 @@ import (
 	"time"
 )
 
-// RobotLister provides robot status and control capabilities.
-// Web handlers type-assert Backend to this interface.
+// RobotLister provides robot status and control capabilities. The engine's
+// robot poll and the web handlers type-assert Backend to this interface.
 type RobotLister interface {
 	GetRobotsStatus() ([]RobotStatus, error)
 	SetAvailability(vehicleID string, available bool) error
@@ -34,8 +34,8 @@ type RobotGroup struct {
 }
 
 // RobotGroupLister exposes the fleet's configured robot-dispatch groups so the
-// payload editor can offer them as a picker. Web handlers type-assert Backend
-// to this interface; backends without it (e.g. the simulator) degrade to
+// payload editor can offer them as a picker. Engine.RobotGroups type-asserts
+// Backend to it; a backend without it (the simulator) degrades the editor to
 // free-text entry.
 type RobotGroupLister interface {
 	GetRobotGroups() ([]RobotGroup, error)
@@ -60,12 +60,11 @@ type LocationTasks struct {
 	TaskArgs map[string]json.RawMessage
 }
 
-// BinTaskChecker is the OPTIONAL backend capability for querying which binTask
+// BinTaskChecker is the optional backend capability for querying which binTask
 // actions are configured at given storage locations (SEER /binCheck). It backs
-// config-time validation of a payload's advanced load sequence: the configured
-// task names must exist at every location the payload loads at. Web/engine
-// callers type-assert Backend to this interface; backends without it (the
-// simulator) degrade to unverified — exactly like RobotGroupLister.
+// the save-time checks of a payload's advanced load sequence (the engine) and
+// of a table-turn node's wait keys (dispatch); a backend without it (the
+// simulator) leaves both unverified.
 type BinTaskChecker interface {
 	CheckLocationTasks(locations []string) ([]LocationTasks, error)
 }
@@ -75,26 +74,19 @@ type VendorProxy interface {
 	BaseURL() string
 }
 
-// MissionRegistry is the OPTIONAL backend capability for asking whether the
-// fleet still holds a mission Core believes in.
-//
-// It exists for exactly one question, asked once, at boot: Core reloads its
-// non-terminal orders into the tracker and starts driving them again, and
-// nothing has ever checked that the fleet on the other side agrees those
-// missions exist. Against a real RDS that check is nearly always redundant —
-// the server is a separate durable process and a Core restart does not touch
-// it. Against the in-process simulator it is the whole story: a restart empties
-// the fleet, and Core resumes commanding missions nobody holds (§R.98).
-//
-// Read-only and advisory by construction. It answers a question; it decides
-// nothing. Backends without it degrade to unasked, exactly like RobotGroupLister.
+// MissionRegistry is the optional backend capability for asking whether the
+// fleet still holds a mission Core believes in. The engine asks it at boot,
+// once per order it reloads into the tracker, and only logs the ones missing.
+// The in-process simulator implements it, since a restart empties it; the
+// SEER adapter does not (RDS is a separate process a restart leaves alone),
+// and a backend without it is not asked.
 type MissionRegistry interface {
 	HasOrder(vendorOrderID string) bool
 }
 
 // ReleasedOrderRearmer is an optional interface for backends whose tracker
 // must be told, at boot, that an order was already released past a wait and
-// left open (order 112 across a restart). RearmReleased re-tracks it armed on
+// left open. RearmReleased re-tracks it armed on
 // the last block the fleet holds for it, so the robot still standing at the
 // old wait is not reported as parked at the next one. Backends without it
 // (the in-process simulator, which loses its missions on a restart) skip it.
@@ -165,26 +157,20 @@ type RobotStatus struct {
 	X            float64
 	Y            float64
 	Angle        float64
-	// Confidence is the vendor's localization confidence, 0.0–1.0.
-	// RelocStatus is the localization state machine (0=FAILED, 1=SUCCESS,
-	// 2=RELOCING, 3=COMPLETED); Confidence is only meaningful outside
-	// RELOCING. See rds.RbkReport for the full enum.
-	//
-	// A Confidence of exactly -0.0 is the vendor's "no estimate here"
-	// sentinel and is explained by AreaIDs, not by the robot being lost.
+	// Confidence is the vendor's localization confidence, 0.0–1.0, meaningful
+	// outside RELOCING; RelocStatus is the localization state (0 FAILED,
+	// 1 SUCCESS, 2 RELOCING, 3 COMPLETED). A Confidence of exactly -0.0 is the
+	// vendor's "no estimate here", explained by AreaIDs. rds.RbkReport has both.
 	Confidence  float64
 	RelocStatus int
-	// AreaIDs is the robot's current advanced-area membership on its own
-	// map (rbk_report.area_ids), nil or empty for most of the plant. It is
-	// the only thing that distinguishes "confidence unavailable in this
-	// zone" from "this robot is losing localization", so it travels with
-	// every sample rather than being resolved later — RDS keeps no history
-	// of it and its /scene advancedAreaList is empty.
+	// AreaIDs is the robot's current advanced-area membership on its own map
+	// (rds.RbkReport.AreaIDs), usually empty. It tells "no confidence in this
+	// zone" from "losing localization", and travels with every sample because
+	// RDS keeps no history of it.
 	AreaIDs []string
-	// MapMD5 hashes the robot's own loaded map. It is per robot on purpose:
-	// a fleet is not guaranteed to be on one map, and when it is not, every
-	// place-keyed statistic computed from these robots is mixing two frames.
-	// See rds.RbkReport.CurrentMapMD5.
+	// MapMD5 hashes the robot's own loaded map (rds.RbkReport.CurrentMapMD5).
+	// It is per robot: a fleet need not be on one map, and a place-keyed
+	// statistic over robots on two maps mixes two frames.
 	MapMD5         string
 	NetworkDelay   int
 	CurrentStation string
@@ -196,13 +182,10 @@ type RobotStatus struct {
 	LiftCount      int
 	LiftHeight     float64
 	LiftError      int
-	// JackState is the deck's at-rest state: 1 = a bin is up, 3 = the deck is
-	// empty. See rds.JackReport.JackState for the full enum and for why there
-	// is no unload EVENT to listen for.
-	//
-	// This is the primary "is the bin still on the robot" signal, with
-	// JackIsFull and IsLoaded as corroboration and LiftHeight as the fallback
-	// proxy for a fleet that does not report the state.
+	// JackState is the deck's state: 1 = a bin is up, 3 = the deck is empty, at
+	// rest (rds.JackReport.JackState has the enum). It is the primary "is the
+	// bin still on the robot" signal (service.RobotCarryingBin), with
+	// JackIsFull and IsLoaded as corroboration and LiftHeight the fallback.
 	JackState  int
 	JackIsFull bool
 	IsLoaded   bool
@@ -211,11 +194,9 @@ type RobotStatus struct {
 	TableAngle float64
 	BatteryV   float64
 	BatteryA   float64
-	// Battery pack telemetry. Nothing in this system has ever retained a
-	// battery time-series — RDS has no column for it and its
-	// t_batterylevelrecord is empty — so this poll is the only place it can
-	// come from. BatteryMaxChargeA/V carry the vendor's -1.0 "unknown"
-	// sentinel at some plants and are not always a measurement.
+	// Battery pack telemetry: RDS keeps no battery history, so this poll is the
+	// one source of it. BatteryMaxChargeA/V may carry the vendor's -1.0
+	// "unknown" (rds.RbkReport.BatteryMaxChargeCurr).
 	BatteryTemp       float64
 	BatteryCycle      int
 	BatteryChargeA    float64
@@ -228,8 +209,7 @@ type RobotStatus struct {
 	CtrlVoltage       float64
 	Version           string
 	TaskStatus        int
-	// Suspended is now read from the fleet rather than asserted. It was
-	// hardcoded false while Undispatchable.Suspended sat unread on the wire.
+	// Suspended is the fleet's own flag (Undispatchable.Suspended).
 	Suspended      bool
 	Undispatchable Undispatchable
 	Alarms         []RobotAlarm
@@ -242,9 +222,8 @@ type RobotStatus struct {
 	// Path is PathIDs as scene point names, written by the engine's poll
 	// (Engine.resolveRobotPaths) before the robot reaches the robot cache,
 	// /api/robots or the robot-update frame. Empty when the robot has no
-	// plan AND when any id could not be named: no route is drawn rather than
-	// a wrong one, and nothing estimates one in its place (owner ruling,
-	// shared-map 2026-11-14).
+	// plan and when any id could not be named: no route is drawn rather than
+	// a wrong one, and nothing estimates one in its place.
 	Path []string `json:"path,omitempty"`
 	// Moving says the robot is driving, written by the engine's poll
 	// (Engine.markRobotMotion) beside Path: it moved past the fleet's jitter
@@ -254,13 +233,10 @@ type RobotStatus struct {
 }
 
 // Undispatchable is the fleet's own account of why a robot is not taking
-// work — vendor-neutral mirror of RDS's undispatchable_reason.
-//
-// MapInvalid is the field with no other source in the system, and it is not
-// hypothetical: Hopkinsville 2026-08-06 had a connected robot held out of
-// service with MapInvalid true while the rest of the fleet ran a different
-// map. Status is the vendor's own enum rather than a bool because it
-// distinguishes "dispatchable" from the several ways of not being so.
+// work, a vendor-neutral mirror of RDS's undispatchable_reason. MapInvalid is
+// the fleet's verdict that a connected robot is on a map it is not running.
+// Status is the vendor's enum, not a bool: it tells the several ways of not
+// being dispatchable apart.
 type Undispatchable struct {
 	MapInvalid       bool
 	UnconfirmedReloc bool
@@ -277,26 +253,19 @@ type Undispatchable struct {
 }
 
 // SceneState carries the fleet-wide facts that arrive on the /robotsStatus
-// ENVELOPE rather than on any robot in it.
-//
-// It is read back from a cache rather than fetched, and that is deliberate.
-// Core already polls /robotsStatus every 2 seconds; adding a second call for
-// data that is already arriving is the exact shape of bug this whole line of
-// work exists because of. The adapter captures the envelope on the way past.
+// envelope rather than on any robot in it. The adapter captures the envelope
+// on the robot poll's way past (protocol.RobotPollInterval) and serves it from
+// that cache, so it costs no call of its own.
 type SceneState struct {
 	// SceneMD5 hashes the RDS scene.
 	SceneMD5 string
-	// ModelMD5 is the envelope's robot-model hash, carried for the record.
-	// Measured live 2026-11-19: fleet-grain (one value per RDS, identical
-	// across plants and robot families) and equal to no robot's #1500 file
-	// — so nothing may gate, badge or compare on it. It rides here because
-	// here is where envelope-level facts live; the day its meaning is
-	// understood, the carry is already done.
+	// ModelMD5 is the envelope's robot-model hash, carried for the record. It
+	// is one value per RDS and matches no robot's #1500 model file, so nothing
+	// should gate, badge or compare on it.
 	ModelMD5 string
 	// DisabledPaths are lane ids an operator switched off. A disabled lane
-	// accumulates no samples, so a map drawn from telemetry alone shows it
-	// as never-driven — true of the data, false of the plant, and false in
-	// the reassuring direction. This is what tells the difference.
+	// gathers no samples, so a map drawn from telemetry alone shows it as
+	// never driven; this tells the two apart.
 	DisabledPaths  []string
 	DisabledPoints []string
 	// ObservedAt is when the envelope was captured.
@@ -307,72 +276,52 @@ type SceneState struct {
 // scene-level envelope. Optional: a backend without it has no scene hash and
 // no disabled-lane list, which every consumer must tolerate.
 //
-// THE BOOL IS NOT OPTIONAL AND IT IS NOT DEFENSIVE. It reports whether the
-// envelope has EVER been observed, and it exists because the two states this
-// type can be in are indistinguishable by value: "we have not polled yet" and
-// "nothing is disabled" both produce an empty DisabledPaths. Springfield has
-// four disabled lanes right now, so during every window before the first
-// successful poll — boot, reconnect, a backend that does not implement this
-// at all — a consumer reading the slice alone renders those four as enabled.
-// That is precisely the false reassurance the field was carried to prevent.
-//
-// Returning (SceneState, bool) rather than leaning on ObservedAt.IsZero()
-// makes the distinction impossible to skip rather than merely available: the
-// caller cannot get the value without also being handed the question. This is
-// "no data, zero and not applicable must look different" (see
-// docs/ui-style-guide.md) enforced at the type, which is where that rule says
-// it belongs — a renderer cannot recover a difference that was destroyed
-// upstream.
+// The bool says whether the envelope has been observed at all. "Not polled
+// yet" and "nothing disabled" both give an empty DisabledPaths, so a consumer
+// reading the slice alone draws disabled lanes as enabled after every boot or
+// reconnect. Returning it beside the value, rather than leaning on
+// ObservedAt.IsZero(), hands every caller the question: "no data, zero and not
+// applicable look different" (docs/ui-style-guide.md) held at the type.
 type SceneStateProvider interface {
 	GetSceneState() (SceneState, bool)
 }
 
-// RobotMapDownloader fetches one robot's onboard map verbatim.
+// RobotMapDownloader fetches one robot's onboard map verbatim. Optional, and
+// apart from the other fleet calls because it is a different shape of call:
+// megabytes, on demand, from one named robot, through RDS's relay rather than
+// a connection to the robot. A backend without it has no area or reflector
+// data.
 //
-// Optional, and separate from every other fleet call because it is a different
-// SHAPE of call: megabytes, on demand, from one named robot, rather than the
-// fleet-wide poll everything else here does. A backend without it simply has no
-// area or reflector data — which is the state Core was in before this existed.
-//
-// THIS IS NOT A POLL AND MUST NOT BECOME ONE. The map is fetched only when the
-// hash already arriving on /robotsStatus has moved. The original design refused
-// a second connection to every robot because RDS already aggregates; asking RDS
-// to relay one call to one robot keeps that.
-//
-// Returns the bytes the robot sent, unaltered. The content hash is taken over
-// them, so any re-encoding on the way through would destroy the only thing that
-// makes "this map is unchanged" answerable.
+// It should not become a poll: the engine fetches when the map hash arriving
+// on /robotsStatus moves, or once a day (Engine.mapSyncPass). It returns the
+// bytes the robot sent, unaltered: the content hash is taken over them, and a
+// re-encoding would make "this map is unchanged" unanswerable.
 type RobotMapDownloader interface {
 	DownloadRobotMap(vehicleID, mapName string) ([]byte, error)
 }
 
 // DeviceConfigReader fetches one robot's Device Config model file verbatim
-// (RoboKit #1500 through the RDS relay) — the document the Robots page's
-// Device Config tab flattens into comparison rows.
+// (RoboKit #1500 through the RDS relay), the document the Robots page's
+// Device Config tab flattens into comparison rows. Like RobotMapDownloader it
+// is one named robot, on demand, not a poll. A backend without it (the
+// simulator) has no Device Config pull, and the tab's Pull button gates on
+// the type assertion.
 //
-// Optional, with RobotMapDownloader's charter exactly: one named robot, on
-// demand, never a poll. A backend without it (the simulator) has no Device
-// Config pull, and the tab's Pull button gates on the type assertion rather
-// than the page guessing.
-//
-// Returns the bytes the robot sent, unaltered. THE CALLER SANITIZES BEFORE
-// STORING: the live payload carries the ESP32 mesh wifi password in the
-// clear (measured 2026-11-19, evidence/README.md), so raw fidelity matters
-// for the parse and the hash, and the fingerprint policy belongs to the
-// pull path, not to the wire adapter.
+// It returns the bytes the robot sent, unaltered, and the caller sanitizes
+// before storing (deviceconfig.Sanitize in the pull handler): the file carries
+// a wifi password in the clear.
 type DeviceConfigReader interface {
 	ReadDeviceConfig(vehicleID string) ([]byte, error)
 }
 
-// TableTurner is the OPTIONAL backend capability for turning a robot's jack
+// TableTurner is the optional backend capability for turning a robot's jack
 // table while it stands at a node, before it lifts or sets down there
 // (dispatch's table turn). A backend without it cannot turn a table, and the
-// node page refuses a turn angle on such a fleet rather than holding every
-// lift there for a turn that cannot come.
-//
-// THE TURN IS SENT WHILE THE ROBOT IS PARKED AT A WAIT, never between blocks
-// of one task: recognize, drive-under and lift run as one robot task with no
-// gap in it (field test 2026-11-10, turntable-bintask-2026-11-10/BRIEF §2).
+// node page refuses a turn angle on such a fleet
+// (Dispatcher.CheckTableTurnProperty) rather than hold every lift there for a
+// turn that cannot come. The turn is sent while the robot is parked at a
+// wait: recognize, drive-under and lift run as one robot task with no gap to
+// turn in.
 type TableTurner interface {
 	// OrderVehicle names the robot the fleet holds vendorOrderID on, read from
 	// the fleet at the moment of asking; "" when it names none.
@@ -385,13 +334,13 @@ type TableTurner interface {
 }
 
 // TableTurnTolerance is how close the table must read to its angle, radians
-// (about 2°). The robot settled at 1.569 for a 1.57 send, 2026-11-10.
+// (about 2°): a robot sent 1.57 settles at 1.569.
 const TableTurnTolerance = 0.035
 
 // TaskStatusRunning is Robokit's task_status while the robot is executing a
-// task. A #3057 holds it for the whole turn (measured 2026-11-10: 2 from the
-// send until the table settled, then 4), so a table that reads its angle while
-// the task still runs has not finished turning.
+// task. A #3057 holds it for the whole turn (2 from the send until the table
+// settles, then 4), so a table that reads its angle while the task still runs
+// has not finished turning.
 const TaskStatusRunning = 2
 
 // TableOnAngle reports whether a robot's table has finished turning to want:
@@ -408,15 +357,15 @@ func AngleWithin(a, b, tol float64) bool {
 	return math.Abs(d) <= tol
 }
 
-// RobotAlarm is a vendor-neutral active robot alarm (Q-026). JSON tags match
-// domain.PrimaryFailureReason's seerRobotAlarm so a marshaled []RobotAlarm
-// feeds the failure classifier directly when snapshotted onto a mission.
+// RobotAlarm is a vendor-neutral active robot alarm. Its JSON tags match
+// domain's seerRobotAlarm, so a marshaled []RobotAlarm snapshotted onto a
+// mission feeds domain.PrimaryFailureReason directly.
 //
 // Times and Timestamp are the vendor's repeat count and last-raised time (unix
-// seconds), carried as OrderMessage already carries them. The hourly onset
-// count (engine/robot_hours.go) reads Timestamp: a code that stays in the list
-// but whose Timestamp moved was raised again, which a present/absent diff of
-// two polls cannot see. Zero means the vendor did not say.
+// seconds), as OrderMessage carries them. The hourly onset count
+// (engine/robot_hours.go) reads Timestamp: a code that stays in the list but
+// whose Timestamp moved was raised again, which a present/absent diff of two
+// polls cannot see. Zero means the vendor did not say.
 type RobotAlarm struct {
 	Code      int    `json:"code"`
 	Severity  string `json:"severity"` // fatal | error | warning | notice
@@ -521,8 +470,7 @@ type SceneEdge struct {
 }
 
 // ScenePos is a plane coordinate in scene/world units. Only x and y are
-// carried: every control handle in every plant scene has z = 0, and the map
-// is a plan view that has nowhere to put a third axis.
+// carried: the map is a plan view with nowhere to put a third axis.
 type ScenePos struct {
 	X float64
 	Y float64
@@ -543,27 +491,20 @@ type ScenePoint struct {
 }
 
 // LidarFrameReader reads one laser frame from one named robot, reduced to a
-// few numbers per lidar.
-//
-// Optional, and separate from every other fleet call for the same reason as
-// RobotMapDownloader: a different SHAPE of call — tens of kilobytes from one
-// named robot, rather than the fleet-wide poll everything else here does. A
-// backend without it (the simulator) simply has no lidar data.
-//
-// THIS IS NOT A POLL AND MUST NOT BECOME ONE beyond a frame per parked robot
-// per hour (engine/robot_lidar.go). The frame comes through the fleet
-// manager's relay to the robot, never a connection from Core to a robot: RDS
-// already aggregates, and asking it to relay one call to one robot keeps that.
-//
-// The beams are reduced and discarded inside the backend; nothing above it
-// sees one.
+// few numbers per lidar. Optional, and apart from the other fleet calls for
+// RobotMapDownloader's reason: tens of kilobytes from one named robot, through
+// the fleet manager's relay. A backend without it (the simulator) has no lidar
+// data. It should stay at a frame per parked robot per hour
+// (engine/robot_lidar.go). The beams are reduced and discarded inside the
+// backend; nothing above it sees one.
 type LidarFrameReader interface {
 	ReadLidarFrames(vehicleID string) ([]LidarStats, error)
 }
 
 // LidarStats is one lidar's frame reduced. The rssi quartiles are over VALID
 // beams only (by the robot's own valid flag, never by the rssi value) and nil
-// when no beam was valid. NearValid counts valid beams closer than 0.3 m. It is
+// when no beam was valid. NearValid counts valid beams closer than
+// rds.LaserNearMetres. It is
 // data collection only: nothing reads it as a dirt signal, and nothing
 // compares one robot's frame with another's.
 type LidarStats struct {

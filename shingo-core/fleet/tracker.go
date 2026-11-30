@@ -13,13 +13,13 @@ type OrderTracker interface {
 
 // TrackerEmitter receives state transition events from a tracker.
 //
-// EmitBlockCompleted fires when an individual block within an order
-// transitions to FINISHED while the parent order is still mid-flight.
-// This is the per-pickup signal the bin-transit-state design needs.
-// `binTask` carries the vendor's `binTask` field as reported (the key the
-// block ran: JackLoad, JackUnload, Wait, a load sequence's names), for the
-// block's leg row. The engine handler routes by its own record of what the
-// block was sent to do, found by blockID, not by this name.
+// EmitBlockCompleted fires once per block, on the poll that first sees it
+// FINISHED and before that poll's order-status change, the last block's
+// included: the per-pickup signal of docs/bin-transit-state.md (the fleet
+// has no picked-up order state). binTask is the vendor's binTask as reported
+// (JackLoad, JackUnload, Wait, a load sequence's names), for the block's leg
+// row; the engine routes by its own record of what the block was sent to do,
+// found by blockID, not by this name.
 type TrackerEmitter interface {
 	EmitOrderStatusChanged(orderID int64, vendorOrderID, oldStatus, newStatus, robotID, detail string, snapshot *OrderSnapshot)
 	EmitBlockCompleted(orderID int64, vendorOrderID, blockID, location, binTask string, startTime, terminateTime int64)

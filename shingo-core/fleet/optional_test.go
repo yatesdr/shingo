@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// TableOnAngle is the one read that says a table turn is done, so its edges
-// are pinned: the wrap at ±π, the tolerance boundary, and a table that reads
+// TestTableOnAngle pins the edges of TableOnAngle, the read that says a table
+// turn is done: the wrap at ±π, the tolerance boundary, and a table that reads
 // its angle while the turn's task still runs.
 func TestTableOnAngle(t *testing.T) {
 	t.Parallel()
