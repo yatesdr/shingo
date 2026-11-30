@@ -33,8 +33,9 @@ type Vintage struct {
 }
 
 // Vintages are the databases the convergence test brings up with this build.
-// Each one not at the retired chain's head is refused first, by design, and
-// walked up by store.RetiredChainRelease, the release that carries the chain.
+// One below the retired chain's head (neither Current nor built by
+// store.RetiredChainRelease) is refused first, by design, and walked up by
+// RetiredChainRelease, the release that carries the chain.
 var Vintages = []Vintage{
 	{
 		Name:    "built-by-v0.11.0",
@@ -78,9 +79,8 @@ var Vintages = []Vintage{
 	},
 }
 
-// baselinePaths are the places the baseline DDL has lived, newest first.
-// Phase 6.0a moved it from store/schema_postgres.go to store/schema/
-// postgres_ddl.go, so reaching a pre-6.0a vintage means trying both.
+// baselinePaths are the places the baseline DDL has lived, newest first: an
+// older revision holds it in store/schema_postgres.go, so both are tried.
 var baselinePaths = []string{
 	"shingo-core/store/schema/postgres_ddl.go",
 	"shingo-core/store/schema_postgres.go",
@@ -106,9 +106,8 @@ func BaselineFromGit(repoRoot, rev string) (string, error) {
 		}
 		return ddl, nil
 	}
-	// A revision that is entirely absent is a DIFFERENT failure from a
-	// revision whose file cannot be parsed, and conflating them is what
-	// made the CI failure opaque.
+	// A revision the clone lacks is another failure from a file that does not
+	// parse, and says so (missingRevisionHint).
 	if !revisionExists(repoRoot, rev) {
 		return "", fmt.Errorf("%s", missingRevisionHint(rev))
 	}
@@ -117,15 +116,9 @@ func BaselineFromGit(repoRoot, rev string) (string, error) {
 
 // extractDDLConst pulls the raw-string body out of the baseline const
 // declaration. The const has been named both postgresDDL and schemaPostgres,
-// so match on the shape — a const whose value is a backtick-quoted literal
-// containing CREATE TABLE — rather than on the name.
-//
-// Scanning until the DDL is found, rather than taking the first const in the
-// file, is what makes this robust across historical revisions: the first const
-// only happens to be the DDL in the vintages currently pinned, and a revision
-// that declares anything else ahead of it would fail with "wrong const" on a
-// file that does contain the schema. Edge's copy already scanned; this is that
-// loop (shingo-edge/internal/schemadump/baseline.go).
+// so it matches the shape, not the name: the first const in the file whose
+// backtick-quoted value contains CREATE TABLE, scanning past any other.
+// PIN: TestExtractDDLConstSkipsNonDDLConsts
 func extractDDLConst(src string) (string, error) {
 	rest := src
 	for {
@@ -150,13 +143,9 @@ func extractDDLConst(src string) (string, error) {
 	}
 }
 
-// missingRevisionHint recognises the shallow-clone failure and says what it
-// means.
-//
-// It cost a full local reproduction to work out that "exit status 128" was a
-// CI checkout-depth problem rather than a real convergence failure — the error
-// named the file it could not read and said nothing about why. A test whose
-// failure mode needs an investigation to interpret is only half a test.
+// missingRevisionHint names a revision the clone lacks as what it most likely
+// is, a shallow CI checkout, and not a convergence failure.
+// PIN: TestBaselineFromGit_AnAbsentRevisionSaysTheCloneLacksIt
 func missingRevisionHint(rev string) string {
 	return fmt.Sprintf(
 		"revision %s is not present in this clone.\n"+

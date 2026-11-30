@@ -11,12 +11,13 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// TestExtractDDLConstSkipsNonDDLConsts covers the regression this function was
-// hardened against: it used to take the FIRST const in a historical file
-// revision and fail if that const was not the schema. That works only by luck
-// of which vintages happen to be pinned — any revision declaring another const
-// ahead of the DDL would report "wrong const" for a file that does contain the
-// schema.
+// TestExtractDDLConstSkipsNonDDLConsts: the DDL is found past a raw-string or
+// plain const declared ahead of it, whichever name it has.
+//
+// Scar: extractDDLConst took the first const in the file and failed when that
+// was not the schema, which held only because of which vintages were chosen;
+// a revision declaring another const first read as "wrong const" for a file
+// that does hold the schema. The Edge's copy already scanned.
 func TestExtractDDLConstSkipsNonDDLConsts(t *testing.T) {
 	t.Parallel()
 

@@ -25,10 +25,9 @@ func moduleRoot(t *testing.T) string {
 	return filepath.Clean(filepath.Join(wd, "..", ".."))
 }
 
-// One Postgres for the whole test binary, not one per test. Container startup
-// was a fixed cost each test paid alone; the convergence test's vintages and
-// the package's other tests can share an instance because every database they
-// build is created empty and named uniquely — nothing crosses between them.
+// sharedInst is the one Postgres of the whole test binary, not one per test:
+// a start is a fixed cost, and the tests can share an instance because every
+// database they build is created empty under its own name.
 var sharedInst *schemadump.Instance
 
 // startErr is why sharedInst is nil: the tests that need Postgres skip on it.
@@ -42,8 +41,8 @@ var releaseWork string
 // releaseCacheForTests keeps the release builds across runs in the user's
 // cache directory (schemadump.ReleaseCache). Its key is content, not a
 // worktree, so every worktree on the host shares it. The gate's cert tier and
-// GitHub never read an entry: they build every release, and a fresh build
-// that differs from the entry under its key fails.
+// GitHub set Rebuild: they build every release, and a fresh build that
+// differs from the entry under its key fails.
 func releaseCacheForTests() schemadump.ReleaseCache {
 	dir, err := os.UserCacheDir()
 	if err != nil {
@@ -96,9 +95,16 @@ func TestMain(m *testing.M) {
 
 // TestStart_UsesTheServerSHINGO_TEST_PGNames pins Start's rule for the gate's
 // docker step and CI's docker jobs: with $SHINGO_TEST_PG set, the instance is
-// that server and Start started no container of its own (Start says why).
-// Without it Start starts its own, the path cmd/schemabaseline takes, and
-// there is nothing here to check.
+// that server and Start started no container of its own. Without it Start
+// starts its own, the path cmd/schemabaseline takes, and there is nothing here
+// to check.
+//
+// Scar: Docker Desktop exposes a container's port inside WSL once, at start,
+// on the number the host chose; while the docker step's connections held ports
+// in TIME-WAIT that listen failed and every dial from WSL was refused (4 of 12
+// Linux-side steps). Binding 127.0.0.1 is no cure. The shared server's port is
+// exposed before the step's connections begin; the rule can go when Docker
+// Desktop retries such a bind or the gate's Linux side runs without it.
 func TestStart_UsesTheServerSHINGO_TEST_PGNames(t *testing.T) {
 	t.Parallel()
 	addr := os.Getenv("SHINGO_TEST_PG")
@@ -111,32 +117,24 @@ func TestStart_UsesTheServerSHINGO_TEST_PGNames(t *testing.T) {
 	}
 }
 
-// TestSchemaConvergesAcrossVintages is the one that catches the bug class.
-//
-// It builds databases the ways the plants' were built and asserts that each
-// one, brought up by this build, has the SAME SHAPE as a database born on the
-// baseline:
+// TestSchemaConvergesAcrossVintages builds databases the ways the plants' were
+// built (schemadump.Vintages) and requires each, brought up by this build, to
+// have the shape of one born on the baseline:
 //
 //	fresh   — an empty database, born on the baseline (store.migrate)
-//	vintage — a database made by a released binary built from git
-//	          (schemadump.BuildRelease): that release's own store.Open, the
+//	vintage — made by a released binary built from git (BuildRelease), the
 //	          code the plant ran; or born on an old baseline DDL; or a
 //	          current release's carrying a plant's leftovers (Vintage.Drift)
 //
-// This build refuses a vintage below the retired chain, by design: the test
-// asserts that refusal, and that it wrote nothing, then walks the vintage up
-// with store.RetiredChainRelease, the release that carries the chain, and
-// boots this build again. That is the upgrade a plant on an older release
-// makes.
+// A vintage below the retired chain is refused, writing nothing, then walked
+// up by store.RetiredChainRelease and booted again: a plant's upgrade. Shapes
+// compare as Canonical forms, partition children excluded. A failure you
+// cannot explain is a finding: a plant there would get another database.
 //
-// Shapes are compared by Normalize + Canonical, partition children excluded
-// (ExcludePartitions): column ORDER legitimately differs (a fresh database
-// gets a column where its CREATE TABLE put it, an upgraded one where the ALTER
-// appended it), and runtime partitions are made by the code that writes them.
-//
-// A vintage that fails for a reason you cannot explain is a FINDING, not an
-// obstacle: the upgrade path from that vintage does not converge, and a plant
-// at that vintage would get a different database from a new one.
+// Scar: before the chain was squashed at v184 a boot replayed the baseline DDL
+// and then the migrations, so a column added to the baseline's CREATE TABLE
+// reached a new database and never a plant's. That cost two plant deploys,
+// and is the class of bug this test catches.
 func TestSchemaConvergesAcrossVintages(t *testing.T) {
 	t.Parallel()
 	root := moduleRoot(t)
@@ -262,11 +260,9 @@ func start(ctx context.Context, t *testing.T) *schemadump.Instance {
 }
 
 // shapeDiff reports which lines exist in one canonical form and not the other.
-//
-// A positional diff of two sorted 1,400-line dumps reads as a wall of noise
-// where a single missing column shifts everything after it. The question the
-// convergence test actually asks is a set question — "what does the aged
-// database not have" — so the answer is given as one.
+// The convergence test asks a set question (what does the upgraded database
+// lack, and carry extra), so the answer is a set, not a positional diff in
+// which one missing column shifts every line after it.
 func shapeDiff(fresh, aged string) string {
 	inFresh := map[string]int{}
 	for l := range strings.SplitSeq(fresh, "\n") {
@@ -319,9 +315,9 @@ func bullets(lines []string) string {
 	return sb.String()
 }
 
-// firstDiff renders the first divergence with a little context. A 49KB
-// side-by-side is unreadable; the first difference is almost always the whole
-// story, and the regen command is right there in the message.
+// firstDiff renders the first divergence with three lines of context: a
+// side-by-side of two whole dumps is unreadable, and the first difference is
+// usually the whole story.
 func firstDiff(a, b, aLabel, bLabel string) string {
 	al, bl := strings.Split(a, "\n"), strings.Split(b, "\n")
 	n := min(len(al), len(bl))

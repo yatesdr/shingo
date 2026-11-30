@@ -18,34 +18,23 @@ import (
 )
 
 // A ReleaseCache keeps the boot binaries BuildRelease makes across processes,
-// so a run whose releases an earlier run built copies verified files instead
-// of unpacking a tree and linking a binary per release.
+// so a later run copies a verified file instead of unpacking a tree and
+// linking a binary per release, for inputs that do not change between runs.
 //
-// WHY. A release's boot path is a git archive of three modules unpacked into a
-// fresh directory, then a go build that GOCACHE serves except for the link. On
-// the Windows dev host that measured about 8 s of unpacking and 2 s of link a
-// release, 10.7 s of wall for the five in parallel (2026-11-23, the gate-fast
-// schemadump lane's probe P1), for inputs that do not change between runs.
-//
-// THE KEY NAMES EVERY INPUT THE BUILD READS (releaseKey). An input it does not
-// name is a binary served for a build that would have made another one; a
-// miss costs one build. Nothing in the key is a worktree or a clone, so one
-// cache serves every worktree on the host.
-//
-// NOTHING IS SERVED UNVERIFIED. An entry is the binary and, beside it, a
-// manifest holding the key's text and the binary's sha256, each written to a
-// temporary file and renamed into place, binary first. A reader copies the
-// binary into its own workDir while hashing it, and keeps the copy only when
-// the manifest names this key and the hash is the manifest's: a torn write, a
-// planted manifest and a half-replaced entry are each a miss
-// (TestReleaseCache_ServesOnlyAVerifiedEntry).
+// Its key names every input the build reads (releaseKey) and no worktree, so
+// one cache serves every worktree on the host. An entry is the binary and a
+// manifest of the key's text and the binary's sha256, each renamed into place,
+// binary first; a reader keeps its copy only when the manifest names its key
+// and the copy hashes to it, so a torn write, a planted manifest or a
+// half-replaced entry is a miss (PIN: TestReleaseCache_ServesOnlyAVerifiedEntry).
 type ReleaseCache struct {
 	// Dir holds the entries; empty is no cache.
 	Dir string
 	// Rebuild, when set, says why this process must not read an entry
-	// (certification, GitHub). Every release is built; an entry under the
-	// same key that holds a different binary fails the build, because the
-	// key then misses an input; the entry is replaced.
+	// (certification, GitHub): every release is built, and an entry under the
+	// same key that holds another binary fails the build (the key then misses
+	// an input) and is replaced.
+	// PIN: TestReleaseCache_RebuildFailsWhenTheEntryDiffers
 	Rebuild string
 }
 
@@ -88,8 +77,8 @@ var releaseRecipe string
 //
 // Trusted, not keyed: a module cache or a GOROOT edited in place after
 // download, under an unchanged go.sum or version. A fresh build would read
-// the edit and an entry would not. Certification and GitHub never read an
-// entry.
+// the edit and an entry would not; certification and GitHub read no entry
+// (ReleaseCache.Rebuild).
 type releaseKey struct {
 	// Recipe is the sha256 of releaseRecipe. Any edit to release.go, comments
 	// included, is a new key.
@@ -399,18 +388,13 @@ func writeRenamed(path string, fill func(io.Writer) error) (err error) {
 // copyHashing copies src to a new executable file at dst and returns the
 // sha256 of the bytes written.
 //
-// NO FORK WHILE dst IS OPEN. The read side of syscall.ForkLock is held from
-// the open to the close, and os/exec forks under the write side
-// (syscall.forkExec), so this process starts no child in between. A child
-// forked while the handle was open kept it until its own exec, and Linux
-// refuses to run a file that is open for writing ("text file busy"):
-// BootRelease failed that way in 2 of 10 Linux-side docker steps on
-// 2026-11-24, both times on a binary this function had just copied, beside
-// the other vintages' forks. Pinned by
-// TestReleaseCache_AServedBinaryRunsAtOnce, red 20 of 20 runs without the
-// lock. Do not trade the lock for a retry of the run: that leaves the handle
-// where it was. EXPIRY: when Instance.BootRelease is gone (nothing then runs
-// what this writes).
+// It holds syscall.ForkLock's read side from the open of dst to its close, and
+// os/exec forks under the write side, so this process forks no child while
+// dst is open for writing: a forked child keeps the handle until its own exec,
+// and Linux refuses to run a file held open that way ("text file busy"). A
+// retry of the run instead would leave the handle where it is.
+// PIN: TestReleaseCache_AServedBinaryRunsAtOnce
+// EXPIRY: when Instance.BootRelease is gone (nothing then runs what this writes).
 func copyHashing(dst string, src io.Reader) (string, error) {
 	syscall.ForkLock.RLock()
 	defer syscall.ForkLock.RUnlock()

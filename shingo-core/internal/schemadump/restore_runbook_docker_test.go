@@ -18,9 +18,10 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// olderMinorImage is the last Postgres 16 minor without the 2026-11-12 fix
-// that records the pg_attver column option. Pinned by minor on purpose: a
-// floating 16 tag moves to a fixed minor and then accepts the option.
+// olderMinorImage is the last Postgres 16 minor before 16.16, the first that
+// records the pg_attver column option (shingo-core/docs/postgresql-setup.md).
+// Named by minor on purpose: a floating 16 tag moves to a fixed minor and
+// then accepts the option.
 const olderMinorImage = "postgres:16.15-alpine"
 
 // attverDump is a plain dump as pg_dump 16.15 writes it from a fixed-minor

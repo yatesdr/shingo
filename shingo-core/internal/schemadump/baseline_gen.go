@@ -12,7 +12,8 @@ import (
 
 // BaselinePath is the committed baseline, relative to the shingo-core module
 // root: Core's whole schema and seed rows as one SQL text, which store.migrate
-// applies to a database with no tables. It is generated, never edited.
+// applies to a new database (no schema_migrations, nothing in public). It is
+// generated, never edited by hand. PIN: TestBaselineIsCurrent
 const BaselinePath = "store/schema/baseline.sql"
 
 // BaselineRegenCommand is what the staleness test tells you to run.

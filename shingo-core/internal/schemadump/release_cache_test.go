@@ -204,15 +204,16 @@ func TestReleaseCache_RebuildFailsWhenTheEntryDiffers(t *testing.T) {
 // TestReleaseCache_AServedBinaryRunsAtOnce pins what obtain owes BootRelease:
 // the binary it leaves at dst can be run the moment obtain returns, whatever
 // else this process is starting. Eight workers each take a runnable entry
-// from the cache and run their copy straight away, 100 times each: the shape
-// of the convergence test's parallel vintages (BuildRelease, then
-// BootRelease), where every worker's fork lands beside the others' copies.
+// from the cache and run their copy at once, 100 times each: the convergence
+// test's parallel vintages, where every worker's fork lands beside the
+// others' copies. Linux only (scripts/gate-os-tests.txt names it): the
+// ETXTBSY rule is Linux's, and it covers the /bin/sh script entry here as it
+// does a binary.
 //
-// LINUX ONLY (scripts/gate-os-tests.txt names it). Linux refuses to run a
-// file that any process holds open for writing (ETXTBSY, "text file busy"),
-// and a child forked while a copy's handle is open holds that handle until
-// its own exec. The entry here is a /bin/sh script, which that rule covers as
-// it does a binary.
+// Scar: BootRelease failed with "text file busy" in 2 of 10 Linux-side docker
+// steps, each time on a binary copyHashing had just copied beside the other
+// vintages' forks: a child forked while the copy's handle was open kept it
+// until its own exec. Without the ForkLock this test was red 20 of 20 runs.
 func TestReleaseCache_AServedBinaryRunsAtOnce(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux only: refusing to run a file that is open for writing (ETXTBSY) is Linux's rule, and the entry this test runs is a /bin/sh script")

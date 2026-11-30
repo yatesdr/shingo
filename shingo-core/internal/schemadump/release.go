@@ -23,7 +23,8 @@ type Release struct {
 	// Source says how this process came by the binary: "cached" (a verified
 	// entry of the ReleaseCache) or "rebuilt (<why>)".
 	Source string
-	// Sum is the binary's sha256, hex; empty when no ReleaseCache is in use.
+	// Sum is the binary's sha256, hex; empty when no ReleaseCache is in use
+	// or its key could not be read.
 	Sum string
 	bin string
 }
@@ -86,20 +87,17 @@ type releaseBuild struct {
 // BuildRelease builds rev's boot path into workDir, once per process per
 // (workDir, rev): git archive of the three modules into workDir, bootMain
 // written into that tree, go build there. repoRoot is any directory inside the
-// work tree. The caller owns workDir and removes it.
+// work tree; the caller owns workDir and removes it. With a ReleaseCache in
+// use (UseReleaseCache), a verified entry for the build's key is copied in
+// instead, and a fresh build is stored as one.
 //
-// With a ReleaseCache in use (UseReleaseCache), a verified entry for the
-// build's key is copied into workDir instead, and a fresh build is stored as
-// one (release_cache.go).
-//
-// The build runs with GOWORK=off (the archive's go.work names modules it does
-// not carry), CGO_ENABLED=0 (Core is pure Go, and the Windows host has no C
-// compiler), GOFLAGS empty in the environment (a caller's GOFLAGS=-tags=...
-// must not reach a release's tree; an empty variable does not clear a GOFLAGS
-// set with `go env -w`, so the cache key records the value the build sees),
-// -buildvcs=false (a workDir inside a checkout would otherwise stamp that
-// checkout's revision into the binary) and -trimpath, so the Go build cache
-// is shared between builds of the same source in different directories.
+// The build runs with buildEnv and two flags:
+//   - GOWORK=off: the archive's go.work names modules it does not carry;
+//   - CGO_ENABLED=0: Core is pure Go, and the Windows host has no C compiler;
+//   - GOFLAGS empty: a caller's -tags must not reach a release's tree (a value
+//     set with `go env -w` survives it, so the cache key records what it sees);
+//   - -buildvcs=false: a workDir inside a checkout would stamp its revision;
+//   - -trimpath: builds of one source in two directories share Go's cache.
 func BuildRelease(ctx context.Context, repoRoot, rev, workDir string) (*Release, error) {
 	key := workDir + "\x00" + rev
 	releaseMu.Lock()
@@ -129,8 +127,8 @@ func buildRelease(ctx context.Context, repoRoot, rev, workDir string) (*Release,
 	}
 	key, err := releaseKeyFor(ctx, repoRoot, commit)
 	if err != nil {
-		// A key that cannot be had is a miss, never a hit: build as without
-		// a cache, and store nothing.
+		// A key that cannot be read is a miss: build as with no cache, and
+		// store nothing.
 		if err := build(); err != nil {
 			return nil, err
 		}
@@ -177,8 +175,9 @@ func buildBoot(ctx context.Context, repoRoot, rev, commit, workDir, bin string) 
 }
 
 // archiveInto writes rev's copy of the release modules under dir, read from
-// git archive's tar stream. Only regular files and directories are written;
-// the pax header git puts first is skipped by the reader.
+// git archive's tar stream. Only regular files and directories are written
+// (extractTar); the pax global header git puts first is neither, so it is
+// skipped.
 func archiveInto(ctx context.Context, repoRoot, rev, dir string) error {
 	// git archive reads paths relative to the directory it runs in, so it runs
 	// at the top of the work tree.
