@@ -11,18 +11,9 @@ import (
 	"shingocore/store/registry"
 )
 
-// Self-introduction — an edge may say IT EXISTS; only a human says WHAT IT IS.
-//
-// The enrollment deploy deleted the branch that let an unknown edge register,
-// and it was right about the defect: the old station id was composed from two
-// struct defaults, so every unconfigured edge asserted the SAME string. Two of
-// them took turns owning one row while the clause that let them do it erased
-// the evidence there had been two.
-//
-// What that fix got wrong is the distinction these tests pin: the hazard was
-// COLLISION, not CREATION. A minted uid cannot reach another station's row.
-// So creation is safe, and the tests below are the reason it is safe rather
-// than the assertion that it is.
+// Self-introduction: an edge may say it exists; a person says what it is. The
+// hazard of a self-registering edge is collision, not creation: a minted uid
+// reaches no other station's row, and these tests are why creation is safe.
 
 func mustIntroduce(t *testing.T, db *store.DB, uid, host string) *registry.Edge {
 	t.Helper()
@@ -33,14 +24,11 @@ func mustIntroduce(t *testing.T, db *store.DB, uid, host string) *registry.Edge 
 	return e
 }
 
-// TestIntroduce_LandsUnclaimedAndDistinguishable is the guard that makes
-// self-introduction different from the branch that was deleted.
-//
-// That branch called Enroll and produced a row indistinguishable from a station
-// an operator had deliberately created — "an unregistered machine silently
-// became this station". The whole difference is that this row announces itself
-// as unanswered, so the assertion is not "a row exists" but "the row is
-// visibly NOT an enrollment".
+// TestIntroduce_LandsUnclaimedAndDistinguishable pins that a self-introduced
+// station is visibly not an enrollment: it lands unclaimed and unnamed. A
+// row an operator could not tell from one they created would let an
+// unregistered machine silently become a station, so the assertion is on the
+// marks, not on a row existing.
 func TestIntroduce_LandsUnclaimedAndDistinguishable(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -63,14 +51,14 @@ func TestIntroduce_LandsUnclaimedAndDistinguishable(t *testing.T) {
 	}
 }
 
-// TestIntroduce_CannotTakeOverAnotherStation is the property the whole change
-// rests on.
+// TestIntroduce_CannotTakeOverAnotherStation pins that a second box introducing
+// itself with an established station's uid is refused and leaves the station's
+// name and claim as they were: the database enforces the uid's uniqueness
+// rather than trusting the draw.
 //
-// The original defect was not that a machine could create a station. It was
-// that it could create the SAME one as another machine, because the id was
-// DERIVED — every unconfigured edge produced 'plant-a.line-1'. Introduce is
-// only safe because the uid arriving is drawn, not composed, and the database
-// enforces that rather than trusting it.
+// Scar: the station id was derived from two struct defaults, so every
+// unconfigured edge produced 'plant-a.line-1' and two of them took turns
+// owning one row.
 func TestIntroduce_CannotTakeOverAnotherStation(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -139,11 +127,9 @@ func TestClaim_IsTheHumanAnswerAndIsOneWay(t *testing.T) {
 	}
 }
 
-// TestRegister_DoesNotClearTheClaim is why claimed_at is its own column.
-//
-// Register writes status='active' on EVERY register, so anything recorded in
-// status is erased by the next one. An acknowledgement that a heartbeat can
-// undo is not an acknowledgement.
+// TestRegister_DoesNotClearTheClaim is why claimed_at is its own column:
+// Register writes status 'active' on every register, so an acknowledgement
+// kept in status would be erased by the next one.
 func TestRegister_DoesNotClearTheClaim(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

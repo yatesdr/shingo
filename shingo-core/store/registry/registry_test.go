@@ -13,9 +13,7 @@ import (
 	"shingocore/store/registry"
 )
 
-// enrolled is the fixture every register test now needs, and needing it IS the
-// change: before v66 a register brought a station into existence by asserting
-// a name, so no test could distinguish "enrolled" from "mentioned".
+// enrolled enrolls a station under uid: Register refuses a uid nobody enrolled.
 func enrolled(t *testing.T, db *store.DB, uid string) {
 	t.Helper()
 	if _, err := registry.Enroll(db.DB, uid, ""); err != nil {
@@ -23,19 +21,17 @@ func enrolled(t *testing.T, db *store.DB, uid string) {
 	}
 }
 
-// ── GUARD 2: no statement both creates and mutates ──────────────────────────
+// ── No statement both creates and mutates a station row ─────────────────────
 
-// TestCoverage_Register_UnknownStationIsRefusedAndWritesNothing is the guard.
+// TestCoverage_Register_UnknownStationIsRefusedAndWritesNothing pins that
+// Register cannot create a station: an unknown uid is refused and no row
+// appears. It asserts both, since the error alone would pass a statement that
+// inserted and then complained.
 //
-// The defect it closes is not "a register overwrote a row". It is that ONE
-// STATEMENT could both create a station and mutate one, driven by a string the
-// Edge chose — so a second Pi configured with the same name did not collide,
-// it took turns owning the row, and `hostname = excluded.hostname` deleted the
-// evidence there had been two.
-//
-// The assertion is deliberately in two parts. The error alone would be
-// satisfied by a statement that inserted and then complained; the row count is
-// what proves the statement is INCAPABLE of creating one.
+// Scar: one upsert (INSERT ... ON CONFLICT(station_id) DO UPDATE) created and
+// mutated a station from a name the Edge supplied, so two Pis configured with
+// one name took turns owning one row, and `hostname = excluded.hostname`
+// erased the evidence there had been two.
 func TestCoverage_Register_UnknownStationIsRefusedAndWritesNothing(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -53,16 +49,10 @@ func TestCoverage_Register_UnknownStationIsRefusedAndWritesNothing(t *testing.T)
 	}
 }
 
-// TestCoverage_UpdateHeartbeat_UnknownStationIsRefusedAndWritesNothing is the
-// OTHER half of guard 2, and leaving it out would have made the first half
-// theatre.
-//
-// The old UpdateHeartbeat also upserted, and it set status='active'. So an
-// unknown machine refused at Register would have appeared sixty seconds later
-// anyway — with no hostname and no version on the row, which is strictly worse
-// evidence than the register it was refused. found=false drives the same
-// edge.register_request the old isNew flag drove; what changed is that it is
-// now the only outcome.
+// TestCoverage_UpdateHeartbeat_UnknownStationIsRefusedAndWritesNothing pins the
+// heartbeat's half of the same rule: an unknown uid is found=false and writes
+// no row. A heartbeat that upserted would bring a machine refused at Register
+// in on its next heartbeat anyway, with no hostname or version on the row.
 func TestCoverage_UpdateHeartbeat_UnknownStationIsRefusedAndWritesNothing(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -80,11 +70,9 @@ func TestCoverage_UpdateHeartbeat_UnknownStationIsRefusedAndWritesNothing(t *tes
 	}
 }
 
-// TestCoverage_Enroll_MintsOnceAndRefusesTheSecond.
-//
-// Enrolling is MINTING. Making it idempotent would quietly re-mint an identity
-// that already has history hanging off it, which is precisely the operation
-// this model exists to make impossible.
+// TestCoverage_Enroll_MintsOnceAndRefusesTheSecond: enrolling mints, so a
+// second enroll of one uid is ErrAlreadyEnrolled. Made idempotent, it would
+// quietly re-mint an identity that has history hanging off it.
 func TestCoverage_Enroll_MintsOnceAndRefusesTheSecond(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -119,13 +107,12 @@ func TestCoverage_Enroll_MintsOnceAndRefusesTheSecond(t *testing.T) {
 	}
 }
 
-// TestCoverage_SetDisplayName_RenamesNothingThatIsKeyed.
+// TestCoverage_SetDisplayName_RenamesNothingThatIsKeyed pins that a rename
+// moves the display name and not the uid or the routing address.
 //
-// The rename case is the one the owner raised and the one the old model could
-// not survive: display name and identity were one column, so relabelling a
+// Scar: when the display name and the identity were one column, relabelling a
 // station rewrote a key under orders, mission_telemetry, outbox, node_stations,
-// cell_targets and the Edge's own backup manifest. This pins that the two are
-// now independent — the name moves, the uid and the routing address do not.
+// cell_targets and the Edge's own backup manifest.
 func TestCoverage_SetDisplayName_RenamesNothingThatIsKeyed(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -150,8 +137,15 @@ func TestCoverage_SetDisplayName_RenamesNothingThatIsKeyed(t *testing.T) {
 	}
 }
 
-// ── The v64 hostname detector, carried forward onto the new statement ────────
+// ── The hostname detector ────────────────────────────────────────────────────
 
+// TestCoverage_RegisterEdge_UpdatesAndKeepsTheFirstBinding pins that a register
+// from a second hostname still writes the row and reports a Conflict, while
+// bound_hostname keeps the first. A detector, not a gate: the two machines
+// alternate, so refusing "the one that recurred" would refuse each in turn;
+// the Edge gates nothing on registering, so a refusal would change what Core
+// records, not what the second Pi does; and it would cost a replaced Pi the
+// demand-registry and cell-catalog re-derive a register brings.
 func TestCoverage_RegisterEdge_UpdatesAndKeepsTheFirstBinding(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -178,9 +172,8 @@ func TestCoverage_RegisterEdge_UpdatesAndKeepsTheFirstBinding(t *testing.T) {
 		t.Errorf("status = %q, want active", e.Status)
 	}
 
-	// A DIFFERENT HOSTNAME ON THE SAME STATION IS THE DUPLICATE-EDGE CASE. The
-	// update still lands (see Register's comment on why it must); what is new
-	// since v64 is that the register reports it and the first hostname survives.
+	// A different hostname on the same station is the duplicate-edge case: the
+	// update lands, the register reports it and the first hostname survives.
 	conflict, err = registry.Register(db.DB, "stn-line-1", "host-b", "inst-b", "v2.0.0", "", sql.NullInt64{})
 	if err != nil {
 		t.Fatalf("Register update: %v", err)
@@ -200,8 +193,7 @@ func TestCoverage_RegisterEdge_UpdatesAndKeepsTheFirstBinding(t *testing.T) {
 	if e2.Version != "v2.0.0" {
 		t.Errorf("version after update = %q, want v2.0.0", e2.Version)
 	}
-	// THE EVIDENCE THE UPSERT USED TO DESTROY. hostname is last-seen and is
-	// still overwritten; bound_hostname is not.
+	// hostname is last-seen and is overwritten; bound_hostname is not.
 	if e2.BoundHostname != "host-a" {
 		t.Errorf("bound_hostname = %q, want host-a — the first claimant must survive the overwrite",
 			e2.BoundHostname)
@@ -215,12 +207,9 @@ func TestCoverage_RegisterEdge_UpdatesAndKeepsTheFirstBinding(t *testing.T) {
 }
 
 // TestCoverage_Register_SameHostnameNeverConflicts is the false-positive guard,
-// and it is the one that catches an inverted predicate.
-//
-// The normal life of a station is many registers from one machine — every Edge
-// restart, plus every core-requested re-registration. If those fired the alarm
-// the alarm would be worthless within an hour of deploy, and the conflict
-// columns would climb at both live plants on day one.
+// the one that catches an inverted predicate. A station's normal life is many
+// registers from one machine (every Edge restart, every Core-requested
+// re-registration); if those fired the alarm it would be worthless at once.
 func TestCoverage_Register_SameHostnameNeverConflicts(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -331,25 +320,19 @@ func TestCoverage_Register_ConflictCountDistinguishesFlapFromMove(t *testing.T) 
 	}
 }
 
-// ── GUARD 3: the binding lease, and the case the hostname check cannot see ───
+// ── The binding lease: the case the hostname check cannot see ───────────────
 
-// TestCoverage_Register_InstanceRecurrenceCatchesTheSDCardClone is the reason
-// guard 3 exists at all.
-//
-// v64's hostname detector has a false NEGATIVE on the expansion path this
-// plant actually plans to use: TWO PIS FLASHED FROM ONE SD IMAGE SHARE A
-// HOSTNAME, and after v66 they share the station_uid baked into that image
-// too. Every field the old detector compares is identical. It sees one machine.
-//
-// The instance is drawn fresh per PROCESS, so the three cases separate:
+// TestCoverage_Register_InstanceRecurrenceCatchesTheSDCardClone pins the
+// instance detector on the case the hostname check cannot see: two Pis
+// flashed from one SD image share a hostname and the uid baked into it. The
+// instance is drawn per process, so the three cases separate:
 //
 //	one Pi restarting     → X, Y, Z — every value brand new
 //	one Pi re-registering → X, X, X — reconnects reuse the value it holds
-//	two clones alive      → A, B, A — a displaced instance COMES BACK
+//	two clones alive      → A, B, A — a displaced instance comes back
 //
-// Only the third recurs, which is why recurrence and not mere difference is
-// the trigger. This test is that third case with the hostname held constant,
-// so nothing v64 could see is different.
+// Only the third recurs. The fixture holds the hostname constant, so only the
+// instance differs.
 func TestCoverage_Register_InstanceRecurrenceCatchesTheSDCardClone(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -387,13 +370,9 @@ func TestCoverage_Register_InstanceRecurrenceCatchesTheSDCardClone(t *testing.T)
 	}
 }
 
-// TestCoverage_Register_RestartsNeverRecur is the false-positive guard for
-// guard 3, and it is the assertion that decides whether the signal is usable.
-//
-// Every Edge restart draws a new instance. If a new instance alarmed, the
-// alarm would fire on every deploy at every plant — and an alarm that fires on
-// the routine case is one people turn off. The lease MOVES silently on a new
-// instance; only a return alarms.
+// TestCoverage_Register_RestartsNeverRecur is the instance detector's
+// false-positive guard: every Edge restart draws a new instance, and the lease
+// moves silently on it, so an alarm does not fire on every deploy.
 func TestCoverage_Register_RestartsNeverRecur(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -424,13 +403,10 @@ func TestCoverage_Register_RestartsNeverRecur(t *testing.T) {
 	}
 }
 
-// TestCoverage_Register_EmptyInstanceIsNeverJudged.
-//
-// An old Edge sends no instance (the field is additive/omitempty), and a
-// rand.Read failure also yields "". Both mean "cannot judge", and neither may
-// take the lease — taking it would make the REAL instance look like the
-// intruder on the next register, which is the same trap the empty-hostname
-// case sets.
+// TestCoverage_Register_EmptyInstanceIsNeverJudged: an older Edge sends no
+// instance (the field is omitempty) and a failed rand.Read sends "". Both mean
+// "cannot judge" and neither takes the lease, which would make the real
+// instance look like the intruder on the next register.
 func TestCoverage_Register_EmptyInstanceIsNeverJudged(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -453,13 +429,10 @@ func TestCoverage_Register_EmptyInstanceIsNeverJudged(t *testing.T) {
 	}
 }
 
-// TestCoverage_Rebind_ClearsTheAlarmAndMovesTheBinding.
-//
-// A signal that cannot be cleared is a signal people learn to ignore. After a
-// legitimate box replacement bound_hostname still names the dead machine, so
-// EVERY subsequent register mismatches and conflict_at stays permanently fresh.
-// Rebind is the sanctioned "this station lives here now"; without it the guard
-// would have to be either wrong or annoying, and annoying is how it dies.
+// TestCoverage_Rebind_ClearsTheAlarmAndMovesTheBinding: after a box replacement
+// bound_hostname names the dead machine and every register mismatches, so
+// Rebind moves the binding and clears the conflict record and prev_instance,
+// and the next register from the new box is quiet.
 func TestCoverage_Rebind_ClearsTheAlarmAndMovesTheBinding(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -486,14 +459,13 @@ func TestCoverage_Rebind_ClearsTheAlarmAndMovesTheBinding(t *testing.T) {
 		t.Errorf("conflict record not cleared: {%q, %d, %v}",
 			e.ConflictHostname, e.ConflictCount, e.ConflictAt)
 	}
-	// prev_instance is cleared too: leaving the displaced instance behind would
-	// arm the recurrence detector against a machine that is now the only one
-	// there, which is the latching failure Rebind exists to prevent.
+	// prev_instance is cleared too, or the recurrence detector would be armed
+	// against the one machine left.
 	if e.PrevInstance != "" {
 		t.Errorf("prev_instance = %q after rebind, want empty", e.PrevInstance)
 	}
 
-	// And the alarm stays quiet from here — the whole point of clearing it.
+	// And the alarm stays quiet from here.
 	c, err := registry.Register(db.DB, "stn-swap", "new-pi", "inst-new", "v1", "", sql.NullInt64{})
 	if err != nil {
 		t.Fatalf("register after rebind: %v", err)
@@ -534,7 +506,7 @@ func TestCoverage_UpdateHeartbeat_FoundThenNewer(t *testing.T) {
 		t.Fatal("last_heartbeat should be set")
 	}
 	firstBeat := e.LastHeartbeat
-	// KEEP: timestamp separation — second heartbeat must record a later timestamp.
+	// The second heartbeat must record a later timestamp.
 	time.Sleep(10 * time.Millisecond)
 	if _, _, err := registry.UpdateHeartbeat(db.DB, "stn-fresh", "", registry.TickLag{}, nil); err != nil {
 		t.Fatalf("UpdateHeartbeat second: %v", err)
@@ -545,22 +517,16 @@ func TestCoverage_UpdateHeartbeat_FoundThenNewer(t *testing.T) {
 	}
 }
 
-// TestCoverage_MarkStaleEdges takes NO sleep and a ZERO threshold,
-// deliberately.
+// TestCoverage_MarkStaleEdges marks two heartbeating edges stale with no sleep
+// and a zero threshold, and a second pass marks none. It rests on transaction
+// order: the heartbeats were written by earlier transactions, so their NOW()
+// is below the sweep's for every threshold down to zero, with no margin to tune.
 //
-// The version this replaces slept 5 ms and passed a 1 ns threshold. Those
-// two numbers were the entire margin protecting a cutoff computed from the
-// HOST clock against a last_heartbeat written by the DATABASE clock — so
-// the test was a race between two clocks, and the 5 ms was how much skew
-// it tolerated. That is I6: a container running a few milliseconds ahead
-// of its host failed it, which reads as a flaky test and is a real defect
-// in MarkStale (see its doc comment).
-//
-// MarkStale now computes the cutoff in Postgres, so this assertion rests
-// on transaction ordering instead: the heartbeats above were written by
-// earlier transactions, so their NOW() is strictly less than the UPDATE's
-// NOW(), for every threshold down to and including zero. There is no
-// margin left to lose, which is why there is no sleep left to tune.
+// Scar: MarkStale took its cutoff from the host's clock against a heartbeat
+// stamped on the database's; this test slept 5 ms on a 1 ns threshold and
+// failed when its container ran a few milliseconds ahead. At a plant a
+// database behind Core's host by the threshold would mark every edge stale on
+// every 60-second tick.
 func TestCoverage_MarkStaleEdges(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -599,12 +565,10 @@ func TestCoverage_MarkStaleEdges(t *testing.T) {
 	}
 }
 
-// TestCoverage_MarkStaleEdges_EnrolledButNeverStartedIsNotStale.
-//
-// A station that has been enrolled and not yet stood up carries status
-// 'enrolled' and a NULL heartbeat. Sweeping it would mark stale a station that
-// has correctly never claimed to be up — and a station reported down is one
-// somebody is asked to go and look at, so "stale" is not a cosmetic label.
+// TestCoverage_MarkStaleEdges_EnrolledButNeverStartedIsNotStale: a station
+// enrolled and not yet stood up carries status 'enrolled' and a NULL heartbeat,
+// and the sweep leaves it. A station reported down is one somebody is sent to
+// look at, so "stale" is not a cosmetic label.
 func TestCoverage_MarkStaleEdges_EnrolledButNeverStartedIsNotStale(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -625,15 +589,11 @@ func TestCoverage_MarkStaleEdges_EnrolledButNeverStartedIsNotStale(t *testing.T)
 	}
 }
 
-// TestCoverage_MarkStaleEdges_ThresholdIsHonoured pins that the threshold
-// is a bound and not decoration.
-//
-// The zero-threshold test above would still pass if MarkStale ignored its
-// argument entirely, or if pgInterval rendered the wrong unit — a
-// threshold of 15 minutes sent as "900 seconds" reads the same, but sent
-// as "900 microseconds" would mark every edge at every plant on the first
-// tick. This is the test that would catch that, and both timestamps are
-// set BY THE DATABASE so it carries no host clock either.
+// TestCoverage_MarkStaleEdges_ThresholdIsHonoured pins that the threshold is a
+// bound. The zero-threshold test would pass if MarkStale ignored its argument
+// or pgInterval rendered the wrong unit (15 minutes sent as "900
+// microseconds" would mark every edge on the first tick). Both timestamps are
+// set by the database, so it carries no host clock.
 func TestCoverage_MarkStaleEdges_ThresholdIsHonoured(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
