@@ -11,15 +11,16 @@ import (
 )
 
 // acquiringSpelling matches the acquiring set written out by hand in a SQL
-// string — `'queued','sourcing'` in either order, with or without spaces.
+// string, in either order, with or without spaces: `'pending','queued'`, the
+// set protocol.IsAcquiring holds, and `'queued','sourcing'`, its old spelling.
 var acquiringSpelling = regexp.MustCompile(
-	`'queued'\s*,\s*'sourcing'|'sourcing'\s*,\s*'queued'`)
+	`'pending'\s*,\s*'queued'|'queued'\s*,\s*'pending'|'queued'\s*,\s*'sourcing'|'sourcing'\s*,\s*'queued'`)
 
 // TestAcquiringSetHasExactlyOneSpelling is blocking_drift_test's guard applied
 // to the acquiring set: no query spells it by hand. protocol.AcquiringStatusSQLList
 // is its one definition (protocol.IsAcquiring in Go, held to it in
-// status_test.go); a non-test Go file of the module writing
-// `'queued','sourcing'` fails here. A source scan, because the claim is how the
+// status_test.go); a non-test Go file of the module spelling it
+// (acquiringSpelling) fails here. A source scan, because the claim is how the
 // set is spelled: spellings that agree by coincidence read as by design.
 //
 // Scar: store/reconciliation carried its own `'queued','sourcing'` under a
