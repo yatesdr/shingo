@@ -153,3 +153,29 @@ func rendererFailure(line string) bool {
 	}
 	return false
 }
+
+// TestRendererFailure_ReadsACrashNotChromesOwnErrors pins rendererFailure as an
+// allow-list: a line from Chrome's own background features is not a page
+// failure, however it is labelled, and a renderer that threw or crashed is.
+//
+// Scar: two shots runs in a row went red on Chrome's own errors, reported as
+// "the page logged" against a good screenshot: GCM push registration failing
+// with PHONE_REGISTRATION_ERROR when the box could not reach Google, then the
+// default web-app installer failing. The scan had read any "ERROR:" line.
+func TestRendererFailure_ReadsACrashNotChromesOwnErrors(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		line string
+		want bool
+	}{
+		{"[1:2:0101/000000.001:ERROR:registration_request.cc(291)] Registration response error message: PHONE_REGISTRATION_ERROR", false},
+		{"[1:2:0101/000000.002:ERROR:web_app_install_task.cc(120)] Default web app install failed", false},
+		{"[1:2:0101/000000.003:ERROR:chrome_browser_cloud_management_controller.cc(162)] Cloud management controller initialization aborted", false},
+		{"[1:2:0101/000000.004:ERROR:render_process_host_impl.cc(5123)] Renderer process crashed", true},
+		{"Uncaught TypeError: x is not a function", true},
+	} {
+		if got := rendererFailure(c.line); got != c.want {
+			t.Errorf("rendererFailure(%q) = %v, want %v", c.line, got, c.want)
+		}
+	}
+}
