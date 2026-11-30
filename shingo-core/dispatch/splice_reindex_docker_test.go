@@ -192,9 +192,7 @@ func TestReindexCarts_LandsTheRowsOnTheSplicedPlan(t *testing.T) {
 	testutil.MustNoErr(t, d.reindexCartsForSplice(order, spliced), "reindex")
 
 	after := reloadCarts(t, db, order.ID)
-	if err := cartsPlanMismatch(spliced, after.Carts); err != nil {
-		t.Fatalf("the rows still disagree with the plan after re-indexing: %v", err)
-	}
+	testutil.MustNoErr(t, cartsPlanMismatch(spliced, after.Carts), "the rows still disagree with the plan after re-indexing")
 	got := cartAt(after)
 	want := map[int64][][2]int{fresh.ID: {{1, 2}, {6, 7}}, active.ID: {{4, 5}, {8, 10}}}
 	for bin, lifts := range want {

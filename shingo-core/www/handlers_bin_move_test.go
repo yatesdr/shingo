@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
 	"shingocore/store/nodes"
@@ -69,9 +70,7 @@ func TestBinMove_OperatorDoorRefusesAnOccupiedDestination(t *testing.T) {
 
 	// The source bin must be left exactly as it was — not claimed, not reserved.
 	after, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("reload source bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload source bin")
 	if after.ClaimedBy != nil {
 		t.Errorf("source bin came back claimed by order %d after a refused move", *after.ClaimedBy)
 	}
@@ -155,9 +154,7 @@ func TestBinMove_OperatorDoorAllowsAFreeDestination(t *testing.T) {
 	sd := testdb.SetupStandardData(t, db)
 
 	free := &nodes.Node{Name: "LINE-FREE-FOR-MOVE", Enabled: true}
-	if err := db.CreateNode(free); err != nil {
-		t.Fatalf("create free node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(free), "create free node")
 	bin := testdb.CreateBinAtNode(t, db, sd.Payload.Code, sd.StorageNode.ID, "BIN-MOVE-OK")
 
 	resp, status := submitRetrieveSpecific(t, h, bin.Label, free.Name)

@@ -40,9 +40,7 @@ func TestOccupancy_ReleasedWhenTheRobotLeavesNotWhenItDrops(t *testing.T) {
 		o.DeliveryNode = line.Name
 		o.Status = "in_transit"
 	})
-	if err := d.TakeLaneOccupancy(leaver.ID, w[0]); err != nil {
-		t.Fatalf("seed the leaver's occupancy: %v", err)
-	}
+	testutil.MustNoErr(t, d.TakeLaneOccupancy(leaver.ID, w[0]), "seed the leaver's occupancy")
 	occ, err := reservations.OccupantsOf(db.DB, lane.ID)
 	if err != nil || len(occ) != 1 {
 		t.Fatalf("precondition: lane should have exactly one occupant, got %v (err %v)", occ, err)
@@ -59,9 +57,7 @@ func TestOccupancy_ReleasedWhenTheRobotLeavesNotWhenItDrops(t *testing.T) {
 	d.EvaluateLaneReleases(lane.ID)
 
 	parked, err := db.GetOrder(waiter.ID)
-	if err != nil {
-		t.Fatalf("reload waiter: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload waiter")
 	if parked.QueueCause != string(CauseLaneOccupied) {
 		t.Fatalf("waiter cause = %q, want %q — the fixture is not reproducing a lane-occupied refusal",
 			parked.QueueCause, CauseLaneOccupied)
@@ -82,9 +78,7 @@ func TestOccupancy_ReleasedWhenTheRobotLeavesNotWhenItDrops(t *testing.T) {
 
 	// (a) THE ROW GOES WITH THE ROBOT.
 	occ, err = reservations.OccupantsOf(db.DB, lane.ID)
-	if err != nil {
-		t.Fatalf("read occupants: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read occupants")
 	for _, o := range occ {
 		if o == leaver.ID {
 			t.Errorf("the leaver still holds occupancy on the lane it just picked out of. Its next " +
@@ -97,15 +91,11 @@ func TestOccupancy_ReleasedWhenTheRobotLeavesNotWhenItDrops(t *testing.T) {
 	// its plan, and leaving one says nothing about the other — so the release is
 	// per-lane. ReleaseAllOccupancy here would drop a presence that is still true,
 	// which is the same error as the stale row in the other direction.
-	if err := d.TakeLaneOccupancy(leaver.ID, w[0], p[0]); err != nil {
-		t.Fatalf("take occupancy on both lanes for the scoping check: %v", err)
-	}
+	testutil.MustNoErr(t, d.TakeLaneOccupancy(leaver.ID, w[0], p[0]), "take occupancy on both lanes for the scoping check")
 	d.HandleTransitForLaneGate(leaver.ID, w[0].ID) // exits the WALL lane only
 
 	stillIn, err := reservations.OccupantsOf(db.DB, park.ID)
-	if err != nil {
-		t.Fatalf("read park-lane occupants: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read park-lane occupants")
 	held := false
 	for _, o := range stillIn {
 		if o == leaver.ID {
@@ -169,18 +159,14 @@ func TestOccupancy_ExitReleasesTheLEGsRowNotItsParents(t *testing.T) {
 	}
 
 	// Occupancy is taken keyed on the leg, as the leg's dispatch takes it.
-	if err := d.TakeLaneOccupancy(leg.ID, w[0]); err != nil {
-		t.Fatalf("seed the leg's occupancy: %v", err)
-	}
+	testutil.MustNoErr(t, d.TakeLaneOccupancy(leg.ID, w[0]), "seed the leg's occupancy")
 
 	// A plain store is a group drop; the sibling lane declares another payload so only this lane takes it.
 	waiter := stageGatedStore(t, db, d, line, w[1], onlyItsLaneTakes(t, db, lane))
 	markStaged(t, db, waiter.ID)
 	d.EvaluateLaneReleases(lane.ID)
 	parked, err := db.GetOrder(waiter.ID)
-	if err != nil {
-		t.Fatalf("reload waiter: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload waiter")
 	if parked.QueueCause != string(CauseLaneOccupied) {
 		t.Fatalf("waiter cause = %q, want %q — the fixture is not reproducing a lane-occupied refusal",
 			parked.QueueCause, CauseLaneOccupied)
@@ -195,9 +181,7 @@ func TestOccupancy_ExitReleasesTheLEGsRowNotItsParents(t *testing.T) {
 
 	// (a) THE LEG'S ROW GOES.
 	occ, err := reservations.OccupantsOf(db.DB, lane.ID)
-	if err != nil {
-		t.Fatalf("read occupants: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read occupants")
 	for _, o := range occ {
 		if o == leg.ID {
 			t.Errorf("dig leg %d (parent %d) still holds occupancy on the lane it just picked out "+

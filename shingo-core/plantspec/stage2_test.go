@@ -3,6 +3,8 @@ package plantspec
 import (
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // stage2_test.go — the second stage of a two-stage unloader as a spec: a
@@ -23,9 +25,7 @@ func withStageTwo(p *Plant) {
 func TestValidate_AZeroPayloadUnloaderIsAllowed(t *testing.T) {
 	p := validPlant()
 	withStageTwo(p)
-	if err := p.Validate(); err != nil {
-		t.Fatalf("a zero-payload unloader window was refused: %v", err)
-	}
+	testutil.MustNoErr(t, p.Validate(), "a zero-payload unloader window was refused")
 }
 
 // TestValidate_AZeroPayloadDedicatedUnloaderIsStillRefused: a dedicated

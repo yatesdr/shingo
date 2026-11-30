@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 )
 
@@ -69,9 +70,7 @@ func TestRelayPair_StageGoesAloneAndTheSwapFollowsOnceTheCarrierLands(t *testing
 	}
 
 	// The stage leg delivers: its carrier stands at inbound staging and the leg is done.
-	if err := db.MoveBinClearingStaging(fresh.ID, inStage.ID, false); err != nil {
-		t.Fatalf("land the new carrier: %v", err)
-	}
+	testutil.MustNoErr(t, db.MoveBinClearingStaging(fresh.ID, inStage.ID, false), "land the new carrier")
 	if _, err := db.TerminalizeOrder(stage.ID, protocol.StatusConfirmed, "delivered to inbound staging"); err != nil {
 		t.Fatalf("complete the stage leg: %v", err)
 	}
@@ -84,9 +83,7 @@ func TestRelayPair_StageGoesAloneAndTheSwapFollowsOnceTheCarrierLands(t *testing
 			swap.Status, swap.QueueCause, swap.QueueReason)
 	}
 	claimed, err := db.ListBinsByClaim(swap.ID)
-	if err != nil {
-		t.Fatalf("list the swap leg's claims: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list the swap leg's claims")
 	var holdsOld, holdsNew bool
 	for _, b := range claimed {
 		holdsOld = holdsOld || b.ID == old.ID

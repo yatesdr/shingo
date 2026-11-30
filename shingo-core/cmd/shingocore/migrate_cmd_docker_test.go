@@ -26,9 +26,7 @@ func configFor(t *testing.T, cfg *config.DatabaseConfig) string {
 	pg := cfg.Postgres
 	body := fmt.Sprintf("database:\n  postgres:\n    host: %s\n    port: %d\n    database: %s\n    user: %s\n    password: %s\n    sslmode: disable\n",
 		pg.Host, pg.Port, pg.Database, pg.User, pg.Password)
-	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(p, []byte(body), 0o644), "")
 	return p
 }
 
@@ -44,19 +42,13 @@ func run(t *testing.T, args ...string) (int, string, string) {
 func catalog(t *testing.T, cfg *config.DatabaseConfig) string {
 	t.Helper()
 	db, err := store.OpenWithoutMigrate(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	defer db.Close()
 	var rels, rows string
-	if err := db.QueryRow(`SELECT COALESCE(string_agg(c.relname || ':' || c.relkind::text, ',' ORDER BY c.relname), '')
-		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public'`).Scan(&rels); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT COALESCE(string_agg(c.relname || ':' || c.relkind::text, ',' ORDER BY c.relname), '')
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public'`).Scan(&rels), "")
 	if strings.Contains(rels, "schema_migrations:r") {
-		if err := db.QueryRow(`SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations`).Scan(&rows); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, db.QueryRow(`SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations`).Scan(&rows), "")
 	}
 	return rels + "|" + rows
 }
@@ -137,9 +129,7 @@ func TestMigrateCheck_ARefusalIsExit1AndAnUnreadableDatabaseExit2(t *testing.T) 
 	tables := testdb.OpenEmpty(t)
 	raw, err := sql.Open("pgx", fmt.Sprintf("host=%s port=%d dbname=%s user=%s password=%s sslmode=disable",
 		tables.Postgres.Host, tables.Postgres.Port, tables.Postgres.Database, tables.Postgres.User, tables.Postgres.Password))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	defer raw.Close()
 	if _, err := raw.Exec(`CREATE TABLE public.orders (id bigint)`); err != nil {
 		t.Fatal(err)

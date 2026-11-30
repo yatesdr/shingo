@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/orders"
 	"shingocore/store/reservations"
@@ -48,9 +49,7 @@ func TestLaneHoldKind_ASourceLockIsNotAnExcavation(t *testing.T) {
 		}
 
 		owner, err := d.laneLock.ExcavationOwner(laneID)
-		if err != nil {
-			t.Fatalf("read the excavation owner: %v", err)
-		}
+		testutil.MustNoErr(t, err, "read the excavation owner")
 		if owner != 0 {
 			t.Fatalf("order %d holds lane %d as a §R.101 SOURCE lock, and the lane reports excavation "+
 				"owner %d. No reshuffle was planned, no parent exists and no legs will run — so an "+
@@ -73,9 +72,7 @@ func TestLaneHoldKind_ASourceLockIsNotAnExcavation(t *testing.T) {
 		}
 
 		owner, err := d.laneLock.ExcavationOwner(laneID)
-		if err != nil {
-			t.Fatalf("read the excavation owner: %v", err)
-		}
+		testutil.MustNoErr(t, err, "read the excavation owner")
 		if owner != dig.ID {
 			t.Fatalf("excavation owner of lane %d = %d, want the digging order %d. Every production "+
 				"dig comes through TryLockFor, so if this reads 0 the split has stopped seeing "+
@@ -105,9 +102,7 @@ func TestLaneHoldKind_ASourceLockIsNotAnExcavation(t *testing.T) {
 		}
 
 		owner, err := d.laneLock.ExcavationOwner(laneID)
-		if err != nil {
-			t.Fatalf("read the excavation owner: %v", err)
-		}
+		testutil.MustNoErr(t, err, "read the excavation owner")
 		if owner != demand.ID {
 			t.Fatalf("order %d took its source hold on lane %d and then dug that lane for itself, and "+
 				"the lane reports excavation owner %d. The row is the SAME row — admitMouth answers "+
@@ -139,10 +134,8 @@ func TestDigWait_SentenceNamesADigOnlyWhenOneIsDigging(t *testing.T) {
 		d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 		holder := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "dwait-src" }, asDispatched) // (C1.5: a lane holder is dispatched)
-		if err := reservations.AcquireLanesFor(db.DB, holder.ID, reservations.ModeDig,
-			reservations.Anyone, nil, laneGateReservedBy, laneID); err != nil {
-			t.Fatalf("plant the source lock: %v", err)
-		}
+		testutil.MustNoErr(t, reservations.AcquireLanesFor(db.DB, holder.ID, reservations.ModeDig,
+			reservations.Anyone, nil, laneGateReservedBy, laneID), "plant the source lock")
 
 		if got := digWaitFor(d.laneLock, laneID); got != 0 {
 			t.Fatalf("digWaitFor = %d on a lane held by a §R.101 SOURCE lock, want 0. Order %d is "+
@@ -212,15 +205,11 @@ func TestAdmit_ForeignSourceLockRefusesUnderItsOwnName(t *testing.T) {
 
 	// A stranger's source hold: the lane gate's tag, not the lock's.
 	stranger := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "adm-src-holder" })
-	if err := reservations.AcquireLanesFor(db.DB, stranger.ID, reservations.ModeDig,
-		reservations.Anyone, nil, laneGateReservedBy, laneID); err != nil {
-		t.Fatalf("plant a source lock: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireLanesFor(db.DB, stranger.ID, reservations.ModeDig,
+		reservations.Anyone, nil, laneGateReservedBy, laneID), "plant a source lock")
 
 	v, err := d.admit(admissionSituation{order: order, sourceNode: s0})
-	if err != nil {
-		t.Fatalf("admit against a foreign source lock: %v", err)
-	}
+	testutil.MustNoErr(t, err, "admit against a foreign source lock")
 	if v.Admitted() {
 		t.Fatal("admitted into a lane another demand has resolved onto. §R.101 rules that a demand " +
 			"owns the lane it sources from until the bin leaves by its mover — the naming split must " +
@@ -244,9 +233,7 @@ func TestAdmit_ForeignSourceLockRefusesUnderItsOwnName(t *testing.T) {
 		t.Fatal("the dig could not take the lane")
 	}
 	v, err = d.admit(admissionSituation{order: order, sourceNode: s0})
-	if err != nil {
-		t.Fatalf("admit against a foreign excavation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "admit against a foreign excavation")
 	if v.Admitted() || v.Cause() != CauseLaneDigActive {
 		t.Errorf("admitted=%v cause=%q against a real reshuffle, want refused with %q",
 			v.Admitted(), v.Cause(), CauseLaneDigActive)

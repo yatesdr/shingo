@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 )
 
@@ -26,9 +27,7 @@ func TestHandleNodeDelete_NGRPWithActiveOrdersIsRefused(t *testing.T) {
 	// A bare group — no lane under it — so nothing but the order check stands
 	// between the request and the delete.
 	grpID, err := db.CreateNodeGroup("GRP-NDEL-BLOCK")
-	if err != nil {
-		t.Fatalf("create node group: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node group")
 	testdb.MarkGroup(t, db, grpID)
 	blocking := createActiveOrderRefSource(t, db, "ndel-block-1", "line-1", "GRP-NDEL-BLOCK")
 
@@ -51,9 +50,7 @@ func TestHandleNodeDelete_NGRPNotifiesEdge(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
 	grpID, err := db.CreateNodeGroup("GRP-NDEL-NOTIFY")
-	if err != nil {
-		t.Fatalf("create node group: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node group")
 	testdb.MarkGroup(t, db, grpID)
 
 	rec := postForm(t, h.handleNodeDelete, "/nodes/delete", url.Values{"id": {strconv.FormatInt(grpID, 10)}})

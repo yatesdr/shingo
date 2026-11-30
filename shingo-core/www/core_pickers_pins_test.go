@@ -65,13 +65,9 @@ func TestCorePickerPins(t *testing.T) {
 	fx := corePickerFixture()
 	fx.Refusals = corePickerRefusals(t)
 	raw, err := json.MarshalIndent(fx, "", "  ")
-	if err != nil {
-		t.Fatalf("encode the fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "encode the fixture")
 	in := filepath.Join(t.TempDir(), "fixture.json")
-	if err := os.WriteFile(in, raw, 0o644); err != nil {
-		t.Fatalf("write the fixture: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(in, raw, 0o644), "write the fixture")
 
 	cmd := exec.Command(nodePath, filepath.Join("testdata", "core-pickers-harness", "pins.test.js"), in)
 	var stderr bytes.Buffer

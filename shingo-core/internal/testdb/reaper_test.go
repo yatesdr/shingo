@@ -12,6 +12,8 @@ import (
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
+
+	"shingo/protocol/testutil"
 )
 
 // reapProbeImage is the image the planted containers use. It is the same image
@@ -71,9 +73,7 @@ func plantContainer(t *testing.T, labels map[string]string) string {
 		_ = cleanupCli.ContainerRemove(context.Background(), created.ID,
 			container.RemoveOptions{Force: true, RemoveVolumes: true})
 	})
-	if err := cli.ContainerStart(ctx, created.ID, container.StartOptions{}); err != nil {
-		t.Fatalf("start probe container: %v", err)
-	}
+	testutil.MustNoErr(t, cli.ContainerStart(ctx, created.ID, container.StartOptions{}), "start probe container")
 	return created.ID
 }
 
@@ -82,9 +82,7 @@ func containerExists(t *testing.T, id string) bool {
 	t.Helper()
 	ctx := context.Background()
 	cli, err := testcontainers.NewDockerClientWithOpts(ctx)
-	if err != nil {
-		t.Fatalf("docker client: %v", err)
-	}
+	testutil.MustNoErr(t, err, "docker client")
 	defer cli.Close()
 	if _, err := cli.ContainerInspect(ctx, id); err != nil {
 		return false
@@ -127,9 +125,7 @@ func TestReapOrphans_RemovesExpiredAndSparesLive(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), reapTimeout)
 	defer cancel()
 	removed, err := reapOrphans(ctx, now, owner)
-	if err != nil {
-		t.Fatalf("reapOrphans: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reapOrphans")
 
 	var sawExpired bool
 	for _, id := range removed {
@@ -171,9 +167,7 @@ func TestReapOrphans_IgnoresContainersItDoesNotOwn(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), reapTimeout)
 	defer cancel()
 	removed, err := reapOrphans(ctx, now, probeOwner(t))
-	if err != nil {
-		t.Fatalf("reapOrphans: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reapOrphans")
 	for _, id := range removed {
 		if id == foreign {
 			t.Fatalf("reapOrphans removed %s, which carries no %s label", foreign[:12], labelOwner)
@@ -209,9 +203,7 @@ func TestSharedContainer_CarriesReapLabels(t *testing.T) {
 
 	ctx := context.Background()
 	cli, err := testcontainers.NewDockerClientWithOpts(ctx)
-	if err != nil {
-		t.Fatalf("docker client: %v", err)
-	}
+	testutil.MustNoErr(t, err, "docker client")
 	defer cli.Close()
 	info, err := cli.ContainerInspect(ctx, id)
 	if err != nil {

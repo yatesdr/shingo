@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // provenance_test.go — the enforcement half of provenance.go.
@@ -266,9 +268,7 @@ func TestDisplayDefaultsAreTheShippedValues(t *testing.T) {
 // TestDisplayValidateRejectsInvertedBands covers the one internal relationship
 // a retune can break.
 func TestDisplayValidateRejectsInvertedBands(t *testing.T) {
-	if err := DisplayDefaults().Validate(); err != nil {
-		t.Fatalf("shipped defaults do not validate: %v", err)
-	}
+	testutil.MustNoErr(t, DisplayDefaults().Validate(), "shipped defaults do not validate")
 
 	for _, tc := range []struct {
 		name         string

@@ -129,9 +129,7 @@ func TestApiBulkBinAction_LockedSkipsNonUnlockActions(t *testing.T) {
 
 	// Locked bin's status must remain untouched (flag did NOT apply).
 	got, err := db.GetBin(locked.ID)
-	if err != nil {
-		t.Fatalf("get locked bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get locked bin")
 	if got.Status == "flagged" {
 		t.Errorf("locked bin should not have been flagged; status=%q", got.Status)
 	}
@@ -160,9 +158,7 @@ func TestApiBulkBinAction_UnlockActionProceedsOnLockedBin(t *testing.T) {
 	}
 
 	got, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("get bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin")
 	if got.Locked {
 		t.Errorf("bin should be unlocked after action; Locked=%v", got.Locked)
 	}

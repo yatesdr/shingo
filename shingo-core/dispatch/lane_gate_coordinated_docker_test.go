@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/orders"
 )
@@ -67,9 +68,7 @@ func TestRedirect_CoordinatedOrderIsRefused(t *testing.T) {
 	})
 
 	after, err := db.GetOrder(o.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	if after.StepsJSON != planBefore {
 		t.Fatalf("the redirect overwrote a coordinated order's plan.\n before: %s\n  after: %s\n"+
 			"dispatchGated rewrites steps_json with [pickup, wait@gate, dropoff]; the Edge-authored "+

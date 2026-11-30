@@ -8,6 +8,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"shingo/protocol/testutil"
 	"shingocore/plantspec"
 )
 
@@ -34,12 +35,8 @@ import (
 func loadFixture(t *testing.T) *plantspec.Plant {
 	t.Helper()
 	plant, err := plantspec.Load("testdata/seed-fixture.yaml")
-	if err != nil {
-		t.Fatalf("load seed fixture: %v", err)
-	}
-	if err := plant.Validate(); err != nil {
-		t.Fatalf("validate fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load seed fixture")
+	testutil.MustNoErr(t, plant.Validate(), "validate fixture")
 	return plant
 }
 
@@ -47,9 +44,7 @@ func loadFixture(t *testing.T) *plantspec.Plant {
 func freshEdgeDB(t *testing.T) *sql.DB {
 	t.Helper()
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "edge.db")+"?_foreign_keys=on")
-	if err != nil {
-		t.Fatalf("open edge sqlite: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open edge sqlite")
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.Exec(edgeDDL); err != nil {
 		t.Fatalf("apply edge DDL: %v", err)
@@ -82,17 +77,13 @@ func TestSeedEdge_ProcessDeclaresItsCounter(t *testing.T) {
 	}
 
 	rows, err := db.Query(`SELECT name, counter_plc_name, counter_tag_name, counter_enabled FROM processes`)
-	if err != nil {
-		t.Fatalf("query processes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "query processes")
 	defer rows.Close()
 	seen := map[string]bool{}
 	for rows.Next() {
 		var name, plc, tag string
 		var enabled int
-		if err := rows.Scan(&name, &plc, &tag, &enabled); err != nil {
-			t.Fatalf("scan: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&name, &plc, &tag, &enabled), "scan")
 		w, owns := want[name]
 		if !owns {
 			if plc != "" || tag != "" || enabled != 0 {
@@ -109,9 +100,7 @@ func TestSeedEdge_ProcessDeclaresItsCounter(t *testing.T) {
 				name, plc, tag, enabled, w[0], w[1])
 		}
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("rows: %v", err)
-	}
+	testutil.MustNoErr(t, rows.Err(), "rows")
 	for proc := range want {
 		if !seen[proc] {
 			t.Errorf("process %s owns a reporting point but no row came back for it", proc)

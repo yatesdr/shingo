@@ -5,6 +5,7 @@ package dispatch
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/reservations"
 )
@@ -137,9 +138,7 @@ func TestLaneLockRows_NonDigHoldBlocksADig(t *testing.T) {
 	plain := testdb.CreateOrder(t, db, asDispatched) // a lane holder is dispatched
 	digger := testdb.CreateOrder(t, db)
 
-	if err := reservations.AcquireLanes(db.DB, plain.ID, reservations.ModeOutbound, "test", lane); err != nil {
-		t.Fatalf("acquire plain outbound hold: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireLanes(db.DB, plain.ID, reservations.ModeOutbound, "test", lane), "acquire plain outbound hold")
 
 	ll := NewLaneLockWithDB(db.DB)
 	if ll.TryLock(lane, digger.ID) {

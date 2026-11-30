@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // vacate_owner_test.go — who owns a wait, asked in one place (coreOwnsWait).
@@ -143,9 +144,7 @@ func TestOnlyCoreOwnsWaitReadsTheHeldStamp(t *testing.T) {
 		"vacate_hold.go": true, // writes HeldAt and TurnHeldAt at the tap (markHeld), and releases what it held
 	}
 	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	// The table turn's held mark on a wait (plan.Step.TurnHeldAt) is the same
 	// kind of fact and has the same readers.
 	read := regexp.MustCompile(`\.(Turn)?HeldAt\b`)

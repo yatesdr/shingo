@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // [S.6] reads the sim counter's file beside the database and folds the log by
@@ -16,18 +18,14 @@ func TestEdgeWork_ReadsStatementsAndLogComponents(t *testing.T) {
 	dir := t.TempDir()
 	db := filepath.Join(dir, "shingoedge.db")
 	tsv := "SELECT orders\t12\nUPDATE bins\t3\n"
-	if err := os.WriteFile(filepath.Join(dir, "edge-statements.tsv"), []byte(tsv), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(filepath.Join(dir, "edge-statements.tsv"), []byte(tsv), 0o644), "")
 	log := []byte(
 		"edge-1  | 2026-10-10T20:28:00.353622785Z 2026-10-10T20:28:00.353Z [plc] counter delta: rp=6\n" +
 			"edge-1  | 2026-10-10T20:28:00.401531279Z 2026-10-10T20:28:00.401Z [production_ticks] sent n=5\n" +
 			"2026-10-10T20:28:01.000Z [plc] counter delta: rp=7\n" +
 			"edge-1  | a line with no component\n")
 	w, err := readEdgeWork(db, log)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if !w.stmtsRead || w.stmtTotal != 15 || w.stmts["SELECT orders"] != 12 {
 		t.Errorf("statements: read=%v total=%d by key=%v, want read, 15, SELECT orders 12", w.stmtsRead, w.stmtTotal, w.stmts)
 	}
@@ -60,14 +58,10 @@ const taggedTSV = "tag\tverb\ttable\tstatements\tpath\n" +
 func writeEdgeFixture(t *testing.T, tsv string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "edge")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.MkdirAll(dir, 0o755), "")
 	dbPath := filepath.Join(dir, "shingoedge.db")
 	db, err := sql.Open("sqlite", dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	defer db.Close()
 	for _, s := range []string{
 		`CREATE TABLE process_nodes (id INTEGER PRIMARY KEY, core_node_name TEXT)`,
@@ -81,18 +75,14 @@ func writeEdgeFixture(t *testing.T, tsv string) string {
 			t.Fatalf("%s: %v", s, err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "edge-statements.tsv"), []byte(tsv), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(filepath.Join(dir, "edge-statements.tsv"), []byte(tsv), 0o644), "")
 	return dbPath
 }
 
 func edgeWorkOutput(t *testing.T, dbPath string, completed reading) string {
 	t.Helper()
 	e, err := readEdge(edgeSource{label: "edge", dbPath: dbPath})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	var b bytes.Buffer
 	printEdgeWork(&b, []*edgeReading{e}, completed)
 	return b.String()

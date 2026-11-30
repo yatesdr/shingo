@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 	"shingocore/internal/testdb"
 	"shingocore/store/orders"
@@ -282,9 +283,7 @@ func TestOrderResolver_ResolveVendorOrderID_Found(t *testing.T) {
 
 	r := &orderResolver{db: db}
 	got, err := r.ResolveVendorOrderID("V-FOUND-1")
-	if err != nil {
-		t.Fatalf("ResolveVendorOrderID: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ResolveVendorOrderID")
 	if got != order.ID {
 		t.Errorf("got id = %d, want %d", got, order.ID)
 	}

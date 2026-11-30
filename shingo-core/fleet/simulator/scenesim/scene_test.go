@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/domain"
 	"shingocore/fleet"
 )
@@ -27,9 +28,7 @@ func plantScene(t *testing.T) *Scene {
 		{ID: 7, Name: "AISLE"},
 	}
 	sc, err := LoadScene(nodes)
-	if err != nil {
-		t.Fatalf("LoadScene: %v", err)
-	}
+	testutil.MustNoErr(t, err, "LoadScene")
 	return sc
 }
 
@@ -74,12 +73,8 @@ func storeReq(id, source, slot string) fleet.CreateOrderRequest {
 func TestS0Gate_PlainStoreEndToEnd(t *testing.T) {
 	sc := plantScene(t)
 	sim := New(sc, Options{})
-	if err := sim.AddRobot("R1", "AISLE"); err != nil {
-		t.Fatalf("AddRobot: %v", err)
-	}
-	if err := sim.Submit("R1", storeReq("O1", "LINE-IN", "A1-S2"), false); err != nil {
-		t.Fatalf("Submit: %v", err)
-	}
+	testutil.MustNoErr(t, sim.AddRobot("R1", "AISLE"), "AddRobot")
+	testutil.MustNoErr(t, sim.Submit("R1", storeReq("O1", "LINE-IN", "A1-S2"), false), "Submit")
 
 	ticks, violations, settled := sim.RunUntilIdle(500)
 	if !settled {

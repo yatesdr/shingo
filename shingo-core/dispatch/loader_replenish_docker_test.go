@@ -29,18 +29,14 @@ func replenishFixture(t *testing.T, db *store.DB, prefix string, count int) (Rep
 	testdb.SetupStandardData(t, db)
 
 	source := &nodes.Node{Name: prefix + "-EMPTY-MARKET", Enabled: true}
-	if err := db.CreateNode(source); err != nil {
-		t.Fatalf("create source: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(source), "create source")
 
 	homes := make([]loaders.Home, 0, count)
 	names := map[int64]string{}
 	windowNames := make([]string, 0, count)
 	for i := range count {
 		n := &nodes.Node{Name: prefix + "-W" + string(rune('A'+i)), Enabled: true}
-		if err := db.CreateNode(n); err != nil {
-			t.Fatalf("create window: %v", err)
-		}
+		testutil.MustNoErr(t, db.CreateNode(n), "create window")
 		homes = append(homes, loaders.Home{PositionNodeID: n.ID})
 		names[n.ID] = n.Name
 		windowNames = append(windowNames, n.Name)
@@ -81,9 +77,7 @@ func TestReplenishLoader_NeverMoreThanTheWindowsCanHold(t *testing.T) {
 	req, cfg, windows := replenishFixture(t, db, "RNM", 3)
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader")
 	if res.Want != 100 {
 		t.Errorf("Want = %d, want 100 (the sizing answer is reported unbounded — it is what the loop needs)", res.Want)
 	}
@@ -132,9 +126,7 @@ func TestReplenishLoader_FunnelTakesOneWhateverTheAsk(t *testing.T) {
 	cfg.FunnelWindows = true
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader")
 	if res.Want != 100 {
 		t.Errorf("Want = %d, want 100", res.Want)
 	}
@@ -159,9 +151,7 @@ func TestReplenishLoader_AsksForFewerThanTheWindowsHold(t *testing.T) {
 	req.CurrentUOP = 0
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader")
 	if res.Want != 2 {
 		t.Errorf("Want = %d, want 2", res.Want)
 	}
@@ -188,9 +178,7 @@ func TestReplenishLoader_SkipsWindowsThatCannotTakeOne(t *testing.T) {
 	makeLoaderBin(t, db, "PART-R", n.ID, "RSW-BIN", 10, time.Now().Add(-time.Hour))
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader")
 	if len(res.Created) != 2 {
 		t.Fatalf("created %d, want 2 — one window is occupied", len(res.Created))
 	}
@@ -229,9 +217,7 @@ func TestReplenishLoader_QuietRunsSayWhy(t *testing.T) {
 			tc.adjust(&req, &cfg)
 
 			res, err := d.ReplenishLoader(req, cfg)
-			if err != nil {
-				t.Fatalf("ReplenishLoader: %v", err)
-			}
+			testutil.MustNoErr(t, err, "ReplenishLoader")
 			if len(res.Created) != 0 {
 				t.Errorf("created %d orders, want none", len(res.Created))
 			}
@@ -255,9 +241,7 @@ func TestReplenishLoader_BrokenLedgerStillOrders(t *testing.T) {
 	req.PerBinCapacity = 10
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader")
 	if res.Want != 2 {
 		t.Errorf("Want = %d, want 2 (the gap sized from 0, not from -443 which would ask for 47)", res.Want)
 	}
@@ -280,9 +264,7 @@ func TestReplenishLoader_RefusesAnOperatorDrivenLoader(t *testing.T) {
 	cfg.Replenishment = loaders.ReplenishmentOperator
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader")
 	if len(res.Created) != 0 {
 		t.Errorf("created %d carriers for an operator-driven loader; a person stages that one", len(res.Created))
 	}
@@ -311,9 +293,7 @@ func TestReplenishLoader_SourcesFromTheInboundGroup(t *testing.T) {
 	dedicated.NodeNames = map[int64]string{}
 	for i := range 2 {
 		n := &nodes.Node{Name: "RBD-POS-" + string(rune('A'+i)), Enabled: true}
-		if err := db.CreateNode(n); err != nil {
-			t.Fatalf("create dedicated position: %v", err)
-		}
+		testutil.MustNoErr(t, db.CreateNode(n), "create dedicated position")
 		dedicated.Homes = append(dedicated.Homes, loaders.Home{
 			PositionNodeID: n.ID, PayloadCode: req.PayloadCode,
 		})
@@ -354,9 +334,7 @@ func TestReplenishLoader_NoSourceAtAllOrdersNothing(t *testing.T) {
 	cfg.InboundSource = ""
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader")
 	if len(res.Created) != 0 || res.Skipped == "" {
 		t.Errorf("created=%d skipped=%q, want nothing with a reason", len(res.Created), res.Skipped)
 	}
@@ -374,9 +352,7 @@ func TestReplenishLoader_AttachesTheDemandEpisode(t *testing.T) {
 	req.OriginID = "3f2504e0-4f89-11d3-9a0c-0305e82c3301"
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader")
 	if len(res.Created) == 0 {
 		t.Fatal("created nothing")
 	}
@@ -401,9 +377,7 @@ func TestReplenishLoader_RefusesARequestWithNoLoader(t *testing.T) {
 	req.LoaderID = 0
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader")
 	if len(res.Created) != 0 || res.Skipped == "" {
 		t.Errorf("created=%d skipped=%q, want nothing with a reason", len(res.Created), res.Skipped)
 	}
@@ -419,23 +393,15 @@ func TestLoadReplenishConfig_ReadsWhatTheDecisionNeeds(t *testing.T) {
 	testdb.SetupStandardData(t, db)
 
 	win := &nodes.Node{Name: "LRC-W1", Enabled: true}
-	if err := db.CreateNode(win); err != nil {
-		t.Fatalf("create window: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(win), "create window")
 	id, err := db.CreateLoader(loaders.Loader{
 		Name: "LRC-L", Role: loaders.RoleProduce, Layout: loaders.LayoutSharedWindow,
 		Replenishment: loaders.ReplenishmentThreshold,
 		InboundSource: "LRC-MARKET", FunnelWindows: true,
 	})
-	if err != nil {
-		t.Fatalf("create loader: %v", err)
-	}
-	if err := db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: win.ID}); err != nil {
-		t.Fatalf("add window: %v", err)
-	}
-	if err := db.UpsertLoaderPayload(loaders.Payload{LoaderID: id, PayloadCode: "PART-R", UOPThreshold: 100}); err != nil {
-		t.Fatalf("add payload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create loader")
+	testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: win.ID}), "add window")
+	testutil.MustNoErr(t, db.UpsertLoaderPayload(loaders.Payload{LoaderID: id, PayloadCode: "PART-R", UOPThreshold: 100}), "add payload")
 
 	cfg, found, err := d.LoadReplenishConfig(id)
 	if err != nil || !found {
@@ -480,9 +446,7 @@ func TestReplenishLoader_DedicatedGoesToTheNamedPosition(t *testing.T) {
 	req.MemberNode = windows[1]
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader")
 	if len(res.Created) != 1 {
 		t.Fatalf("created %d, want 1 — dedicated positions never share a budget", len(res.Created))
 	}
@@ -509,17 +473,13 @@ func TestReplenishLoader_DoesNotReAskForWhatThisDemandAlreadyOrdered(t *testing.
 	req.CurrentUOP = 0
 
 	first, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("first ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "first ReplenishLoader")
 	if len(first.Created) != 1 {
 		t.Fatalf("first call created %d, want 1", len(first.Created))
 	}
 
 	second, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("second ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "second ReplenishLoader")
 	if len(second.Created) != 0 {
 		t.Fatalf("second call created %d carriers for a demand that already has one outstanding — this is the duplicate-order bug", len(second.Created))
 	}
@@ -553,17 +513,13 @@ func TestReplenishLoader_SubtractsOutstandingFromTheAsk(t *testing.T) {
 	req.CurrentUOP = 0
 
 	first, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("first ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "first ReplenishLoader")
 	if len(first.Created) != 1 {
 		t.Fatalf("first call created %d, want 1 — the loop needs one carrier", len(first.Created))
 	}
 
 	second, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("second ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "second ReplenishLoader")
 	if len(second.Created) != 0 {
 		t.Fatalf("second call created %d at the loader's other windows; the ask must shrink by what is already coming, not just avoid the window it went to", len(second.Created))
 	}
@@ -586,9 +542,7 @@ func TestReplenishLoader_UnattributedRequestIsNotBounded(t *testing.T) {
 	// No OriginID, deliberately.
 
 	first, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("first ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "first ReplenishLoader")
 	if len(first.Created) != 1 {
 		t.Fatalf("first call created %d, want 1", len(first.Created))
 	}
@@ -597,9 +551,7 @@ func TestReplenishLoader_UnattributedRequestIsNotBounded(t *testing.T) {
 	// SECOND window is the one still free. The point is that the episode bound did
 	// not fire: the request is still sized by the reading alone.
 	second, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("second ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "second ReplenishLoader")
 	if second.Skipped != "" {
 		t.Errorf("Skipped = %q; an unattributed request must not be bounded by an episode it does not have", second.Skipped)
 	}
@@ -635,9 +587,7 @@ func TestReplenishLoader_WindowSpokenForByAnotherDemand(t *testing.T) {
 	other.OriginID = "c47b90e2-1f58-4a63-8d0e-5b6c2a97f314"
 
 	second, err := d.ReplenishLoader(other, cfg)
-	if err != nil {
-		t.Fatalf("second ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "second ReplenishLoader")
 	if len(second.Created) != 0 {
 		t.Fatalf("a second demand put %d more carriers on a window that already has one coming", len(second.Created))
 	}
@@ -663,9 +613,7 @@ func TestReplenishLoader_FailsClosedWhenTheEpisodeReadErrors(t *testing.T) {
 	req.OriginClass = string(protocol.OriginClassAttached)
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader returned an error; fail-closed returns a result with Skipped set, not an error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader returned an error; fail-closed returns a result with Skipped set, not an error")
 	if len(res.Created) != 0 {
 		t.Fatalf("created %d carrier(s) with an unreadable episode count; fail-closed must order nothing", len(res.Created))
 	}
@@ -695,14 +643,10 @@ func TestReplenishLoader_FailsClosedWhenAnyReadDies(t *testing.T) {
 	// Kill the connection. The episode read errors first and fail-closes the
 	// whole call; on a live connection with the episode read patched, the
 	// window-loop reads would fail instead. Either way: no carrier is created.
-	if err := db.Close(); err != nil {
-		t.Fatalf("close db: %v", err)
-	}
+	testutil.MustNoErr(t, db.Close(), "close db")
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader returned an error; fail-closed returns a result with a reason, not an error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader returned an error; fail-closed returns a result with a reason, not an error")
 	if len(res.Created) != 0 {
 		t.Fatalf("created %d carrier(s) against a dead connection; fail-closed was bypassed — the order-spam regression path is open", len(res.Created))
 	}
@@ -886,17 +830,13 @@ func TestReplenishLoader_AnOperatorAsksForAsManyAsTheyNamed(t *testing.T) {
 	req.Origin, req.Want = ReplenishByOperator, 3
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader")
 	if res.Want != 3 || len(res.Created) != 2 {
 		t.Errorf("operator ask of 3 at 2 windows: want %d created %d (skipped %q), want 3 and 2", res.Want, len(res.Created), res.Skipped)
 	}
 
 	again, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader again: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader again")
 	if len(again.Created) != 0 || len(again.HeldBy) != 2 {
 		t.Errorf("the same ask with both windows taken: created %d held %v, want 0 and both windows named", len(again.Created), again.HeldBy)
 	}

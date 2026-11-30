@@ -232,9 +232,7 @@ func submitComplexAndDispatch(t *testing.T, d *Dispatcher, db *store.DB, env *pr
 			t.Fatalf("dispatch prepared complex %s: %v", p.OrderUUID, err)
 		}
 		o, err = db.GetOrderByUUID(p.OrderUUID)
-		if err != nil {
-			t.Fatalf("re-get order after dispatch: %v", err)
-		}
+		testutil.MustNoErr(t, err, "re-get order after dispatch")
 	}
 	return o
 }
@@ -530,9 +528,7 @@ func TestHandleOrderRequest_UsesRegisteredPlanner(t *testing.T) {
 	// the door leaves the found order `pending`, so there is no fleet dispatch
 	// and no fleet_failed here.
 	order, err := db.GetOrderByUUID("uuid-custom")
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if order.SourceNode != storageNode.Name {
 		t.Fatalf("custom planner did not run: source_node = %q, want %q", order.SourceNode, storageNode.Name)
 	}
@@ -569,9 +565,7 @@ func TestHandleOrderRequest_UnknownStyle(t *testing.T) {
 
 	// Error reply should be enqueued in the outbox.
 	msgs, err := db.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	if len(msgs) != 1 {
 		t.Fatalf("outbox messages = %d, want 1 (error reply for unknown payload)", len(msgs))
 	}
@@ -728,9 +722,7 @@ func TestHandleOrderCancel_DuplicateCancelledOrderIgnored(t *testing.T) {
 	}
 
 	msgs, err := db.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	if len(msgs) != 0 {
 		t.Fatalf("outbox messages = %d, want 0 (duplicate cancel should not enqueue replies)", len(msgs))
 	}
@@ -765,9 +757,7 @@ func TestCancelOrder_NonCompound_NoSpuriousChildCancel(t *testing.T) {
 
 	// Sanity: no child rows exist.
 	children, err := db.ListChildOrders(order.ID)
-	if err != nil {
-		t.Fatalf("list children: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list children")
 	if len(children) != 0 {
 		t.Errorf("children = %d, want 0 (non-compound order has no children)", len(children))
 	}
@@ -903,9 +893,7 @@ func TestFIFOPayloadSourceSelection(t *testing.T) {
 
 	// FIFO should select oldest (bin1) first
 	source, err := db.FindSourceBinFIFO("PART-A", 0)
-	if err != nil {
-		t.Fatalf("FindSourceBinFIFO: %v", err)
-	}
+	testutil.MustNoErr(t, err, "FindSourceBinFIFO")
 	if source.ID != bin1.ID {
 		t.Errorf("source bin = %d, want %d (FIFO order)", source.ID, bin1.ID)
 	}
@@ -973,9 +961,7 @@ func TestRegression_HandleOrderReceipt_ReturnsOnError(t *testing.T) {
 
 	// Verify: order status unchanged — still dispatched
 	got, err := db.GetOrderByUUID("receipt-err-1")
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if got.Status != StatusDispatched {
 		t.Errorf("order status = %q after failed receipt, want %q (should not have changed)", got.Status, StatusDispatched)
 	}
@@ -1119,9 +1105,7 @@ func TestDispatchDirect_Retrieve(t *testing.T) {
 	testutil.MustNoErr(t, db.CreateOrder(order), "create order")
 
 	vendorID, err := d.DispatchDirect(order, storageNode, lineNode)
-	if err != nil {
-		t.Fatalf("DispatchDirect: %v", err)
-	}
+	testutil.MustNoErr(t, err, "DispatchDirect")
 	if vendorID == "" {
 		t.Fatal("vendor order ID should be returned")
 	}
@@ -1291,9 +1275,7 @@ func TestHandleOrderRedirect_NonexistentDestNode(t *testing.T) {
 		t.Errorf("status = %q, want %q (unchanged)", persisted.Status, StatusDispatched)
 	}
 	msgs, err := db.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	if len(msgs) == 0 {
 		t.Fatal("expected error reply in outbox, got 0 messages")
 	}
@@ -1330,9 +1312,7 @@ func TestHandleOrderRedirect_NoSourceNode(t *testing.T) {
 
 	// Should enqueue error reply — "no source node for redirect"
 	msgs, err := db.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	if len(msgs) == 0 {
 		t.Fatal("expected error reply in outbox, got 0 messages")
 	}

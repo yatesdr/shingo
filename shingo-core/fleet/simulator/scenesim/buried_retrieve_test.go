@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 )
 
@@ -61,12 +62,8 @@ func requireOutboundPhysics(t *testing.T) {
 	t.Helper()
 	sim := New(wideLaneScene(t, 3), Options{Watchdog: 200})
 	sim.PlaceBin("S0")
-	if err := sim.AddRobot("PROBE", "AISLE"); err != nil {
-		t.Fatalf("probe AddRobot: %v", err)
-	}
-	if err := sim.Submit("PROBE", storeReq("probe", "S0", "LINE"), false); err != nil {
-		t.Fatalf("probe Submit: %v", err)
-	}
+	testutil.MustNoErr(t, sim.AddRobot("PROBE", "AISLE"), "probe AddRobot")
+	testutil.MustNoErr(t, sim.Submit("PROBE", storeReq("probe", "S0", "LINE"), false), "probe Submit")
 	if _, _, settled := sim.RunUntilIdle(200); !settled {
 		t.Skip("scenesim has no outbound physics — a lone robot cannot pick a bin out of a " +
 			"lane slot and carry it away, so a buried retrieve is not expressible. That is " +
@@ -131,12 +128,8 @@ func TestBuriedRetrieve_PrePositionsDuringDig(t *testing.T) {
 	sim.PlaceBin("S0") // the blocker, shallow — what the dig lifts
 	sim.PlaceBin("S1") // the bin actually wanted, behind it
 
-	if err := sim.AddRobot("DIGGER", "AISLE"); err != nil {
-		t.Fatalf("AddRobot DIGGER: %v", err)
-	}
-	if err := sim.AddRobot("RETRIEVER", "AISLE"); err != nil {
-		t.Fatalf("AddRobot RETRIEVER: %v", err)
-	}
+	testutil.MustNoErr(t, sim.AddRobot("DIGGER", "AISLE"), "AddRobot DIGGER")
+	testutil.MustNoErr(t, sim.AddRobot("RETRIEVER", "AISLE"), "AddRobot RETRIEVER")
 	// Parked far enough that "did the drive overlap the dig" has a visible answer,
 	// but NOT so far the retriever arrives after the dig already cleared (then there
 	// is no dwell window by construction and the pre-positioning is invisible). A
@@ -145,14 +138,10 @@ func TestBuriedRetrieve_PrePositionsDuringDig(t *testing.T) {
 	// with a 2-tick dwell before the lane opens.
 	sim.SetRobotApproach("RETRIEVER", 1)
 
-	if err := sim.Submit("DIGGER", unburyReq("dig-1", "S0", "LINE"), true); err != nil {
-		t.Fatalf("Submit dig: %v", err)
-	}
+	testutil.MustNoErr(t, sim.Submit("DIGGER", unburyReq("dig-1", "S0", "LINE"), true), "Submit dig")
 	// The increment: the retrieve goes out NOW, unsealed, rather than waiting in
 	// Core for the dig to finish.
-	if err := sim.Submit("RETRIEVER", gatedRetrieveReq("buried-1", "GATE"), false); err != nil {
-		t.Fatalf("Submit staged retrieve: %v", err)
-	}
+	testutil.MustNoErr(t, sim.Submit("RETRIEVER", gatedRetrieveReq("buried-1", "GATE"), false), "Submit staged retrieve")
 
 	var (
 		dwelledDuringDig bool
@@ -252,21 +241,13 @@ func runBuriedRetrieve(t *testing.T, approach int, gated bool) int {
 	sim := newGatedSim(t, 3, 0)
 	sim.PlaceBin("S0")
 	sim.PlaceBin("S1")
-	if err := sim.AddRobot("DIGGER", "AISLE"); err != nil {
-		t.Fatalf("AddRobot DIGGER: %v", err)
-	}
-	if err := sim.AddRobot("RETRIEVER", "AISLE"); err != nil {
-		t.Fatalf("AddRobot RETRIEVER: %v", err)
-	}
+	testutil.MustNoErr(t, sim.AddRobot("DIGGER", "AISLE"), "AddRobot DIGGER")
+	testutil.MustNoErr(t, sim.AddRobot("RETRIEVER", "AISLE"), "AddRobot RETRIEVER")
 	sim.SetRobotApproach("RETRIEVER", approach)
 
-	if err := sim.Submit("DIGGER", unburyReq("dig-1", "S0", "LINE"), true); err != nil {
-		t.Fatalf("Submit dig: %v", err)
-	}
+	testutil.MustNoErr(t, sim.Submit("DIGGER", unburyReq("dig-1", "S0", "LINE"), true), "Submit dig")
 	if gated {
-		if err := sim.Submit("RETRIEVER", gatedRetrieveReq("buried-1", "GATE"), false); err != nil {
-			t.Fatalf("Submit staged retrieve: %v", err)
-		}
+		testutil.MustNoErr(t, sim.Submit("RETRIEVER", gatedRetrieveReq("buried-1", "GATE"), false), "Submit staged retrieve")
 	}
 
 	released := false
@@ -276,16 +257,12 @@ func runBuriedRetrieve(t *testing.T, approach int, gated bool) int {
 		}
 		if !sim.OrderActive("dig-1") && !released {
 			if gated {
-				if err := sim.AppendBlocks("buried-1", retrieveTail("buried-1", "S1", "LINE")); err != nil {
-					t.Fatalf("AppendBlocks: %v", err)
-				}
+				testutil.MustNoErr(t, sim.AppendBlocks("buried-1", retrieveTail("buried-1", "S1", "LINE")), "AppendBlocks")
 				sim.ReleaseWait("buried-1")
 			} else {
 				// Today: the order is only created once the lane is free, so the
 				// robot starts its approach from cold.
-				if err := sim.Submit("RETRIEVER", storeReq("buried-1", "S1", "LINE"), false); err != nil {
-					t.Fatalf("Submit serial retrieve: %v", err)
-				}
+				testutil.MustNoErr(t, sim.Submit("RETRIEVER", storeReq("buried-1", "S1", "LINE"), false), "Submit serial retrieve")
 			}
 			released = true
 		}

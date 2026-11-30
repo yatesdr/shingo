@@ -498,9 +498,7 @@ func TestTableTurn_AppendDoorRefusesOffAngle(t *testing.T) {
 	if fresh := prReload(t, r.db, o.ID); r.appends() != 0 || fresh.WaitIndex != 0 || fresh.Status != StatusStaged {
 		t.Fatalf("the refused append moved something: %d appends, wait_index %d, %s", r.appends(), fresh.WaitIndex, fresh.Status)
 	}
-	if err := r.d.appendSegment(o, seg, more, off, "probe bypass", true); err != nil {
-		t.Fatalf("the bypass was refused: %v", err)
-	}
+	testutil.MustNoErr(t, r.d.appendSegment(o, seg, more, off, "probe bypass", true), "the bypass was refused")
 	if r.appends() != 1 {
 		t.Errorf("%d appends through the bypass, want 1", r.appends())
 	}

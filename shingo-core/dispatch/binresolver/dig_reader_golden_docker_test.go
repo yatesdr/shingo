@@ -7,6 +7,7 @@ import (
 	"os"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/bins"
 )
@@ -40,20 +41,14 @@ func TestGolden_DigReaders(t *testing.T) {
 
 	// `dispatched` with a fleet id: see TestGolden_EligibilitySQL's seed order.
 	var orderID int64
-	if err := db.DB.QueryRow(
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`INSERT INTO orders (edge_uuid, status, vendor_order_id)
 		 VALUES ('dig-golden', 'dispatched', 'dig-golden-fleet') RETURNING id`,
-	).Scan(&orderID); err != nil {
-		t.Fatalf("seed order for reservations: %v", err)
-	}
+	).Scan(&orderID), "seed order for reservations")
 	binType, err := db.GetBinTypeByCode("DEFAULT")
-	if err != nil {
-		t.Fatalf("get DEFAULT bin type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get DEFAULT bin type")
 	otherType := &bins.BinType{Code: "DIG-OTHER", Description: "bin-type-rule arm"}
-	if err := db.CreateBinType(otherType); err != nil {
-		t.Fatalf("create DIG-OTHER bin type: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateBinType(otherType), "create DIG-OTHER bin type")
 
 	cases := eligSQLCases()
 	rows := make([]digRow, 0, len(cases))
@@ -71,19 +66,13 @@ func TestGolden_DigReaders(t *testing.T) {
 	}
 
 	got, err := json.MarshalIndent(rows, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal rows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal rows")
 	got = append(got, '\n')
 
 	const goldenPath = "testdata/golden/dig_readers.json"
 	if *updateFlag {
-		if err := os.MkdirAll("testdata/golden", 0o755); err != nil {
-			t.Fatalf("mkdir golden: %v", err)
-		}
-		if err := os.WriteFile(goldenPath, got, 0o644); err != nil {
-			t.Fatalf("write golden: %v", err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll("testdata/golden", 0o755), "mkdir golden")
+		testutil.MustNoErr(t, os.WriteFile(goldenPath, got, 0o644), "write golden")
 		t.Logf("updated %s (%d fixtures)", goldenPath, len(rows))
 		return
 	}

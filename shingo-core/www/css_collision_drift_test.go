@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared"
 )
 
@@ -148,9 +149,7 @@ func coLoadedStylesheetSets(t *testing.T) map[string][]sheet {
 		bodies[p] = string(b)
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk templates: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk templates")
 
 	// The layout(s) that host content templates, and their linked sheets.
 	hosts := map[string][]sheet{}

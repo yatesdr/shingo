@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // The CMS block's contract in four properties: empty base_url disables it,
@@ -72,9 +74,7 @@ func TestCMSConfig_Validate_FillsZeroDurations(t *testing.T) {
 	// and a zero settle window reconciles a POST before the middleware can
 	// have indexed it.
 	c := CMSConfig{BaseURL: "https://x.invalid", AccessKey: "AK", SecretKey: "SK"}
-	if err := c.Validate(); err != nil {
-		t.Fatalf("Validate: %v", err)
-	}
+	testutil.MustNoErr(t, c.Validate(), "Validate")
 	if c.Timeout <= 0 || c.PollInterval <= 0 || c.MaxAttempts <= 0 || c.SettleWindow <= 0 {
 		t.Errorf("zero durations survived Validate: %+v", c)
 	}
@@ -155,9 +155,7 @@ func TestConfigLoad_CMSValidateIsFatal(t *testing.T) {
 	mustWrite(t, whole, "cms:\n  base_url: https://middleware.example.invalid/api\n"+
 		"  access_key: AK\n  secret_key: SK\n")
 	cfg, err := Load(whole)
-	if err != nil {
-		t.Fatalf("Load rejected a complete cms: block: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Load rejected a complete cms: block")
 	if !cfg.CMS.Enabled() {
 		t.Error("a configured block did not come back enabled")
 	}
@@ -168,9 +166,7 @@ func TestConfigLoad_CMSValidateIsFatal(t *testing.T) {
 	absent := filepath.Join(dir, "absent.yaml")
 	mustWrite(t, absent, "web:\n  port: 8080\n")
 	cfg, err = Load(absent)
-	if err != nil {
-		t.Fatalf("Load refused a config with no cms: block: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Load refused a config with no cms: block")
 	if cfg.CMS.Enabled() {
 		t.Error("a config with no cms: block came back enabled")
 	}
@@ -367,9 +363,7 @@ func TestCMSConfig_ValidateFillsEveryShippedDefault(t *testing.T) {
 	t.Parallel()
 	// The minimum a site must supply; everything else is left zero.
 	got := CMSConfig{BaseURL: "https://mw.example.com/api", AccessKey: "AK", SecretKey: "SK"}
-	if err := got.Validate(); err != nil {
-		t.Fatalf("Validate: %v", err)
-	}
+	testutil.MustNoErr(t, got.Validate(), "Validate")
 
 	want := CMSDefaults()
 	wv, gv := reflect.ValueOf(want), reflect.ValueOf(got)

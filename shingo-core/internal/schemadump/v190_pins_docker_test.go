@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/schemadump"
 	"shingocore/internal/testdb"
 	"shingocore/store"
@@ -28,19 +29,13 @@ func newV190Rig(t *testing.T, setup string) *v190Rig {
 	t.Cleanup(cancel)
 	r := &v190Rig{t: t, ctx: ctx, inst: start(ctx, t)}
 	name, err := r.inst.BuildFresh(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	r.name = name
 	// Down through 190, newest first, as the rollback recipe runs: down 190
 	// runs only on a database whose newest version is 190.
-	if err := testdb.MigrateDownThrough(r.inst.DBConfigForTest(name), 190); err != nil {
-		t.Fatalf("down through 190: %v", err)
-	}
+	testutil.MustNoErr(t, testdb.MigrateDownThrough(r.inst.DBConfigForTest(name), 190), "down through 190")
 	if setup != "" {
-		if err := r.inst.ApplyRaw(ctx, name, setup); err != nil {
-			t.Fatalf("setup: %v", err)
-		}
+		testutil.MustNoErr(t, r.inst.ApplyRaw(ctx, name, setup), "setup")
 	}
 	return r
 }
@@ -168,12 +163,8 @@ func TestV190_DownPutsAnOwnedSequenceBackAsItWas(t *testing.T) {
 	t.Parallel()
 	r := newV190Rig(t, `CREATE TABLE db_test (id serial PRIMARY KEY, note text);`)
 	was := r.shape("with the table")
-	if err := r.inst.Reboot(r.ctx, r.name); err != nil {
-		t.Fatalf("up 190: %v", err)
-	}
-	if err := testdb.MigrateDownThrough(r.inst.DBConfigForTest(r.name), 190); err != nil {
-		t.Fatalf("down through 190: %v", err)
-	}
+	testutil.MustNoErr(t, r.inst.Reboot(r.ctx, r.name), "up 190")
+	testutil.MustNoErr(t, testdb.MigrateDownThrough(r.inst.DBConfigForTest(r.name), 190), "down through 190")
 	if now := r.shape("after down"); now != was {
 		t.Errorf("down did not restore the table's shape:\n%s", shapeDiff(was, now))
 	}
@@ -194,23 +185,15 @@ func TestV190_ADatabaseAtV190IsUntouched(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			r := newV190Rig(t, c.setup)
-			if err := r.inst.Reboot(r.ctx, r.name); err != nil {
-				t.Fatalf("up 190: %v", err)
-			}
+			testutil.MustNoErr(t, r.inst.Reboot(r.ctx, r.name), "up 190")
 			was, err := r.inst.DumpWithRowsForTest(r.ctx, r.name)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.MustNoErr(t, err, "")
 			if _, _, err := store.CheckDatabase(r.inst.DBConfigForTest(r.name)); err != nil {
 				t.Errorf("migrate check refuses a database at v190: %v", err)
 			}
-			if err := r.inst.Reboot(r.ctx, r.name); err != nil {
-				t.Fatalf("the next boot: %v", err)
-			}
+			testutil.MustNoErr(t, r.inst.Reboot(r.ctx, r.name), "the next boot")
 			now, err := r.inst.DumpWithRowsForTest(r.ctx, r.name)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.MustNoErr(t, err, "")
 			if now != was {
 				t.Errorf("the next boot changed the database:\n%s", shapeDiff(was, now))
 			}

@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // forbidigo_alive_test.go — every forbidigo pattern must match at least one
@@ -136,9 +138,7 @@ type forbidRule struct{ pattern, msg string }
 func parseForbidRules(t *testing.T) []forbidRule {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("..", "..", ".golangci.yml"))
-	if err != nil {
-		t.Fatalf("read .golangci.yml: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read .golangci.yml")
 	var out []forbidRule
 	inForbid := false
 	for _, line := range strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n") {
@@ -181,9 +181,7 @@ func parseForbidRules(t *testing.T) []forbidRule {
 func readAllNonTestGo(t *testing.T) string {
 	t.Helper()
 	root, err := filepath.Abs(filepath.Join("..", ".."))
-	if err != nil {
-		t.Fatalf("resolve root: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve root")
 	var sb strings.Builder
 	for _, mod := range []string{"protocol", "shared", "shingo-core", "shingo-edge", "integration"} {
 		err := filepath.WalkDir(filepath.Join(root, mod), func(path string, d os.DirEntry, err error) error {

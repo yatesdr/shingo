@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/store"
 )
 
@@ -110,9 +111,7 @@ var brokenDrivers = []string{"scalarstub-fail", "scalarstub-scanfail", "scalarst
 func stubDB(t *testing.T, driverName string) *store.DB {
 	t.Helper()
 	sqlDB, err := sql.Open(driverName, "")
-	if err != nil {
-		t.Fatalf("open stub: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open stub")
 	t.Cleanup(func() { sqlDB.Close() })
 	return &store.DB{DB: sqlDB}
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared/assets/assetcheck"
 )
 
@@ -70,9 +71,7 @@ func TestPages_StaticSetLoadsInEveryBrowser(t *testing.T) {
 	base := template.Must(template.New("").Funcs(templateFuncs(nil)).
 		ParseFS(templateFS, "templates/layout.html", "templates/partials/*.html"))
 	files, err := fs.Glob(templateFS, "templates/*.html")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	pages := map[string]bool{}
 	for _, f := range files {
 		name := path.Base(f)

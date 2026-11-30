@@ -27,9 +27,7 @@ import (
 func seedLaneNodeType(t *testing.T, db *store.DB) {
 	t.Helper()
 	types, err := db.ListNodeTypes()
-	if err != nil {
-		t.Fatalf("list node types: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list node types")
 	for _, nt := range types {
 		if nt.Code == "LANE" {
 			return
@@ -104,9 +102,7 @@ func TestIsStorageSlot_MissingNode(t *testing.T) {
 func mustGetNodeTypeID(t *testing.T, db *store.DB, code string) int64 {
 	t.Helper()
 	types, err := db.ListNodeTypes()
-	if err != nil {
-		t.Fatalf("list node types: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list node types")
 	for _, nt := range types {
 		if nt.Code == code {
 			return nt.ID

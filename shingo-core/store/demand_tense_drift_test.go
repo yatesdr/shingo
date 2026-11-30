@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // demand_tense_drift_test.go holds a demand record's tense (forecast, open,
@@ -148,9 +150,7 @@ func checkGoSite(t *testing.T, g goSite) {
 func checkIndexSite(t *testing.T) {
 	t.Helper()
 	snap, err := os.ReadFile(filepath.FromSlash("schema/baseline.sql"))
-	if err != nil {
-		t.Fatalf("read schema/baseline.sql: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read schema/baseline.sql")
 	if !strings.Contains(string(snap), "CREATE UNIQUE INDEX idx_demand_origins_open_key ON public.demand_origins USING btree (episode_key) WHERE (closed_at IS NULL);") {
 		t.Error("the shipped open-key index predicate is not `closed_at IS NULL`: repoint DemandUnsettledSQL and this census")
 	}
@@ -254,7 +254,5 @@ func walkTenseSpellings(t *testing.T) {
 		})
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk")
 }

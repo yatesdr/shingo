@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // The four YAML shapes of logging.stderr_subsystems, pinned because the
@@ -16,13 +18,9 @@ import (
 func loadYAML(t *testing.T, body string) *Config {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "shingocore.yaml")
-	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-		t.Fatalf("write config: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(path, []byte(body), 0o644), "write config")
 	cfg, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Load")
 	return cfg
 }
 

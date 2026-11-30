@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
@@ -70,9 +71,7 @@ func TestNoWaitComplex_MarkCompleteIsRetriedThenRecorded(t *testing.T) {
 				t.Errorf("mark-complete calls = %d, want 2 (the call and one retry)", be.calls)
 			}
 			rows, err := db.ListEntityAudit("order", o.ID)
-			if err != nil {
-				t.Fatalf("list audit: %v", err)
-			}
+			testutil.MustNoErr(t, err, "list audit")
 			n := 0
 			for _, r := range rows {
 				if r.Action == "fleet_mark_complete_failed" {

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestSourceabilityEventsHasAUIConsumer.
@@ -45,9 +47,7 @@ func TestSourceabilityEventsHasAUIConsumer(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk static: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk static")
 
 	if len(consumers) == 0 {
 		t.Errorf("no page script fetches %s, so the sourceability verdict history is unreadable again.\n"+
@@ -73,9 +73,7 @@ func TestSourceabilityEventsHasAUIConsumer(t *testing.T) {
 // does not have.
 func TestSourcingPaneCarriesAVerdictHistoryContainer(t *testing.T) {
 	body, err := fs.ReadFile(templateFS, "templates/sourcing.html")
-	if err != nil {
-		t.Fatalf("read sourcing.html: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read sourcing.html")
 	src := string(body)
 
 	if !strings.Contains(src, `class="src-history" data-process=`) {

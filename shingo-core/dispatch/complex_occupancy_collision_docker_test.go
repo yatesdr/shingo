@@ -47,9 +47,7 @@ func committedInLane(t *testing.T, db *store.DB, laneID int64) []int64 {
 	var out []int64
 	for rows.Next() {
 		var id int64
-		if err := rows.Scan(&id); err != nil {
-			t.Fatalf("scan: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&id), "scan")
 		out = append(out, id)
 	}
 	inside := out[:0]

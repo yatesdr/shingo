@@ -36,9 +36,7 @@ func TestBindContainerGoods(t *testing.T) {
 		ContainerName: "C1",
 		GoodsID:       "G-99",
 	})
-	if err != nil {
-		t.Fatalf("BindContainerGoods: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BindContainerGoods")
 }
 
 func TestBindContainerGoods_Error(t *testing.T) {

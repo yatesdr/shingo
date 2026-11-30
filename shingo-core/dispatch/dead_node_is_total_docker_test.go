@@ -108,9 +108,7 @@ func TestDeadNode_DisablingALaneDisablesEverySlotUnderIt(t *testing.T) {
 	t.Parallel()
 	f := setupDeadNodeLane(t)
 
-	if err := f.disable(t, &nodes.Node{ID: f.laneID}); err != nil {
-		t.Fatalf("disable lane: %v", err)
-	}
+	testutil.MustNoErr(t, f.disable(t, &nodes.Node{ID: f.laneID}), "disable lane")
 	for _, s := range f.slots {
 		if f.enabledOf(t, s.ID) {
 			t.Errorf("%s is still enabled after its lane was switched off.\n\n"+

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/orders"
 )
@@ -147,9 +148,7 @@ func TestPairRule_APartnerWhoseWaitChangesIsToldOnce(t *testing.T) {
 	supply := prReloadUUID(t, db, "pr4t-supply")
 	d.SetQueueReason(supply, protocol.QueueWaitingForMaterial, CauseReserveHolding,
 		QueueParams{Payload: sd.Payload.Code})
-	if err := d.ParkAndTell(supply, "test"); err != nil {
-		t.Fatalf("park the supply under its own wait: %v", err)
-	}
+	testutil.MustNoErr(t, d.ParkAndTell(supply, "test"), "park the supply under its own wait")
 	told := func() int { return len(stationTellsOf(t, db, "pr4t-supply")) }
 	before := told()
 

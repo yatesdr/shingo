@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/config"
 	"shingocore/fleet"
 	"shingocore/fleet/simulator"
@@ -72,15 +73,11 @@ func TestBoot_MissionTheFleetHoldsLoadsQuietly(t *testing.T) {
 		ExternalID: "held",
 		Blocks:     []fleet.OrderBlock{{BlockID: "b1", Location: "A", BinTask: "JackLoad"}},
 	})
-	if err != nil {
-		t.Fatalf("CreateOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateOrder")
 	held := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.Status = protocol.StatusInTransit
 	})
-	if err := db.UpdateOrderVendor(held.ID, res.VendorOrderID, "RUNNING", "AMR-01"); err != nil {
-		t.Fatalf("UpdateOrderVendor: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateOrderVendor(held.ID, res.VendorOrderID, "RUNNING", "AMR-01"), "UpdateOrderVendor")
 
 	lg := &capturingLog{}
 	bootEngine(t, db, sim, lg)
@@ -107,9 +104,7 @@ func TestBoot_MissionTheFleetLostScreams(t *testing.T) {
 	ord := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.Status = protocol.StatusInTransit
 	})
-	if err := db.UpdateOrderVendor(ord.ID, "sg-77-forgotten", "RUNNING", "AMR-01"); err != nil {
-		t.Fatalf("UpdateOrderVendor: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateOrderVendor(ord.ID, "sg-77-forgotten", "RUNNING", "AMR-01"), "UpdateOrderVendor")
 
 	lg := &capturingLog{}
 	bootEngine(t, db, sim, lg)
@@ -124,9 +119,7 @@ func TestBoot_MissionTheFleetLostScreams(t *testing.T) {
 
 	// Reported, not acted on.
 	fresh, err := db.GetOrder(ord.ID)
-	if err != nil {
-		t.Fatalf("reload order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload order")
 	if fresh.Status != protocol.StatusInTransit {
 		t.Fatalf("the census must not move the order; status = %s", fresh.Status)
 	}

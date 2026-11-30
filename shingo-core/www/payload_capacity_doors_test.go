@@ -45,9 +45,7 @@ func TestPayloadCapacityIsRequiredAtEveryDoor(t *testing.T) {
 	h, db := testHandlers(t)
 
 	existing := &payloads.Payload{Code: "CAP-EXISTING", Description: "d", UOPCapacity: 7}
-	if err := db.CreatePayload(existing); err != nil {
-		t.Fatalf("seed payload: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreatePayload(existing), "seed payload")
 
 	formCreate := func(uop string, set bool) int {
 		f := url.Values{}
@@ -109,9 +107,7 @@ func TestPayloadCapacityIsRequiredAtEveryDoor(t *testing.T) {
 
 	// The service door itself refuses, with a sentinel a handler can classify.
 	p, err := db.GetPayload(existing.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	p.UOPCapacity = 0
 	if err := h.engine.PayloadService().Update(p); !errors.Is(err, service.ErrPayloadCapacity) {
 		t.Errorf("PayloadService.Update(capacity 0) = %v, want ErrPayloadCapacity", err)
@@ -131,14 +127,10 @@ func TestPayloadCodeIsRequiredAtEveryDoor(t *testing.T) {
 	h, db := testHandlers(t)
 
 	existing := &payloads.Payload{Code: "SYN-CODE-KEEP", Description: "d", UOPCapacity: 7}
-	if err := db.CreatePayload(existing); err != nil {
-		t.Fatalf("seed payload: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreatePayload(existing), "seed payload")
 	count := func() int {
 		var n int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM payloads`).Scan(&n); err != nil {
-			t.Fatalf("count payloads: %v", err)
-		}
+		testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM payloads`).Scan(&n), "count payloads")
 		return n
 	}
 	before := count()

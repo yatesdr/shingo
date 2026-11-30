@@ -144,9 +144,7 @@ func makeOrder(t *testing.T, db *store.DB, uuid, vendorID string, priority int) 
 		testutil.MustNoErr(t, db.UpdateOrderVendor(o.ID, vendorID, "CREATED", ""), "update order vendor")
 	}
 	got, err := db.GetOrder(o.ID)
-	if err != nil {
-		t.Fatalf("reload order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload order")
 	return got
 }
 
@@ -285,9 +283,7 @@ func TestSubmitSpotRetrieveSpecific_HappyPath(t *testing.T) {
 	}
 
 	got, err := db.GetOrder(resp.OrderID)
-	if err != nil {
-		t.Fatalf("reload order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload order")
 	if got.Status != "dispatched" {
 		t.Errorf("order status: got %q, want %q", got.Status, "dispatched")
 	}
@@ -318,9 +314,7 @@ func TestSubmitSpotRetrieveSpecific_FleetRefusalWaits(t *testing.T) {
 		t.Fatalf("response %+v, want status queued with the order id", resp)
 	}
 	got, err := db.GetOrder(resp.OrderID)
-	if err != nil {
-		t.Fatalf("reload order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload order")
 	if !protocol.IsAcquiring(got.Status) || got.QueueCode != string(protocol.QueueFleetUnavailable) {
 		t.Errorf("order is %s under %q, want waiting (queued or sourcing) under %q", got.Status, got.QueueCode, protocol.QueueFleetUnavailable)
 	}

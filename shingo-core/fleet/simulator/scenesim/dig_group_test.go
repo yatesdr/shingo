@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 )
 
@@ -134,15 +135,11 @@ func TestDigGroup_TwoLegsOneInsideAtATime(t *testing.T) {
 			}
 		}
 
-		if err := sim.SubmitDigLeg("LEG-A", digLegReq("g1-l1", "S1", "LINE"), "g1"); err != nil {
-			t.Fatalf("submit leg 1: %v", err)
-		}
+		testutil.MustNoErr(t, sim.SubmitDigLeg("LEG-A", digLegReq("g1-l1", "S1", "LINE"), "g1"), "submit leg 1")
 		// Leg two is submitted while leg one is still working: both legs of the
 		// group are in flight at once, which is exactly what production is about
 		// to start doing.
-		if err := sim.SubmitDigLeg("LEG-B", digLegReq("g1-l2", "LINE", "S0"), "g1"); err != nil {
-			t.Fatalf("submit leg 2: %v", err)
-		}
+		testutil.MustNoErr(t, sim.SubmitDigLeg("LEG-B", digLegReq("g1-l2", "LINE", "S0"), "g1"), "submit leg 2")
 		sim.SealDigGroup("g1")
 
 		maxInside, settled := runGroup(t, sim, 600, nil)
@@ -246,14 +243,10 @@ func TestDigGroup_ForeignStoreHeldForWholeGroup(t *testing.T) {
 				t.Fatalf("AddRobot %s: %v", id, err)
 			}
 		}
-		if err := sim.SubmitDigLeg("LEG-A", digLegReq("g3-l1", "S0", "LINE"), "g3"); err != nil {
-			t.Fatalf("submit leg 1: %v", err)
-		}
+		testutil.MustNoErr(t, sim.SubmitDigLeg("LEG-A", digLegReq("g3-l1", "S0", "LINE"), "g3"), "submit leg 1")
 		// The store wants S0 — the slot leg one is about to free — so it has a
 		// real reason to race in the moment that leg finishes.
-		if err := sim.Submit("STORE", storeReq("store-1", "LINE", "S0"), false); err != nil {
-			t.Fatalf("submit store: %v", err)
-		}
+		testutil.MustNoErr(t, sim.Submit("STORE", storeReq("store-1", "LINE", "S0"), false), "submit store")
 
 		var storeEnteredDuringGroup bool
 		var legTwoSubmitted bool
@@ -273,9 +266,7 @@ func TestDigGroup_ForeignStoreHeldForWholeGroup(t *testing.T) {
 				legOneDone = tick
 			}
 			if !legTwoSubmitted && legOneDone >= 0 && tick >= legOneDone+gapTicks {
-				if err := sim.SubmitDigLeg("LEG-B", digLegReq("g3-l2", "S1", "LINE"), "g3"); err != nil {
-					t.Fatalf("submit leg 2: %v", err)
-				}
+				testutil.MustNoErr(t, sim.SubmitDigLeg("LEG-B", digLegReq("g3-l2", "S1", "LINE"), "g3"), "submit leg 2")
 				sim.SealDigGroup("g3")
 				legTwoSubmitted = true
 			}
@@ -332,13 +323,9 @@ func TestDigGroup_GatedRetrieveDwellsForWholeGroup(t *testing.T) {
 				t.Fatalf("AddRobot %s: %v", id, err)
 			}
 		}
-		if err := sim.SubmitDigLeg("LEG-A", digLegReq("g4-l1", "S0", "LINE"), "g4"); err != nil {
-			t.Fatalf("submit leg 1: %v", err)
-		}
+		testutil.MustNoErr(t, sim.SubmitDigLeg("LEG-A", digLegReq("g4-l1", "S0", "LINE"), "g4"), "submit leg 1")
 		// Ships now, bound only to the wait point — the pre-positioning increment.
-		if err := sim.Submit("RETR", gatedRetrieveReq("retr-1", "GATE"), false); err != nil {
-			t.Fatalf("submit gated retrieve: %v", err)
-		}
+		testutil.MustNoErr(t, sim.Submit("RETR", gatedRetrieveReq("retr-1", "GATE"), false), "submit gated retrieve")
 
 		var (
 			legTwoSubmitted bool
@@ -366,18 +353,14 @@ func TestDigGroup_GatedRetrieveDwellsForWholeGroup(t *testing.T) {
 			// no failure at all, because the tail arrived exactly as the claim was
 			// re-established. Now the retrieve is armed for ~30 ticks of gap.
 			if !tailAppended && legOneDone >= 0 && tickNow >= legOneDone+1 {
-				if err := sim.AppendBlocks("retr-1", []fleet.OrderBlock{
+				testutil.MustNoErr(t, sim.AppendBlocks("retr-1", []fleet.OrderBlock{
 					{BlockID: "retr-1-p", Location: "S1", BinTask: "JackLoad", Action: protocol.ActionPickup},
 					{BlockID: "retr-1-d", Location: "LINE", BinTask: "JackUnload", Action: protocol.ActionDropoff},
-				}); err != nil {
-					t.Fatalf("append retrieve tail: %v", err)
-				}
+				}), "append retrieve tail")
 				tailAppended = true
 			}
 			if !legTwoSubmitted && legOneDone >= 0 && tickNow >= legOneDone+30 {
-				if err := sim.SubmitDigLeg("LEG-B", digLegReq("g4-l2", "S1", "LINE"), "g4"); err != nil {
-					t.Fatalf("submit leg 2: %v", err)
-				}
+				testutil.MustNoErr(t, sim.SubmitDigLeg("LEG-B", digLegReq("g4-l2", "S1", "LINE"), "g4"), "submit leg 2")
 				sim.SealDigGroup("g4")
 				legTwoSubmitted = true
 			}
@@ -438,12 +421,8 @@ func TestDigGroup_TwoDifferentDigsExcludeEachOther(t *testing.T) {
 		// before the exclusion property under test could be observed. The
 		// contention being measured is for the LANE, so both actors must be able
 		// to reach their work.
-		if err := sim.Submit("DIG-1", digReq("g5a", "S0", "S1", "LINE"), true); err != nil {
-			t.Fatalf("submit dig 1: %v", err)
-		}
-		if err := sim.Submit("DIG-2", digLegReq("g5b", "LINE", "S0"), true); err != nil {
-			t.Fatalf("submit dig 2: %v", err)
-		}
+		testutil.MustNoErr(t, sim.Submit("DIG-1", digReq("g5a", "S0", "S1", "LINE"), true), "submit dig 1")
+		testutil.MustNoErr(t, sim.Submit("DIG-2", digLegReq("g5b", "LINE", "S0"), true), "submit dig 2")
 
 		var overlapped bool
 		_, settled := runGroup(t, sim, 900, func(int) {

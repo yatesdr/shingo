@@ -12,6 +12,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
+	"shingo/protocol/testutil"
 	"shingocore/config"
 )
 
@@ -20,9 +21,7 @@ import (
 func silentBroker(t *testing.T) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	t.Cleanup(func() { ln.Close() })
 	go func() {
 		for {
@@ -247,9 +246,7 @@ func TestEnsureEphemeral_ASilentThenAnsweringBrokerEndsAdvertised(t *testing.T) 
 	t.Parallel()
 	env, err := protocol.NewEnvelope(protocol.TypeRobotPositions, protocol.Address{Role: protocol.RoleCore},
 		protocol.Address{Role: protocol.RoleEdge, Station: "edge.a"}, &protocol.RobotPositions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 
 	// NOTHING WAITS ON AN ATTEMPT. Connect returns, and the ack's read and the
 	// poll's publish answer, while the first attempt is still waiting on the
@@ -409,9 +406,7 @@ func TestPublishEphemeral_NeverHoldsThePollAndNeverRetries(t *testing.T) {
 	c.kafka = &kafkaState{ephemeral: openEphemeralLink("shingo.ephemeral", w)}
 	env, err := protocol.NewEnvelope(protocol.TypeRobotPositions, protocol.Address{Role: protocol.RoleCore},
 		protocol.Address{Role: protocol.RoleEdge, Station: "edge.a"}, &protocol.RobotPositions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	start := time.Now()
 	accepted, dropped := 0, 0
 	for range 100 {

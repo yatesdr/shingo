@@ -363,17 +363,13 @@ func stageComplexOrderWithLineBin(t *testing.T, db *store.DB, d *Dispatcher, lin
 	// drives the claim through DispatchPreparedComplex; this harness has no
 	// scanner, so the test calls DispatchPreparedComplex as the scanner would.
 	order, err := db.GetOrderByUUID(orderUUID)
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	// IsAcquiring, for the same reason submitComplexAndDispatch uses it: this is
 	// standing in for the scanner, and the scanner gates on the set, not a rung.
 	if protocol.IsAcquiring(order.Status) {
 		testutil.MustNoErr(t, d.DispatchPreparedComplex(order), "dispatch prepared complex")
 		order, err = db.GetOrderByUUID(orderUUID)
-		if err != nil {
-			t.Fatalf("re-get order after dispatch: %v", err)
-		}
+		testutil.MustNoErr(t, err, "re-get order after dispatch")
 	}
 	if testdb.OnlyCart(t, order) == nil {
 		t.Fatalf("expected order.BinID to be set by ApplyComplexPlan; got nil")
@@ -632,9 +628,7 @@ func TestDispatchPreparedComplex_QueuesOnFullConcreteStorageDropoff(t *testing.T
 
 	// Concrete storage slot under an NGRP, occupied → CheckDropoffCapacity blocks.
 	grpType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("NGRP node type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NGRP node type")
 	grp := &nodes.Node{Name: "DROP-NGRP", Enabled: true, IsSynthetic: true, NodeTypeID: &grpType.ID}
 	testutil.MustNoErr(t, db.CreateNode(grp), "create NGRP")
 	slot := &nodes.Node{Name: "DROP-NGRP-S1", Enabled: true, ParentID: &grp.ID}
@@ -690,9 +684,7 @@ func TestStorageDropoff_RoleGate(t *testing.T) {
 	d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
 
 	grpType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("NGRP node type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NGRP node type")
 	grp := &nodes.Node{Name: "CLS-NGRP", Enabled: true, IsSynthetic: true, NodeTypeID: &grpType.ID}
 	testutil.MustNoErr(t, db.CreateNode(grp), "create NGRP")
 	slot := &nodes.Node{Name: "CLS-NGRP-S1", Enabled: true, ParentID: &grp.ID}
@@ -851,9 +843,7 @@ func TestHandleOrderRelease_InTransitWithNoMoreSegmentsIsNoOp(t *testing.T) {
 	})
 
 	msgs, err := db.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	for _, m := range msgs {
 		if m.MsgType == string(protocol.TypeOrderError) {
 			t.Errorf("unexpected error reply enqueued: %s", string(m.Payload))
@@ -894,9 +884,7 @@ func TestHandleOrderRelease_FaultedLegIsNoOp(t *testing.T) {
 	})
 
 	msgs, err := db.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	for _, m := range msgs {
 		if m.MsgType == string(protocol.TypeOrderError) {
 			t.Errorf("faulted leg must not enqueue an order-error (Edge would terminally fail the mirror): %s", string(m.Payload))
@@ -955,9 +943,7 @@ func TestHandleOrderRelease_InTransitPastAStationWaitIsANoOp(t *testing.T) {
 	})
 
 	msgs, err := db.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	for _, m := range msgs {
 		if m.MsgType == string(protocol.TypeOrderError) {
 			t.Errorf("unexpected error reply enqueued: %s", string(m.Payload))
@@ -1012,9 +998,7 @@ func TestDispatchPreparedComplex_NoSourceBinSkipsNotFails(t *testing.T) {
 	_ = lineNode
 
 	order, err := db.GetOrderByUUID("uuid-evac-empty")
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	// Born `pending`, like every order.
 	if order.Status != StatusPending {
 		t.Fatalf("pre-dispatch status = %q, want %q", order.Status, StatusPending)
@@ -1024,9 +1008,7 @@ func TestDispatchPreparedComplex_NoSourceBinSkipsNotFails(t *testing.T) {
 	_ = d.DispatchPreparedComplex(order)
 
 	got, err := db.GetOrderByUUID("uuid-evac-empty")
-	if err != nil {
-		t.Fatalf("re-get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "re-get order")
 	if got.Status != StatusSkipped {
 		t.Errorf("status = %q, want %q (no_source_bin must route to Skip, not Fail)", got.Status, StatusSkipped)
 	}

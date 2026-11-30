@@ -62,13 +62,9 @@ func TestReachability_NullDepthSiblingReadTheSameBothWays(t *testing.T) {
 	_, _, target, depthless, _ := depthlessLaneFixture(t, db, "ND")
 
 	accessible, err := db.IsSlotAccessible(target.ID)
-	if err != nil {
-		t.Fatalf("IsSlotAccessible: %v", err)
-	}
+	testutil.MustNoErr(t, err, "IsSlotAccessible")
 	blockers, err := findBuriedBlockers(db, target.ID)
-	if err != nil {
-		t.Fatalf("findBuriedBlockers: %v", err)
-	}
+	testutil.MustNoErr(t, err, "findBuriedBlockers")
 
 	if accessible != (len(blockers) == 0) {
 		t.Fatalf("the two spellings disagree: IsSlotAccessible(%s)=%v but findBuriedBlockers returned %d blocker(s).\n"+
@@ -92,13 +88,9 @@ func TestReachability_RealBlockerStillFound(t *testing.T) {
 	createTestBinAtNode(t, db, bp.Code, shallow.ID, "NDB-BIN-S1")
 
 	accessible, err := db.IsSlotAccessible(target.ID)
-	if err != nil {
-		t.Fatalf("IsSlotAccessible: %v", err)
-	}
+	testutil.MustNoErr(t, err, "IsSlotAccessible")
 	blockers, err := findBuriedBlockers(db, target.ID)
-	if err != nil {
-		t.Fatalf("findBuriedBlockers: %v", err)
-	}
+	testutil.MustNoErr(t, err, "findBuriedBlockers")
 
 	if accessible {
 		t.Fatalf("IsSlotAccessible(%s) = true, want false — %s is occupied and sits in front of it", target.Name, shallow.Name)

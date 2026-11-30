@@ -3,6 +3,8 @@ package schemadump
 import (
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestExtractDDLConstSkipsNonDDLConsts covers the regression this function was
@@ -42,9 +44,7 @@ func TestExtractDDLConstSkipsNonDDLConsts(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			got, err := extractDDLConst(tt.src)
-			if err != nil {
-				t.Fatalf("extractDDLConst: %v", err)
-			}
+			testutil.MustNoErr(t, err, "extractDDLConst")
 			if got != tt.want {
 				t.Errorf("extractDDLConst = %q, want %q", got, tt.want)
 			}

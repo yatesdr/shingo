@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 
 	"shingocore/internal/testdb"
 	"shingocore/service"
@@ -44,21 +45,13 @@ func setupBinTypeFixture(t *testing.T) bintypeFixture {
 	testdb.SetupStandardData(t, db)
 
 	fits := &bins.BinType{Code: "BT-FITS", Description: "declared for the payload"}
-	if err := db.CreateBinType(fits); err != nil {
-		t.Fatalf("create BT-FITS: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateBinType(fits), "create BT-FITS")
 	foreign := &bins.BinType{Code: "BT-FOREIGN", Description: "not declared for it"}
-	if err := db.CreateBinType(foreign); err != nil {
-		t.Fatalf("create BT-FOREIGN: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateBinType(foreign), "create BT-FOREIGN")
 
 	p := &payloads.Payload{Code: "BTW-PART", UOPCapacity: 100}
-	if err := payloads.Create(db.DB, p); err != nil {
-		t.Fatalf("create payload: %v", err)
-	}
-	if err := db.SetPayloadBinTypes(p.ID, []int64{fits.ID}); err != nil {
-		t.Fatalf("declare payload bin types: %v", err)
-	}
+	testutil.MustNoErr(t, payloads.Create(db.DB, p), "create payload")
+	testutil.MustNoErr(t, db.SetPayloadBinTypes(p.ID, []int64{fits.ID}), "declare payload bin types")
 	return bintypeFixture{db: db, fitsID: fits.ID, foreignID: foreign.ID,
 		payload: p.Code, payloadID: p.ID}
 }
@@ -111,9 +104,7 @@ func TestProduceFinalize_LandsAndFlagsACarrierThePartMayNotTravelIn(t *testing.T
 	}
 
 	b, gErr := f.db.GetBin(binID)
-	if gErr != nil {
-		t.Fatalf("re-read bin: %v", gErr)
-	}
+	testutil.MustNoErr(t, gErr, "re-read bin")
 	if b.PayloadCode != f.payload || !b.ManifestConfirmed {
 		t.Errorf("finalize did not land: payload=%q confirmed=%v", b.PayloadCode, b.ManifestConfirmed)
 	}
@@ -135,24 +126,16 @@ func TestProduceFinalize_TheFlagKeepsItsFirstStamp(t *testing.T) {
 	svc := service.NewBinManifestService(f.db, service.EpochAnnounce{})
 	binID := f.bin(t, "BTW-RESTAMP", f.foreignID)
 
-	if err := svc.RecordProducedBinFromTemplate(binID, f.payload, nil, "", nil); err != nil {
-		t.Fatalf("first finalize: %v", err)
-	}
+	testutil.MustNoErr(t, svc.RecordProducedBinFromTemplate(binID, f.payload, nil, "", nil), "first finalize")
 	first := f.flaggedAt(t, binID)
 	if first == nil {
 		t.Fatal("first finalize did not flag")
 	}
 
 	other := &payloads.Payload{Code: "BTW-PART-2", UOPCapacity: 100}
-	if err := payloads.Create(f.db.DB, other); err != nil {
-		t.Fatalf("create second payload: %v", err)
-	}
-	if err := f.db.SetPayloadBinTypes(other.ID, []int64{f.fitsID}); err != nil {
-		t.Fatalf("declare second payload bin types: %v", err)
-	}
-	if err := svc.RecordProducedBinFromTemplate(binID, other.Code, nil, "", nil); err != nil {
-		t.Fatalf("second finalize: %v", err)
-	}
+	testutil.MustNoErr(t, payloads.Create(f.db.DB, other), "create second payload")
+	testutil.MustNoErr(t, f.db.SetPayloadBinTypes(other.ID, []int64{f.fitsID}), "declare second payload bin types")
+	testutil.MustNoErr(t, svc.RecordProducedBinFromTemplate(binID, other.Code, nil, "", nil), "second finalize")
 	second := f.flaggedAt(t, binID)
 	if second == nil {
 		t.Fatal("the second finalize cleared the flag — the carrier is still wrong")
@@ -172,13 +155,9 @@ func TestProduceFinalize_AcceptsADeclaredCarrier(t *testing.T) {
 	svc := service.NewBinManifestService(f.db, service.EpochAnnounce{})
 	binID := f.bin(t, "BTW-RIGHT", f.fitsID)
 
-	if err := svc.RecordProducedBinFromTemplate(binID, f.payload, nil, "", nil); err != nil {
-		t.Fatalf("produce finalize refused the carrier the payload declares: %v", err)
-	}
+	testutil.MustNoErr(t, svc.RecordProducedBinFromTemplate(binID, f.payload, nil, "", nil), "produce finalize refused the carrier the payload declares")
 	b, err := f.db.GetBin(binID)
-	if err != nil {
-		t.Fatalf("re-read bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "re-read bin")
 	if b.PayloadCode != f.payload || !b.ManifestConfirmed {
 		t.Errorf("finalize did not land: payload=%q confirmed=%v", b.PayloadCode, b.ManifestConfirmed)
 	}
@@ -198,9 +177,7 @@ func TestProduceFinalize_UndescribedPayloadConstrainsNothing(t *testing.T) {
 	f := setupBinTypeFixture(t)
 
 	undescribed := &payloads.Payload{Code: "BTW-UNDESCRIBED", UOPCapacity: 100}
-	if err := payloads.Create(f.db.DB, undescribed); err != nil {
-		t.Fatalf("create undescribed payload: %v", err)
-	}
+	testutil.MustNoErr(t, payloads.Create(f.db.DB, undescribed), "create undescribed payload")
 
 	svc := service.NewBinManifestService(f.db, service.EpochAnnounce{})
 	binID := f.bin(t, "BTW-ANY", f.foreignID)
@@ -239,9 +216,7 @@ func TestOperatorLoadPayload_StillRefuses(t *testing.T) {
 	// A REFUSED DOOR LEARNED NOTHING ABOUT THE PLANT, so it records nothing. No
 	// parts moved; a finding is a claim about the floor, not about a keystroke.
 	b, gErr := f.db.GetBin(binID)
-	if gErr != nil {
-		t.Fatalf("re-read bin: %v", gErr)
-	}
+	testutil.MustNoErr(t, gErr, "re-read bin")
 	if b.PayloadCode != "" {
 		t.Errorf("bin carries payload %q after a refused operator load — the judgement "+
 			"runs inside setForProductionTx, so the whole transaction must roll back",
@@ -262,9 +237,7 @@ func TestOperatorLoadPayload_ADeclaredCarrierClearsAStandingFlag(t *testing.T) {
 	manifest := service.NewBinManifestService(f.db, service.EpochAnnounce{})
 	binID := f.bin(t, "BTW-HEALED", f.foreignID)
 
-	if err := manifest.RecordProducedBinFromTemplate(binID, f.payload, nil, "", nil); err != nil {
-		t.Fatalf("seed finalize: %v", err)
-	}
+	testutil.MustNoErr(t, manifest.RecordProducedBinFromTemplate(binID, f.payload, nil, "", nil), "seed finalize")
 	if f.flaggedAt(t, binID) == nil {
 		t.Fatal("seed finalize did not flag")
 	}
@@ -274,9 +247,7 @@ func TestOperatorLoadPayload_ADeclaredCarrierClearsAStandingFlag(t *testing.T) {
 		t.Fatalf("re-dunnage bin: %v", err)
 	}
 	binSvc := service.NewBinService(f.db, manifest)
-	if err := binSvc.LoadPayload(binID, f.payload, nil, protocol.DeclaredByPerson); err != nil {
-		t.Fatalf("operator load of a declared carrier was refused: %v", err)
-	}
+	testutil.MustNoErr(t, binSvc.LoadPayload(binID, f.payload, nil, protocol.DeclaredByPerson), "operator load of a declared carrier was refused")
 	if at := f.flaggedAt(t, binID); at != nil {
 		t.Errorf("the finding survived the write that fixed it (flagged at %v). It is "+
 			"derived from the payload on the bin, so it has to clear in the same "+
@@ -294,9 +265,7 @@ func TestClearForReuse_ClearsTheFinding(t *testing.T) {
 	svc := service.NewBinManifestService(f.db, service.EpochAnnounce{})
 	binID := f.bin(t, "BTW-CLEARED", f.foreignID)
 
-	if err := svc.RecordProducedBinFromTemplate(binID, f.payload, nil, "", nil); err != nil {
-		t.Fatalf("seed finalize: %v", err)
-	}
+	testutil.MustNoErr(t, svc.RecordProducedBinFromTemplate(binID, f.payload, nil, "", nil), "seed finalize")
 	if f.flaggedAt(t, binID) == nil {
 		t.Fatal("seed finalize did not flag")
 	}
@@ -335,9 +304,7 @@ func TestPayloadBinTypes_EditingTheRuleRecomputesEveryCarrier(t *testing.T) {
 	}
 
 	// WIDEN: declare BT-FOREIGN too. The flagged carrier passes now.
-	if err := f.db.SetPayloadBinTypes(f.payloadID, []int64{f.fitsID, f.foreignID}); err != nil {
-		t.Fatalf("widen rule: %v", err)
-	}
+	testutil.MustNoErr(t, f.db.SetPayloadBinTypes(f.payloadID, []int64{f.fitsID, f.foreignID}), "widen rule")
 	if at := f.flaggedAt(t, wrong); at != nil {
 		t.Errorf("widening the rule left the carrier flagged (at %v). The bin passes "+
 			"now; an operator sent to fix it would find nothing to fix, which is how "+
@@ -345,9 +312,7 @@ func TestPayloadBinTypes_EditingTheRuleRecomputesEveryCarrier(t *testing.T) {
 	}
 
 	// NARROW: declare only BT-FOREIGN. The other carrier is wrong now.
-	if err := f.db.SetPayloadBinTypes(f.payloadID, []int64{f.foreignID}); err != nil {
-		t.Fatalf("narrow rule: %v", err)
-	}
+	testutil.MustNoErr(t, f.db.SetPayloadBinTypes(f.payloadID, []int64{f.foreignID}), "narrow rule")
 	if f.flaggedAt(t, right) == nil {
 		t.Error("narrowing the rule did not flag the carrier it excluded. That bin is " +
 			"unsourceable from this moment and nothing on any surface says so.")
@@ -355,9 +320,7 @@ func TestPayloadBinTypes_EditingTheRuleRecomputesEveryCarrier(t *testing.T) {
 
 	// EMPTY: no rows at all. THE SPARSE ARM arriving from the clearing side —
 	// removing the last declaration must un-flag, never flag.
-	if err := f.db.SetPayloadBinTypes(f.payloadID, nil); err != nil {
-		t.Fatalf("empty rule: %v", err)
-	}
+	testutil.MustNoErr(t, f.db.SetPayloadBinTypes(f.payloadID, nil), "empty rule")
 	for _, id := range []int64{wrong, right} {
 		if at := f.flaggedAt(t, id); at != nil {
 			t.Errorf("bin %d is flagged at %v against a payload with NO declared "+
@@ -391,9 +354,7 @@ func TestLoadAtLine_RefusesACarrierThePartMayNotRide(t *testing.T) {
 		t.Errorf("the refusal does not name the carrier and the allowed types: %v", err)
 	}
 	b, gErr := f.db.GetBin(binID)
-	if gErr != nil {
-		t.Fatalf("re-read bin: %v", gErr)
-	}
+	testutil.MustNoErr(t, gErr, "re-read bin")
 	if b.PayloadCode != "" || b.UOPRemaining != 0 || b.ManifestConfirmed {
 		t.Errorf("a refused LOAD wrote the bin: payload=%q uop=%d confirmed=%v",
 			b.PayloadCode, b.UOPRemaining, b.ManifestConfirmed)

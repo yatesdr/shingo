@@ -44,9 +44,7 @@ func TestGetOrderDetails(t *testing.T) {
 	defer srv.Close()
 
 	detail, err := client.GetOrderDetails("order-123")
-	if err != nil {
-		t.Fatalf("GetOrderDetails: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOrderDetails")
 	if detail.ID != "order-123" {
 		t.Errorf("ID = %q, want %q", detail.ID, "order-123")
 	}
@@ -121,9 +119,7 @@ func TestPing(t *testing.T) {
 	defer srv.Close()
 
 	resp, err := client.Ping()
-	if err != nil {
-		t.Fatalf("Ping: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Ping")
 	if resp.Product != "RDS Core" {
 		t.Errorf("Product = %q, want %q", resp.Product, "RDS Core")
 	}
@@ -145,9 +141,7 @@ func TestGetRobotsStatus(t *testing.T) {
 	defer srv.Close()
 
 	resp, err := client.GetRobotsStatusFull()
-	if err != nil {
-		t.Fatalf("GetRobotsStatusFull: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetRobotsStatusFull")
 	robots := resp.Report
 	if len(robots) != 1 {
 		t.Fatalf("len = %d, want 1", len(robots))
@@ -187,9 +181,7 @@ func TestGetRobotsStatus_UnfinishedPath(t *testing.T) {
 	defer srv.Close()
 
 	resp, err := client.GetRobotsStatusFull()
-	if err != nil {
-		t.Fatalf("GetRobotsStatusFull: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetRobotsStatusFull")
 	robots := resp.Report
 	if len(robots) != 2 {
 		t.Fatalf("len = %d, want 2", len(robots))
@@ -201,9 +193,7 @@ func TestGetRobotsStatus_UnfinishedPath(t *testing.T) {
 		t.Errorf("idle robot UnfinishedPath = %v, want empty", got)
 	}
 	kept, err := json.Marshal(robots[0])
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	for _, dropped := range []string{`"903"`, `"905"`, `"finished_path"`, `"path_occupied"`} {
 		if strings.Contains(string(kept), dropped) {
 			t.Errorf("decoded robot carries %s: only unfinished_path is kept; got %s", dropped, kept)

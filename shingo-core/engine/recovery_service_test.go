@@ -67,18 +67,14 @@ func TestReapplyOrderCompletion_Success(t *testing.T) {
 
 	// Order completed_at set.
 	got, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload order")
 	if got.CompletedAt == nil {
 		t.Error("CompletedAt should be set")
 	}
 
 	// Bin moved + claim released.
 	gotBin, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("reload bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload bin")
 	if gotBin.NodeID == nil || *gotBin.NodeID != lineNode.ID {
 		t.Errorf("bin node = %v, want %d", gotBin.NodeID, lineNode.ID)
 	}
@@ -132,13 +128,9 @@ func TestReapplyOrderCompletion_SkipsCMSBuildForReplay(t *testing.T) {
 		NodeID:      dstSlot.ID,
 	}})
 	srcRows, err := db.ListCMSTransactions(srcRoot.ID, 10, 0)
-	if err != nil {
-		t.Fatalf("list src txns: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list src txns")
 	dstRows, err := db.ListCMSTransactions(dstRoot.ID, 10, 0)
-	if err != nil {
-		t.Fatalf("list dst txns: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list dst txns")
 	if len(srcRows) != 1 || len(dstRows) != 1 {
 		t.Fatalf("setup does not produce CMS rows for a real move (src=%d dst=%d); "+
 			"the replay assertion below would be vacuous", len(srcRows), len(dstRows))
@@ -161,13 +153,9 @@ func TestReapplyOrderCompletion_SkipsCMSBuildForReplay(t *testing.T) {
 	testutil.MustNoErr(t, eng.Recovery().ReapplyOrderCompletion(order.ID, "op-recovery"), "ReapplyOrderCompletion")
 
 	srcAfter, err := db.ListCMSTransactions(srcRoot.ID, 10, 0)
-	if err != nil {
-		t.Fatalf("list src txns after reapply: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list src txns after reapply")
 	dstAfter, err := db.ListCMSTransactions(dstRoot.ID, 10, 0)
-	if err != nil {
-		t.Fatalf("list dst txns after reapply: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list dst txns after reapply")
 	if len(srcAfter) != 1 || len(dstAfter) != 1 {
 		t.Errorf("reapply added CMS rows: src %d->%d, dst %d->%d; want both unchanged",
 			len(srcRows), len(srcAfter), len(dstRows), len(dstAfter))
@@ -390,16 +378,12 @@ func TestCancelStuckOrder_Success(t *testing.T) {
 		StationID:    "stuck-test",
 		Desc:         "stuck-test-order",
 	})
-	if err != nil {
-		t.Fatalf("seed CreateBinMove: %v", err)
-	}
+	testutil.MustNoErr(t, err, "seed CreateBinMove")
 
 	testutil.MustNoErr(t, eng.CancelStuckOrder(res.OrderID, "recovery-op"), "CancelStuckOrder")
 
 	got, err := db.GetOrder(res.OrderID)
-	if err != nil {
-		t.Fatalf("reload order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload order")
 	if got.Status != "cancelled" {
 		t.Errorf("Status = %q, want cancelled", got.Status)
 	}
@@ -465,9 +449,7 @@ func TestRecoverFaultedOrder_Success(t *testing.T) {
 		StationID:    "faulted-test",
 		Desc:         "faulted-test-order",
 	})
-	if err != nil {
-		t.Fatalf("seed order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "seed order")
 
 	// Simulate the order entering faulted state.
 	order, _ := db.GetOrder(res.OrderID)
@@ -512,9 +494,7 @@ func TestRecoverFaultedOrder_RejectsNonFaulted(t *testing.T) {
 		StationID:    "faulted-reject",
 		Desc:         "faulted-reject-order",
 	})
-	if err != nil {
-		t.Fatalf("seed order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "seed order")
 
 	err = eng.RecoverFaultedOrder(res.OrderID, "op")
 	if err == nil {
@@ -540,9 +520,7 @@ func TestReissueTerminate_Success(t *testing.T) {
 		StationID:    "reissue-test",
 		Desc:         "reissue-test-order",
 	})
-	if err != nil {
-		t.Fatalf("seed order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "seed order")
 
 	order, _ := db.GetOrder(res.OrderID)
 	sim := eng.Fleet().(*simulator.SimulatorBackend)
@@ -580,9 +558,7 @@ func TestReissueTerminate_RejectsNonFailed(t *testing.T) {
 		StationID:    "reissue-reject",
 		Desc:         "reissue-reject-order",
 	})
-	if err != nil {
-		t.Fatalf("seed order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "seed order")
 
 	// A LIVE order is refused. Since 2026-11-05 an ended order of either kind —
 	// failed or cancelled — is accepted (a cancel's terminate can be refused by

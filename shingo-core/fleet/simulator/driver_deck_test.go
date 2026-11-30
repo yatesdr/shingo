@@ -8,6 +8,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
+	"shingo/protocol/testutil"
 	"shingocore/config"
 	"shingocore/fleet"
 )
@@ -56,9 +57,7 @@ func robotOf(t *testing.T, d *Driver, id string) FleetRobot {
 func statusOf(t *testing.T, s *SimulatorBackend, id string) fleet.RobotStatus {
 	t.Helper()
 	rows, err := s.GetRobotsStatus()
-	if err != nil {
-		t.Fatalf("GetRobotsStatus: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetRobotsStatus")
 	for _, r := range rows {
 		if r.VehicleID == id {
 			return r
@@ -127,9 +126,7 @@ func TestDeck_CancelAfterPickupLeavesTheBinOnTheRobot(t *testing.T) {
 	stepUntil(t, d, m, 30, "pickup block completed", func() bool { return len(em.blocks) == 1 })
 	robot := d.progress[vid].robotID
 
-	if err := s.CancelOrder(vid); err != nil {
-		t.Fatalf("CancelOrder: %v", err)
-	}
+	testutil.MustNoErr(t, s.CancelOrder(vid), "CancelOrder")
 	m.Advance(time.Second)
 	d.step(m.Now())
 
@@ -227,9 +224,7 @@ func TestDeck_CancelFailsKeepsTheOrderRunning(t *testing.T) {
 	stepUntil(t, d, m, 30, "order running", func() bool { return s.GetOrder(vid).State == "RUNNING" })
 	robot := d.progress[vid].robotID
 
-	if err := s.SetCancelFails(true); err != nil {
-		t.Fatalf("SetCancelFails: %v", err)
-	}
+	testutil.MustNoErr(t, s.SetCancelFails(true), "SetCancelFails")
 	if err := s.CancelOrder(vid); err == nil {
 		t.Fatal("CancelOrder must refuse while cancel-fails is on")
 	}
@@ -242,12 +237,8 @@ func TestDeck_CancelFailsKeepsTheOrderRunning(t *testing.T) {
 		t.Fatalf("a refused cancel leaves %s busy; got %+v", robot, st)
 	}
 
-	if err := s.SetCancelFails(false); err != nil {
-		t.Fatalf("SetCancelFails: %v", err)
-	}
-	if err := s.CancelOrder(vid); err != nil {
-		t.Fatalf("CancelOrder after the toggle is off: %v", err)
-	}
+	testutil.MustNoErr(t, s.SetCancelFails(false), "SetCancelFails")
+	testutil.MustNoErr(t, s.CancelOrder(vid), "CancelOrder after the toggle is off")
 	if got := s.GetOrder(vid).State; got != "STOPPED" {
 		t.Fatalf("want STOPPED, got %s", got)
 	}
@@ -259,9 +250,7 @@ func TestDeck_FaultAndForcedDeck(t *testing.T) {
 	d, s, m, em := newTestDriver(t, deckCfg(2), 1)
 	s.driver = d
 
-	if err := s.SetRobotFault("AMR-01", true); err != nil {
-		t.Fatalf("SetRobotFault: %v", err)
-	}
+	testutil.MustNoErr(t, s.SetRobotFault("AMR-01", true), "SetRobotFault")
 	if err := s.SetRobotFault("AMR-77", true); err == nil {
 		t.Fatal("faulting a robot not in the fleet must be refused")
 	}
@@ -278,17 +267,13 @@ func TestDeck_FaultAndForcedDeck(t *testing.T) {
 		t.Fatalf("a faulted robot reports IsError; got %+v", st)
 	}
 
-	if err := s.SetRobotFault("AMR-01", false); err != nil {
-		t.Fatalf("SetRobotFault: %v", err)
-	}
+	testutil.MustNoErr(t, s.SetRobotFault("AMR-01", false), "SetRobotFault")
 	stepUntil(t, d, m, 30, "pinned order finished", func() bool { return s.GetOrder(pinned).State == "FINISHED" })
 	if !contains(em.assigned, pinned+":AMR-01") {
 		t.Fatalf("pinned order must run on AMR-01 once the fault clears; %v", em.assigned)
 	}
 
-	if err := s.SetRobotDeck("AMR-02", true); err != nil {
-		t.Fatalf("SetRobotDeck: %v", err)
-	}
+	testutil.MustNoErr(t, s.SetRobotDeck("AMR-02", true), "SetRobotDeck")
 	if r := robotOf(t, d, "AMR-02"); !r.Loaded {
 		t.Fatalf("a forced deck reads back loaded at once, not a tick later; got %+v", r)
 	}

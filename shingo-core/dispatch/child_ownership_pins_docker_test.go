@@ -70,9 +70,7 @@ func TestPinDispatch_ChildOrderRefusal(t *testing.T) {
 				t.Errorf("wire reply codes = %v, want [%s]", codes, wantCode)
 			}
 			got, err := db.GetOrder(child.ID)
-			if err != nil {
-				t.Fatalf("get child: %v", err)
-			}
+			testutil.MustNoErr(t, err, "get child")
 			if got.Status != StatusStaged {
 				t.Errorf("child status = %q, want %q (refused, untouched)", got.Status, StatusStaged)
 			}

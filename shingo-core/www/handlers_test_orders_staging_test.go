@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingo/shared/parkvectors"
 	"shingo/shared/swapwords"
 )
@@ -98,9 +99,7 @@ func TestTestOrdersSwapsAreTheEdgesShapes(t *testing.T) {
 	routing := map[protocol.ClaimRole]string{protocol.ClaimRoleConsume: "home-fed",
 		protocol.ClaimRoleProduce: "produce-home-fed"}
 	cases, err := parkvectors.Cases()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	seen := 0
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
 		for _, mode := range protocol.ConfigurableSwapModes() {
@@ -139,9 +138,7 @@ func TestTestOrdersSwapsAreTheEdgesShapes(t *testing.T) {
 				}
 				for i, c := range want {
 					var steps []protocol.ComplexOrderStep
-					if err := json.Unmarshal(c.Steps, &steps); err != nil {
-						t.Fatal(err)
-					}
+					testutil.MustNoErr(t, json.Unmarshal(c.Steps, &steps), "")
 					for j := range steps {
 						steps[j].Node = form[steps[j].Node]
 					}

@@ -96,16 +96,12 @@ func laneClearFor(t *testing.T, db *store.DB, demand *orders.Order) *orders.Orde
 	rows, err := db.DB.Query(
 		`SELECT id FROM orders WHERE id <> $1 AND parent_order_id IS NULL AND order_type = $2 ORDER BY id DESC`,
 		demand.ID, OrderTypeMove)
-	if err != nil {
-		t.Fatalf("look for the service dig: %v", err)
-	}
+	testutil.MustNoErr(t, err, "look for the service dig")
 	defer rows.Close()
 	var ids []int64
 	for rows.Next() {
 		var id int64
-		if err := rows.Scan(&id); err != nil {
-			t.Fatalf("scan candidate dig: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&id), "scan candidate dig")
 		ids = append(ids, id)
 	}
 	for _, id := range ids {

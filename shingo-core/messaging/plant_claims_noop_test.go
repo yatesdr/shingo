@@ -8,6 +8,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/router"
+	"shingo/protocol/testutil"
 )
 
 // TestPlantClaims_MixedVersionNoOp pins the mixed-version no-op gate: an older
@@ -45,15 +46,11 @@ func TestPlantClaims_MixedVersionNoOp(t *testing.T) {
 		protocol.Address{Role: protocol.RoleCore},
 		body,
 	)
-	if err != nil {
-		t.Fatalf("build envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build envelope")
 
 	// Decode the outer Data envelope the way the upstream Type-handler does.
 	var data protocol.Data
-	if err := env.DecodePayload(&data); err != nil {
-		t.Fatalf("decode data envelope: %v", err)
-	}
+	testutil.MustNoErr(t, env.DecodePayload(&data), "decode data envelope")
 
 	// Capture log output — the old Core logs the no-handler notice and returns.
 	var buf bytes.Buffer
@@ -98,13 +95,9 @@ func TestPlantClaims_NewCoreDecodes(t *testing.T) {
 		protocol.Address{Role: protocol.RoleCore},
 		body,
 	)
-	if err != nil {
-		t.Fatalf("build envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build envelope")
 	var data protocol.Data
-	if err := env.DecodePayload(&data); err != nil {
-		t.Fatalf("decode data envelope: %v", err)
-	}
+	testutil.MustNoErr(t, env.DecodePayload(&data), "decode data envelope")
 	newCoreRouter.Dispatch(env, &data)
 
 	select {

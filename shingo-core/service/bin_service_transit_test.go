@@ -38,14 +38,10 @@ func TestMoveToTransit_PreservesClaim(t *testing.T) {
 	testutil.MustNoErr(t, svc.MoveToTransit(bin.ID), "MoveToTransit")
 
 	got, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("get bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin")
 
 	transit, err := db.GetNodeByName(domain.TransitNodeName)
-	if err != nil {
-		t.Fatalf("lookup transit node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "lookup transit node")
 	if got.NodeID == nil || *got.NodeID != transit.ID {
 		t.Errorf("after MoveToTransit, bin.NodeID = %v, want %d (_TRANSIT)", got.NodeID, transit.ID)
 	}

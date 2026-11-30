@@ -44,9 +44,7 @@ func TestSystemUOPForPayload_StagedBinCountsTowardOnHand(t *testing.T) {
 	createTestBin(t, db, line.ID, "CARRIER-REAL", payload, 14)
 
 	res, err := svc.SystemUOPForPayload(context.Background(), []string{payload})
-	if err != nil {
-		t.Fatalf("SystemUOPForPayload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "SystemUOPForPayload")
 	if len(res.Counts) != 1 {
 		t.Fatalf("counts = %d, want 1", len(res.Counts))
 	}

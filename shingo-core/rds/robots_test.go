@@ -32,9 +32,7 @@ func TestSetDispatchable(t *testing.T) {
 		Vehicles: []string{"AMB-01", "AMB-02"},
 		Type:     "dispatchable",
 	})
-	if err != nil {
-		t.Fatalf("SetDispatchable: %v", err)
-	}
+	testutil.MustNoErr(t, err, "SetDispatchable")
 }
 
 func TestSetDispatchable_Error(t *testing.T) {

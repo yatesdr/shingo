@@ -94,9 +94,7 @@ func TestOrderRouteRuleMatchesThePopup(t *testing.T) {
 	board := make([]string, len(cases))
 	for i := range cases {
 		var buf bytes.Buffer
-		if err := base.ExecuteTemplate(&buf, "order-route", &cases[i].order); err != nil {
-			t.Fatalf("execute order-route: %v", err)
-		}
+		testutil.MustNoErr(t, base.ExecuteTemplate(&buf, "order-route", &cases[i].order), "execute order-route")
 		board[i] = buf.String()
 	}
 
@@ -161,9 +159,7 @@ func runRouteJS(t *testing.T, nodePath, script string) []string {
 func staticJSFunction(t *testing.T, file, name string) string {
 	t.Helper()
 	src, err := fs.ReadFile(staticFS, file)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	fn := jsFunction(string(src), name)
 	if fn == "" {
 		t.Fatalf("%s no longer defines %s — move this guard with it", file, name)

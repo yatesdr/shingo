@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/orders"
@@ -68,9 +69,7 @@ func TestSplice_ComplexStoreDoesItsPreLaneWorkThenDwells(t *testing.T) {
 	// The PLAN was transformed, not replaced: the Edge-authored pickup and dropoff
 	// are both still there, with a wait inserted between them.
 	var steps []resolvedStep
-	if err := json.Unmarshal([]byte(o.StepsJSON), &steps); err != nil {
-		t.Fatalf("parse persisted plan: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(o.StepsJSON), &steps), "parse persisted plan")
 	if len(steps) != 3 {
 		t.Fatalf("plan has %d steps, want 3 (%+v) — the authored pickup and dropoff must survive "+
 			"with one wait spliced between them", len(steps), steps)
@@ -143,16 +142,10 @@ func TestSplice_FenceHoldsOnASplicedPlan(t *testing.T) {
 
 	// The robot drives to the gate and parks; RDS says WAITING and Core writes
 	// `staged`, which is what makes the board offer a RELEASE at all.
-	if err := d.lifecycle.MarkInTransit(o, "ROBOT-9", "fleet", protocol.OrderUpdate{}); err != nil {
-		t.Fatalf("mark in_transit: %v", err)
-	}
-	if err := d.lifecycle.MarkStaged(o, "fleet", protocol.OrderUpdate{}); err != nil {
-		t.Fatalf("mark staged: %v", err)
-	}
+	testutil.MustNoErr(t, d.lifecycle.MarkInTransit(o, "ROBOT-9", "fleet", protocol.OrderUpdate{}), "mark in_transit")
+	testutil.MustNoErr(t, d.lifecycle.MarkStaged(o, "fleet", protocol.OrderUpdate{}), "mark staged")
 	staged, err := db.GetOrder(o.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	if !IsGateStaged(staged) {
 		t.Fatal("precondition: the order must be gate-staged or the refusal below proves nothing")
 	}
@@ -174,9 +167,7 @@ func TestSplice_FenceHoldsOnASplicedPlan(t *testing.T) {
 			"strand the order; the evaluator is the decider", n, before+1)
 	}
 	sealed, err := db.GetOrder(o.ID)
-	if err != nil {
-		t.Fatalf("reload after release: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload after release")
 	if sealed.WaitIndex != 1 {
 		t.Errorf("wait_index = %d, want 1 — the evaluator consumed the lane wait", sealed.WaitIndex)
 	}
@@ -274,9 +265,7 @@ func TestSplice_SameGatedLaneTwiceIsFine(t *testing.T) {
 		{Action: protocol.ActionDropoff, Node: line.Name},
 	}
 	out, target, gated, err := d.spliceLaneWait(d.db, plan, 0, spliceFrom{})
-	if err != nil {
-		t.Fatalf("two touches of the SAME lane were refused: %v", err)
-	}
+	testutil.MustNoErr(t, err, "two touches of the SAME lane were refused")
 	if !gated || target.lane.ID != laneID {
 		t.Fatalf("gated=%v target=%v, want a splice for lane %d", gated, target.lane, laneID)
 	}

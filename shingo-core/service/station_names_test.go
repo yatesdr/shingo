@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/service"
 	"shingocore/store"
@@ -38,24 +39,18 @@ func stationColumns(t *testing.T, db *store.DB) [][2]string {
 		  FROM information_schema.columns
 		 WHERE table_schema = 'public' AND column_name LIKE '%station%'
 		 ORDER BY table_name, column_name`)
-	if err != nil {
-		t.Fatalf("census query: %v", err)
-	}
+	testutil.MustNoErr(t, err, "census query")
 	defer rows.Close()
 
 	var out [][2]string
 	for rows.Next() {
 		var tbl, col string
-		if err := rows.Scan(&tbl, &col); err != nil {
-			t.Fatalf("census scan: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&tbl, &col), "census scan")
 		// edge_registry.display_name, the label's one home, is not in this
 		// set; edge_registry.station_uid is, and must not hold the label.
 		out = append(out, [2]string{tbl, col})
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("census rows: %v", err)
-	}
+	testutil.MustNoErr(t, rows.Err(), "census rows")
 	if len(out) == 0 {
 		t.Fatal("census found no station columns at all — the assertion below would " +
 			"pass vacuously, which is worse than failing")
@@ -85,9 +80,7 @@ func TestStationRename_WritesNoStationKeyedColumn(t *testing.T) {
 	cols := stationColumns(t, db)
 
 	ok, err := ns.RenameEdge(uid, renamed)
-	if err != nil {
-		t.Fatalf("RenameEdge: %v", err)
-	}
+	testutil.MustNoErr(t, err, "RenameEdge")
 	if !ok {
 		t.Fatal("RenameEdge reported no matching station")
 	}

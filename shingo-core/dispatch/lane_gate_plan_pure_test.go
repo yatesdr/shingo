@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 )
 
@@ -253,9 +254,7 @@ func TestHardReleaseIsScopedToCoreOwnedWaits(t *testing.T) {
 			{Action: protocol.ActionPickup, Node: "SLOT"},
 		}
 		b, err := json.Marshal(steps)
-		if err != nil {
-			t.Fatalf("marshal: %v", err)
-		}
+		testutil.MustNoErr(t, err, "marshal")
 		return string(b)
 	}
 

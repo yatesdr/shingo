@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/lockorder"
 )
 
@@ -73,9 +74,7 @@ func TestKanbanSurplus_TheLoaderLockOutranksTheKeepersOwn(t *testing.T) {
 func TestKanbanPin_TheArmReadsTheFamilyTable(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile("../kanban/testdata/same_family.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	var table struct {
 		Types map[string]struct {
 			Family string `json:"family"`
@@ -85,9 +84,7 @@ func TestKanbanPin_TheArmReadsTheFamilyTable(t *testing.T) {
 			Same        bool
 		} `json:"cases"`
 	}
-	if err := json.Unmarshal(raw, &table); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &table), "")
 	ids := map[string]int64{}
 	family := func(code string) int64 {
 		f := table.Types[code].Family

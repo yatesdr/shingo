@@ -8,6 +8,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"shingo/protocol/testutil"
 	"shingocore/plantspec"
 	"shingocore/store/nodes"
 )
@@ -118,33 +119,21 @@ func openSeededEdge(t *testing.T) (*sql.DB, string, *plantspec.Plant) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "edge.db")
 	db, err := sql.Open("sqlite", path+"?_foreign_keys=on")
-	if err != nil {
-		t.Fatalf("open edge sqlite: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open edge sqlite")
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.Exec(edgeDDL); err != nil {
 		t.Fatalf("apply edge DDL: %v", err)
 	}
 	// Stable fixture, not plants/master.yaml — see TestSeedCore_DemoPlant for the rationale.
 	plant, err := plantspec.Load("testdata/seed-fixture.yaml")
-	if err != nil {
-		t.Fatalf("load seed fixture: %v", err)
-	}
-	if err := plant.Validate(); err != nil {
-		t.Fatalf("validate demo plant: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load seed fixture")
+	testutil.MustNoErr(t, plant.Validate(), "validate demo plant")
 	// One transaction, the way the production entry point runs it (seed_edge.go
 	// wraps seedEdgeDB in Begin/Commit) — not 800-odd autocommit round trips.
 	tx, err := db.Begin()
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	if err := seedEdgeDB(tx, plant, fakeBinIDs(plant)); err != nil {
-		t.Fatalf("seedEdgeDB: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit: %v", err)
-	}
+	testutil.MustNoErr(t, err, "begin")
+	testutil.MustNoErr(t, seedEdgeDB(tx, plant, fakeBinIDs(plant)), "seedEdgeDB")
+	testutil.MustNoErr(t, tx.Commit(), "commit")
 	return db, path, plant
 }
 
@@ -265,19 +254,15 @@ func TestSeedEdge_DemoPlant(t *testing.T) {
 	// Consume node's cached count = its seeded bin's UOP (BIN-ACT-W1-LH, uop:15
 	// in the fixture) so it drains to reorder.
 	var w1LhUOP int
-	if err := db.QueryRow(`SELECT r.remaining_uop_cached FROM process_node_runtime_states r
-		JOIN process_nodes pn ON r.process_node_id=pn.id WHERE pn.core_node_name='ALN_001'`).Scan(&w1LhUOP); err != nil {
-		t.Fatalf("ALN_001 (WELD-1 consume LH) cached uop: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT r.remaining_uop_cached FROM process_node_runtime_states r
+		JOIN process_nodes pn ON r.process_node_id=pn.id WHERE pn.core_node_name='ALN_001'`).Scan(&w1LhUOP), "ALN_001 (WELD-1 consume LH) cached uop")
 	if w1LhUOP != 15 {
 		t.Fatalf("ALN_001 remaining_uop_cached: want 15, got %d", w1LhUOP)
 	}
 	// Produce node's cached count = 0 (empty bin at seed).
 	var p1LhUOP int
-	if err := db.QueryRow(`SELECT r.remaining_uop_cached FROM process_node_runtime_states r
-		JOIN process_nodes pn ON r.process_node_id=pn.id WHERE pn.core_node_name='PLN_001'`).Scan(&p1LhUOP); err != nil {
-		t.Fatalf("PLN_001 (PRESS-1 LH output) cached uop: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT r.remaining_uop_cached FROM process_node_runtime_states r
+		JOIN process_nodes pn ON r.process_node_id=pn.id WHERE pn.core_node_name='PLN_001'`).Scan(&p1LhUOP), "PLN_001 (PRESS-1 LH output) cached uop")
 	if p1LhUOP != 0 {
 		t.Fatalf("PLN_001 remaining_uop_cached: want 0, got %d", p1LhUOP)
 	}
@@ -293,29 +278,21 @@ func TestSeedEdge_DemoPlant(t *testing.T) {
 func TestSeedEdge_ASeededCartsSeatKnowsItsPart(t *testing.T) {
 	t.Parallel()
 	plant, err := plantspec.Load("testdata/seed-fixture.yaml")
-	if err != nil {
-		t.Fatalf("load seed fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load seed fixture")
 	// The hand-placed row: WELD-1's consume cart with its part taken off the spec.
 	for i := range plant.Bins {
 		if plant.Bins[i].Name == "BIN-ACT-W1-LH" {
 			plant.Bins[i].Payload = ""
 		}
 	}
-	if err := plant.Validate(); err != nil {
-		t.Fatalf("validate: %v", err)
-	}
+	testutil.MustNoErr(t, plant.Validate(), "validate")
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "edge.db")+"?_foreign_keys=on")
-	if err != nil {
-		t.Fatalf("open edge sqlite: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open edge sqlite")
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.Exec(edgeDDL); err != nil {
 		t.Fatalf("apply edge DDL: %v", err)
 	}
-	if err := seedEdgeInTx(t, db, plant); err != nil {
-		t.Fatalf("seedEdgeDB: %v", err)
-	}
+	testutil.MustNoErr(t, seedEdgeInTx(t, db, plant), "seedEdgeDB")
 
 	for _, row := range []struct {
 		node, what   string
@@ -367,9 +344,7 @@ func (f fakeChecker) GetNodeByName(name string) (*nodes.Node, error) {
 
 func TestCrossValidate(t *testing.T) {
 	_, path, _ := openSeededEdge(t)
-	if err := crossValidate(fakeChecker{resolve: true}, path); err != nil {
-		t.Fatalf("crossValidate (all resolve) should pass: %v", err)
-	}
+	testutil.MustNoErr(t, crossValidate(fakeChecker{resolve: true}, path), "crossValidate (all resolve) should pass")
 	if err := crossValidate(fakeChecker{resolve: false}, path); err == nil {
 		t.Fatal("crossValidate (none resolve) should report mismatches")
 	}
@@ -386,16 +361,12 @@ func TestSeedEdge_WritesRoutingAndPartSets(t *testing.T) {
 
 	rows, err := db.Query(`SELECT p.name, r.core_node_name, r.role, r.origin, r.enabled
 		FROM process_routing_nodes r JOIN processes p ON p.id = r.process_id`)
-	if err != nil {
-		t.Fatalf("read routing rows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read routing rows")
 	have := map[string]bool{}
 	for rows.Next() {
 		var proc, name, role, origin string
 		var enabled int
-		if err := rows.Scan(&proc, &name, &role, &origin, &enabled); err != nil {
-			t.Fatalf("scan: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&proc, &name, &role, &origin, &enabled), "scan")
 		if origin != "engineer" || enabled != 1 {
 			t.Errorf("%s %s (%s): origin %q enabled %d, want engineer and on", proc, name, role, origin, enabled)
 		}
@@ -440,10 +411,8 @@ func TestSeedEdge_WritesRoutingAndPartSets(t *testing.T) {
 			continue
 		}
 		var n int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM process_payloads pp JOIN processes p ON p.id = pp.process_id
-			WHERE p.name = ? AND pp.payload_code = ?`, proc, c.Payload).Scan(&n); err != nil {
-			t.Fatalf("read part set: %v", err)
-		}
+		testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM process_payloads pp JOIN processes p ON p.id = pp.process_id
+			WHERE p.name = ? AND pp.payload_code = ?`, proc, c.Payload).Scan(&n), "read part set")
 		if n != 1 {
 			t.Errorf("claim %s/%s runs %s and %s's part set lacks it", c.Style, c.CoreNode, c.Payload, proc)
 		}
@@ -457,24 +426,18 @@ func TestSeedEdge_StationCounterBindsItsNodes(t *testing.T) {
 	db, _, _ := openSeededEdge(t)
 	var plcName string
 	var polled sql.NullString
-	if err := db.QueryRow(`SELECT plc_name, last_poll_at FROM line_counters WHERE tag_name = 'WELD-2_STATION_01'`).Scan(&plcName, &polled); err != nil {
-		t.Fatalf("station counter row: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT plc_name, last_poll_at FROM line_counters WHERE tag_name = 'WELD-2_STATION_01'`).Scan(&plcName, &polled), "station counter row")
 	if plcName != "WELD-2" || polled.Valid {
 		t.Errorf("station counter = plc %q, polled %v; want WELD-2, unread", plcName, polled)
 	}
 	rows, err := db.Query(`SELECT n.core_node_name FROM process_nodes n JOIN line_counters lc ON lc.id = n.line_counter_id
 		WHERE lc.tag_name = 'WELD-2_STATION_01' ORDER BY n.core_node_name`)
-	if err != nil {
-		t.Fatalf("bound nodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "bound nodes")
 	defer rows.Close()
 	var bound []string
 	for rows.Next() {
 		var n string
-		if err := rows.Scan(&n); err != nil {
-			t.Fatalf("scan: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&n), "scan")
 		bound = append(bound, n)
 	}
 	if strings.Join(bound, ",") != "ALN_004" {
@@ -488,9 +451,7 @@ func TestSeedEdge_StationCounterBindsItsNodes(t *testing.T) {
 func TestStationCounterSpec_RefusesAnUnknownNodeAndASharedTag(t *testing.T) {
 	t.Parallel()
 	plant, err := plantspec.Load("testdata/seed-fixture.yaml")
-	if err != nil {
-		t.Fatalf("load seed fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load seed fixture")
 	plant.StationCounters = []plantspec.StationCounter{
 		{Process: "WELD-2", TagName: "WELD-2_STATION_02", Nodes: []string{"NO_SUCH_NODE"}},
 		{Process: "WELD-2", TagName: "WELD-2_COUNTER", Nodes: []string{"ALN_004"}},

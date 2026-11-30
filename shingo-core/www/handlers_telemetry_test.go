@@ -369,9 +369,7 @@ func TestApiBinClear_BinTypeCodeKnownNotInNodeSet_Returns200(t *testing.T) {
 	// that the node_bin_types table does NOT list — must now succeed.
 	testutil.MustNoErr(t, db.SetNodeBinTypes(sd.StorageNode.ID, []int64{sd.BinType.ID}), "set node bin types")
 	other := &bins.BinType{Code: "45x48-OTHER", Description: "not in node set"}
-	if err := db.CreateBinType(other); err != nil {
-		t.Fatalf("create other bin type: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateBinType(other), "create other bin type")
 	clearsWithin(t, db, sd.BinType.Code, other.Code)
 
 	rec := postJSON(t, h.apiBinClear, "/api/telemetry/bin-clear",
@@ -398,9 +396,7 @@ func TestApiBinClear_NoBinTypeCode_LeavesTypeUnchanged(t *testing.T) {
 	}
 
 	after, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("get bin post-clear: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin post-clear")
 	if after.PayloadCode != "" {
 		t.Errorf("PayloadCode = %q, want empty (manifest must clear)", after.PayloadCode)
 	}

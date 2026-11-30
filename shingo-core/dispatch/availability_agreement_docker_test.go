@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/service"
 	"shingocore/store"
@@ -176,17 +177,11 @@ func checkAvailTableNames(t *testing.T, readers []availReader) {
 func availCarrierTypes(t *testing.T, db *store.DB) availTypes {
 	t.Helper()
 	cart := &bins.BinType{Code: "R6-CART"}
-	if err := db.CreateBinType(cart); err != nil {
-		t.Fatalf("create R6-CART: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateBinType(cart), "create R6-CART")
 	foreign := &bins.BinType{Code: "R6-FOREIGN"}
-	if err := db.CreateBinType(foreign); err != nil {
-		t.Fatalf("create R6-FOREIGN: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateBinType(foreign), "create R6-FOREIGN")
 	marker, err := db.EnsureBareMarker(cart.ID)
-	if err != nil {
-		t.Fatalf("bare marker of R6-CART: %v", err)
-	}
+	testutil.MustNoErr(t, err, "bare marker of R6-CART")
 	return availTypes{cart: cart.ID, foreign: foreign.ID, marker: marker}
 }
 
@@ -305,21 +300,15 @@ func availBin(t *testing.T, db *store.DB, fx availFx, typeID int64, part string,
 func availReaders(t *testing.T, db *store.DB, copies []availCopies) []availReader {
 	t.Helper()
 	inputs, err := sourceability.BuildInputs(db.DB, time.Hour)
-	if err != nil {
-		t.Fatalf("sourceability inputs: %v", err)
-	}
+	testutil.MustNoErr(t, err, "sourceability inputs")
 	breakdown, err := sourceability.PoolBreakdownByPayload(db.DB)
-	if err != nil {
-		t.Fatalf("pool breakdown: %v", err)
-	}
+	testutil.MustNoErr(t, err, "pool breakdown")
 	codes := make([]string, 0, len(copies))
 	for _, c := range copies {
 		codes = append(codes, c.payload)
 	}
 	pre, err := service.NewInventoryService(db).PreflightAvailability(context.Background(), codes)
-	if err != nil {
-		t.Fatalf("changeover preflight: %v", err)
-	}
+	testutil.MustNoErr(t, err, "changeover preflight")
 	finder := NewSourceFinder(db, &DefaultResolver{DB: db}, nil)
 	d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
 

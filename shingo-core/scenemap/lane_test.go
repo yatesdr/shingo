@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 func pt(x, y float64) *Point { return &Point{X: x, Y: y} }
@@ -31,13 +33,9 @@ func TestFingerprintLane_IsOrderIndependent(t *testing.T) {
 	rev := []LaneEdge{fwd[1], fwd[0]}
 
 	a, err := FingerprintLane(fwd)
-	if err != nil {
-		t.Fatalf("forward: %v", err)
-	}
+	testutil.MustNoErr(t, err, "forward")
 	b, err := FingerprintLane(rev)
-	if err != nil {
-		t.Fatalf("reversed: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reversed")
 	if a.Fingerprint != b.Fingerprint {
 		t.Errorf("row order changed the fingerprint: %+v vs %+v", a.Fingerprint, b.Fingerprint)
 	}
@@ -91,9 +89,7 @@ func TestFingerprintLane_DivergentTwinsAreFlagged(t *testing.T) {
 	e[0].Ctrl1, e[0].Ctrl2 = pt(1, 1), pt(4, 1)
 	e[1].Ctrl1, e[1].Ctrl2 = pt(1, 1), pt(4, 1) // should be swapped
 	v, err := FingerprintLane(e)
-	if err != nil {
-		t.Fatalf("unswapped handles: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unswapped handles")
 	if v.TwinsAgree {
 		t.Error("handles that do not swap across the twins must not read as agreeing")
 	}
@@ -107,9 +103,7 @@ func TestFingerprintLane_OneWayLane(t *testing.T) {
 		Instance: "LM13-LM141", Class: "StraightPath", FromName: "LM13", ToName: "LM141",
 		From: Point{X: 2.7, Y: 49}, To: Point{X: 2.8, Y: 52},
 	}})
-	if err != nil {
-		t.Fatalf("one-way: %v", err)
-	}
+	testutil.MustNoErr(t, err, "one-way")
 	if v.Directed != 1 {
 		t.Errorf("Directed = %d, want 1", v.Directed)
 	}
@@ -128,17 +122,13 @@ func TestFingerprintLane_OneWayLane(t *testing.T) {
 func TestFingerprintLane_AbsentHandlesAreNotTheOrigin(t *testing.T) {
 	straight := twinPair()
 	base, err := FingerprintLane(straight)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 
 	atOrigin := twinPair()
 	atOrigin[0].Ctrl1, atOrigin[0].Ctrl2 = pt(0, 0), pt(0, 0)
 	atOrigin[1].Ctrl1, atOrigin[1].Ctrl2 = pt(0, 0), pt(0, 0)
 	got, err := FingerprintLane(atOrigin)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if got.ShapeHash == base.ShapeHash {
 		t.Error("handles at the origin hashed the same as no handles at all")
 	}
@@ -147,9 +137,7 @@ func TestFingerprintLane_AbsentHandlesAreNotTheOrigin(t *testing.T) {
 	moved[0].To.X = 5.5
 	moved[1].From.X = 5.5
 	m, err := FingerprintLane(moved)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if m.ShapeHash == base.ShapeHash {
 		t.Error("a moved endpoint must change the fingerprint")
 	}
@@ -224,9 +212,7 @@ func TestLaneShape_IsCanonicalAcrossRowOrder(t *testing.T) {
 // agrees, which is what makes lane-grain versioning safe at this plant today.
 func TestFingerprintLane_RealSpringfieldPairsAgree(t *testing.T) {
 	raw, err := os.ReadFile(filepath.FromSlash("testdata/spramrmap-trimmed.json"))
-	if err != nil {
-		t.Fatalf("read fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read fixture")
 	var doc struct {
 		Curves []struct {
 			ClassName    string `json:"className"`
@@ -243,9 +229,7 @@ func TestFingerprintLane_RealSpringfieldPairsAgree(t *testing.T) {
 			Ctrl2 *Point `json:"controlPos2"`
 		} `json:"advancedCurveList"`
 	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatalf("parse: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &doc), "parse")
 
 	byLane := map[string][]LaneEdge{}
 	for _, c := range doc.Curves {

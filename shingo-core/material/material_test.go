@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
 )
@@ -69,9 +70,7 @@ func TestFindCMSBoundary_TaggedNodeReturnsItsStoreroom(t *testing.T) {
 	f.setProp(1, CMSStoreroomProperty, "21 SF")
 
 	got, code, err := FindCMSBoundary(f, 1)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got == nil || got.ID != 1 {
 		t.Fatalf("expected boundary at node 1, got %+v", got)
 	}
@@ -92,9 +91,7 @@ func TestFindCMSBoundary_WalksUpToTaggedAncestor(t *testing.T) {
 	addNode(f, 3, "leaf", false, 2)
 
 	got, code, err := FindCMSBoundary(f, 3)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got == nil || got.ID != 1 || code != "MAN" {
 		t.Fatalf("expected root boundary MAN, got node=%+v code=%q", got, code)
 	}
@@ -102,9 +99,7 @@ func TestFindCMSBoundary_WalksUpToTaggedAncestor(t *testing.T) {
 	// Tag the middle node and the nearest one wins.
 	f.setProp(2, CMSStoreroomProperty, "SM01")
 	got, code, err = FindCMSBoundary(f, 3)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got == nil || got.ID != 2 || code != "SM01" {
 		t.Fatalf("expected nearest tagged ancestor SM01, got node=%+v code=%q", got, code)
 	}
@@ -141,9 +136,7 @@ func TestFindCMSBoundary_WalksToRootReturnsRoot(t *testing.T) {
 	addNode(f, 3, "leaf", false, 2)
 
 	got, code, err := FindCMSBoundary(f, 3)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got == nil || got.ID != 1 || code != "DOCK" {
 		t.Fatalf("expected boundary at root (1) with code DOCK, got node=%+v code=%q", got, code)
 	}
@@ -157,9 +150,7 @@ func TestFindCMSBoundary_NoSyntheticAncestor(t *testing.T) {
 	addNode(f, 2, "leaf", false, 1)
 
 	got, code, err := FindCMSBoundary(f, 2)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got != nil || code != "" {
 		t.Fatalf("expected no boundary, got node=%+v code=%q", got, code)
 	}
@@ -223,9 +214,7 @@ func TestBuildMovement_SameBoundaryNoTxns(t *testing.T) {
 	got, _, err := BuildMovementTransactions(f, MovementEvent{
 		BinID: 10, FromNodeID: 1, ToNodeID: 1,
 	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got != nil {
 		t.Fatalf("expected nil slice when src==dst boundary, got %d txns", len(got))
 	}
@@ -245,9 +234,7 @@ func TestBuildMovement_CrossBoundaryProducesPair(t *testing.T) {
 	txns, _, err := BuildMovementTransactions(f, MovementEvent{
 		BinID: 10, FromNodeID: 1, ToNodeID: 2,
 	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if len(txns) != 2 {
 		t.Fatalf("expected 2 txns (one per boundary), got %d", len(txns))
 	}
@@ -278,9 +265,7 @@ func TestBuildMovement_EmptyManifestNil(t *testing.T) {
 	got, _, err := BuildMovementTransactions(f, MovementEvent{
 		BinID: 10, FromNodeID: 1, ToNodeID: 2,
 	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got != nil {
 		t.Fatalf("expected nil slice for empty manifest, got %d txns", len(got))
 	}
@@ -330,9 +315,7 @@ func TestBuildMovement_OnePartPostsTheBinsCount(t *testing.T) {
 	f.bins[10] = bin
 
 	txns, _, err := BuildMovementTransactions(f, MovementEvent{BinID: 10, FromNodeID: 1, ToNodeID: 2})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if len(txns) != 2 {
 		t.Fatalf("txns = %d, want 2", len(txns))
 	}
@@ -357,9 +340,7 @@ func TestBuildMovement_PartialFillReflectsActualCount(t *testing.T) {
 	f.bins[10] = bin
 
 	txns, _, err := BuildMovementTransactions(f, MovementEvent{BinID: 10, FromNodeID: 1, ToNodeID: 2})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if len(txns) != 2 {
 		t.Fatalf("txns = %d, want 2", len(txns))
 	}
@@ -382,9 +363,7 @@ func TestBuildMovement_MultiPartTemplateProducesTwoRowsPerPart(t *testing.T) {
 	f.bins[10] = bin
 
 	txns, _, err := BuildMovementTransactions(f, MovementEvent{BinID: 10, FromNodeID: 1, ToNodeID: 2})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if len(txns) != 4 {
 		t.Fatalf("txns = %d, want 4 (two parts, two boundaries)", len(txns))
 	}
@@ -414,9 +393,7 @@ func TestBuildMovement_DrainedBinProducesNothing(t *testing.T) {
 	f.bins[10] = bin
 
 	got, _, err := BuildMovementTransactions(f, MovementEvent{BinID: 10, FromNodeID: 1, ToNodeID: 2})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got != nil {
 		t.Errorf("drained bin produced %d txns, want none", len(got))
 	}
@@ -443,9 +420,7 @@ func TestBuildMovement_NoTemplateSkips(t *testing.T) {
 	f.bins[10] = bin
 
 	got, uncounted, err := BuildMovementTransactions(f, MovementEvent{BinID: 10, FromNodeID: 1, ToNodeID: 2})
-	if err != nil {
-		t.Fatalf("a code Core has no template for is not an error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "a code Core has no template for is not an error")
 	if got != nil {
 		t.Errorf("templateless bin produced %d txns, want none", len(got))
 	}
@@ -468,9 +443,7 @@ func TestBuildMovement_BareCarrierSkips(t *testing.T) {
 	f.bins[10] = bin
 
 	got, _, err := BuildMovementTransactions(f, MovementEvent{BinID: 10, FromNodeID: 1, ToNodeID: 2})
-	if err != nil {
-		t.Fatalf("a bare carrier is not an error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "a bare carrier is not an error")
 	if got != nil {
 		t.Errorf("bare carrier produced %d txns, want none", len(got))
 	}
@@ -516,9 +489,7 @@ func TestBuildMovement_PartNotInTemplateContributesNothing(t *testing.T) {
 	f.bins[10] = bin
 
 	txns, _, err := BuildMovementTransactions(f, MovementEvent{BinID: 10, FromNodeID: 1, ToNodeID: 2})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if len(txns) != 2 {
 		t.Fatalf("txns = %d, want 2 (only the part the template can count)", len(txns))
 	}
@@ -546,9 +517,7 @@ func TestBuildMovement_PartNotInTemplateIsReportedNotSwallowed(t *testing.T) {
 	f.bins[10] = bin
 
 	_, uncounted, err := BuildMovementTransactions(f, MovementEvent{BinID: 10, FromNodeID: 1, ToNodeID: 2})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if uncounted == nil {
 		t.Fatal("a manifest line the template cannot count was dropped silently")
 	}
@@ -581,9 +550,7 @@ func TestBuildMovement_AllPartsMissBooksBuildFailure(t *testing.T) {
 	f.bins[10] = bin
 
 	txns, uncounted, err := BuildMovementTransactions(f, MovementEvent{BinID: 10, FromNodeID: 1, ToNodeID: 2})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if len(txns) != 0 {
 		t.Fatalf("txns = %d, want 0 — nothing in the manifest has a ratio", len(txns))
 	}
@@ -621,9 +588,7 @@ func TestBuildMovement_DrainedBinIsNotUncountable(t *testing.T) {
 	f.bins[10] = bin
 
 	txns, uncounted, err := BuildMovementTransactions(f, MovementEvent{BinID: 10, FromNodeID: 1, ToNodeID: 2})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if len(txns) != 0 {
 		t.Fatalf("txns = %d, want 0", len(txns))
 	}
@@ -655,9 +620,7 @@ func TestBuildMovement_StampsRobotIDAndOrderID(t *testing.T) {
 		BinID: 10, FromNodeID: 1, ToNodeID: 2,
 		RobotID: "AMR-003", OrderID: 12345,
 	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if len(txns) != 2 {
 		t.Fatalf("txns = %d, want 2", len(txns))
 	}
@@ -690,9 +653,7 @@ func TestBuildMovement_OperatorDragLeavesRobotAndOrderBlank(t *testing.T) {
 	f.bins[10] = bin
 
 	txns, _, err := BuildMovementTransactions(f, MovementEvent{BinID: 10, FromNodeID: 1, ToNodeID: 2})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if len(txns) != 2 {
 		t.Fatalf("txns = %d, want 2", len(txns))
 	}
@@ -722,9 +683,7 @@ func TestBuildMovement_StoreroomIsTheCodeNotTheNodeName(t *testing.T) {
 	f.bins[10] = bin
 
 	txns, _, err := BuildMovementTransactions(f, MovementEvent{BinID: 10, FromNodeID: 1, ToNodeID: 2})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if len(txns) != 2 {
 		t.Fatalf("txns = %d, want 2", len(txns))
 	}
@@ -754,9 +713,7 @@ func TestBuildMovement_StoreroomComesFromTheTaggedANCESTOR(t *testing.T) {
 	f.bins[10] = bin
 
 	txns, _, err := BuildMovementTransactions(f, MovementEvent{BinID: 10, FromNodeID: 3, ToNodeID: 4})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if len(txns) != 2 {
 		t.Fatalf("txns = %d, want 2", len(txns))
 	}
@@ -825,9 +782,7 @@ func TestBuildMovement_KitPostsOneRowPerPartNotPerPayload(t *testing.T) {
 	txns, _, err := BuildMovementTransactions(f, MovementEvent{
 		BinID: 10, FromNodeID: 1, ToNodeID: 2,
 	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if len(txns) != 4 {
 		t.Fatalf("built %d transactions, want 4 (two lines x two boundaries)", len(txns))
 	}

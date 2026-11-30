@@ -5,6 +5,8 @@ import (
 	"go/parser"
 	"go/token"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestLoaderDoors_ReachNoDispatcher: the loader doors (handlers_loader.go)
@@ -16,9 +18,7 @@ func TestLoaderDoors_ReachNoDispatcher(t *testing.T) {
 	t.Parallel()
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "handlers_loader.go", nil, 0)
-	if err != nil {
-		t.Fatalf("parse the loader doors: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse the loader doors")
 	ast.Inspect(f, func(n ast.Node) bool {
 		if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "Dispatcher" {
 			t.Errorf("%s: a loader door reaches the dispatcher", fset.Position(sel.Pos()))

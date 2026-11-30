@@ -34,9 +34,7 @@ func parkFixture(t *testing.T, db *store.DB) (home, buffer, outbound *nodes.Node
 	}
 	loaderID = h.LoaderID
 	outbound = &nodes.Node{Name: "LX-OUT", Enabled: true}
-	if err := db.CreateNode(outbound); err != nil {
-		t.Fatalf("create outbound: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(outbound), "create outbound")
 	return home, buffer, outbound, loaderID
 }
 
@@ -50,13 +48,9 @@ func makeInFlightTo(t *testing.T, db *store.DB, uuid, node string) {
 		EdgeUUID: uuid, StationUID: "test", OrderType: protocol.OrderTypeRetrieveEmpty, Status: "in_transit",
 		Quantity: 1, DeliveryNode: node, PayloadCode: "PART-X",
 	}
-	if err := db.CreateOrder(o); err != nil {
-		t.Fatalf("create in-flight order: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateOrder(o), "create in-flight order")
 	src := &nodes.Node{Name: uuid + "-SRC", Enabled: true}
-	if err := db.CreateNode(src); err != nil {
-		t.Fatalf("create the carrier's source: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(src), "create the carrier's source")
 	carried := createTestBinAtNode(t, db, "PART-X", src.ID, uuid+"-BIN")
 	testdb.ClaimBinForTest(t, db, carried.ID, o.ID)
 }
@@ -69,9 +63,7 @@ func TestPlaceForDedicatedLoader_SupplyLeg_Untouched(t *testing.T) {
 	db := testDB(t)
 	home, _, _, _ := parkFixture(t, db)
 	staging := &nodes.Node{Name: "LX-STAGE", Enabled: true}
-	if err := db.CreateNode(staging); err != nil {
-		t.Fatalf("create staging: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(staging), "create staging")
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 	// Supply leg: source = staging (not a home), delivery = home.
@@ -79,9 +71,7 @@ func TestPlaceForDedicatedLoader_SupplyLeg_Untouched(t *testing.T) {
 		EdgeUUID: "supply-1", StationUID: "test", OrderType: protocol.OrderTypeMove, Status: "staged",
 		Quantity: 1, SourceNode: staging.Name, DeliveryNode: home.Name, PayloadCode: "PART-X",
 	}
-	if err := db.CreateOrder(supply); err != nil {
-		t.Fatalf("create supply order: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateOrder(supply), "create supply order")
 	steps := []resolvedStep{
 		{Action: protocol.ActionPickup, Node: staging.Name},
 		{Action: protocol.ActionDropoff, Node: home.Name},
@@ -102,9 +92,7 @@ func TestPlaceForDedicatedLoader_SupplyFromHome_Untouched(t *testing.T) {
 	db := testDB(t)
 	home, _, outbound, _ := parkFixture(t, db)
 	line := &nodes.Node{Name: "ALN-LINE", Enabled: true}
-	if err := db.CreateNode(line); err != nil {
-		t.Fatalf("create line: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(line), "create line")
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 	// Supply leg: source = home (dedicated home, IS a loader home), delivery = line.
@@ -113,9 +101,7 @@ func TestPlaceForDedicatedLoader_SupplyFromHome_Untouched(t *testing.T) {
 		EdgeUUID: "supply-from-home-1", StationUID: "test", OrderType: protocol.OrderTypeComplex, Status: "staged",
 		Quantity: 1, SourceNode: home.Name, DeliveryNode: line.Name, PayloadCode: "PART-X",
 	}
-	if err := db.CreateOrder(supply); err != nil {
-		t.Fatalf("create supply order: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateOrder(supply), "create supply order")
 	steps := []resolvedStep{
 		{Action: protocol.ActionPickup, Node: home.Name},
 		{Action: protocol.ActionDropoff, Node: outbound.Name},
@@ -142,18 +128,14 @@ func TestPlaceForDedicatedLoader_SequentialBackfillFromHome_Untouched(t *testing
 	home, _, _, _ := parkFixture(t, db)
 	makeLoaderBin(t, db, "PART-X", home.ID, "home-full", 10, time.Now().UTC())
 	line := &nodes.Node{Name: "ALN-SEQ", Enabled: true}
-	if err := db.CreateNode(line); err != nil {
-		t.Fatalf("create line: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(line), "create line")
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 	backfill := &orders.Order{
 		EdgeUUID: "seq-backfill-1", StationUID: "test", OrderType: protocol.OrderTypeComplex, Status: "pending",
 		Quantity: 1, SourceNode: home.Name, DeliveryNode: line.Name, PayloadCode: "PART-X", ProcessNode: line.Name,
 	}
-	if err := db.CreateOrder(backfill); err != nil {
-		t.Fatalf("create backfill order: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateOrder(backfill), "create backfill order")
 	steps := []resolvedStep{
 		{Action: protocol.ActionPickup, Node: home.Name},
 		{Action: protocol.ActionDropoff, Node: line.Name},
@@ -182,16 +164,12 @@ func TestPlaceForDedicatedLoader_SupplyWithWait_HomeOccupied_RoutesBuffer(t *tes
 	makeLoaderBin(t, db, "PART-X", home.ID, "home-occupied", 100, time.Now().UTC())
 
 	staging := &nodes.Node{Name: "LX-STAGE2", Enabled: true}
-	if err := db.CreateNode(staging); err != nil {
-		t.Fatalf("create staging: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(staging), "create staging")
 	supply := &orders.Order{
 		EdgeUUID: "supply-wait-1", StationUID: "test", OrderType: protocol.OrderTypeComplex, Status: "staged",
 		Quantity: 1, SourceNode: staging.Name, DeliveryNode: home.Name, PayloadCode: "PART-X",
 	}
-	if err := db.CreateOrder(supply); err != nil {
-		t.Fatalf("create supply order: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateOrder(supply), "create supply order")
 	steps := []resolvedStep{
 		{Action: protocol.ActionWait, Node: staging.Name},
 		{Action: protocol.ActionPickup, Node: staging.Name},
@@ -215,16 +193,12 @@ func TestPlaceForDedicatedLoader_SupplyWithWait_HomeFree_RoutesHome(t *testing.T
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 	staging := &nodes.Node{Name: "LX-STAGE3", Enabled: true}
-	if err := db.CreateNode(staging); err != nil {
-		t.Fatalf("create staging: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(staging), "create staging")
 	supply := &orders.Order{
 		EdgeUUID: "supply-wait-free-1", StationUID: "test", OrderType: protocol.OrderTypeComplex, Status: "staged",
 		Quantity: 1, SourceNode: staging.Name, DeliveryNode: home.Name, PayloadCode: "PART-X",
 	}
-	if err := db.CreateOrder(supply); err != nil {
-		t.Fatalf("create supply order: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateOrder(supply), "create supply order")
 	steps := []resolvedStep{
 		{Action: protocol.ActionWait, Node: staging.Name},
 		{Action: protocol.ActionPickup, Node: staging.Name},
@@ -321,17 +295,13 @@ func parkSwapPair(t *testing.T, db *store.DB, home, line string, linkSibling boo
 		{Action: protocol.ActionDropoff, Node: line},
 	}
 	raw, err := json.Marshal(supplySteps)
-	if err != nil {
-		t.Fatalf("marshal supply steps: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal supply steps")
 	supply := &orders.Order{
 		EdgeUUID: "park-swap-supply", StationUID: "test", OrderType: protocol.OrderTypeComplex, Status: "staged",
 		Quantity: 1, SourceNode: home, DeliveryNode: line, ProcessNode: line,
 		PayloadCode: "PART-X", StepsJSON: string(raw),
 	}
-	if err := db.CreateOrder(supply); err != nil {
-		t.Fatalf("create supply leg: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateOrder(supply), "create supply leg")
 	retSteps = []resolvedStep{
 		{Action: protocol.ActionWait, Node: line},
 		{Action: protocol.ActionPickup, Node: line},
@@ -344,9 +314,7 @@ func parkSwapPair(t *testing.T, db *store.DB, home, line string, linkSibling boo
 	if linkSibling {
 		ret.SiblingOrderUUID = supply.EdgeUUID
 	}
-	if err := db.CreateOrder(ret); err != nil {
-		t.Fatalf("create return leg: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateOrder(ret), "create return leg")
 	return ret, retSteps
 }
 
@@ -366,9 +334,7 @@ func TestPlaceForDedicatedLoader_ReturnWithWait_SiblingLifting_HoldsHome(t *test
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 	line := &nodes.Node{Name: "LX-LINE", Enabled: true}
-	if err := db.CreateNode(line); err != nil {
-		t.Fatalf("create line node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(line), "create line node")
 	// The carrier the supply sibling is about to lift off the home.
 	makeLoaderBin(t, db, "PART-X", home.ID, "sibling-lifts-this", 100, time.Now().UTC())
 
@@ -392,9 +358,7 @@ func TestPlaceForDedicatedLoader_ReturnWithWait_ForeignCarrier_RoutesBuffer(t *t
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 	line := &nodes.Node{Name: "LX-LINE2", Enabled: true}
-	if err := db.CreateNode(line); err != nil {
-		t.Fatalf("create line node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(line), "create line node")
 	makeLoaderBin(t, db, "PART-X", home.ID, "foreign-carrier", 100, time.Now().UTC())
 
 	// No sibling link: nothing vouches for the carrier standing on the home.
@@ -424,17 +388,13 @@ func stageSwapAtHome(t *testing.T, db *store.DB, home, line string) (ret *orders
 		{Action: protocol.ActionDropoff, Node: line},
 	}
 	raw, err := json.Marshal(supplySteps)
-	if err != nil {
-		t.Fatalf("marshal supply steps: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal supply steps")
 	supply := &orders.Order{
 		EdgeUUID: "spr-supply", StationUID: "test", OrderType: protocol.OrderTypeComplex, Status: "staged",
 		Quantity: 1, SourceNode: home, DeliveryNode: line, ProcessNode: line,
 		PayloadCode: "PART-X", StepsJSON: string(raw),
 	}
-	if err := db.CreateOrder(supply); err != nil {
-		t.Fatalf("create supply leg: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateOrder(supply), "create supply leg")
 	retSteps = []resolvedStep{
 		{Action: protocol.ActionWait, Node: line},
 		{Action: protocol.ActionPickup, Node: line},
@@ -445,9 +405,7 @@ func stageSwapAtHome(t *testing.T, db *store.DB, home, line string) (ret *orders
 		Quantity: 1, SourceNode: line, DeliveryNode: home, ProcessNode: line,
 		PayloadCode: "PART-X", SiblingOrderUUID: supply.EdgeUUID,
 	}
-	if err := db.CreateOrder(ret); err != nil {
-		t.Fatalf("create return leg: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateOrder(ret), "create return leg")
 	return ret, retSteps
 }
 
@@ -458,9 +416,7 @@ func stageSwapAtHome(t *testing.T, db *store.DB, home, line string) (ret *orders
 func springfieldLoaderFixture(t *testing.T, db *store.DB) (home, buffer, market *nodes.Node, loaderID int64) {
 	t.Helper()
 	testdb.SetupTestData(t, db)
-	if err := db.CreatePayload(&payloads.Payload{Code: "PART-X", Description: "X", UOPCapacity: 10}); err != nil {
-		t.Fatalf("create payload: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: "PART-X", Description: "X", UOPCapacity: 10}), "create payload")
 	for _, n := range []**nodes.Node{&home, &buffer, &market} {
 		*n = &nodes.Node{Enabled: true}
 	}
@@ -475,19 +431,13 @@ func springfieldLoaderFixture(t *testing.T, db *store.DB) (home, buffer, market 
 		Name: "SPR-LOADER", Role: "produce", Layout: "dedicated_positions",
 		Replenishment: "threshold", InboundSource: market.Name,
 	})
-	if err != nil {
-		t.Fatalf("create loader: %v", err)
-	}
-	if err := db.UpsertLoaderHome(store.LoaderHome{
+	testutil.MustNoErr(t, err, "create loader")
+	testutil.MustNoErr(t, db.UpsertLoaderHome(store.LoaderHome{
 		LoaderID: loaderID, PositionNodeID: home.ID, PayloadCode: "PART-X", Kind: loaders.HomeKindHome,
-	}); err != nil {
-		t.Fatalf("upsert home: %v", err)
-	}
-	if err := db.UpsertLoaderHome(store.LoaderHome{
+	}), "upsert home")
+	testutil.MustNoErr(t, db.UpsertLoaderHome(store.LoaderHome{
 		LoaderID: loaderID, PositionNodeID: buffer.ID, Kind: loaders.HomeKindBuffer,
-	}); err != nil {
-		t.Fatalf("upsert buffer: %v", err)
-	}
+	}), "upsert buffer")
 	return home, buffer, market, loaderID
 }
 
@@ -506,9 +456,7 @@ func TestSpringfieldIncident_ReturnHoldsHome_ReplenishYields(t *testing.T) {
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 	line := &nodes.Node{Name: "SPR-LINE", Enabled: true}
-	if err := db.CreateNode(line); err != nil {
-		t.Fatalf("create line node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(line), "create line node")
 	// Link 1: the carrier the supply leg is about to lift, still on its home.
 	makeLoaderBin(t, db, "PART-X", home.ID, "spr-on-home", 100, time.Now().UTC())
 
@@ -536,9 +484,7 @@ func TestSpringfieldIncident_ReturnHoldsHome_ReplenishYields(t *testing.T) {
 		StationID: "test", LoaderID: loaderID, PayloadCode: "PART-X", MemberNode: home.Name,
 		Threshold: 100, CurrentUOP: 0, PerBinCapacity: 10,
 	}, cfg)
-	if err != nil {
-		t.Fatalf("replenish: %v", err)
-	}
+	testutil.MustNoErr(t, err, "replenish")
 	for _, o := range res.Created {
 		if o != nil && o.DeliveryNode == home.Name {
 			t.Fatalf("replenish created order %d into %s while the return leg is inbound to it — "+
@@ -559,22 +505,14 @@ func TestSpringfieldIncident_ReturnHoldsHome_ReplenishYields(t *testing.T) {
 // somewhere other than where it was pointed.
 func mismatchFixture(t *testing.T, db *store.DB, loaderID int64, lineName string) (ownHome, line *nodes.Node) {
 	t.Helper()
-	if err := db.CreatePayload(&payloads.Payload{Code: "PART-Y", Description: "Y", UOPCapacity: 10}); err != nil {
-		t.Fatalf("create payload PART-Y: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: "PART-Y", Description: "Y", UOPCapacity: 10}), "create payload PART-Y")
 	ownHome = &nodes.Node{Name: "LX-P2", Enabled: true}
-	if err := db.CreateNode(ownHome); err != nil {
-		t.Fatalf("create PART-Y home: %v", err)
-	}
-	if err := db.UpsertLoaderHome(store.LoaderHome{
+	testutil.MustNoErr(t, db.CreateNode(ownHome), "create PART-Y home")
+	testutil.MustNoErr(t, db.UpsertLoaderHome(store.LoaderHome{
 		LoaderID: loaderID, PositionNodeID: ownHome.ID, PayloadCode: "PART-Y", Kind: loaders.HomeKindHome,
-	}); err != nil {
-		t.Fatalf("upsert PART-Y home: %v", err)
-	}
+	}), "upsert PART-Y home")
 	line = &nodes.Node{Name: lineName, Enabled: true}
-	if err := db.CreateNode(line); err != nil {
-		t.Fatalf("create line node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(line), "create line node")
 	return ownHome, line
 }
 
@@ -653,13 +591,9 @@ func TestPlaceForDedicatedLoader_SpentCarrier_BlankPayload_HoldsHome(t *testing.
 
 	// A carrier with no manifest at all: what a released, spent bin looks like.
 	bt, err := db.GetBinTypeByCode("DEFAULT")
-	if err != nil {
-		t.Fatalf("get DEFAULT bin type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get DEFAULT bin type")
 	spent := &bins.Bin{BinTypeID: bt.ID, Label: "spent-carrier", NodeID: &line.ID, Status: "available"}
-	if err := db.CreateBin(spent); err != nil {
-		t.Fatalf("create spent carrier: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateBin(spent), "create spent carrier")
 	makeLoaderBin(t, db, "PART-X", home.ID, "sibling-lifts-this", 100, time.Now().UTC())
 
 	ret, retSteps := parkSwapPair(t, db, home.Name, line.Name, true)
@@ -686,9 +620,7 @@ func TestPlaceForDedicatedLoader_ForeignCarrier_BufferFull_Waits(t *testing.T) {
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 	line := &nodes.Node{Name: "LX-LINE-WAIT", Enabled: true}
-	if err := db.CreateNode(line); err != nil {
-		t.Fatalf("create line node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(line), "create line node")
 	makeLoaderBin(t, db, "PART-X", home.ID, "wait-foreign-full", 100, time.Now().UTC())
 	parked := makeLoaderBin(t, db, "PART-X", buffer.ID, "wait-buffer-partial", 40, time.Now().UTC())
 
@@ -700,9 +632,7 @@ func TestPlaceForDedicatedLoader_ForeignCarrier_BufferFull_Waits(t *testing.T) {
 	}
 
 	// The buffer frees; the next scanner pass must take it.
-	if err := db.DeleteBin(parked.ID); err != nil {
-		t.Fatalf("free the buffer: %v", err)
-	}
+	testutil.MustNoErr(t, db.DeleteBin(parked.ID), "free the buffer")
 	if got := d.placeForDedicatedLoader(ret, retSteps, nil); got != "" {
 		t.Fatalf("waitHome = %q after the buffer freed, want \"\" (placed)", got)
 	}
@@ -721,9 +651,7 @@ func TestPlaceForDedicatedLoader_SiblingLifting_BufferFull_HoldsHomeWithoutWaiti
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 	line := &nodes.Node{Name: "LX-LINE-SWAP", Enabled: true}
-	if err := db.CreateNode(line); err != nil {
-		t.Fatalf("create line node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(line), "create line node")
 	makeLoaderBin(t, db, "PART-X", home.ID, "swap-sibling-lifts", 100, time.Now().UTC())
 	makeLoaderBin(t, db, "PART-X", buffer.ID, "swap-buffer-full", 40, time.Now().UTC())
 

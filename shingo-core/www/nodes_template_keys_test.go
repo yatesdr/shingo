@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"sort"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestNodesPage_TheHandlerProvidesEveryKeyTheTemplateReads pins the page's
@@ -17,13 +19,9 @@ import (
 // it.
 func TestNodesPage_TheHandlerProvidesEveryKeyTheTemplateReads(t *testing.T) {
 	tmpl, err := os.ReadFile("templates/nodes.html")
-	if err != nil {
-		t.Fatalf("read template: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read template")
 	handler, err := os.ReadFile("handlers_nodes.go")
-	if err != nil {
-		t.Fatalf("read handler: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read handler")
 	reads := map[string]bool{}
 	for _, m := range regexp.MustCompile(`\$\.([A-Z][A-Za-z0-9]*)`).FindAllStringSubmatch(string(tmpl), -1) {
 		reads[m[1]] = true

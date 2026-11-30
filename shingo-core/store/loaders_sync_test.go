@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/demands"
@@ -26,33 +27,21 @@ func TestBuildDemandRegistryFromAggregate(t *testing.T) {
 	// A shared_window loader has no node of its own; it addresses pooled demand at its
 	// first window node, so seed a window — without one it drives no demand.
 	var ntID, winID int64
-	if err := db.DB.QueryRow(
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`INSERT INTO node_types (code,name) VALUES ('NT-BDR','t') ON CONFLICT (code) DO UPDATE SET name=EXCLUDED.name RETURNING id`,
-	).Scan(&ntID); err != nil {
-		t.Fatalf("seed node_type: %v", err)
-	}
-	if err := db.DB.QueryRow(
+	).Scan(&ntID), "seed node_type")
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`INSERT INTO nodes (name,is_synthetic,node_type_id,enabled) VALUES ('WIN-1',false,$1,true) RETURNING id`, ntID,
-	).Scan(&winID); err != nil {
-		t.Fatalf("seed node: %v", err)
-	}
+	).Scan(&winID), "seed node")
 
 	id, err := db.CreateLoader(loaders.Loader{
 		Name: "L", Role: loaders.RoleProduce,
 		Layout: loaders.LayoutSharedWindow, Replenishment: loaders.ReplenishmentThreshold, OutboundDest: "FG-MARKET",
 	})
-	if err != nil {
-		t.Fatalf("CreateLoader: %v", err)
-	}
-	if err := db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: winID, PayloadCode: ""}); err != nil {
-		t.Fatalf("seed window home: %v", err)
-	}
-	if err := db.UpsertLoaderPayload(loaders.Payload{LoaderID: id, PayloadCode: "PART-A", UOPThreshold: 100}); err != nil {
-		t.Fatalf("upsert PART-A: %v", err)
-	}
-	if err := db.UpsertLoaderPayload(loaders.Payload{LoaderID: id, PayloadCode: "PART-B", UOPThreshold: 0}); err != nil {
-		t.Fatalf("upsert PART-B: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateLoader")
+	testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: winID, PayloadCode: ""}), "seed window home")
+	testutil.MustNoErr(t, db.UpsertLoaderPayload(loaders.Payload{LoaderID: id, PayloadCode: "PART-A", UOPThreshold: 100}), "upsert PART-A")
+	testutil.MustNoErr(t, db.UpsertLoaderPayload(loaders.Payload{LoaderID: id, PayloadCode: "PART-B", UOPThreshold: 0}), "upsert PART-B")
 
 	entries, err := db.BuildDemandRegistryFromAggregate("stn-1")
 	if err != nil || len(entries) != 2 {
@@ -82,16 +71,12 @@ func TestBuildDemandRegistry_ConsumeThresholdDerivesNoThreshold(t *testing.T) {
 	db := testdb.Open(t)
 
 	var ntID, winID int64
-	if err := db.DB.QueryRow(
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`INSERT INTO node_types (code,name) VALUES ('NT-CT','t') ON CONFLICT (code) DO UPDATE SET name=EXCLUDED.name RETURNING id`,
-	).Scan(&ntID); err != nil {
-		t.Fatalf("seed node_type: %v", err)
-	}
-	if err := db.DB.QueryRow(
+	).Scan(&ntID), "seed node_type")
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`INSERT INTO nodes (name,is_synthetic,node_type_id,enabled) VALUES ('CT-WIN-1',false,$1,true) RETURNING id`, ntID,
-	).Scan(&winID); err != nil {
-		t.Fatalf("seed node: %v", err)
-	}
+	).Scan(&winID), "seed node")
 
 	// Straight to the store, bypassing the service — that is the shape this
 	// backstop is for.
@@ -99,20 +84,12 @@ func TestBuildDemandRegistry_ConsumeThresholdDerivesNoThreshold(t *testing.T) {
 		Name: "CT-L", Role: loaders.RoleConsume,
 		Layout: loaders.LayoutSharedWindow, Replenishment: loaders.ReplenishmentThreshold,
 	})
-	if err != nil {
-		t.Fatalf("CreateLoader: %v", err)
-	}
-	if err := db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: winID, PayloadCode: ""}); err != nil {
-		t.Fatalf("seed window home: %v", err)
-	}
-	if err := db.UpsertLoaderPayload(loaders.Payload{LoaderID: id, PayloadCode: "PART-C", UOPThreshold: 250}); err != nil {
-		t.Fatalf("upsert PART-C: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateLoader")
+	testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: winID, PayloadCode: ""}), "seed window home")
+	testutil.MustNoErr(t, db.UpsertLoaderPayload(loaders.Payload{LoaderID: id, PayloadCode: "PART-C", UOPThreshold: 250}), "upsert PART-C")
 
 	entries, err := db.BuildDemandRegistryFromAggregate("stn-ct")
-	if err != nil {
-		t.Fatalf("BuildDemandRegistryFromAggregate: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildDemandRegistryFromAggregate")
 	var found bool
 	for _, e := range entries {
 		if e.LoaderID != id {
@@ -137,28 +114,20 @@ func TestBuildLoaderInfos(t *testing.T) {
 	db := testdb.Open(t)
 
 	var ntID, posID int64
-	if err := db.DB.QueryRow(
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`INSERT INTO node_types (code,name) VALUES ('NT-BLI','t') ON CONFLICT (code) DO UPDATE SET name=EXCLUDED.name RETURNING id`,
-	).Scan(&ntID); err != nil {
-		t.Fatalf("seed node_type: %v", err)
-	}
-	if err := db.DB.QueryRow(
+	).Scan(&ntID), "seed node_type")
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`INSERT INTO nodes (name,is_synthetic,node_type_id,enabled) VALUES ('HOME-POS-1',false,$1,true) RETURNING id`, ntID,
-	).Scan(&posID); err != nil {
-		t.Fatalf("seed node: %v", err)
-	}
+	).Scan(&posID), "seed node")
 
 	id, err := db.CreateLoader(loaders.Loader{
 		Name: "L", Role: loaders.RoleProduce,
 		Layout: loaders.LayoutDedicatedPositions, Replenishment: loaders.ReplenishmentThreshold,
 		OutboundDest: "FG-MARKET",
 	})
-	if err != nil {
-		t.Fatalf("CreateLoader: %v", err)
-	}
-	if err := db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: posID, PayloadCode: "PART-A", UOPThreshold: 100}); err != nil {
-		t.Fatalf("UpsertLoaderHome: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateLoader")
+	testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: posID, PayloadCode: "PART-A", UOPThreshold: 100}), "UpsertLoaderHome")
 
 	infos, err := db.BuildLoaderInfos()
 	if err != nil || len(infos) != 1 {
@@ -193,11 +162,9 @@ func TestBuildLoaderInfos_CarriesHomeKind(t *testing.T) {
 	db := testdb.Open(t)
 
 	var ntID int64
-	if err := db.DB.QueryRow(
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`INSERT INTO node_types (code,name) VALUES ('NT-HK','t') ON CONFLICT (code) DO UPDATE SET name=EXCLUDED.name RETURNING id`,
-	).Scan(&ntID); err != nil {
-		t.Fatalf("seed node_type: %v", err)
-	}
+	).Scan(&ntID), "seed node_type")
 	ids := map[string]int64{}
 	for _, n := range []string{"HK-PINNED", "HK-UNPINNED", "HK-BUFFER"} {
 		var id int64
@@ -213,9 +180,7 @@ func TestBuildLoaderInfos_CarriesHomeKind(t *testing.T) {
 		Name: "L-HK", Role: loaders.RoleProduce,
 		Layout: loaders.LayoutDedicatedPositions, Replenishment: loaders.ReplenishmentThreshold,
 	})
-	if err != nil {
-		t.Fatalf("CreateLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateLoader")
 	for _, h := range []loaders.Home{
 		{LoaderID: id, PositionNodeID: ids["HK-PINNED"], PayloadCode: "PART-A", Kind: loaders.HomeKindHome},
 		// The case the Edge got wrong: a home with no payload yet. Blank payload,
@@ -223,15 +188,11 @@ func TestBuildLoaderInfos_CarriesHomeKind(t *testing.T) {
 		{LoaderID: id, PositionNodeID: ids["HK-UNPINNED"], PayloadCode: "", Kind: loaders.HomeKindHome},
 		{LoaderID: id, PositionNodeID: ids["HK-BUFFER"], PayloadCode: "", Kind: loaders.HomeKindBuffer},
 	} {
-		if err := db.UpsertLoaderHome(h); err != nil {
-			t.Fatalf("UpsertLoaderHome: %v", err)
-		}
+		testutil.MustNoErr(t, db.UpsertLoaderHome(h), "UpsertLoaderHome")
 	}
 
 	infos, err := db.BuildLoaderInfos()
-	if err != nil {
-		t.Fatalf("BuildLoaderInfos: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildLoaderInfos")
 	var li *protocol.LoaderInfo
 	for i := range infos {
 		if infos[i].Name == "L-HK" {
@@ -271,36 +232,26 @@ func TestBuildLoaderInfos_SkipsAHomeWhoseNodeIsGone(t *testing.T) {
 	db := testdb.Open(t)
 
 	var ntID, liveID, doomedID int64
-	if err := db.DB.QueryRow(
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`INSERT INTO node_types (code,name) VALUES ('NT-GONE','t') ON CONFLICT (code) DO UPDATE SET name=EXCLUDED.name RETURNING id`,
-	).Scan(&ntID); err != nil {
-		t.Fatalf("seed node_type: %v", err)
-	}
-	if err := db.DB.QueryRow(
+	).Scan(&ntID), "seed node_type")
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`INSERT INTO nodes (name,is_synthetic,node_type_id,enabled) VALUES ('GONE-LIVE',false,$1,true) RETURNING id`, ntID,
-	).Scan(&liveID); err != nil {
-		t.Fatalf("seed live node: %v", err)
-	}
-	if err := db.DB.QueryRow(
+	).Scan(&liveID), "seed live node")
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`INSERT INTO nodes (name,is_synthetic,node_type_id,enabled) VALUES ('GONE-DOOMED',false,$1,true) RETURNING id`, ntID,
-	).Scan(&doomedID); err != nil {
-		t.Fatalf("seed doomed node: %v", err)
-	}
+	).Scan(&doomedID), "seed doomed node")
 
 	id, err := db.CreateLoader(loaders.Loader{
 		Name: "L-GONE", Role: loaders.RoleProduce,
 		Layout: loaders.LayoutDedicatedPositions, Replenishment: loaders.ReplenishmentThreshold,
 	})
-	if err != nil {
-		t.Fatalf("CreateLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateLoader")
 	for _, h := range []loaders.Home{
 		{LoaderID: id, PositionNodeID: liveID, PayloadCode: "PART-LIVE", UOPThreshold: 7},
 		{LoaderID: id, PositionNodeID: doomedID, PayloadCode: "PART-DOOMED"},
 	} {
-		if err := db.UpsertLoaderHome(h); err != nil {
-			t.Fatalf("UpsertLoaderHome: %v", err)
-		}
+		testutil.MustNoErr(t, db.UpsertLoaderHome(h), "UpsertLoaderHome")
 	}
 
 	// Orphan the second home: drop the node, leave the bin_loader_homes row.
@@ -341,36 +292,26 @@ func TestBuildDemandRegistry_SkipsAHomeWhoseNodeIsGone(t *testing.T) {
 	db := testdb.Open(t)
 
 	var ntID, liveID, doomedID int64
-	if err := db.DB.QueryRow(
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`INSERT INTO node_types (code,name) VALUES ('NT-DGONE','t') ON CONFLICT (code) DO UPDATE SET name=EXCLUDED.name RETURNING id`,
-	).Scan(&ntID); err != nil {
-		t.Fatalf("seed node_type: %v", err)
-	}
-	if err := db.DB.QueryRow(
+	).Scan(&ntID), "seed node_type")
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`INSERT INTO nodes (name,is_synthetic,node_type_id,enabled) VALUES ('DGONE-LIVE',false,$1,true) RETURNING id`, ntID,
-	).Scan(&liveID); err != nil {
-		t.Fatalf("seed live node: %v", err)
-	}
-	if err := db.DB.QueryRow(
+	).Scan(&liveID), "seed live node")
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`INSERT INTO nodes (name,is_synthetic,node_type_id,enabled) VALUES ('DGONE-DOOMED',false,$1,true) RETURNING id`, ntID,
-	).Scan(&doomedID); err != nil {
-		t.Fatalf("seed doomed node: %v", err)
-	}
+	).Scan(&doomedID), "seed doomed node")
 
 	id, err := db.CreateLoader(loaders.Loader{
 		Name: "L-DGONE", Role: loaders.RoleProduce,
 		Layout: loaders.LayoutDedicatedPositions, Replenishment: loaders.ReplenishmentThreshold,
 	})
-	if err != nil {
-		t.Fatalf("CreateLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateLoader")
 	for _, h := range []loaders.Home{
 		{LoaderID: id, PositionNodeID: liveID, PayloadCode: "PART-LIVE", UOPThreshold: 5},
 		{LoaderID: id, PositionNodeID: doomedID, PayloadCode: "PART-DOOMED", UOPThreshold: 9},
 	} {
-		if err := db.UpsertLoaderHome(h); err != nil {
-			t.Fatalf("UpsertLoaderHome: %v", err)
-		}
+		testutil.MustNoErr(t, db.UpsertLoaderHome(h), "UpsertLoaderHome")
 	}
 	if _, err := db.DB.Exec(`ALTER TABLE bin_loader_homes DROP CONSTRAINT IF EXISTS bin_loader_homes_position_node_id_fkey`); err != nil {
 		t.Fatalf("drop fk: %v", err)
@@ -411,27 +352,19 @@ func TestLoaderFunnelWindows_RoundTrip(t *testing.T) {
 	db := testdb.Open(t)
 
 	var ntID, winID int64
-	if err := db.DB.QueryRow(
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`INSERT INTO node_types (code,name) VALUES ('NT-FW','t') ON CONFLICT (code) DO UPDATE SET name=EXCLUDED.name RETURNING id`,
-	).Scan(&ntID); err != nil {
-		t.Fatalf("seed node_type: %v", err)
-	}
-	if err := db.DB.QueryRow(
+	).Scan(&ntID), "seed node_type")
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`INSERT INTO nodes (name,is_synthetic,node_type_id,enabled) VALUES ('FW-WIN-1',false,$1,true) RETURNING id`, ntID,
-	).Scan(&winID); err != nil {
-		t.Fatalf("seed node: %v", err)
-	}
+	).Scan(&winID), "seed node")
 
 	id, err := db.CreateLoader(loaders.Loader{
 		Name: "FW-L", Role: loaders.RoleProduce,
 		Layout: loaders.LayoutSharedWindow, Replenishment: loaders.ReplenishmentThreshold,
 	})
-	if err != nil {
-		t.Fatalf("CreateLoader: %v", err)
-	}
-	if err := db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: winID, PayloadCode: ""}); err != nil {
-		t.Fatalf("seed window home: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateLoader")
+	testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: winID, PayloadCode: ""}), "seed window home")
 
 	got, err := db.GetLoader(id)
 	if err != nil || got == nil {
@@ -446,9 +379,7 @@ func TestLoaderFunnelWindows_RoundTrip(t *testing.T) {
 
 	// Turn it on and follow it back out.
 	got.FunnelWindows = true
-	if err := db.UpdateLoader(*got); err != nil {
-		t.Fatalf("UpdateLoader: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateLoader(*got), "UpdateLoader")
 	back, err := db.GetLoader(id)
 	if err != nil || back == nil {
 		t.Fatalf("GetLoader after update: %v", err)
@@ -463,9 +394,7 @@ func TestLoaderFunnelWindows_RoundTrip(t *testing.T) {
 	// ListLoaders is the enumeration the sync actually walks; a column read
 	// correctly by GetLoader and dropped by the list read would sync as false.
 	all, err := db.ListLoaders()
-	if err != nil {
-		t.Fatalf("ListLoaders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListLoaders")
 	var seen bool
 	for _, l := range all {
 		if l.ID == id {
@@ -493,15 +422,11 @@ func TestLoaderNoClearPartials_RoundTrip(t *testing.T) {
 		Name: "NCP-L", Role: loaders.RoleProduce,
 		Layout: loaders.LayoutDedicatedPositions, Replenishment: loaders.ReplenishmentOperator,
 	})
-	if err != nil {
-		t.Fatalf("CreateLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateLoader")
 	wireHasKey := func() bool {
 		t.Helper()
 		raw, err := json.Marshal(findLoaderInfo(t, db, id))
-		if err != nil {
-			t.Fatalf("marshal: %v", err)
-		}
+		testutil.MustNoErr(t, err, "marshal")
 		return strings.Contains(string(raw), `"no_clear_partials"`)
 	}
 	got, err := db.GetLoader(id)
@@ -513,16 +438,12 @@ func TestLoaderNoClearPartials_RoundTrip(t *testing.T) {
 	}
 
 	got.NoClearPartials = true
-	if err := db.UpdateLoader(*got); err != nil {
-		t.Fatalf("UpdateLoader: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateLoader(*got), "UpdateLoader")
 	if back, err := db.GetLoader(id); err != nil || back == nil || !back.NoClearPartials {
 		t.Errorf("switched off, GetLoader = %+v (%v); want no_clear_partials true", back, err)
 	}
 	all, err := db.ListLoaders()
-	if err != nil {
-		t.Fatalf("ListLoaders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListLoaders")
 	listed := false
 	for _, l := range all {
 		listed = listed || (l.ID == id && l.NoClearPartials)
@@ -535,9 +456,7 @@ func TestLoaderNoClearPartials_RoundTrip(t *testing.T) {
 	}
 
 	got.NoClearPartials = false
-	if err := db.UpdateLoader(*got); err != nil {
-		t.Fatalf("UpdateLoader back on: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateLoader(*got), "UpdateLoader back on")
 	if wireHasKey() {
 		t.Error("switched back on, the wire still carries no_clear_partials")
 	}
@@ -556,15 +475,11 @@ func TestLoaderEdgeStationUID_RoundTrip(t *testing.T) {
 		Name: "ESU-L", Role: loaders.RoleProduce,
 		Layout: loaders.LayoutSharedWindow, Replenishment: loaders.ReplenishmentOperator,
 	})
-	if err != nil {
-		t.Fatalf("CreateLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateLoader")
 	wireHasKey := func() bool {
 		t.Helper()
 		raw, err := json.Marshal(findLoaderInfo(t, db, id))
-		if err != nil {
-			t.Fatalf("marshal: %v", err)
-		}
+		testutil.MustNoErr(t, err, "marshal")
 		return strings.Contains(string(raw), `"edge_station_uid"`)
 	}
 	got, err := db.GetLoader(id)
@@ -576,16 +491,12 @@ func TestLoaderEdgeStationUID_RoundTrip(t *testing.T) {
 	}
 
 	got.StationUID = "stn-esu-press"
-	if err := db.UpdateLoader(*got); err != nil {
-		t.Fatalf("UpdateLoader: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateLoader(*got), "UpdateLoader")
 	if back, err := db.GetLoader(id); err != nil || back == nil || back.StationUID != "stn-esu-press" {
 		t.Errorf("picked, GetLoader = %+v (%v); want station_uid stn-esu-press", back, err)
 	}
 	all, err := db.ListLoaders()
-	if err != nil {
-		t.Fatalf("ListLoaders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListLoaders")
 	listed := false
 	for _, l := range all {
 		listed = listed || (l.ID == id && l.StationUID == "stn-esu-press")
@@ -598,9 +509,7 @@ func TestLoaderEdgeStationUID_RoundTrip(t *testing.T) {
 	}
 
 	got.StationUID = ""
-	if err := db.UpdateLoader(*got); err != nil {
-		t.Fatalf("UpdateLoader blank: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateLoader(*got), "UpdateLoader blank")
 	if wireHasKey() {
 		t.Error("blanked, the wire still carries edge_station_uid")
 	}
@@ -610,9 +519,7 @@ func TestLoaderEdgeStationUID_RoundTrip(t *testing.T) {
 func findLoaderInfo(t *testing.T, db *store.DB, id int64) protocol.LoaderInfo {
 	t.Helper()
 	infos, err := db.BuildLoaderInfos()
-	if err != nil {
-		t.Fatalf("BuildLoaderInfos: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildLoaderInfos")
 	want := loaders.Key(id)
 	for _, li := range infos {
 		if li.LoaderKey == want {
@@ -632,26 +539,18 @@ func TestPinBuildLoaderInfos_AZeroPayloadUnloader(t *testing.T) {
 	db := testdb.Open(t)
 
 	var ntID, winID int64
-	if err := db.DB.QueryRow(
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`INSERT INTO node_types (code,name) VALUES ('NT-HLPIN','t') ON CONFLICT (code) DO UPDATE SET name=EXCLUDED.name RETURNING id`,
-	).Scan(&ntID); err != nil {
-		t.Fatalf("seed node_type: %v", err)
-	}
-	if err := db.DB.QueryRow(
+	).Scan(&ntID), "seed node_type")
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`INSERT INTO nodes (name,is_synthetic,node_type_id,enabled) VALUES ('HLPIN-S2-WIN',false,$1,true) RETURNING id`, ntID,
-	).Scan(&winID); err != nil {
-		t.Fatalf("seed node: %v", err)
-	}
+	).Scan(&winID), "seed node")
 	id, err := db.CreateLoader(loaders.Loader{
 		Name: "HLPIN-S2", Role: loaders.RoleConsume,
 		Layout: loaders.LayoutSharedWindow, Replenishment: loaders.ReplenishmentOperator,
 	})
-	if err != nil {
-		t.Fatalf("CreateLoader: %v", err)
-	}
-	if err := db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: winID}); err != nil {
-		t.Fatalf("window: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateLoader")
+	testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: winID}), "window")
 
 	li := findLoaderInfo(t, db, id)
 	if len(li.Positions) != 1 || li.Positions[0].CoreNodeName != "HLPIN-S2-WIN" {
@@ -677,17 +576,13 @@ func TestBuildLoaderInfos_StageOneLeavesBare(t *testing.T) {
 		Name: "HL-S2", Role: loaders.RoleProduce,
 		Layout: loaders.LayoutSharedWindow, Replenishment: loaders.ReplenishmentOperator,
 	})
-	if err != nil {
-		t.Fatalf("CreateLoader stage 2: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateLoader stage 2")
 	one, err := db.CreateLoader(loaders.Loader{
 		Name: "HL-S1", Role: loaders.RoleConsume,
 		Layout: loaders.LayoutSharedWindow, Replenishment: loaders.ReplenishmentOperator,
 		SecondStageLoaderID: &two,
 	})
-	if err != nil {
-		t.Fatalf("CreateLoader stage 1: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateLoader stage 1")
 	s1, s2 := findLoaderInfo(t, db, one), findLoaderInfo(t, db, two)
 	if !s1.LeavesBare || s1.TakesBare {
 		t.Errorf("stage 1 LeavesBare %v TakesBare %v, want true, false", s1.LeavesBare, s1.TakesBare)
@@ -709,17 +604,11 @@ func TestPinLoaderInfo_WireKeys(t *testing.T) {
 		Name: "WK-UNL", Role: loaders.RoleConsume,
 		Layout: loaders.LayoutSharedWindow, Replenishment: loaders.ReplenishmentOperator,
 	})
-	if err != nil {
-		t.Fatalf("CreateLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateLoader")
 	raw, err := json.Marshal(findLoaderInfo(t, db, id))
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &m), "unmarshal")
 	keys := make([]string, 0, len(m))
 	for k := range m {
 		keys = append(keys, k)
@@ -740,9 +629,7 @@ func TestBuildLoaderInfos_CarriesAutoPush(t *testing.T) {
 		Name: "AP-UNL", Role: loaders.RoleConsume,
 		Layout: loaders.LayoutSharedWindow, Replenishment: loaders.ReplenishmentOperator,
 	})
-	if err != nil {
-		t.Fatalf("CreateLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateLoader")
 	if findLoaderInfo(t, db, id).AutoPush {
 		t.Fatal("a new unloader auto-pushes; the default must be off")
 	}
@@ -751,16 +638,12 @@ func TestBuildLoaderInfos_CarriesAutoPush(t *testing.T) {
 		t.Fatalf("GetLoader: %v", err)
 	}
 	l.AutoPush = true
-	if err := db.UpdateLoader(*l); err != nil {
-		t.Fatalf("UpdateLoader: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateLoader(*l), "UpdateLoader")
 	if !findLoaderInfo(t, db, id).AutoPush {
 		t.Error("LoaderInfo.AutoPush = false after setting it")
 	}
 	l.AutoPush = false
-	if err := db.UpdateLoader(*l); err != nil {
-		t.Fatalf("UpdateLoader clear: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateLoader(*l), "UpdateLoader clear")
 	if findLoaderInfo(t, db, id).AutoPush {
 		t.Error("LoaderInfo.AutoPush = true after clearing it")
 	}

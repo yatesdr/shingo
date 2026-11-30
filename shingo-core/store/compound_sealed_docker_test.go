@@ -32,9 +32,7 @@ func TestCompoundSealed_BornSealed(t *testing.T) {
 	o := testdb.CreateOrder(t, db)
 
 	got, err := db.GetOrder(o.ID)
-	if err != nil {
-		t.Fatalf("reload order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload order")
 	if got.OpenForChildren {
 		t.Fatal("a freshly created order reads OPEN for children. Every compound writes all of its " +
 			"children in one transaction and never adds more, so sealed is the true reading for every " +
@@ -56,17 +54,13 @@ func TestCompoundSealed_OneWriterBothWays(t *testing.T) {
 	db := testdb.Open(t)
 	parent := testdb.CreateOrder(t, db)
 
-	if err := db.SetCompoundOpen(parent.ID, true); err != nil {
-		t.Fatalf("open compound: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetCompoundOpen(parent.ID, true), "open compound")
 	gotRaw, err := db.GetOrder(parent.ID)
 	if got := testutil.Must(t, gotRaw, err, "db.GetOrder(parent.ID)"); !got.OpenForChildren {
 		t.Fatal("parent did not read back OPEN after SetCompoundOpen(true)")
 	}
 
-	if err := db.SetCompoundOpen(parent.ID, false); err != nil {
-		t.Fatalf("seal compound: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetCompoundOpen(parent.ID, false), "seal compound")
 	gotRaw, err = db.GetOrder(parent.ID)
 	if got := testutil.Must(t, gotRaw, err, "db.GetOrder(parent.ID)"); got.OpenForChildren {
 		t.Fatal("parent did not read back SEALED after SetCompoundOpen(false) — a reshuffle that " +

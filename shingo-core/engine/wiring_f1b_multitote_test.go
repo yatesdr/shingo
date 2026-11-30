@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
 	"shingocore/store"
@@ -31,22 +32,16 @@ import (
 func findDeliveredEnvelope(t *testing.T, db *store.DB) *protocol.OrderDelivered {
 	t.Helper()
 	rows, err := db.ListPendingOutbox(50)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	var found *protocol.OrderDelivered
 	for _, row := range rows {
 		if row.MsgType != protocol.TypeOrderDelivered {
 			continue
 		}
 		env := &protocol.Envelope{}
-		if err := json.Unmarshal(row.Payload, env); err != nil {
-			t.Fatalf("decode outbox envelope: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(row.Payload, env), "decode outbox envelope")
 		var d protocol.OrderDelivered
-		if err := env.DecodePayload(&d); err != nil {
-			t.Fatalf("decode OrderDelivered payload: %v", err)
-		}
+		testutil.MustNoErr(t, env.DecodePayload(&d), "decode OrderDelivered payload")
 		if found != nil {
 			t.Fatalf("more than one OrderDelivered enqueued; test expects exactly one")
 		}
@@ -98,9 +93,7 @@ func dispatchMultiToteSwap(t *testing.T, db *store.DB, eng *Engine, sim *simulat
 
 	// Sanity: this is genuinely the multi-tote shape.
 	orderBins, err := db.ListOrderBins(order.ID)
-	if err != nil {
-		t.Fatalf("list order bins: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list order bins")
 	if len(orderBins) < 2 {
 		t.Fatalf("expected >= 2 order_bins (multi-tote), got %d", len(orderBins))
 	}

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/domain"
 )
 
@@ -27,9 +28,7 @@ func renderPage(t *testing.T, page string, data map[string]any) string {
 	t.Helper()
 
 	pages, err := fs.Glob(templateFS, "templates/*.html")
-	if err != nil {
-		t.Fatalf("glob templates: %v", err)
-	}
+	testutil.MustNoErr(t, err, "glob templates")
 	var found bool
 	for _, p := range pages {
 		if p == "templates/"+page {
@@ -316,9 +315,7 @@ func TestPhase6PagesUseNoChips(t *testing.T) {
 // renders it, answered 500 "no such template de-cell" the first time it opened.
 func TestSharedCellDefinesLiveInPartials(t *testing.T) {
 	partials, err := fs.Glob(templateFS, "templates/partials/*.html")
-	if err != nil {
-		t.Fatalf("glob partials: %v", err)
-	}
+	testutil.MustNoErr(t, err, "glob partials")
 
 	for _, def := range []string{`{{define "de-cell"}}`, `{{define "de-cell-value"}}`} {
 		var homes []string
@@ -376,13 +373,9 @@ func TestNoSecondCellRendererUnderAnotherName(t *testing.T) {
 	bySignature := map[string][]home{}
 
 	files, err := fs.Glob(templateFS, "templates/partials/*.html")
-	if err != nil {
-		t.Fatalf("glob partials: %v", err)
-	}
+	testutil.MustNoErr(t, err, "glob partials")
 	pages, err := fs.Glob(templateFS, "templates/*.html")
-	if err != nil {
-		t.Fatalf("glob pages: %v", err)
-	}
+	testutil.MustNoErr(t, err, "glob pages")
 	files = append(files, pages...)
 
 	for _, f := range files {

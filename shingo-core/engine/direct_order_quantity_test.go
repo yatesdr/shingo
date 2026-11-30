@@ -5,6 +5,7 @@ package engine
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
 )
@@ -30,14 +31,10 @@ func TestCreateBinMove_CountsOneBin(t *testing.T) {
 		Priority:     1,
 		Desc:         "quantity fixture",
 	})
-	if err != nil {
-		t.Fatalf("CreateBinMove: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateBinMove")
 
 	got, err := db.GetOrder(res.OrderID)
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if got.Quantity != 1 {
 		t.Errorf("direct move stored quantity = %d, want 1 — the order screen prints this number, and 0 is not something a move can be", got.Quantity)
 	}

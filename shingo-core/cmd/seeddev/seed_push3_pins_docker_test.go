@@ -5,6 +5,7 @@ package main
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/plantspec"
 	"shingocore/store/loaders"
@@ -29,17 +30,13 @@ func TestPinSeedCore_ClaimAutoPushDoesNotReachTheCoreLoader(t *testing.T) {
 	if !claimSays {
 		t.Fatal("fixture premise: FGN_001's claim sets auto_push")
 	}
-	if err := seedCore(db, plant, map[string]int64{}); err != nil {
-		t.Fatalf("seedCore: %v", err)
-	}
+	testutil.MustNoErr(t, seedCore(db, plant, map[string]int64{}), "seedCore")
 	l, err := db.GetLoaderByName("FGN_001", "consume")
 	if err != nil || l == nil {
 		t.Fatalf("FGN_001 loader: %v", err)
 	}
 	infos, err := db.BuildLoaderInfos()
-	if err != nil {
-		t.Fatalf("BuildLoaderInfos: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildLoaderInfos")
 	for _, li := range infos {
 		if li.LoaderKey == loaders.Key(l.ID) && li.AutoPush {
 			t.Error("LoaderInfo.AutoPush = true for FGN_001; at base nothing carries it to the Core loader")
@@ -58,12 +55,8 @@ func TestPinSeedCore_AZeroPayloadUnloaderSeeds(t *testing.T) {
 	plant.Stations = append(plant.Stations, plantspec.Station{Name: "S2_W1", Kind: "unloader"})
 	plant.Claims = append(plant.Claims, plantspec.Claim{CoreNode: "S2_W1", Style: "UNLOADER-A-RUN",
 		Role: "consume", SwapMode: "manual_swap", WindowOf: "S2_UNLOADER", OutboundDestination: "SYN_MT_Return"})
-	if err := plant.Validate(); err != nil {
-		t.Fatalf("validate: %v", err)
-	}
-	if err := seedCore(db, plant, map[string]int64{}); err != nil {
-		t.Fatalf("seedCore: %v", err)
-	}
+	testutil.MustNoErr(t, plant.Validate(), "validate")
+	testutil.MustNoErr(t, seedCore(db, plant, map[string]int64{}), "seedCore")
 	l, err := db.GetLoaderByName("S2_UNLOADER", "consume")
 	if err != nil || l == nil {
 		t.Fatalf("S2_UNLOADER loader: %v", err)

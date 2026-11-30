@@ -98,9 +98,7 @@ func TestVendorStatus_RunningAfterReleaseRecordsVendorState(t *testing.T) {
 	sim.DriveStateWithRobot(order.VendorOrderID, "RUNNING", "AMB-01")
 	sim.DriveState(order.VendorOrderID, "WAITING")
 	staged := testdb.RequireOrderStatus(t, db, "vs-order-1", "staged")
-	if err := eng.Dispatcher().Lifecycle().Release(staged, "test"); err != nil {
-		t.Fatalf("release: %v", err)
-	}
+	testutil.MustNoErr(t, eng.Dispatcher().Lifecycle().Release(staged, "test"), "release")
 	sim.DriveState(order.VendorOrderID, "RUNNING")
 
 	got := testdb.RequireOrderStatus(t, db, "vs-order-1", "in_transit")

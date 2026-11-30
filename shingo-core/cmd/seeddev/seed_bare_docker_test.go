@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/plantspec"
 	"shingocore/service"
@@ -20,9 +21,7 @@ import (
 func loadSeedFixture(t *testing.T) *plantspec.Plant {
 	t.Helper()
 	plant, err := plantspec.Load("testdata/seed-fixture.yaml")
-	if err != nil {
-		t.Fatalf("load seed fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load seed fixture")
 	return plant
 }
 
@@ -33,12 +32,8 @@ func TestSeedCore_LoaderSettings(t *testing.T) {
 	plant.LoaderSettings = map[string]plantspec.LoaderSettings{
 		"FGN_001": {AcceptPartials: true, AutoPush: true},
 	}
-	if err := plant.Validate(); err != nil {
-		t.Fatalf("validate: %v", err)
-	}
-	if err := seedCore(db, plant, map[string]int64{}); err != nil {
-		t.Fatalf("seedCore: %v", err)
-	}
+	testutil.MustNoErr(t, plant.Validate(), "validate")
+	testutil.MustNoErr(t, seedCore(db, plant, map[string]int64{}), "seedCore")
 
 	std, err := db.GetBinTypeByCode("STANDARD")
 	if err != nil || std.Bare {
@@ -65,9 +60,7 @@ func TestSeedCore_LoaderSettings(t *testing.T) {
 			other.AcceptPartials, other.AutoPush)
 	}
 	// Idempotent re-seed.
-	if err := seedCore(db, plant, map[string]int64{}); err != nil {
-		t.Fatalf("re-seed: %v", err)
-	}
+	testutil.MustNoErr(t, seedCore(db, plant, map[string]int64{}), "re-seed")
 }
 
 // TestSeedCore_RefusesAnIllegalLoaderSettingsFixture: each refusal the admin
@@ -114,12 +107,8 @@ func TestSeedCore_EnrollsEveryEdgeThePlantNames(t *testing.T) {
 	db := testdb.Open(t)
 	plant := loadSeedFixture(t)
 	plant.Processes[len(plant.Processes)-1].Edge = "edge2.line1"
-	if err := plant.Validate(); err != nil {
-		t.Fatalf("validate: %v", err)
-	}
-	if err := seedCore(db, plant, map[string]int64{}); err != nil {
-		t.Fatalf("seedCore: %v", err)
-	}
+	testutil.MustNoErr(t, plant.Validate(), "validate")
+	testutil.MustNoErr(t, seedCore(db, plant, map[string]int64{}), "seedCore")
 	for _, uid := range plant.Edges() {
 		if e, err := db.GetEdgeByUID(uid); err != nil || e == nil {
 			t.Errorf("edge %s is not enrolled: %v", uid, err)

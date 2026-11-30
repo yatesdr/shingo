@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/nodes"
@@ -19,23 +20,15 @@ import (
 func realLaneWithDepthlessChild(t *testing.T, db *store.DB, prefix string, occupyDepthless bool) (lane, slot, depthless *nodes.Node) {
 	t.Helper()
 	laneType, err := db.GetNodeTypeByCode(protocol.NodeClassLANE)
-	if err != nil {
-		t.Fatalf("get LANE node type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get LANE node type")
 
 	lane = &nodes.Node{Name: prefix + "-LANE", IsSynthetic: true, Enabled: true, NodeTypeID: &laneType.ID, ParentID: testdb.MarkedGroup(t, db, prefix+"-LANE-GRP")}
-	if err := db.CreateNode(lane); err != nil {
-		t.Fatalf("create lane: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(lane), "create lane")
 	d1 := 1
 	slot = &nodes.Node{Name: prefix + "-SLOT-01", Enabled: true, ParentID: &lane.ID, Depth: &d1}
-	if err := db.CreateNode(slot); err != nil {
-		t.Fatalf("create depth-1 slot: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(slot), "create depth-1 slot")
 	depthless = &nodes.Node{Name: prefix + "-NODEPTH", Enabled: true, ParentID: &lane.ID}
-	if err := db.CreateNode(depthless); err != nil {
-		t.Fatalf("create depth-less child: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(depthless), "create depth-less child")
 	if occupyDepthless {
 		testdb.CreateBinAtNode(t, db, "PART-A", depthless.ID, prefix+"-BIN")
 	}
@@ -54,9 +47,7 @@ func TestAuditLaneDepths_FlagsOccupiedDepthlessChild(t *testing.T) {
 	_, _, depthless := realLaneWithDepthlessChild(t, db, "AUDIT-BAD", true)
 
 	warnings, err := db.AuditLaneDepths()
-	if err != nil {
-		t.Fatalf("AuditLaneDepths: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AuditLaneDepths")
 	var saw bool
 	for _, w := range warnings {
 		if strings.Contains(w, depthless.Name) {
@@ -84,9 +75,7 @@ func TestAuditLaneDepths_QuietWhenNothingIsWrong(t *testing.T) {
 	testdb.CreateBinAtNode(t, db, "PART-A", slot.ID, "AUDIT-OK-BIN")
 
 	warnings, err := db.AuditLaneDepths()
-	if err != nil {
-		t.Fatalf("AuditLaneDepths: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AuditLaneDepths")
 	for _, w := range warnings {
 		if strings.Contains(w, depthless.Name) || strings.Contains(w, slot.Name) {
 			t.Fatalf("healthy lane flagged by the depth audit: %q", w)

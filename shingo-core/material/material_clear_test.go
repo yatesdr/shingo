@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/store/bins"
 )
 
@@ -36,9 +37,7 @@ func TestBuildClear_AtBoundaryBooksTheDeparture(t *testing.T) {
 	f.bins[10] = bin
 
 	txns, report, err := BuildClearTransactions(f, ClearEvent{BinID: 10, NodeID: 20})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if report != nil {
 		t.Errorf("a fully countable bin reported uncounted lines: %+v", report)
 	}
@@ -244,9 +243,7 @@ func TestBuildClear_UncountableLineIsReportedNotSwallowed(t *testing.T) {
 	f.bins[10] = bin
 
 	txns, report, err := BuildClearTransactions(f, ClearEvent{BinID: 10, NodeID: 20})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if len(txns) != 1 {
 		t.Fatalf("built %d rows, want 1 (C1 only)", len(txns))
 	}

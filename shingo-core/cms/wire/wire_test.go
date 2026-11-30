@@ -239,9 +239,7 @@ func TestBuild_RebuildingTheSameRowsIsByteIdentical(t *testing.T) {
 func TestBuild_EmptyInputIsAnEmptyArrayNotNull(t *testing.T) {
 	t.Parallel()
 	body, err := json.Marshal(Build(nil, testConfig()))
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	// A nil slice marshals to `null`, which is not a JSON array and which a
 	// strict endpoint is entitled to refuse. The poster should never send an
 	// empty batch, but the shape has to be right if it ever does.
@@ -293,13 +291,9 @@ func TestBuild_JSONKeysAreTheVendorsNotOurs(t *testing.T) {
 	body, err := json.Marshal(Build([]*cms.Transaction{
 		txn(1, "P", "SM01", "SHG:1", "AMR-1", -1),
 	}, testConfig())[0])
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	var decoded map[string]any
-	if err := json.Unmarshal(body, &decoded); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(body, &decoded), "unmarshal")
 	want := []string{
 		"TicketNumber", "EntryNumber", "PartNumber", "StockLocation", "Bin",
 		"Quantity", "TransactionType", "Resource", "ReasonCode", "UnitOfMeasure",

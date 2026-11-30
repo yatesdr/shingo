@@ -200,9 +200,7 @@ func TestPartialHoldRetriesToComplete(t *testing.T) {
 	if outcome2 != reserveComplete {
 		t.Fatalf("tick 2 outcome = %v, want reserveComplete", outcome2)
 	}
-	if cerr := takeComplexHand(t, d, order, plan, assigned2); cerr != nil {
-		t.Fatalf("the hand: %v", cerr)
-	}
+	testutil.MustNoErr(t, takeComplexHand(t, d, order, plan, assigned2), "the hand")
 	claimed, _ := db.ListBinsByClaim(order.ID)
 	if len(claimed) != 2 {
 		t.Fatalf("claimed %d bins, want 2 (A and B)", len(claimed))

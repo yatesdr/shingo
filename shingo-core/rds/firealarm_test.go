@@ -34,9 +34,7 @@ func TestGetFireAlarmStatus_Clear(t *testing.T) {
 
 	c := NewClient(srv.URL, 5*time.Second)
 	status, err := c.GetFireAlarmStatus()
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if status.IsFire {
 		t.Error("expected IsFire=false")
 	}
@@ -52,9 +50,7 @@ func TestGetFireAlarmStatus_Active(t *testing.T) {
 
 	c := NewClient(srv.URL, 5*time.Second)
 	status, err := c.GetFireAlarmStatus()
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if !status.IsFire {
 		t.Error("expected IsFire=true")
 	}
@@ -70,9 +66,7 @@ func TestGetFireAlarmStatus_EpochZeroSuppressed(t *testing.T) {
 
 	c := NewClient(srv.URL, 5*time.Second)
 	status, err := c.GetFireAlarmStatus()
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if status.ChangedAt != "" {
 		t.Errorf("expected epoch-zero suppressed to empty, got %q", status.ChangedAt)
 	}

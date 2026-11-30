@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/loaders"
@@ -23,9 +24,7 @@ func dedicatedHome(t *testing.T, db *store.DB, role string, names []string, payl
 		Name: "LD-" + role + "-" + names[0], Role: role,
 		Layout: loaders.LayoutDedicatedPositions, Replenishment: "operator",
 	})
-	if err != nil {
-		t.Fatalf("create loader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create loader")
 	var out []*nodes.Node
 	for i, nm := range names {
 		n := &nodes.Node{Name: nm, Enabled: true}
@@ -48,9 +47,7 @@ func TestPlanRetrieve_DedicatedLoaderPool_HomeFullNoBuffer_SourcesHome(t *testin
 	t.Parallel()
 	db := testDB(t)
 	_, lineNode, _ := testdb.SetupTestData(t, db)
-	if err := db.CreatePayload(&payloads.Payload{Code: "PART-X", Description: "X", UOPCapacity: 10}); err != nil {
-		t.Fatalf("create payload: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: "PART-X", Description: "X", UOPCapacity: 10}), "create payload")
 	_, pos := dedicatedHome(t, db, "consume", []string{"HX-P1"}, []string{"PART-X"})
 
 	homeFull := makeLoaderBin(t, db, "PART-X", pos[0].ID, "home-full", 10, time.Now().UTC())
@@ -101,9 +98,7 @@ func TestPlanRetrieve_DedicatedLoaderPool_MultiHomeSamePayload(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	_, lineNode, _ := testdb.SetupTestData(t, db)
-	if err := db.CreatePayload(&payloads.Payload{Code: "PART-X", Description: "X", UOPCapacity: 10}); err != nil {
-		t.Fatalf("create payload: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: "PART-X", Description: "X", UOPCapacity: 10}), "create payload")
 	_, pos := dedicatedHome(t, db, "consume", []string{"MX-P1", "MX-P2"}, []string{"PART-X", "PART-X"})
 
 	now := time.Now().UTC()
@@ -133,23 +128,15 @@ func TestPlanRetrieve_SharedWindowLoader_LayoutGatedFromPool(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	storageNode, lineNode, _ := testdb.SetupTestData(t, db)
-	if err := db.CreatePayload(&payloads.Payload{Code: "PART-X", Description: "X", UOPCapacity: 10}); err != nil {
-		t.Fatalf("create payload: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: "PART-X", Description: "X", UOPCapacity: 10}), "create payload")
 	// shared_window loader with a window node registered in bin_loader_homes.
 	loaderID, err := db.CreateLoader(store.Loader{
 		Name: "SW-1", Role: "produce", Layout: loaders.LayoutSharedWindow, Replenishment: "operator",
 	})
-	if err != nil {
-		t.Fatalf("create shared loader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create shared loader")
 	window := &nodes.Node{Name: "SW-W1", Enabled: true}
-	if err := db.CreateNode(window); err != nil {
-		t.Fatalf("create window: %v", err)
-	}
-	if err := db.UpsertLoaderHome(store.LoaderHome{LoaderID: loaderID, PositionNodeID: window.ID, Kind: loaders.HomeKindHome}); err != nil {
-		t.Fatalf("upsert window: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(window), "create window")
+	testutil.MustNoErr(t, db.UpsertLoaderHome(store.LoaderHome{LoaderID: loaderID, PositionNodeID: window.ID, Kind: loaders.HomeKindHome}), "upsert window")
 	// The only PART-X bin is at a global storage node (NOT at the window).
 	globalFull := makeLoaderBin(t, db, "PART-X", storageNode.ID, "global-full", 10, time.Now().UTC())
 

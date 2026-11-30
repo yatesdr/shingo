@@ -113,9 +113,7 @@ func TestWiden_RewriteReanchorsToGroupNode(t *testing.T) {
 	}
 	order := mkWidenOrder(t, db, "widen-rewrite", "PART-W", "WID-B", "WID-LINE", "", steps)
 
-	if err := d.DispatchPreparedComplex(order); err != nil {
-		t.Fatalf("DispatchPreparedComplex: %v", err)
-	}
+	testutil.MustNoErr(t, d.DispatchPreparedComplex(order), "DispatchPreparedComplex")
 
 	got, err := db.GetOrder(order.ID)
 	testutil.MustNoErr(t, err, "re-read order")

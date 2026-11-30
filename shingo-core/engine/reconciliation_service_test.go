@@ -225,9 +225,7 @@ func TestReconciliationService_Summary_FreshDB(t *testing.T) {
 	db := testDB(t)
 	svc := newReconService(t, db)
 	summary, err := svc.Summary()
-	if err != nil {
-		t.Fatalf("Summary: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Summary")
 	if summary == nil {
 		t.Fatal("summary is nil")
 	}
@@ -279,9 +277,7 @@ func TestReconciliationService_Summary_StuckOrderDegrades(t *testing.T) {
 	}
 
 	summary, err := svc.Summary()
-	if err != nil {
-		t.Fatalf("Summary: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Summary")
 	if summary.StuckOrders < 1 {
 		t.Errorf("StuckOrders = %d, want >= 1", summary.StuckOrders)
 	}
@@ -301,9 +297,7 @@ func TestReconciliationService_Summary_DeadLetterCritical(t *testing.T) {
 	testutil.MustNoErr(t, db.EnqueueOutbox("t1", []byte(`{"msg":1}`), "test.event", "line-1"), "enqueue")
 	// Fetch its ID — EnqueueOutbox doesn't return one.
 	pending, err := db.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list pending: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list pending")
 	if len(pending) != 1 {
 		t.Fatalf("want 1 pending row, got %d", len(pending))
 	}
@@ -313,9 +307,7 @@ func TestReconciliationService_Summary_DeadLetterCritical(t *testing.T) {
 	}
 
 	summary, err := svc.Summary()
-	if err != nil {
-		t.Fatalf("Summary: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Summary")
 	if summary.DeadLetters != 1 {
 		t.Errorf("DeadLetters = %d, want 1", summary.DeadLetters)
 	}
@@ -331,9 +323,7 @@ func TestReconciliationService_ListAnomalies_Empty(t *testing.T) {
 	db := testDB(t)
 	svc := newReconService(t, db)
 	anomalies, err := svc.ListAnomalies()
-	if err != nil {
-		t.Fatalf("ListAnomalies: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListAnomalies")
 	if len(anomalies) != 0 {
 		t.Errorf("fresh DB anomalies = %d, want 0", len(anomalies))
 	}
@@ -366,9 +356,7 @@ func TestReconciliationService_ListAnomalies_StuckOrder(t *testing.T) {
 	}
 
 	anomalies, err := svc.ListAnomalies()
-	if err != nil {
-		t.Fatalf("ListAnomalies: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListAnomalies")
 	found := false
 	for _, a := range anomalies {
 		if a.Issue == "active_order_stuck" && a.OrderID != nil && *a.OrderID == order.ID {
@@ -409,9 +397,7 @@ func TestReconciliationService_ListAnomalies_ExpiredStagedBin(t *testing.T) {
 	testutil.MustNoErr(t, db.StageBin(bin.ID, &past), "stage bin")
 
 	anomalies, err := svc.ListAnomalies()
-	if err != nil {
-		t.Fatalf("ListAnomalies: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListAnomalies")
 	found := false
 	for _, a := range anomalies {
 		if a.Issue == "staged_bin_expired" && a.BinID != nil && *a.BinID == bin.ID {
@@ -495,9 +481,7 @@ func TestReconciliationService_ListDeadLetterAndRequeue(t *testing.T) {
 
 	testutil.MustNoErr(t, db.EnqueueOutbox("t1", []byte(`{"msg":"dl"}`), "test", "line-1"), "enqueue")
 	pending, err := db.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list pending: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list pending")
 	if len(pending) != 1 {
 		t.Fatalf("want 1 pending row, got %d", len(pending))
 	}
@@ -507,9 +491,7 @@ func TestReconciliationService_ListDeadLetterAndRequeue(t *testing.T) {
 	}
 
 	dead, err := svc.ListDeadLetterOutbox(10)
-	if err != nil {
-		t.Fatalf("ListDeadLetterOutbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListDeadLetterOutbox")
 	if len(dead) != 1 || dead[0].ID != id {
 		t.Fatalf("dead-letter = %+v, want [%d]", dead, id)
 	}
@@ -517,17 +499,13 @@ func TestReconciliationService_ListDeadLetterAndRequeue(t *testing.T) {
 	// RequeueOutbox zeros the retries — the row moves off the dead-letter list.
 	testutil.MustNoErr(t, svc.RequeueOutbox(id), "RequeueOutbox")
 	dead2, err := svc.ListDeadLetterOutbox(10)
-	if err != nil {
-		t.Fatalf("ListDeadLetterOutbox after requeue: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListDeadLetterOutbox after requeue")
 	if len(dead2) != 0 {
 		t.Errorf("after requeue, dead-letter list should be empty, got %d", len(dead2))
 	}
 	// And it should be pending again.
 	pending2, err := db.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list pending after requeue: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list pending after requeue")
 	if len(pending2) != 1 || pending2[0].ID != id {
 		t.Errorf("after requeue, pending list = %+v, want [%d]", pending2, id)
 	}
@@ -542,9 +520,7 @@ func TestReconciliationService_ListRecoveryActions(t *testing.T) {
 
 	// Empty → empty list.
 	acts, err := svc.ListRecoveryActions(10)
-	if err != nil {
-		t.Fatalf("ListRecoveryActions: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListRecoveryActions")
 	if len(acts) != 0 {
 		t.Errorf("fresh DB should have no actions, got %d", len(acts))
 	}
@@ -555,9 +531,7 @@ func TestReconciliationService_ListRecoveryActions(t *testing.T) {
 	testutil.MustNoErr(t, db.RecordRecoveryAction("auto_confirm_delivered", "order", 2, "second", "sys"), "record 2")
 
 	acts, err = svc.ListRecoveryActions(10)
-	if err != nil {
-		t.Fatalf("ListRecoveryActions: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListRecoveryActions")
 	if len(acts) != 2 {
 		t.Fatalf("got %d actions, want 2", len(acts))
 	}
@@ -568,9 +542,7 @@ func TestReconciliationService_ListRecoveryActions(t *testing.T) {
 
 	// Limit parameter is forwarded to DB.
 	limited, err := svc.ListRecoveryActions(1)
-	if err != nil {
-		t.Fatalf("ListRecoveryActions(limit=1): %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListRecoveryActions(limit=1)")
 	if len(limited) != 1 {
 		t.Errorf("limit=1 returned %d rows", len(limited))
 	}
@@ -584,16 +556,12 @@ func TestReconciliationService_AutoConfirm_NoTimeout(t *testing.T) {
 	svc := newReconService(t, db)
 	// timeout <= 0 is a no-op and must never touch the DB.
 	n, err := svc.AutoConfirmStuckDeliveredOrders(0)
-	if err != nil {
-		t.Fatalf("err: %v", err)
-	}
+	testutil.MustNoErr(t, err, "err")
 	if n != 0 {
 		t.Errorf("n = %d, want 0", n)
 	}
 	n, err = svc.AutoConfirmStuckDeliveredOrders(-1 * time.Second)
-	if err != nil {
-		t.Fatalf("err: %v", err)
-	}
+	testutil.MustNoErr(t, err, "err")
 	if n != 0 {
 		t.Errorf("n = %d, want 0", n)
 	}
@@ -605,9 +573,7 @@ func TestReconciliationService_AutoConfirm_NothingDelivered(t *testing.T) {
 	svc := newReconService(t, db)
 	// Fresh DB — no delivered rows, must return 0.
 	n, err := svc.AutoConfirmStuckDeliveredOrders(1 * time.Second)
-	if err != nil {
-		t.Fatalf("err: %v", err)
-	}
+	testutil.MustNoErr(t, err, "err")
 	if n != 0 {
 		t.Errorf("n = %d, want 0 on empty DB", n)
 	}
@@ -647,9 +613,7 @@ func TestReconciliationService_AutoConfirm_ConfirmsStuckDelivered(t *testing.T) 
 	}
 
 	n, err := svc.AutoConfirmStuckDeliveredOrders(30 * time.Minute)
-	if err != nil {
-		t.Fatalf("AutoConfirm: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AutoConfirm")
 	if n != 1 {
 		t.Errorf("confirmed count = %d, want 1", n)
 	}
@@ -658,9 +622,7 @@ func TestReconciliationService_AutoConfirm_ConfirmsStuckDelivered(t *testing.T) 
 	// is responsible for these writes, so this also confirms the
 	// callback was actually invoked end-to-end.
 	got, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload order")
 	if got.Status != "confirmed" {
 		t.Errorf("order status = %q, want confirmed", got.Status)
 	}
@@ -678,9 +640,7 @@ func TestReconciliationService_AutoConfirm_ConfirmsStuckDelivered(t *testing.T) 
 
 	// A recovery_actions row is written for audit.
 	acts, err := db.ListRecoveryActions(10)
-	if err != nil {
-		t.Fatalf("list actions: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list actions")
 	found := false
 	for _, a := range acts {
 		if a.Action == "auto_confirm_delivered" && a.TargetID == order.ID {
@@ -711,17 +671,13 @@ func TestReconciliationService_AutoConfirm_SkipsFreshDelivered(t *testing.T) {
 	testutil.MustNoErr(t, db.CreateOrder(order), "create order")
 
 	n, err := svc.AutoConfirmStuckDeliveredOrders(30 * time.Minute)
-	if err != nil {
-		t.Fatalf("AutoConfirm: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AutoConfirm")
 	if n != 0 {
 		t.Errorf("confirmed count = %d, want 0 (too fresh)", n)
 	}
 	// Status untouched.
 	got, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	if got.Status != "delivered" {
 		t.Errorf("status = %q, want delivered (unchanged)", got.Status)
 	}
@@ -749,9 +705,7 @@ func TestReconciliationService_AutoConfirm_SkipsNonDelivered(t *testing.T) {
 	}
 
 	n, err := svc.AutoConfirmStuckDeliveredOrders(30 * time.Minute)
-	if err != nil {
-		t.Fatalf("AutoConfirm: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AutoConfirm")
 	if n != 0 {
 		t.Errorf("confirmed = %d, want 0 (non-delivered should not be confirmed)", n)
 	}
@@ -783,9 +737,7 @@ func TestReconciliationService_AutoConfirm_NoHookIsSafe(t *testing.T) {
 	}
 
 	n, err := svc.AutoConfirmStuckDeliveredOrders(30 * time.Minute)
-	if err != nil {
-		t.Fatalf("AutoConfirm: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AutoConfirm")
 	if n != 0 {
 		t.Errorf("confirmed = %d, want 0 (no callback wired → no confirmations)", n)
 	}
@@ -793,9 +745,7 @@ func TestReconciliationService_AutoConfirm_NoHookIsSafe(t *testing.T) {
 	// authorised to transition it. Direct DB writes here would re-introduce
 	// the state-machine bypass the forbidigo rule guards against.
 	got, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	if got.Status != "delivered" {
 		t.Errorf("status = %q, want delivered (callback not wired, no transition expected)", got.Status)
 	}

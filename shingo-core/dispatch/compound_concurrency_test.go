@@ -75,9 +75,7 @@ func TestCompound_TwoChildrenInFlightAtOnce(t *testing.T) {
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 	// 1. Leg one goes out and takes the lane.
-	if err := d.AdvanceCompoundOrder(parent.ID); err != nil {
-		t.Fatalf("advance (leg one): %v", err)
-	}
+	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent.ID), "advance (leg one)")
 	if !inFlight(t, db, children[0].ID) {
 		t.Fatal("leg one was not dispatched")
 	}
@@ -86,9 +84,7 @@ func TestCompound_TwoChildrenInFlightAtOnce(t *testing.T) {
 	}
 
 	// 2. Leg two must wait — the lane is occupied, not the siblings busy.
-	if err := d.AdvanceCompoundOrder(parent.ID); err != nil {
-		t.Fatalf("advance (leg two, blocked): %v", err)
-	}
+	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent.ID), "advance (leg two, blocked)")
 	if inFlight(t, db, children[1].ID) {
 		t.Fatal("leg two entered a lane leg one is still inside — the Hold B gate did not hold")
 	}
@@ -104,9 +100,7 @@ func TestCompound_TwoChildrenInFlightAtOnce(t *testing.T) {
 	}
 
 	// 4. Leg two enters that window.
-	if err := d.AdvanceCompoundOrder(parent.ID); err != nil {
-		t.Fatalf("advance (leg two, lane clear): %v", err)
-	}
+	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent.ID), "advance (leg two, lane clear)")
 
 	// THE ASSERTION. Both legs of one reshuffle, in flight, at the same moment.
 	oneUp, twoUp := inFlight(t, db, children[0].ID), inFlight(t, db, children[1].ID)
@@ -138,16 +132,12 @@ func TestCompound_LaneGateHoldsWhileOccupied(t *testing.T) {
 	parent, children, lane, _ := twoLegCompound(t, db, "GATE")
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
-	if err := d.AdvanceCompoundOrder(parent.ID); err != nil {
-		t.Fatalf("advance (leg one): %v", err)
-	}
+	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent.ID), "advance (leg one)")
 
 	// Re-drive repeatedly: the production path calls this on every block
 	// completion, so a gate that only holds on the first attempt is not a gate.
 	for range 5 {
-		if err := d.AdvanceCompoundOrder(parent.ID); err != nil {
-			t.Fatalf("advance (repeat): %v", err)
-		}
+		testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent.ID), "advance (repeat)")
 	}
 
 	if inFlight(t, db, children[1].ID) {

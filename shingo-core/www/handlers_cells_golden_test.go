@@ -19,6 +19,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"shingo/protocol/clock"
+	"shingo/protocol/testutil"
 	"shingocore/service"
 	"shingocore/store/heartbeat"
 )
@@ -63,9 +64,7 @@ func TestCellsAPI_Golden(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlersForPages(t)
 	t0 := time.Date(2026, 1, 15, 8, 0, 0, 0, time.UTC)
-	if err := db.EnsureHeartbeatPartitions(t0); err != nil {
-		t.Fatalf("partitions: %v", err)
-	}
+	testutil.MustNoErr(t, db.EnsureHeartbeatPartitions(t0), "partitions")
 	type ev struct {
 		sec     int
 		pid     int64
@@ -106,13 +105,9 @@ func TestCellsAPI_Golden(t *testing.T) {
 			t.Fatalf("ResolveCellState(%s): %v", id, err)
 		}
 		b, err := json.Marshal(s)
-		if err != nil {
-			t.Fatalf("marshal state: %v", err)
-		}
+		testutil.MustNoErr(t, err, "marshal state")
 		var v any
-		if err := json.Unmarshal(b, &v); err != nil {
-			t.Fatalf("decode state: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(b, &v), "decode state")
 		return stripIDs(v)
 	}
 	win := "?since=2026-01-15T07:59:00Z&until=2026-01-15T08:07:10Z"
@@ -122,24 +117,16 @@ func TestCellsAPI_Golden(t *testing.T) {
 		"state_unconfigured":     state("stn-p7"),
 	}
 	b, err := json.MarshalIndent(got, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	b = append(b, '\n')
 	path := filepath.Join("testdata", "cells_api_golden.json")
 	if *updateCellsGolden {
-		if err := os.MkdirAll("testdata", 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, b, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll("testdata", 0o755), "")
+		testutil.MustNoErr(t, os.WriteFile(path, b, 0o644), "")
 		return
 	}
 	want, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read golden (run with -update to create): %v", err)
-	}
+	testutil.MustNoErr(t, err, "read golden (run with -update to create)")
 	if !bytes.Equal(bytes.ReplaceAll(want, []byte("\r\n"), []byte("\n")), b) {
 		t.Errorf("cells API changed. got:\n%s", b)
 	}
@@ -157,9 +144,7 @@ func TestCellState_TargetIsTheStreamMedianWithNoTargetRow(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlersForPages(t)
 	t0 := time.Date(2026, 1, 16, 8, 0, 0, 0, time.UTC)
-	if err := db.EnsureHeartbeatPartitions(t0); err != nil {
-		t.Fatalf("partitions: %v", err)
-	}
+	testutil.MustNoErr(t, db.EnsureHeartbeatPartitions(t0), "partitions")
 	// One part a fire; gaps of 20, 20, 30 and 20 s, so the median is 20 s.
 	var evs []heartbeat.PartEvent
 	for i, sec := range []int{0, 20, 40, 70, 90} {
@@ -174,9 +159,7 @@ func TestCellState_TargetIsTheStreamMedianWithNoTargetRow(t *testing.T) {
 		t.Fatalf("fixture: the stream's median is %v, want 20s", want)
 	}
 	s, err := h.engine.HeartbeatService().ResolveCellState("stn-target", t0.Add(95*time.Second))
-	if err != nil {
-		t.Fatalf("ResolveCellState: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ResolveCellState")
 	if got := time.Duration(s.Primary.TargetCycleMS) * time.Millisecond; got != want {
 		t.Errorf("target cycle = %v, want the stream's median %v", got, want)
 	}
@@ -212,9 +195,7 @@ func TestCellsAPI_CatalogCellWithNoConfigRow(t *testing.T) {
 	prevClock := clock.Default()
 	clock.SetDefault(clock.NewManual(now))
 	t.Cleanup(func() { clock.SetDefault(prevClock) })
-	if err := db.EnsureHeartbeatPartitions(t0); err != nil {
-		t.Fatalf("partitions: %v", err)
-	}
+	testutil.MustNoErr(t, db.EnsureHeartbeatPartitions(t0), "partitions")
 
 	const stnA, stnB = "stn-cellpin-a", "stn-cellpin-b"
 	bind := func(plc string, pids ...int64) string {
@@ -223,9 +204,7 @@ func TestCellsAPI_CatalogCellWithNoConfigRow(t *testing.T) {
 			out = append(out, map[string]any{"process_id": p, "style_id": 3, "plc_name": plc, "tag_name": "T" + strconv.Itoa(i+1)})
 		}
 		b, err := json.Marshal(out)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		return string(b)
 	}
 	catalog := []struct {
@@ -271,35 +250,25 @@ func TestCellsAPI_CatalogCellWithNoConfigRow(t *testing.T) {
 	}
 	boards := h.engine.DashboardService()
 	plantBoard, err := boards.Create(service.DashboardInput{Name: "Cells pin plant", Kind: "heartbeat", Enabled: true})
-	if err != nil {
-		t.Fatalf("plant board: %v", err)
-	}
+	testutil.MustNoErr(t, err, "plant board")
 	stationBoard, err := boards.Create(service.DashboardInput{Name: "Cells pin station", Kind: "heartbeat", Enabled: true,
 		Stations: []string{stnA},
 		Config:   json.RawMessage(`{"cells":{"PLC-ALPHA":{"name":"Alpha line"},"PLC-BRAVO":{"hide":true}}}`)})
-	if err != nil {
-		t.Fatalf("station board: %v", err)
-	}
+	testutil.MustNoErr(t, err, "station board")
 
 	// The input this pins is the absence of a cell_config row: say so, and
 	// stay true once the table itself is gone.
 	var configTable *string
-	if err := db.QueryRow(`SELECT to_regclass('public.cell_config')::text`).Scan(&configTable); err != nil {
-		t.Fatalf("look for cell_config: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT to_regclass('public.cell_config')::text`).Scan(&configTable), "look for cell_config")
 	if configTable != nil {
 		var rows int
-		if err := db.QueryRow(`SELECT count(*) FROM cell_config`).Scan(&rows); err != nil {
-			t.Fatalf("count cell_config: %v", err)
-		}
+		testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM cell_config`).Scan(&rows), "count cell_config")
 		if rows != 0 {
 			t.Fatalf("fixture: cell_config holds %d rows; this pins the answer with none", rows)
 		}
 	}
 	var catalogRows int
-	if err := db.QueryRow(`SELECT count(*) FROM edge_cells WHERE station_uid IN ($1, $2)`, stnA, stnB).Scan(&catalogRows); err != nil {
-		t.Fatalf("count edge_cells: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM edge_cells WHERE station_uid IN ($1, $2)`, stnA, stnB).Scan(&catalogRows), "count edge_cells")
 	if catalogRows != len(catalog) {
 		t.Fatalf("fixture: edge_cells holds %d rows for the two stations, want %d", catalogRows, len(catalog))
 	}
@@ -344,9 +313,7 @@ func TestCellsAPI_CatalogCellWithNoConfigRow(t *testing.T) {
 			"stops_PLC-ALPHA":        get("/api/cells/PLC-ALPHA/stops"),
 		}
 		b, err := json.MarshalIndent(got, "", "  ")
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		return append(b, '\n')
 	}
 	b := render()
@@ -365,9 +332,7 @@ func TestCellsAPI_CatalogCellWithNoConfigRow(t *testing.T) {
 		Subs    []int64 `json:"sub_process_ids"`
 		Name    string  `json:"display_name"`
 	}
-	if err := json.Unmarshal(read("/api/cells"), &listed); err != nil {
-		t.Fatalf("decode /api/cells: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(read("/api/cells"), &listed), "decode /api/cells")
 	lines := []string{}
 	for _, c := range listed {
 		lines = append(lines, fmt.Sprintf("%s %s %s %d %v", c.Station, c.CellID, c.Name, c.Primary, c.Subs))
@@ -384,24 +349,16 @@ func TestCellsAPI_CatalogCellWithNoConfigRow(t *testing.T) {
 
 	path := filepath.Join("testdata", "cells_api_catalog_golden.json")
 	if *updateCellsGolden {
-		if err := os.WriteFile(path, b, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.WriteFile(path, b, 0o644), "")
 		return
 	}
 	want, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read golden (run with -update to create): %v", err)
-	}
+	testutil.MustNoErr(t, err, "read golden (run with -update to create)")
 	if !bytes.Equal(bytes.ReplaceAll(want, []byte("\r\n"), []byte("\n")), b) {
 		// Name the reads that changed, and show only those.
 		var wantBy, gotBy map[string]any
-		if err := json.Unmarshal(want, &wantBy); err != nil {
-			t.Fatalf("decode golden: %v", err)
-		}
-		if err := json.Unmarshal(b, &gotBy); err != nil {
-			t.Fatalf("decode answer: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(want, &wantBy), "decode golden")
+		testutil.MustNoErr(t, json.Unmarshal(b, &gotBy), "decode answer")
 		changed := map[string]any{}
 		for k, v := range gotBy {
 			if w, ok := wantBy[k]; !ok || !reflect.DeepEqual(w, v) {
@@ -414,9 +371,7 @@ func TestCellsAPI_CatalogCellWithNoConfigRow(t *testing.T) {
 			}
 		}
 		shown, err := json.MarshalIndent(changed, "", "  ")
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		t.Errorf("a cell surface answers differently for a catalog cell with no cell_config row. "+
 			"If that is intended it is a behaviour change to name; then regenerate with "+
 			"go test -tags=docker -run TestCellsAPI_CatalogCellWithNoConfigRow ./www/ -update. "+

@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/service"
 	"shingocore/store/plantclaims"
@@ -50,21 +51,15 @@ func TestHandlePlantClaims_MirrorRebuildAfterWipe(t *testing.T) {
 
 	// Sanity: dirty index reflects both processes before the wipe.
 	idx, err := plantClaimsDirtyIndex(db.DB)
-	if err != nil {
-		t.Fatalf("dirty index before wipe: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dirty index before wipe")
 	if got := payloadTargets(idx, "BIN-A"); !reflect.DeepEqual(got, []string{"SNF2|A"}) {
 		t.Fatalf("dirty index BIN-A before wipe = %v, want [SNF2|A]", got)
 	}
 
 	// Wipe the mirror — a late-joining Core starts empty.
-	if err := db.WipePlantClaims(); err != nil {
-		t.Fatalf("wipe: %v", err)
-	}
+	testutil.MustNoErr(t, db.WipePlantClaims(), "wipe")
 	idx, err = plantClaimsDirtyIndex(db.DB)
-	if err != nil {
-		t.Fatalf("dirty index after wipe: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dirty index after wipe")
 	if len(idx) != 0 {
 		t.Fatalf("dirty index after wipe = %v, want empty", idx)
 	}
@@ -83,9 +78,7 @@ func TestHandlePlantClaims_MirrorRebuildAfterWipe(t *testing.T) {
 	)
 
 	idx, err = plantClaimsDirtyIndex(db.DB)
-	if err != nil {
-		t.Fatalf("dirty index after rebuild: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dirty index after rebuild")
 	// BIN-A → SNF2|A ; BIN-B → SNF2|B ; BIN-C and BIN-D → SNF3|X (allowed-set match).
 	for payload, want := range map[string]string{
 		"BIN-A": "SNF2|A", "BIN-B": "SNF2|B", "BIN-C": "SNF3|X", "BIN-D": "SNF3|X",
@@ -115,9 +108,7 @@ func TestHandlePlantClaims_PerProcessReplaceIsAuthoritative(t *testing.T) {
 	}))
 
 	idx, err := plantClaimsDirtyIndex(db.DB)
-	if err != nil {
-		t.Fatalf("dirty index: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dirty index")
 	if got := payloadTargets(idx, "BIN-B"); len(got) != 0 {
 		t.Errorf("BIN-B after style B removed = %v, want empty (process replace must drop it)", got)
 	}
@@ -143,9 +134,7 @@ func TestHandlePlantClaims_StaleSnapshotIgnored(t *testing.T) {
 	}))
 
 	idx, err := plantClaimsDirtyIndex(db.DB)
-	if err != nil {
-		t.Fatalf("dirty index: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dirty index")
 	if _, stale := idx["OLD"]; stale {
 		t.Errorf("stale snapshot (config_gen 3) was applied over newer (5); mirror has OLD")
 	}
@@ -168,9 +157,7 @@ func TestHandlePlantClaims_EmptyProcessClearsMirror(t *testing.T) {
 	svc.HandlePlantClaims(nil, plantClaimsReport("SNF2", 2, nil))
 
 	idx, err := plantClaimsDirtyIndex(db.DB)
-	if err != nil {
-		t.Fatalf("dirty index: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dirty index")
 	if len(idx) != 0 {
 		t.Errorf("dirty index after empty process publish = %v, want empty", idx)
 	}
@@ -216,9 +203,7 @@ func TestPlantClaimsMirror_MigrationIdempotent(t *testing.T) {
 		}
 	}
 	// Recreate them in their migrated shape, as a re-migrate would.
-	if err := reseedMirrorTables(db.DB); err != nil {
-		t.Fatalf("re-create mirror tables: %v", err)
-	}
+	testutil.MustNoErr(t, reseedMirrorTables(db.DB), "re-create mirror tables")
 
 	// "Up" again: re-apply the snapshot.
 	svc.HandlePlantClaims(nil, plantClaimsReport("SNF2", 1, []styleSpec{
@@ -226,9 +211,7 @@ func TestPlantClaimsMirror_MigrationIdempotent(t *testing.T) {
 	}))
 
 	idx, err := plantClaimsDirtyIndex(db.DB)
-	if err != nil {
-		t.Fatalf("dirty index after reseed: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dirty index after reseed")
 	if got := payloadTargets(idx, "BIN-A"); !reflect.DeepEqual(got, []string{"SNF2|A"}) {
 		t.Errorf("BIN-A after down/up cycle = %v, want [SNF2|A]", got)
 	}
@@ -374,9 +357,7 @@ func TestHandlePlantClaims_MirrorsTheRunningStyle(t *testing.T) {
 	}))
 
 	active, err := sourceability.ActiveStyles(db.DB)
-	if err != nil {
-		t.Fatalf("ActiveStyles: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ActiveStyles")
 	if got := active["SNF2"]; got != "SYN-PART11E.95" {
 		t.Fatalf("running style = %q, want SYN-PART11E.95", got)
 	}
@@ -400,9 +381,7 @@ func TestHandlePlantClaims_NoActiveStyleIsNotGuessed(t *testing.T) {
 	}))
 
 	active, err := sourceability.ActiveStyles(db.DB)
-	if err != nil {
-		t.Fatalf("ActiveStyles: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ActiveStyles")
 	if got, ok := active["P47"]; ok {
 		t.Fatalf("running style = %q, want absent — no style was marked active", got)
 	}
@@ -430,9 +409,7 @@ func TestHandlePlantClaims_ActiveStyleFollowsAChangeover(t *testing.T) {
 	svc.HandlePlantClaims(nil, plantClaimsReport("SNF4", 2, after))
 
 	active, err := sourceability.ActiveStyles(db.DB)
-	if err != nil {
-		t.Fatalf("ActiveStyles: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ActiveStyles")
 	if got := active["SNF4"]; got != "B" {
 		t.Fatalf("running style after changeover = %q, want B", got)
 	}
@@ -507,9 +484,7 @@ func TestHandlePlantClaims_AnOlderEdgeLandsBlankLegs(t *testing.T) {
 	}
 	// And the rest of the mirror is untouched by their absence.
 	idx, err := plantClaimsDirtyIndex(db.DB)
-	if err != nil {
-		t.Fatalf("dirty index: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dirty index")
 	if got := payloadTargets(idx, "BIN-A"); !reflect.DeepEqual(got, []string{"SNF8|A"}) {
 		t.Errorf("dirty index BIN-A = %v, want [SNF8|A] — blank legs must not disturb sourceability", got)
 	}
@@ -537,15 +512,11 @@ func TestHandlePlantClaims_LegsDoNotDirtyTheRecompute(t *testing.T) {
 
 	svc.HandlePlantClaims(nil, withLegs(1, "SMN_SYN_A"))
 	before, err := plantClaimsDirtyIndex(db.DB)
-	if err != nil {
-		t.Fatalf("dirty index before: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dirty index before")
 
 	svc.HandlePlantClaims(nil, withLegs(2, "SMN_SYN_C"))
 	after, err := plantClaimsDirtyIndex(db.DB)
-	if err != nil {
-		t.Fatalf("dirty index after: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dirty index after")
 
 	if !reflect.DeepEqual(before, after) {
 		t.Errorf("moving a leg changed the dirty index:\n before: %v\n after:  %v", before, after)

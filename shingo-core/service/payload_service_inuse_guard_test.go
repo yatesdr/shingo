@@ -145,9 +145,7 @@ func TestPayloadService_ExistingOrphanIsLeftAlone(t *testing.T) {
 	b := binCarrying(t, db, "GUARD-BIN-5", "NEVER-EXISTED")
 
 	got, err := db.GetBin(b.ID)
-	if err != nil {
-		t.Fatalf("GetBin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetBin")
 	if got.PayloadCode != "NEVER-EXISTED" {
 		t.Fatalf("payload_code = %q, want the orphan preserved", got.PayloadCode)
 	}

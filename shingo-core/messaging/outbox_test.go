@@ -79,9 +79,7 @@ func TestCoreOutboxStore_ListPendingOutbox_ConvertsFields(t *testing.T) {
 	testutil.MustNoErr(t, db.EnqueueOutbox("other.topic", []byte(`{"b":2}`), "order.update", "line-2"), "enqueue")
 
 	msgs, err := adapter.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list pending: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list pending")
 	if len(msgs) != 2 {
 		t.Fatalf("len = %d, want 2", len(msgs))
 	}
@@ -122,9 +120,7 @@ func TestCoreOutboxStore_ListPendingOutbox_EmptyTable(t *testing.T) {
 	adapter := &coreOutboxStore{db: db}
 
 	msgs, err := adapter.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list pending: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list pending")
 	if len(msgs) != 0 {
 		t.Fatalf("len = %d, want 0", len(msgs))
 	}
@@ -149,9 +145,7 @@ func TestCoreOutboxStore_ListPendingOutbox_HonoursLimit(t *testing.T) {
 	}
 
 	msgs, err := adapter.ListPendingOutbox(3)
-	if err != nil {
-		t.Fatalf("list pending: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list pending")
 	if len(msgs) != 3 {
 		t.Fatalf("len = %d, want 3 (limit)", len(msgs))
 	}
@@ -168,9 +162,7 @@ func TestCoreOutboxStore_AckOutbox_RemovesFromPending(t *testing.T) {
 	testutil.MustNoErr(t, db.EnqueueOutbox("shingo.dispatch", []byte(`{}`), "order.ack", "line-1"), "enqueue")
 
 	msgs, err := adapter.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list pending: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list pending")
 	if len(msgs) != 2 {
 		t.Fatalf("pre-ack pending = %d, want 2", len(msgs))
 	}
@@ -178,9 +170,7 @@ func TestCoreOutboxStore_AckOutbox_RemovesFromPending(t *testing.T) {
 	testutil.MustNoErr(t, adapter.AckOutbox(msgs[0].ID), "ack")
 
 	after, err := adapter.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list pending after ack: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list pending after ack")
 	if len(after) != 1 {
 		t.Fatalf("post-ack pending = %d, want 1", len(after))
 	}
@@ -241,18 +231,14 @@ func TestCoreOutboxStore_PurgeOldOutbox_RemovesSentMessages(t *testing.T) {
 	// using a negative duration (cutoff = now + margin) is the most
 	// reliable way to ensure sent_at < cutoff without a >1s sleep.
 	n, err := adapter.PurgeOldOutbox(-1*time.Minute, -1*time.Minute)
-	if err != nil {
-		t.Fatalf("purge: %v", err)
-	}
+	testutil.MustNoErr(t, err, "purge")
 	if n != 1 {
 		t.Errorf("purged count = %d, want 1", n)
 	}
 
 	// The remaining (unacked) message should still be pending.
 	remaining, err := adapter.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list pending after purge: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list pending after purge")
 	if len(remaining) != 1 {
 		t.Fatalf("remaining pending = %d, want 1", len(remaining))
 	}
@@ -278,9 +264,7 @@ func TestCoreOutboxStore_PurgeOldOutbox_PreservesRecentSends(t *testing.T) {
 	testutil.MustNoErr(t, adapter.AckOutbox(pending[0].ID), "ack")
 
 	n, err := adapter.PurgeOldOutbox(24*time.Hour, outbox.DeadLetterRetentionPeriod)
-	if err != nil {
-		t.Fatalf("purge: %v", err)
-	}
+	testutil.MustNoErr(t, err, "purge")
 	if n != 0 {
 		t.Errorf("purged count = %d, want 0 (retention window covers send)", n)
 	}
@@ -317,9 +301,7 @@ func TestNewOutboxDrainer_DrainIsNoOpWhenPublisherNotConnected(t *testing.T) {
 
 	// Pending row should still be there, untouched.
 	pending, err := adapter.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list pending: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list pending")
 	if len(pending) != 1 {
 		t.Fatalf("pending = %d, want 1 (drain should not run while disconnected)", len(pending))
 	}

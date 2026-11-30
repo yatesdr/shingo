@@ -137,9 +137,7 @@ func loadTestTemplates(t *testing.T, h *Handlers) {
 	base := template.New("").Funcs(templateFuncs(nil))
 	base = template.Must(base.ParseFS(templateFS, "templates/layout.html", "templates/partials/*.html"))
 	pages, err := fs.Glob(templateFS, "templates/*.html")
-	if err != nil {
-		t.Fatalf("glob templates: %v", err)
-	}
+	testutil.MustNoErr(t, err, "glob templates")
 	for _, p := range pages {
 		name := p[len("templates/"):]
 		if name == "layout.html" {
@@ -226,16 +224,12 @@ func TestApiListManifest_HappyPath(t *testing.T) {
 	sd := testdb.SetupStandardData(t, db)
 
 	// Seed 2 manifest items.
-	if err := db.CreatePayloadManifestItem(&payloads.ManifestItem{
+	testutil.MustNoErr(t, db.CreatePayloadManifestItem(&payloads.ManifestItem{
 		PayloadID: sd.Payload.ID, PartNumber: "P1", PartsPerCycle: 3,
-	}, ""); err != nil {
-		t.Fatalf("create manifest item: %v", err)
-	}
-	if err := db.CreatePayloadManifestItem(&payloads.ManifestItem{
+	}, ""), "create manifest item")
+	testutil.MustNoErr(t, db.CreatePayloadManifestItem(&payloads.ManifestItem{
 		PayloadID: sd.Payload.ID, PartNumber: "P2", PartsPerCycle: 5,
-	}, ""); err != nil {
-		t.Fatalf("create manifest item: %v", err)
-	}
+	}, ""), "create manifest item")
 
 	rec := getPlain(t, h.apiListManifest, "/api/payloads/manifest?id="+fmt.Sprint(sd.Payload.ID))
 	if rec.Code != http.StatusOK {
@@ -281,9 +275,7 @@ func TestApiCreateManifestItem_HappyPath(t *testing.T) {
 
 	// Verify persistence.
 	items, err := db.ListPayloadManifest(sd.Payload.ID)
-	if err != nil {
-		t.Fatalf("list manifest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list manifest")
 	found := false
 	for _, it := range items {
 		if it.PartNumber == "PART-X" && it.PartsPerCycle == 7 {

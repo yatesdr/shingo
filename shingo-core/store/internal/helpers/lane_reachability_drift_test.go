@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // siblingDepthComparison matches a depth comparison against another node's depth
@@ -46,9 +48,7 @@ var exemptDirs = []string{
 func TestReachabilityHasExactlyOneSpelling(t *testing.T) {
 	t.Parallel()
 	root, err := moduleRoot()
-	if err != nil {
-		t.Fatalf("resolve module root: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve module root")
 
 	var found []string
 	fset := token.NewFileSet()

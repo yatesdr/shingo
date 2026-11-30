@@ -9,6 +9,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/eventbus"
+	"shingo/protocol/testutil"
 	"shingocore/dispatch"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
@@ -64,9 +65,7 @@ func TestCompound_OperatorCancelMidDig_ParentIsTornDownFirst(t *testing.T) {
 
 	parent := testdb.RequireOrderStatus(t, db, "cancelord-dig", dispatch.StatusReshuffling)
 	children, err := db.ListChildOrders(parent.ID)
-	if err != nil {
-		t.Fatalf("list children: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list children")
 	if len(children) < 2 {
 		t.Fatalf("fixture: expected several legs under the dig, got %d — with one leg there is no "+
 			"half-way for an observer to catch", len(children))
@@ -79,9 +78,7 @@ func TestCompound_OperatorCancelMidDig_ParentIsTornDownFirst(t *testing.T) {
 	// The first leg is out and its robot is moving: the operator is cancelling a
 	// dig that is genuinely under way, not a plan on paper.
 	first, err := db.GetOrder(children[0].ID)
-	if err != nil {
-		t.Fatalf("get first leg: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get first leg")
 	if first.VendorOrderID == "" {
 		t.Fatal("fixture: the first leg was never dispatched")
 	}
@@ -166,9 +163,7 @@ func TestCompound_OperatorCancelMidDig_ParentIsTornDownFirst(t *testing.T) {
 			"and an observer of the teardown turned it into a fault report")
 	}
 	final, err := db.GetOrder(parent.ID)
-	if err != nil {
-		t.Fatalf("read the parent back: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the parent back")
 	if final.Status != protocol.StatusCancelled {
 		t.Errorf("parent finished %q, want %q", final.Status, protocol.StatusCancelled)
 	}

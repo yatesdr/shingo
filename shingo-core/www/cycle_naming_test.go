@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestCycleNamesOneMeasurement pins that "cycle" names one measurement: exactly
@@ -17,9 +19,7 @@ import (
 // robot's journey, under the same word: two grains, two tables, no shared key.
 func TestCycleNamesOneMeasurement(t *testing.T) {
 	src, err := os.ReadFile("router.go")
-	if err != nil {
-		t.Fatalf("read router.go: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read router.go")
 
 	// r.Get("/path", ...), r.Post(...), and so on — path literals only.
 	routePat := regexp.MustCompile(`r\.(?:Get|Post|Put|Patch|Delete|Head|Handle)\("([^"]+)"`)

@@ -297,9 +297,7 @@ func TestLifecycle_ConfirmReceipt_AlreadyCompleted(t *testing.T) {
 	reloaded, _ := db.GetOrder(ord.ID)
 
 	ok, err := lc.ConfirmReceipt(reloaded, "edge.test", "confirmed", 1)
-	if err != nil {
-		t.Fatalf("ConfirmReceipt on completed order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ConfirmReceipt on completed order")
 	if ok {
 		t.Error("ConfirmReceipt returned ok=true for already-completed order, want false")
 	}
@@ -315,9 +313,7 @@ func TestLifecycle_ConfirmReceipt_DeliveredToConfirmed(t *testing.T) {
 	ord := makeOrderAt(t, db, "confirm-1", StatusDelivered)
 
 	ok, err := lc.ConfirmReceipt(ord, "edge.test", "confirmed", 5)
-	if err != nil {
-		t.Fatalf("ConfirmReceipt: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ConfirmReceipt")
 	if !ok {
 		t.Error("ConfirmReceipt returned ok=false for valid Delivered order")
 	}
@@ -504,9 +500,7 @@ func TestActionMap_ReshufflingToQueued_FiresRequeued(t *testing.T) {
 	lc, emitter := newLifecycleForTest(t, db)
 
 	ord := makeOrderAt(t, db, "actionmap-resh-to-queued", StatusReshuffling)
-	if err := lc.ResumeCompound(ord); err != nil {
-		t.Fatalf("ResumeCompound: %v", err)
-	}
+	testutil.MustNoErr(t, lc.ResumeCompound(ord), "ResumeCompound")
 
 	persisted, err := db.GetOrder(ord.ID)
 	testutil.MustNoErr(t, err, "reload order")

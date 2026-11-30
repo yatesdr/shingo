@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // The fixture is a trimmed slice of Springfield's real SPRAMRMAP, pulled
@@ -15,13 +17,9 @@ import (
 func load(t *testing.T) *Map {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.FromSlash("testdata/spramrmap-trimmed.json"))
-	if err != nil {
-		t.Fatalf("read fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read fixture")
 	m, err := Parse(raw)
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse")
 	return m
 }
 
@@ -117,9 +115,7 @@ func TestParse_AreaClassesMatchTheAlarmText(t *testing.T) {
 // finding.
 func TestParse_ScanCloudIsNotTheReflectorList(t *testing.T) {
 	raw, err := os.ReadFile(filepath.FromSlash("testdata/spramrmap-trimmed.json"))
-	if err != nil {
-		t.Fatalf("read fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read fixture")
 	// The fixture keeps three rssiPosList entries precisely so this can be
 	// asserted rather than assumed.
 	if !contains(raw, []byte("rssiPosList")) {
@@ -127,9 +123,7 @@ func TestParse_ScanCloudIsNotTheReflectorList(t *testing.T) {
 			"guard is untested")
 	}
 	m, err := Parse(raw)
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse")
 	if len(m.Reflectors) != 71 {
 		t.Errorf("reflectors = %d, want 71 — anything larger means rssiPosList "+
 			"or normalPosList leaked into the reflector list", len(m.Reflectors))

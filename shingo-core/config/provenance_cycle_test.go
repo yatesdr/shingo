@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // provenance_cycle_test.go — enforcement for the 5.10 constants.
@@ -93,9 +94,7 @@ func TestCycleFlushIntervalMatchesEdge(t *testing.T) {
 // VERIFIED RED BY: dropping the CycleSpreadMultiple clause from Validate — the
 // "degenerate" and "below one" cases were both accepted.
 func TestValidateRejectsADegenerateSpreadMultiple(t *testing.T) {
-	if err := DisplayDefaults().Validate(); err != nil {
-		t.Fatalf("shipped defaults do not validate: %v", err)
-	}
+	testutil.MustNoErr(t, DisplayDefaults().Validate(), "shipped defaults do not validate")
 	for _, tc := range []struct {
 		name         string
 		k            float64

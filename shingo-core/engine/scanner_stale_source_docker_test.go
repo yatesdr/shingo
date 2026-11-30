@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/dispatch"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
@@ -38,9 +39,7 @@ func TestScanner_AGatedRetrieveIsClassifiedOnTheSourceTheScannerFilled(t *testin
 	eng.RunFulfillmentScan()
 
 	got, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	if got.SourceNode != slots[0].Name {
 		t.Fatalf("fixture: the scanner sourced %q, want %s — the rest is about that source", got.SourceNode,
 			slots[0].Name)

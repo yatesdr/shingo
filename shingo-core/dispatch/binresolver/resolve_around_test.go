@@ -3,6 +3,7 @@ package binresolver
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/store/nodes"
 	"shingocore/store/reservations"
 )
@@ -47,9 +48,7 @@ func TestResolveStore_ResolveAround_PrefersCompatibleLane(t *testing.T) {
 
 		gr := &GroupResolver{DB: f}
 		res, err := gr.ResolveStore(group, "", UnknownBinType("test: caller names no carrier"), reservations.Anyone)
-		if err != nil {
-			t.Fatalf("ResolveStore: %v", err)
-		}
+		testutil.MustNoErr(t, err, "ResolveStore")
 		return res.Node
 	}
 

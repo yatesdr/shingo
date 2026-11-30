@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/domain"
 	"shingocore/internal/testdb"
 	"shingocore/store"
@@ -95,9 +96,7 @@ func dropoffStep(node string) string {
 func seedBins(t *testing.T, db *store.DB, label string, ids ...int64) {
 	t.Helper()
 	bt := &bins.BinType{Code: fmt.Sprintf("SOAKRES-%s", label), Description: "residence fixture"}
-	if err := db.CreateBinType(bt); err != nil {
-		t.Fatalf("create bin type: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateBinType(bt), "create bin type")
 	for _, b := range ids {
 		if _, err := db.DB.Exec(
 			`INSERT INTO bins (id, bin_type_id, label, status) VALUES ($1, $2, $3, 'available')`,

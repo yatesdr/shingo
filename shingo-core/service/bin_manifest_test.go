@@ -121,9 +121,7 @@ func TestBinManifestService_ClearForReuse(t *testing.T) {
 
 	// Verify cleared state
 	got, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("get bin after clear: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin after clear")
 	if got.PayloadCode != "" {
 		t.Errorf("PayloadCode = %q, want empty", got.PayloadCode)
 	}
@@ -162,9 +160,7 @@ func TestBinManifestService_ClearForReuse_MakesVisibleToFindEmpty(t *testing.T) 
 
 	// Now FindEmptyCompatibleBin should find it
 	found, err := db.FindEmptyCompatibleBin(sd.Payload.Code, "", 0, bins.EmptyFence{}, reservations.Anyone, domain.Height{})
-	if err != nil {
-		t.Fatalf("FindEmptyCompatibleBin after clear: %v", err)
-	}
+	testutil.MustNoErr(t, err, "FindEmptyCompatibleBin after clear")
 	if found.ID != bin.ID {
 		t.Errorf("found bin %d, want %d", found.ID, bin.ID)
 	}
@@ -184,18 +180,12 @@ func TestBinManifestService_ClearForReuse_SetsBinTypeID(t *testing.T) {
 	origTypeID := bin.BinTypeID
 
 	before, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("get bin pre-clear: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin pre-clear")
 	newEpoch, err := svc.ClearForReuse(bin.ID, &dunnage.ID, protocol.DeclaredByLifecycle)
-	if err != nil {
-		t.Fatalf("ClearForReuse with binTypeID: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ClearForReuse with binTypeID")
 
 	after, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("get bin post-clear: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin post-clear")
 	if after.PayloadCode != "" {
 		t.Errorf("PayloadCode = %q, want empty (manifest not cleared)", after.PayloadCode)
 	}
@@ -239,9 +229,7 @@ func TestBinManifestService_ClearForReuse_NilLeavesTypeUnchanged(t *testing.T) {
 	}
 
 	after, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("get bin post-clear: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin post-clear")
 	if after.BinTypeID != wantTypeID {
 		t.Errorf("BinTypeID = %d, want %d (nil must leave type unchanged)", after.BinTypeID, wantTypeID)
 	}
@@ -908,9 +896,7 @@ func TestBinManifestService_SyncOrClearForReleased_NoTemplatePreservesManifest(t
 		t.Fatal("Manifest = nil; the prior manifest must be preserved, not cleared")
 	}
 	parsed, err := got.ParseManifest()
-	if err != nil {
-		t.Fatalf("parse manifest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse manifest")
 	if len(parsed.Items) != 1 {
 		t.Fatalf("manifest items = %d, want 1 (the prior list, preserved). An empty manifest "+
 			"here is a bin that books nothing to CMS and reports as having crossed nothing.",
@@ -960,9 +946,7 @@ func TestBinManifestService_SyncOrClearForReleased_PositiveSyncsUOP(t *testing.T
 		t.Fatal("Manifest = nil; want a reconstructed manifest")
 	}
 	parsed, err := got.ParseManifest()
-	if err != nil {
-		t.Fatalf("parse manifest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse manifest")
 	if len(parsed.Items) != 1 {
 		t.Fatalf("manifest items = %d, want 1 (the template has one line)", len(parsed.Items))
 	}
@@ -1103,9 +1087,7 @@ func TestBinManifestService_SyncOrClearForReleased_ActorOnAuditRow(t *testing.T)
 		WHERE entity_type='bin' AND action='released_empty' AND entity_id IN ($1, $2)
 		ORDER BY id`,
 		binNamed.ID, binSystem.ID)
-	if err != nil {
-		t.Fatalf("query audit_log: %v", err)
-	}
+	testutil.MustNoErr(t, err, "query audit_log")
 	defer rows.Close()
 	seen := map[int64]string{}
 	for rows.Next() {
@@ -1176,10 +1158,8 @@ func TestBinManifestService_SetFromTemplate(t *testing.T) {
 
 	// Audit row must exist with op=set_for_production.
 	var auditCount int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger
-		WHERE bin_id=$1 AND op='set_for_production'`, bin.ID).Scan(&auditCount); err != nil {
-		t.Fatalf("read audit: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger
+		WHERE bin_id=$1 AND op='set_for_production'`, bin.ID).Scan(&auditCount), "read audit")
 	if auditCount != 1 {
 		t.Errorf("set_for_production audit rows = %d, want 1 (Item 19: SetFromTemplate must audit)",
 			auditCount)
@@ -1228,10 +1208,8 @@ func TestRegression_ReleaseUnderpack_BinClearsToZero(t *testing.T) {
 	claimBinForTest(t, db, bin.ID, order.ID)
 
 	zero := 0
-	if err := svc.SyncOrClearForReleased(bin.ID, order.ID, &zero,
-		protocol.DispositionReleaseUnderpack, "operator-x"); err != nil {
-		t.Fatalf("SyncOrClearForReleased underpack: %v", err)
-	}
+	testutil.MustNoErr(t, svc.SyncOrClearForReleased(bin.ID, order.ID, &zero,
+		protocol.DispositionReleaseUnderpack, "operator-x"), "SyncOrClearForReleased underpack")
 
 	got, _ := db.GetBin(bin.ID)
 	if got.PayloadCode != "" {
@@ -1265,10 +1243,8 @@ func TestRegression_ReleaseUnderpack_AuditRecordsMissingDelta(t *testing.T) {
 	claimBinForTest(t, db, bin.ID, order.ID)
 
 	zero := 0
-	if err := svc.SyncOrClearForReleased(bin.ID, order.ID, &zero,
-		protocol.DispositionReleaseUnderpack, "operator-y"); err != nil {
-		t.Fatalf("SyncOrClearForReleased underpack: %v", err)
-	}
+	testutil.MustNoErr(t, svc.SyncOrClearForReleased(bin.ID, order.ID, &zero,
+		protocol.DispositionReleaseUnderpack, "operator-y"), "SyncOrClearForReleased underpack")
 
 	// The audit row must use OpReleasedUnderpack so a forensics
 	// query can target underpack events specifically.
@@ -1278,11 +1254,9 @@ func TestRegression_ReleaseUnderpack_AuditRecordsMissingDelta(t *testing.T) {
 		afterUOP  int
 		actor     string
 	)
-	if err := db.QueryRow(`SELECT op, before_uop, after_uop, actor
+	testutil.MustNoErr(t, db.QueryRow(`SELECT op, before_uop, after_uop, actor
 		FROM bin_uop_ledger WHERE bin_id=$1 AND op=$2`,
-		bin.ID, audit.OpReleasedUnderpack).Scan(&op, &beforeUOP, &afterUOP, &actor); err != nil {
-		t.Fatalf("read released_underpack audit row: %v", err)
-	}
+		bin.ID, audit.OpReleasedUnderpack).Scan(&op, &beforeUOP, &afterUOP, &actor), "read released_underpack audit row")
 	if beforeUOP != expectedAtClick {
 		t.Errorf("before_uop = %d, want %d (system's expected count at click time)",
 			beforeUOP, expectedAtClick)
@@ -1302,10 +1276,8 @@ func TestRegression_ReleaseUnderpack_AuditRecordsMissingDelta(t *testing.T) {
 	// And NO released_empty audit row should exist for this bin —
 	// underpack is its own thing, not an extra event.
 	var emptyCount int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger
-		WHERE bin_id=$1 AND op=$2`, bin.ID, audit.OpReleasedEmpty).Scan(&emptyCount); err != nil {
-		t.Fatalf("count released_empty rows: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger
+		WHERE bin_id=$1 AND op=$2`, bin.ID, audit.OpReleasedEmpty).Scan(&emptyCount), "count released_empty rows")
 	if emptyCount != 0 {
 		t.Errorf("released_empty rows = %d, want 0 (underpack must not also write released_empty)",
 			emptyCount)
@@ -1336,10 +1308,8 @@ func TestRegression_ReleaseUnderpack_ManifestClears(t *testing.T) {
 	}
 
 	zero := 0
-	if err := svc.SyncOrClearForReleased(bin.ID, order.ID, &zero,
-		protocol.DispositionReleaseUnderpack, "operator-z"); err != nil {
-		t.Fatalf("SyncOrClearForReleased underpack: %v", err)
-	}
+	testutil.MustNoErr(t, svc.SyncOrClearForReleased(bin.ID, order.ID, &zero,
+		protocol.DispositionReleaseUnderpack, "operator-z"), "SyncOrClearForReleased underpack")
 
 	got, _ := db.GetBin(bin.ID)
 	if got.PayloadCode != "" {

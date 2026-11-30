@@ -63,9 +63,7 @@ func TestCompoundChild_IdentityIsMintedNotDerived(t *testing.T) {
 	}
 
 	children, err := db.ListChildOrders(parent.ID)
-	if err != nil {
-		t.Fatalf("list children: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list children")
 	if len(children) < 2 {
 		t.Fatalf("expected children from both plans, got %d", len(children))
 	}

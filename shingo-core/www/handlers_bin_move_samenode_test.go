@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
 	"shingocore/store/nodes"
@@ -62,13 +63,9 @@ func TestBinMove_RefusesSameNodeEvenInsideALane(t *testing.T) {
 	sd := testdb.SetupStandardData(t, db)
 
 	laneType, err := db.GetNodeTypeByCode("LANE")
-	if err != nil {
-		t.Fatalf("get LANE node type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get LANE node type")
 	lane := &nodes.Node{Name: "SAMENODE-LANE", IsSynthetic: true, NodeTypeID: &laneType.ID, Enabled: true, ParentID: testdb.MarkedGroup(t, db, "SAMENODE-LANE-GRP")}
-	if err := db.CreateNode(lane); err != nil {
-		t.Fatalf("create lane: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(lane), "create lane")
 	bin := testdb.CreateBinAtNode(t, db, sd.Payload.Code, lane.ID, "BIN-SAMENODE-LANE")
 
 	resp, status := submitRetrieveSpecific(t, h, bin.Label, lane.Name)

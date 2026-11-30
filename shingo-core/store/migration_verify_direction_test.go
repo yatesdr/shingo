@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestMigrationVerifyPredicatesAssertAbsenceWithTheAbsenceHelpers is the lint
@@ -23,9 +25,7 @@ func TestMigrationVerifyPredicatesAssertAbsenceWithTheAbsenceHelpers(t *testing.
 
 	fset := token.NewFileSet()
 	paths, err := filepath.Glob("migration_v*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	paths = append([]string{"migrations.go"}, paths...)
 	var files []*ast.File
 	for _, p := range paths {

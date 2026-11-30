@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/dispatch/binsource"
 	"shingocore/domain"
 	"shingocore/store/bins"
@@ -155,19 +156,13 @@ func TestGolden_BinTypeRule(t *testing.T) {
 	}
 
 	got, err := json.MarshalIndent(rows, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal rows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal rows")
 	got = append(got, '\n')
 
 	const goldenPath = "testdata/golden/bin_type_rule.json"
 	if *updateFlag {
-		if err := os.MkdirAll("testdata/golden", 0o755); err != nil {
-			t.Fatalf("mkdir golden: %v", err)
-		}
-		if err := os.WriteFile(goldenPath, got, 0o644); err != nil {
-			t.Fatalf("write golden: %v", err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll("testdata/golden", 0o755), "mkdir golden")
+		testutil.MustNoErr(t, os.WriteFile(goldenPath, got, 0o644), "write golden")
 		t.Logf("updated %s (%d cases)", goldenPath, len(rows))
 		return
 	}

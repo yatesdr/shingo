@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // authority_exceptions_test.go — every path that sends a robot into a lane goes
@@ -241,9 +243,7 @@ func repoRootFor(t *testing.T) string {
 	t.Helper()
 	// This package is <root>/shingo-core/dispatch.
 	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testutil.MustNoErr(t, err, "getwd")
 	return filepath.Dir(filepath.Dir(wd))
 }
 

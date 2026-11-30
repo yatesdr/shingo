@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // declaredQueueCauses reads the constant declarations out of queue_cause.go.
@@ -22,9 +23,7 @@ type declaredCause struct {
 func declaredQueueCauses(t *testing.T) []declaredCause {
 	t.Helper()
 	src, err := os.ReadFile(filepath.Join(repoRootFor(t), "shingo-core", "dispatch", "queue_cause.go"))
-	if err != nil {
-		t.Fatalf("read queue_cause.go: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read queue_cause.go")
 	re := regexp.MustCompile(`(?m)^\s*(Cause\w+)\s+QueueCause\s*=\s*"([^"]+)"`)
 	matches := re.FindAllStringSubmatch(string(src), -1)
 	if len(matches) < 20 {

@@ -58,9 +58,7 @@ func TestAdvanceCompound_CASLoserDoesNotClearWinnersOccupancy(t *testing.T) {
 
 	stealChildBeforeTheHand(t, d, db, children[0].ID, lane)
 
-	if err := d.AdvanceCompoundOrder(parent.ID); err != nil {
-		t.Fatalf("advance: %v", err)
-	}
+	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent.ID), "advance")
 
 	// The child whose CAS was lost is the one the trigger stole: leg one.
 	occ, err := reservations.OccupantsOf(db.DB, lane)
@@ -105,9 +103,7 @@ func TestAdvanceCompound_StatusWriteFailureStillReleasesOccupancy(t *testing.T) 
 		}
 	}
 
-	if err := d.AdvanceCompoundOrder(parent.ID); err != nil {
-		t.Fatalf("advance: %v", err)
-	}
+	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent.ID), "advance")
 
 	occ, err := reservations.OccupantsOf(db.DB, lane)
 	if err != nil {

@@ -37,18 +37,14 @@ func TestUpsertDemandOrigin_RevisionGuard(t *testing.T) {
 
 	first := originAt("cell|PLANT.LINE1|42|PANEL-B|supply", "aaaaaaaa-0000-0000-0000-000000000001", 1, opened)
 	first.OpenedTotal = 40
-	if err := db.UpsertDemandOrigin(first); err != nil {
-		t.Fatalf("insert rev 1: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertDemandOrigin(first), "insert rev 1")
 
 	// The close, at a higher revision — applies.
 	closeMsg := first
 	closeMsg.Revision = 2
 	closeMsg.ClosedAt = &closed
 	closeMsg.CloseReason = "recovered"
-	if err := db.UpsertDemandOrigin(closeMsg); err != nil {
-		t.Fatalf("apply rev 2: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertDemandOrigin(closeMsg), "apply rev 2")
 	got, err := db.GetDemandOrigin(first.OriginID)
 	if err != nil || got == nil {
 		t.Fatalf("read back: %v", err)
@@ -62,9 +58,7 @@ func TestUpsertDemandOrigin_RevisionGuard(t *testing.T) {
 	// would resurrect a demand that already ended.
 	stale := first
 	stale.OpenedTotal = 999
-	if err := db.UpsertDemandOrigin(stale); err != nil {
-		t.Fatalf("replay rev 1: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertDemandOrigin(stale), "replay rev 1")
 	got, _ = db.GetDemandOrigin(first.OriginID)
 	if got.ClosedAt == nil || got.CloseReason != "recovered" {
 		t.Error("a lower revision re-opened a closed episode — the guard did not hold")
@@ -77,9 +71,7 @@ func TestUpsertDemandOrigin_RevisionGuard(t *testing.T) {
 	// it is a no-op rather than a rewrite.
 	dup := closeMsg
 	dup.CloseReason = "changed-underneath"
-	if err := db.UpsertDemandOrigin(dup); err != nil {
-		t.Fatalf("redeliver rev 2: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertDemandOrigin(dup), "redeliver rev 2")
 	got, _ = db.GetDemandOrigin(first.OriginID)
 	if got.CloseReason != "recovered" {
 		t.Errorf("close_reason = %q — an equal revision must be a no-op", got.CloseReason)
@@ -97,9 +89,7 @@ func TestUpsertDemandOrigin_CloseAloneConverges(t *testing.T) {
 	only := originAt("cell|PLANT.LINE1|77|PANEL-C|supply", "aaaaaaaa-0000-0000-0000-000000000002", 4, opened)
 	only.ClosedAt = &closed
 	only.CloseReason = "recovered"
-	if err := db.UpsertDemandOrigin(only); err != nil {
-		t.Fatalf("close with no prior open: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertDemandOrigin(only), "close with no prior open")
 
 	got, err := db.GetDemandOrigin(only.OriginID)
 	if err != nil || got == nil {
@@ -124,23 +114,17 @@ func TestSupersedeOpenEpisode_YieldsToTheRealClose(t *testing.T) {
 	openedB := openedA.Add(time.Hour)
 
 	a := originAt(key, "aaaaaaaa-0000-0000-0000-00000000000a", 1, openedA)
-	if err := db.UpsertDemandOrigin(a); err != nil {
-		t.Fatalf("open A: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertDemandOrigin(a), "open A")
 
 	// B opens at a place A still holds. Without the supersede this insert
 	// violates the partial unique index and the NEWER episode is lost.
 	n, err := db.SupersedeOpenEpisode(key, "aaaaaaaa-0000-0000-0000-00000000000b", openedB)
-	if err != nil {
-		t.Fatalf("supersede: %v", err)
-	}
+	testutil.MustNoErr(t, err, "supersede")
 	if n != 1 {
 		t.Fatalf("superseded %d episodes, want 1", n)
 	}
 	b := originAt(key, "aaaaaaaa-0000-0000-0000-00000000000b", 1, openedB)
-	if err := db.UpsertDemandOrigin(b); err != nil {
-		t.Fatalf("open B after supersede: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertDemandOrigin(b), "open B after supersede")
 
 	gotA, _ := db.GetDemandOrigin(a.OriginID)
 	if gotA.CloseReason != store.CloseReasonSuperseded || gotA.ClosedAt == nil {
@@ -157,9 +141,7 @@ func TestSupersedeOpenEpisode_YieldsToTheRealClose(t *testing.T) {
 	realClose.Revision = 2
 	realClose.ClosedAt = &realClosedAt
 	realClose.CloseReason = "recovered"
-	if err := db.UpsertDemandOrigin(realClose); err != nil {
-		t.Fatalf("apply A's real close: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertDemandOrigin(realClose), "apply A's real close")
 	gotA, _ = db.GetDemandOrigin(a.OriginID)
 	if gotA.CloseReason != "recovered" {
 		t.Errorf("close_reason = %q, want \"recovered\" — the placeholder must yield to the real close",
@@ -179,9 +161,7 @@ func TestUpsertDemandOrigin_DoesNotZeroCoreOwnedFields(t *testing.T) {
 	opened := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
 
 	o := originAt("cell|PLANT.LINE1|55|PANEL-E|supply", "aaaaaaaa-0000-0000-0000-00000000000c", 1, opened)
-	if err := db.UpsertDemandOrigin(o); err != nil {
-		t.Fatalf("insert: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertDemandOrigin(o), "insert")
 	if _, err := db.Exec(
 		`UPDATE demand_origins SET signal_count = 7
 		  WHERE origin_id = $1`, o.OriginID); err != nil {
@@ -191,16 +171,12 @@ func TestUpsertDemandOrigin_DoesNotZeroCoreOwnedFields(t *testing.T) {
 	next := o
 	next.Revision = 2
 	next.RerequestCount = 3
-	if err := db.UpsertDemandOrigin(next); err != nil {
-		t.Fatalf("apply rev 2: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertDemandOrigin(next), "apply rev 2")
 
 	var signals int
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT signal_count FROM demand_origins WHERE origin_id = $1`,
-		o.OriginID).Scan(&signals); err != nil {
-		t.Fatalf("read core-owned fields: %v", err)
-	}
+		o.OriginID).Scan(&signals), "read core-owned fields")
 	if signals != 7 {
 		t.Errorf("an Edge message zeroed Core's own field: signal_count=%d", signals)
 	}

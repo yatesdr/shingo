@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/nodes"
@@ -56,20 +57,14 @@ type ppFetchCell struct {
 func ppFetchGroups(t *testing.T, db *store.DB, prefix string, r ppFetchRow) ppFetchCell {
 	t.Helper()
 	ngrp, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NGRP type")
 	group := func(name string) (*nodes.Node, []*nodes.Node) {
 		g := &nodes.Node{Name: name, IsSynthetic: true, NodeTypeID: &ngrp.ID, Enabled: true}
-		if err := db.CreateNode(g); err != nil {
-			t.Fatalf("group: %v", err)
-		}
+		testutil.MustNoErr(t, db.CreateNode(g), "group")
 		var slots []*nodes.Node
 		for i := 1; i <= 3; i++ {
 			s := &nodes.Node{Name: fmt.Sprintf("%s-S%d", name, i), ParentID: &g.ID, Enabled: true}
-			if err := db.CreateNode(s); err != nil {
-				t.Fatalf("slot: %v", err)
-			}
+			testutil.MustNoErr(t, db.CreateNode(s), "slot")
 			slots = append(slots, s)
 		}
 		return g, slots
@@ -88,13 +83,11 @@ func ppFetchGroups(t *testing.T, db *store.DB, prefix string, r ppFetchRow) ppFe
 		c.emptyID = makeEmptyBin(t, db, srcSlots[1].ID, prefix+"-EMPTY").ID
 	}
 	home := map[string]string{"source": c.src.Name, "elsewhere": c.other.Name}[r.home]
-	if err := db.ReplacePlantClaims(prefix+"-PROC",
+	testutil.MustNoErr(t, db.ReplacePlantClaims(prefix+"-PROC",
 		[]plantclaims.StyleRow{{ProcessID: prefix + "-PROC", StyleID: prefix + "-STY", ConfigGen: 1, IsActive: true}},
 		[]plantclaims.ClaimRow{{ProcessID: prefix + "-PROC", StyleID: prefix + "-STY", CoreNodeName: prefix + "-LINE",
 			Role: protocol.ClaimRoleProduce, SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "PART-X",
-			InboundSource: c.src.Name, PartialDestination: home}}, 0); err != nil {
-		t.Fatalf("the claim mirror: %v", err)
-	}
+			InboundSource: c.src.Name, PartialDestination: home}}, 0), "the claim mirror")
 	return c
 }
 
@@ -145,9 +138,7 @@ func TestProducePartialsPin_Fetch(t *testing.T) {
 			t.Parallel()
 			db := testDB(t)
 			_, lineNode, _ := testdb.SetupTestData(t, db)
-			if err := db.CreatePayload(&payloads.Payload{Code: "PART-X", UOPCapacity: 10}); err != nil {
-				t.Fatalf("PART-X payload: %v", err)
-			}
+			testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: "PART-X", UOPCapacity: 10}), "PART-X payload")
 			c := ppFetchGroups(t, db, prefix, r)
 			uuid := prefix + "-ORDER"
 			var o *orders.Order
@@ -167,14 +158,10 @@ func TestProducePartialsPin_Fetch(t *testing.T) {
 					},
 				})
 				got, err := db.GetOrderByUUID(uuid)
-				if err != nil {
-					t.Fatalf("complex order not created: %v", err)
-				}
+				testutil.MustNoErr(t, err, "complex order not created")
 				_ = d.DispatchPreparedComplex(got)
 				o, err = db.GetOrderByUUID(uuid)
-				if err != nil {
-					t.Fatalf("reload: %v", err)
-				}
+				testutil.MustNoErr(t, err, "reload")
 			} else {
 				d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 				d.HandleOrderRequest(testEnvelope(), &protocol.OrderRequest{
@@ -200,14 +187,10 @@ func TestProducePartialsPin_OldestHeldComesBackFirst(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	_, lineNode, _ := testdb.SetupTestData(t, db)
-	if err := db.CreatePayload(&payloads.Payload{Code: "PART-X", UOPCapacity: 10}); err != nil {
-		t.Fatalf("PART-X payload: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: "PART-X", UOPCapacity: 10}), "PART-X payload")
 	c := ppFetchGroups(t, db, "PPH", ppFetchRow{home: "source"})
 	slot, err := db.GetNodeByName("PPH-SRC-S3")
-	if err != nil {
-		t.Fatalf("slot: %v", err)
-	}
+	testutil.MustNoErr(t, err, "slot")
 	// The first partial: loaded an hour ago, back in its home five minutes ago.
 	// The second: loaded ten minutes ago, held for half an hour.
 	second := makeLoaderBin(t, db, "PART-X", slot.ID, "PPH-PARTIAL-2", 3, time.Now().UTC().Add(-10*time.Minute))

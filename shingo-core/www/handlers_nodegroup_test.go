@@ -44,14 +44,10 @@ func setupNodeGroupFixture(t *testing.T, db *store.DB, prefix string, slotCount 
 	t.Helper()
 
 	grpID, err := db.CreateNodeGroup("GRP-" + prefix)
-	if err != nil {
-		t.Fatalf("create node group: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node group")
 	testdb.MarkGroup(t, db, grpID)
 	laneID, err := db.AddLane(grpID, "GRP-"+prefix+"-L1")
-	if err != nil {
-		t.Fatalf("add lane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "add lane")
 
 	slots := make([]*nodes.Node, slotCount)
 	for i := 0; i < slotCount; i++ {
@@ -69,13 +65,9 @@ func setupNodeGroupFixture(t *testing.T, db *store.DB, prefix string, slotCount 
 	}
 
 	grp, err := db.GetNode(grpID)
-	if err != nil {
-		t.Fatalf("get group after create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get group after create")
 	lane, err := db.GetNode(laneID)
-	if err != nil {
-		t.Fatalf("get lane after create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get lane after create")
 	return &nodeGroupFixture{Grp: grp, Lane: lane, Slots: slots}
 }
 
@@ -96,14 +88,10 @@ type reparentFixture struct {
 func setupReparentFixture(t *testing.T, db *store.DB, prefix string) *reparentFixture {
 	t.Helper()
 	srcID, err := db.CreateNodeGroup("GRP-" + prefix + "-SRC")
-	if err != nil {
-		t.Fatalf("create src group: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create src group")
 	testdb.MarkGroup(t, db, srcID)
 	dstID, err := db.CreateNodeGroup("GRP-" + prefix + "-DST")
-	if err != nil {
-		t.Fatalf("create dst group: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create dst group")
 	testdb.MarkGroup(t, db, dstID)
 	child := &nodes.Node{
 		Name:     "NODE-" + prefix + "-CHILD",
@@ -112,13 +100,9 @@ func setupReparentFixture(t *testing.T, db *store.DB, prefix string) *reparentFi
 	}
 	testutil.MustNoErr(t, db.CreateNode(child), "create direct child")
 	srcGrp, err := db.GetNode(srcID)
-	if err != nil {
-		t.Fatalf("get src group: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get src group")
 	child, err = db.GetNode(child.ID)
-	if err != nil {
-		t.Fatalf("get direct child: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get direct child")
 	return &reparentFixture{SrcGrp: srcGrp, DstGrpID: dstID, DirectChild: child}
 }
 
@@ -219,9 +203,7 @@ func requireOutboxSubject(t *testing.T, db *store.DB, subject string) {
 	t.Helper()
 	target := "data." + subject
 	msgs, err := db.ListPendingOutbox(50)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	for _, m := range msgs {
 		if m.MsgType == target {
 			return
@@ -257,9 +239,7 @@ func TestApiCreateNodeGroup_HappyPath(t *testing.T) {
 	}
 
 	got, err := db.GetNode(resp.ID)
-	if err != nil {
-		t.Fatalf("get node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node")
 	if got.NodeTypeCode != "NGRP" {
 		t.Errorf("node_type_code: got %q, want NGRP", got.NodeTypeCode)
 	}
@@ -329,9 +309,7 @@ func TestApiAddLane_AGroupWithoutWaitingSpotsIsTold(t *testing.T) {
 	h, db := testHandlers(t)
 
 	grpID, err := db.CreateNodeGroup("GRP-NOSPOTS")
-	if err != nil {
-		t.Fatalf("create group: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create group")
 	rec := postJSON(t, h.apiAddLane, "/api/node-group/add-lane",
 		map[string]any{"group_id": grpID, "name": "GRP-NOSPOTS-L1"})
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "waiting spot") {
@@ -358,9 +336,7 @@ func TestApiAddLane_HappyPath(t *testing.T) {
 	snap := captureNodeUpdated(t, h.engine.EventBus())
 
 	grpID, err := db.CreateNodeGroup("GRP-ADDLANE")
-	if err != nil {
-		t.Fatalf("create group: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create group")
 	testdb.MarkGroup(t, db, grpID)
 
 	rec := postJSON(t, h.apiAddLane, "/api/node-group/add-lane",
@@ -378,9 +354,7 @@ func TestApiAddLane_HappyPath(t *testing.T) {
 	}
 
 	lane, err := db.GetNode(resp.ID)
-	if err != nil {
-		t.Fatalf("get lane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get lane")
 	if lane.NodeTypeCode != "LANE" {
 		t.Errorf("lane type: got %q, want LANE", lane.NodeTypeCode)
 	}
@@ -426,9 +400,7 @@ func TestApiReorderLaneSlots_HappyPath(t *testing.T) {
 	}
 
 	slots, err := db.ListLaneSlots(fx.Lane.ID)
-	if err != nil {
-		t.Fatalf("list lane slots: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list lane slots")
 	if len(slots) != 3 {
 		t.Fatalf("slot count: got %d, want 3", len(slots))
 	}
@@ -497,9 +469,7 @@ func TestApiReparentNode_NonForceBlocked(t *testing.T) {
 
 	// Zero writes: child parent unchanged, order still pending.
 	child, err := db.GetNode(fx.DirectChild.ID)
-	if err != nil {
-		t.Fatalf("get direct child: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get direct child")
 	if child.ParentID == nil || *child.ParentID != fx.SrcGrp.ID {
 		t.Errorf("child parent after 409: got %v, want unchanged %d", child.ParentID, fx.SrcGrp.ID)
 	}
@@ -544,9 +514,7 @@ func TestApiReparentNode_ForceFailsBlockedOrdersEmitsEvents(t *testing.T) {
 
 	// Child moved to new parent.
 	child, err := db.GetNode(fx.DirectChild.ID)
-	if err != nil {
-		t.Fatalf("get direct child: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get direct child")
 	if child.ParentID == nil || *child.ParentID != fx.DstGrpID {
 		t.Errorf("child parent: got %v, want %d", child.ParentID, fx.DstGrpID)
 	}
@@ -599,9 +567,7 @@ func TestApiReparentNode_HappyPathEmitsStructureChanged(t *testing.T) {
 	}
 
 	child, err := db.GetNode(fx.DirectChild.ID)
-	if err != nil {
-		t.Fatalf("get direct child: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get direct child")
 	if child.ParentID == nil || *child.ParentID != fx.DstGrpID {
 		t.Errorf("child parent: got %v, want %d", child.ParentID, fx.DstGrpID)
 	}

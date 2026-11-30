@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // TestReadLidarFrames_ThroughTheRelay pins the one path a laser frame takes:
@@ -33,9 +35,7 @@ func TestReadLidarFrames_ThroughTheRelay(t *testing.T) {
 	a := New(Config{BaseURL: srv.URL, Timeout: 5 * time.Second, DebugLog: func(string, ...any) {}})
 
 	stats, err := a.ReadLidarFrames("AMR-01")
-	if err != nil {
-		t.Fatalf("ReadLidarFrames: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReadLidarFrames")
 	if got["vehicle"] != "AMR-01" || got["port"] != float64(19204) || got["code"] != float64(1009) {
 		t.Errorf("relay request = %v, want vehicle AMR-01 port 19204 code 1009", got)
 	}

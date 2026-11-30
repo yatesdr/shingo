@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 )
 
@@ -20,13 +21,9 @@ func TestEMaintReport_ShapeIsPinned(t *testing.T) {
 	now := time.Date(2026, 10, 15, 14, 0, 0, 0, time.UTC)
 	rep := eMaintReport([]fleet.RobotStatus{{VehicleID: "AMR-01", Connected: true, OdoTotal: 82824.6}}, now, "id-1")
 	raw, err := json.Marshal(rep)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	var got map[string]any
-	if err := json.Unmarshal(raw, &got); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &got), "")
 
 	keys := func(m map[string]any) []string {
 		out := make([]string, 0, len(m))

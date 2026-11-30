@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 )
 
@@ -32,9 +33,7 @@ func TestStationDoors_CallTheBinHook(t *testing.T) {
 		t.Fatalf("LoadAtLine: %v", err)
 	}
 	loaded, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("read bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read bin")
 	if _, err := svc.RecordCount(loaded, 4, "operator-under-test"); err != nil {
 		t.Fatalf("RecordCount: %v", err)
 	}

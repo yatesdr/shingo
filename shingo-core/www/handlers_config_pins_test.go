@@ -135,9 +135,7 @@ func pinBaselineConfig() *config.Config {
 func newConfigPinHandlers(t *testing.T, cfg *config.Config) (*Handlers, *configPinEngine) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte(configPinSeed), 0644); err != nil {
-		t.Fatalf("seed config file: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(path, []byte(configPinSeed), 0644), "seed config file")
 	e := &configPinEngine{cfg: cfg, path: path}
 	return &Handlers{engine: e, orchestration: e, boot: takeBootSnapshot(cfg), pingDB: e.ping}, e
 }
@@ -147,13 +145,9 @@ func newConfigPinHandlers(t *testing.T, cfg *config.Config) (*Handlers, *configP
 func pinYAML(t *testing.T, path, key string) string {
 	t.Helper()
 	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read config file: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read config file")
 	var doc map[string]any
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		t.Fatalf("parse written yaml: %v", err)
-	}
+	testutil.MustNoErr(t, yaml.Unmarshal(raw, &doc), "parse written yaml")
 	var cur any = doc
 	for _, part := range strings.Split(key, ".") {
 		m, ok := cur.(map[string]any)
@@ -497,12 +491,8 @@ func TestPinConfig_Database(t *testing.T) {
 func TestPinConfig_DatabaseSaveFailsAfterPing(t *testing.T) {
 	cfg := pinBaselineConfig()
 	h, eng := newConfigPinHandlers(t, cfg)
-	if err := os.Remove(eng.path); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(eng.path, 0755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.Remove(eng.path), "")
+	testutil.MustNoErr(t, os.Mkdir(eng.path, 0755), "")
 	rec := pinPut(t, h.apiConfigSave, "/api/config", sect("database", "host", "db-new.test", "port", "5433",
 		"database", "newdb", "user", "u", "sslmode", "disable", "max_open_conns", 5, "max_idle_conns", 2,
 		"conn_max_lifetime", "5m0s"))
@@ -926,12 +916,8 @@ func TestPinConfig_UnknownSection(t *testing.T) {
 func TestPinConfig_SaveFailsLiveConfigAlreadyMutated(t *testing.T) {
 	cfg := pinBaselineConfig()
 	h, eng := newConfigPinHandlers(t, cfg)
-	if err := os.Remove(eng.path); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(eng.path, 0755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.Remove(eng.path), "")
+	testutil.MustNoErr(t, os.Mkdir(eng.path, 0755), "")
 
 	rec := pinPut(t, h.apiConfigSave, "/api/config",
 		sect("fleet", "base_url", "http://fleet-new.test:8088", "poll_interval", "10s", "timeout", "10s", "fault_grace", "45m0s"))
@@ -1002,9 +988,7 @@ func TestConfigSave_NoSnapshotNoNotice(t *testing.T) {
 func TestConfigTestDatabase(t *testing.T) {
 	// A loopback port nothing listens on: the dial is refused at once.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	dead := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
 
@@ -1058,9 +1042,7 @@ func TestConfigTestDatabase(t *testing.T) {
 func closingSMTP(t *testing.T) (host string, port int) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
+	testutil.MustNoErr(t, err, "listen")
 	t.Cleanup(func() { ln.Close() })
 	go func() {
 		for {
@@ -1259,9 +1241,7 @@ func pinPut(t *testing.T, handler http.HandlerFunc, path string, body any) *http
 func pinRequest(t *testing.T, method string, handler http.HandlerFunc, path string, body any) *httptest.ResponseRecorder {
 	t.Helper()
 	raw, err := json.Marshal(body)
-	if err != nil {
-		t.Fatalf("marshal body: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal body")
 	req := httptest.NewRequest(method, path, strings.NewReader(string(raw)))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()

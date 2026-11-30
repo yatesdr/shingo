@@ -3,6 +3,8 @@ package plantspec
 import (
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // census_test.go — the census at birth (§R.78).
@@ -126,9 +128,7 @@ func TestCensus_HeadroomCanBeWaivedOnPurpose(t *testing.T) {
 // was measured on is not corrected); unfrozen, it is refused. Both defects are named.
 func TestCensus_TheShippedSeeds(t *testing.T) {
 	master, err := Load("../../plants/master.yaml")
-	if err != nil {
-		t.Fatalf("load the master: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load the master")
 	if master.BaselineFrozenAt != "" {
 		t.Error("the master declares itself frozen. It is the seed every baseline is cut " +
 			"from and it has nothing to excuse — a waiver here would hide a real regression")

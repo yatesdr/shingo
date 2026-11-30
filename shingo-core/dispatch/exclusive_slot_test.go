@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // exclusive_slot_test.go — the flag survives every hop, and losing it is silent.
@@ -30,13 +31,9 @@ func TestExclusiveSlot_SurvivesTheStepsJSONRoundTrip(t *testing.T) {
 		{Action: protocol.ActionDropoff, Node: "LINE"},
 	}
 	j, err := json.Marshal(in)
-	if err != nil {
-		t.Fatalf("marshal steps: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal steps")
 	var out []resolvedStep
-	if err := json.Unmarshal(j, &out); err != nil {
-		t.Fatalf("unmarshal steps: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(j, &out), "unmarshal steps")
 	if len(out) != len(in) {
 		t.Fatalf("round-trip returned %d steps, want %d", len(out), len(in))
 	}

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/plantspec"
 )
 
@@ -102,14 +103,10 @@ func TestLoadEdge_SeveralFilesTickTogether(t *testing.T) {
 		one: "sim:\n  processes:\n    - {plc_name: A, tag_name: A_C, tick_interval: 10s, uop_per_tick: 1}\n  operators:\n    loader_auto_load: 5s\n",
 		two: "sim:\n  processes:\n    - {plc_name: B, tag_name: B_C, tick_interval: 30s, uop_per_tick: 1}\n  operators:\n    loader_auto_load: 30s\n",
 	} {
-		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.WriteFile(path, []byte(body), 0o600), "")
 	}
 	edge, err := loadEdge(one + "," + two)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load")
 	rate := edgeRates(edge)
 	if rate["A"] != 6 || rate["B"] != 2 {
 		t.Errorf("rates = %v, want A 6/min and B 2/min", rate)

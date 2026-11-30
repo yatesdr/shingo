@@ -12,6 +12,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
+	"shingo/protocol/testutil"
 	"shingocore/config"
 	"shingocore/fleet"
 )
@@ -98,9 +99,7 @@ func TestDriverStagedOrderWaitsForRelease(t *testing.T) {
 		Blocks:     []fleet.OrderBlock{{BlockID: "b0", Location: "P", BinTask: "JackLoad", Action: protocol.ActionPickup}},
 		Complete:   false,
 	})
-	if err != nil {
-		t.Fatalf("CreateOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateOrder")
 	vid := res.VendorOrderID
 
 	runTicks(d, m, 20)
@@ -112,9 +111,7 @@ func TestDriverStagedOrderWaitsForRelease(t *testing.T) {
 	}
 
 	// Release the final leg.
-	if err := s.ReleaseOrder(vid, []fleet.OrderBlock{{BlockID: "b1", Location: "Q", BinTask: "JackUnload", Action: protocol.ActionDropoff}}, true); err != nil {
-		t.Fatalf("ReleaseOrder: %v", err)
-	}
+	testutil.MustNoErr(t, s.ReleaseOrder(vid, []fleet.OrderBlock{{BlockID: "b1", Location: "Q", BinTask: "JackUnload", Action: protocol.ActionDropoff}}, true), "ReleaseOrder")
 	runTicks(d, m, 20)
 	if got := s.GetOrder(vid).State; got != "FINISHED" {
 		t.Fatalf("want FINISHED after release, got %s", got)
@@ -145,12 +142,8 @@ func TestReleaseOrderIdempotentForSettledOrder(t *testing.T) {
 		ExternalID: "settled", Blocks: []fleet.OrderBlock{{BlockID: "b0", Location: "P", BinTask: "JackLoad", Action: protocol.ActionPickup}},
 		Complete: false,
 	})
-	if err != nil {
-		t.Fatalf("CreateOrder: %v", err)
-	}
-	if err := s.CancelOrder(res.VendorOrderID); err != nil {
-		t.Fatalf("CancelOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateOrder")
+	testutil.MustNoErr(t, s.CancelOrder(res.VendorOrderID), "CancelOrder")
 	if err := s.ReleaseOrder(res.VendorOrderID, []fleet.OrderBlock{{BlockID: "b1", Location: "Q", BinTask: "JackUnload", Action: protocol.ActionDropoff}}, true); err != nil {
 		t.Errorf("release of a settled (STOPPED) order should be a no-op, got %v", err)
 	}
@@ -298,9 +291,7 @@ func TestDriverDeferredWaitingDoesNotLatchStaged(t *testing.T) {
 		Blocks:     []fleet.OrderBlock{{BlockID: "b0", Location: "P", BinTask: "JackLoad", Action: protocol.ActionPickup}},
 		Complete:   false,
 	})
-	if err != nil {
-		t.Fatalf("CreateOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateOrder")
 	vid := created.VendorOrderID
 
 	// Setup with resist=true: the first RUNNING defers. Once resolved, the

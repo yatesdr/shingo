@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/orders"
 )
@@ -54,9 +55,7 @@ func TestAuthority_StationCannotCancelAReshuffleLeg(t *testing.T) {
 	d.HandleOrderCancel(stationEnv, &protocol.OrderCancel{OrderUUID: leg.EdgeUUID, Reason: "operator cancel"})
 
 	after, err := db.GetOrder(leg.ID)
-	if err != nil {
-		t.Fatalf("reload leg: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload leg")
 	if protocol.IsTerminal(after.Status) {
 		t.Fatalf("a station cancelled a reshuffle leg (status %s). The leg is a STEP of a dig Core is "+
 			"running; it inherits station_id from its parent (compound.go, legNeed) and the reconcile hands "+
@@ -70,9 +69,7 @@ func TestAuthority_StationCannotCancelAReshuffleLeg(t *testing.T) {
 	d.HandleOrderCancel(coreEnv, &protocol.OrderCancel{OrderUUID: leg.EdgeUUID, Reason: "core cancel"})
 
 	final, err := db.GetOrder(leg.ID)
-	if err != nil {
-		t.Fatalf("reload leg after core cancel: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload leg after core cancel")
 	if !protocol.IsTerminal(final.Status) {
 		t.Fatalf("Core could not cancel the leg either (status %s) — the station arm above proves "+
 			"nothing, because the handler never reached this order at all", final.Status)
@@ -101,9 +98,7 @@ func TestAuthority_StationStillCommandsItsOwnOrder(t *testing.T) {
 	d.HandleOrderCancel(stationEnv, &protocol.OrderCancel{OrderUUID: own.EdgeUUID, Reason: "operator cancel"})
 
 	after, err := db.GetOrder(own.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	if !protocol.IsTerminal(after.Status) {
 		t.Fatalf("a station could not cancel its OWN order (status %s) — the authority fence is scoped "+
 			"to orders Core created (ParentOrderID != nil), not to stations", after.Status)
@@ -132,9 +127,7 @@ func TestAuthority_ForeignStationStillRefused(t *testing.T) {
 	d.HandleOrderCancel(foreignEnv, &protocol.OrderCancel{OrderUUID: own.EdgeUUID, Reason: "wrong station"})
 
 	after, err := db.GetOrder(own.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	if protocol.IsTerminal(after.Status) {
 		t.Fatalf("station line-2 cancelled line-1's order (status %s)", after.Status)
 	}

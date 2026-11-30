@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestStationPull_ABaselineFlagsAStationThatFellShortAndOneThatStopped: a
@@ -19,13 +21,9 @@ func TestStationPull_ABaselineFlagsAStationThatFellShortAndOneThatStopped(t *tes
 		{station: "PRESS-2", kind: "produce", perPlantHour: 40},
 		{station: "WELD-2", kind: "consume", perPlantHour: 20},
 	}
-	if err := writePullBaseline(path, certified, 4); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, writePullBaseline(path, certified, 4), "")
 	base, err := readPullBaseline(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if len(base) != 3 || base["PRESS-1|produce"] != 40 {
 		t.Fatalf("baseline read back as %v, want the three written rates", base)
 	}
@@ -66,9 +64,7 @@ func TestStationPull_AQuietStationsNoiseIsNotAShortfall(t *testing.T) {
 func TestStationPull_AMalformedBaselineIsRefused(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "pull.tsv")
-	if err := os.WriteFile(path, []byte("# header\nPRESS-1 40\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(path, []byte("# header\nPRESS-1 40\n"), 0o644), "")
 	if _, err := readPullBaseline(path); err == nil {
 		t.Error("a baseline line with no tab and no kind was accepted")
 	}

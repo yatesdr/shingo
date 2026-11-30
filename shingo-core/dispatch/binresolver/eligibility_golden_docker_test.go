@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/service"
 	"shingocore/store"
@@ -134,22 +135,16 @@ func TestGolden_EligibilitySQL(t *testing.T) {
 	// a top-level pending order holding a hard claim with no reservation is the
 	// half-confirmed park the teardown sweep reports.
 	var orderID int64
-	if err := db.DB.QueryRow(
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`INSERT INTO orders (edge_uuid, status, vendor_order_id)
 		 VALUES ('elig-golden-sql', 'dispatched', 'elig-golden-fleet') RETURNING id`,
-	).Scan(&orderID); err != nil {
-		t.Fatalf("seed order for reservations: %v", err)
-	}
+	).Scan(&orderID), "seed order for reservations")
 
 	binType, err := db.GetBinTypeByCode("DEFAULT")
-	if err != nil {
-		t.Fatalf("get DEFAULT bin type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get DEFAULT bin type")
 	// A type no fixture bin is, so the bin-type-rule arm can name it.
 	otherType := &bins.BinType{Code: "ELIG-OTHER", Description: "bin-type-rule arm"}
-	if err := db.CreateBinType(otherType); err != nil {
-		t.Fatalf("create ELIG-OTHER bin type: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateBinType(otherType), "create ELIG-OTHER bin type")
 
 	inv := service.NewInventoryService(db)
 	cases := eligSQLCases()
@@ -161,19 +156,13 @@ func TestGolden_EligibilitySQL(t *testing.T) {
 	}
 
 	got, err := json.MarshalIndent(rows, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal rows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal rows")
 	got = append(got, '\n')
 
 	const goldenPath = "testdata/golden/eligibility_sql.json"
 	if *updateFlag {
-		if err := os.MkdirAll("testdata/golden", 0o755); err != nil {
-			t.Fatalf("mkdir golden: %v", err)
-		}
-		if err := os.WriteFile(goldenPath, got, 0o644); err != nil {
-			t.Fatalf("write golden: %v", err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll("testdata/golden", 0o755), "mkdir golden")
+		testutil.MustNoErr(t, os.WriteFile(goldenPath, got, 0o644), "write golden")
 		t.Logf("updated %s (%d fixtures)", goldenPath, len(rows))
 		return
 	}

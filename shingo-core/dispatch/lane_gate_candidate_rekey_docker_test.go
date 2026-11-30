@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/orders"
 	"shingocore/store/reservations"
@@ -43,9 +44,7 @@ func TestRekey_MidPlanLaneIsFound(t *testing.T) {
 		{Action: protocol.ActionDropoff, Node: to.Name},
 	}
 	planJSON, err := json.Marshal(plan)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 
 	order := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID = "rekey-mid"
@@ -57,12 +56,8 @@ func TestRekey_MidPlanLaneIsFound(t *testing.T) {
 		o.DeliveryNode = to.Name
 		o.Status = protocol.StatusStaged
 	})
-	if err := db.UpdateOrderStepsJSON(order.ID, string(planJSON)); err != nil {
-		t.Fatalf("persist plan: %v", err)
-	}
-	if err := db.UpdateOrderVendor(order.ID, "REKEY-MID-V1", "CREATED", ""); err != nil {
-		t.Fatalf("set vendor: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(order.ID, string(planJSON)), "persist plan")
+	testutil.MustNoErr(t, db.UpdateOrderVendor(order.ID, "REKEY-MID-V1", "CREATED", ""), "set vendor")
 
 	// The endpoint queries' own answer, asserted so the premise is not assumed:
 	// this order is invisible to a delivery_node match against the lane's slots.
@@ -72,9 +67,7 @@ func TestRekey_MidPlanLaneIsFound(t *testing.T) {
 		slotNames = append(slotNames, s.Name, lanePrefix+s.Name)
 	}
 	byEndpoint, err := db.ActiveLaneStores(slotNames)
-	if err != nil {
-		t.Fatalf("ActiveLaneStores: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ActiveLaneStores")
 	for _, o := range byEndpoint {
 		if o.ID == order.ID {
 			t.Fatal("fixture: the endpoint query CAN see this order, so it does not exercise the " +
@@ -84,9 +77,7 @@ func TestRekey_MidPlanLaneIsFound(t *testing.T) {
 
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 	cands, err := d.gateStagedForLane(lane)
-	if err != nil {
-		t.Fatalf("gateStagedForLane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "gateStagedForLane")
 	if !containsOrder(cands, order.ID) {
 		t.Fatal("an order parked at this lane's gate is not in its evaluator's candidate set. Its " +
 			"lane entry is in the MIDDLE of its plan, so neither endpoint column names the lane — " +
@@ -147,18 +138,14 @@ func TestRekey_RefusedCandidateStaysInTheSet(t *testing.T) {
 	}
 
 	cands, err := d.gateStagedForLane(lane)
-	if err != nil {
-		t.Fatalf("gateStagedForLane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "gateStagedForLane")
 	if !containsOrder(cands, order.ID) {
 		t.Fatal("fixture: the staged retrieve is not a candidate at all")
 	}
 
 	// The classifier refuses it on the occupancy read.
 	v, err := d.laneGateRetrieveCause(s1, order)
-	if err != nil {
-		t.Fatalf("laneGateRetrieveCause: %v", err)
-	}
+	testutil.MustNoErr(t, err, "laneGateRetrieveCause")
 	if v.Admitted() || v.Cause() != CauseLaneOccupied {
 		t.Fatalf("fixture: expected a lane-occupied refusal, got admitted=%v cause=%q",
 			v.Admitted(), v.Cause())
@@ -168,9 +155,7 @@ func TestRekey_RefusedCandidateStaysInTheSet(t *testing.T) {
 	d.EvaluateLaneReleases(laneID)
 
 	cands, err = d.gateStagedForLane(lane)
-	if err != nil {
-		t.Fatalf("gateStagedForLane after the refused pass: %v", err)
-	}
+	testutil.MustNoErr(t, err, "gateStagedForLane after the refused pass")
 	if !containsOrder(cands, order.ID) {
 		t.Fatal("a refused order dropped out of the candidate set. Refused this pass is not the " +
 			"same as gone: the condition clears on an event this evaluator is subscribed to, and " +
@@ -178,13 +163,9 @@ func TestRekey_RefusedCandidateStaysInTheSet(t *testing.T) {
 	}
 
 	// And when the lane clears it goes.
-	if err := reservations.ReleaseAllOccupancy(db.DB, inside.ID); err != nil {
-		t.Fatalf("release occupancy: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.ReleaseAllOccupancy(db.DB, inside.ID), "release occupancy")
 	v, err = d.laneGateRetrieveCause(s1, order)
-	if err != nil {
-		t.Fatalf("laneGateRetrieveCause after clear: %v", err)
-	}
+	testutil.MustNoErr(t, err, "laneGateRetrieveCause after clear")
 	if !v.Admitted() {
 		t.Errorf("the retrieve is still refused (%q) with the lane empty", v.Cause())
 	}

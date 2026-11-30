@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/dispatch"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
@@ -30,9 +31,7 @@ func emptyIntentMoveOrder(t *testing.T, db *store.DB, binID int64, source, deliv
 		OriginClass:  protocol.OriginClassNoDemand,
 	}
 	o.HoldFromBirth(binID)
-	if err := db.CreateOrder(o); err != nil {
-		t.Fatalf("create empty-intent order: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateOrder(o), "create empty-intent order")
 	return o
 }
 
@@ -75,9 +74,7 @@ func TestMove_DispatchesAgainstTheBinsPayload(t *testing.T) {
 		StationID:    "test-station",
 		Desc:         "move a heavy bin",
 	})
-	if err != nil {
-		t.Fatalf("CreateBinMove: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateBinMove")
 	if res.VendorOrderID == "" {
 		t.Fatal("no vendor order id — nothing reached the fleet, so this proves nothing")
 	}
@@ -94,9 +91,7 @@ func TestMove_DispatchesAgainstTheBinsPayload(t *testing.T) {
 	}
 
 	got, err := db.GetOrder(res.OrderID)
-	if err != nil {
-		t.Fatalf("reload order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload order")
 	if got.PayloadCode != payload.Code {
 		t.Errorf("order records payload %q, want %q — the orders table is where "+
 			"'how much of payload X moves' gets answered, and a move answered blank",
@@ -119,9 +114,7 @@ func TestRetrieveEmpty_StaysPayloadAgnostic(t *testing.T) {
 	storageNode, lineNode, payload := testdb.SetupTestData(t, db)
 
 	payload.RobotGroup = "HEAVY-1500"
-	if err := db.UpdatePayload(payload); err != nil {
-		t.Fatalf("set robot group: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdatePayload(payload), "set robot group")
 
 	// A carrier still tagged with its previous contents, being fetched AS AN
 	// EMPTY.
@@ -136,9 +129,7 @@ func TestRetrieveEmpty_StaysPayloadAgnostic(t *testing.T) {
 	// nobody holds, which the shared armor assertion reports.
 	testdb.ClaimBinForTest(t, db, bin.ID, order.ID)
 	vendorID, err := eng.Dispatcher().DispatchDirect(order, storageNode, lineNode)
-	if err != nil {
-		t.Fatalf("DispatchDirect: %v", err)
-	}
+	testutil.MustNoErr(t, err, "DispatchDirect")
 
 	group, known := sim.RobotGroupFor(vendorID)
 	if !known {
@@ -150,9 +141,7 @@ func TestRetrieveEmpty_StaysPayloadAgnostic(t *testing.T) {
 	}
 
 	got, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload order")
 	if got.PayloadCode != "" {
 		t.Errorf("an empty-carrier fetch recorded payload %q; re-tagging an "+
 			"intentionally generic empty is the thing this exclusion exists to prevent",

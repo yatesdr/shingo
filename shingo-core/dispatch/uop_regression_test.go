@@ -82,9 +82,7 @@ func TestRegression_15_PartialBackReconstructsManifest(t *testing.T) {
 
 	// Strengthened assertion: parse the manifest and check item shape.
 	parsed, err := got.ParseManifest()
-	if err != nil {
-		t.Fatalf("parse manifest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse manifest")
 	if len(parsed.Items) != 1 {
 		t.Fatalf("manifest items = %d, want 1 (single-payload normalization)", len(parsed.Items))
 	}
@@ -149,9 +147,7 @@ func TestRegression_15_PartialBackFallbackReconstructsManifest(t *testing.T) {
 	}
 
 	parsed, err := got.ParseManifest()
-	if err != nil {
-		t.Fatalf("parse manifest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse manifest")
 	if len(parsed.Items) != 1 {
 		t.Fatalf("manifest items = %d, want 1", len(parsed.Items))
 	}
@@ -209,9 +205,7 @@ func TestRegression_ProduceIngestUsesRuntimeNotTemplate(t *testing.T) {
 	})
 
 	got, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("get bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin")
 	if got.UOPRemaining != operatorMeasured {
 		t.Errorf("bin.UOPRemaining = %d, want %d (operator-measured runtime, not tmpl.UOPCapacity=%d)",
 			got.UOPRemaining, operatorMeasured, bp.UOPCapacity)

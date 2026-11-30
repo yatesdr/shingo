@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared"
 )
 
@@ -76,9 +77,7 @@ var (
 func themeTokens(t *testing.T) (light, dark map[string]string) {
 	t.Helper()
 	b, err := fs.ReadFile(shared.Files, "tokens.css")
-	if err != nil {
-		t.Fatalf("read shared tokens.css: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read shared tokens.css")
 	src := string(b)
 
 	idx := strings.Index(src, `[data-theme="dark"]`)
@@ -128,9 +127,7 @@ func resolve(t *testing.T, tbl map[string]string, v string) shared.RGB {
 func readStyleCSS(t *testing.T) string {
 	t.Helper()
 	b, err := fs.ReadFile(staticFS, "static/style.css")
-	if err != nil {
-		t.Fatalf("read style.css: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read style.css")
 	return string(b)
 }
 

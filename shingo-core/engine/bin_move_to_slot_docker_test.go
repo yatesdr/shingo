@@ -37,9 +37,7 @@ func TestBinMove_ToAConcreteStorageSlotDispatches(t *testing.T) {
 		SourceNodeID: sd.LineNode.ID, DestNodeID: sd.StorageNode.ID, StationID: "test",
 	})
 
-	if err != nil {
-		t.Fatalf("a bin move to an empty storage slot outside any lane was refused: %v", err)
-	}
+	testutil.MustNoErr(t, err, "a bin move to an empty storage slot outside any lane was refused")
 	if res == nil || res.VendorOrderID == "" {
 		t.Fatalf("the move was accepted but never reached the fleet (result %+v)", res)
 	}

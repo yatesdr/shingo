@@ -1,17 +1,17 @@
 package plantspec
 
-import "testing"
+import (
+	"testing"
+
+	"shingo/protocol/testutil"
+)
 
 // The shipped plant must always load + validate — guards plants/master.yaml (its
 // [demo] section is what these tests read) against drift (a dangling ref or missing staging would break `make dev-seed`).
 func TestShippedDemoPlantValid(t *testing.T) {
 	p, err := Load("../../plants/master.yaml")
-	if err != nil {
-		t.Fatalf("load plants/master.yaml: %v", err)
-	}
-	if err := p.Validate(); err != nil {
-		t.Fatalf("plants/master.yaml invalid: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load plants/master.yaml")
+	testutil.MustNoErr(t, p.Validate(), "plants/master.yaml invalid")
 }
 
 // The demo plant must seed both shared loader TYPES so each is exercisable end to end:
@@ -23,9 +23,7 @@ func TestShippedDemoPlantValid(t *testing.T) {
 // tuning the demo (window counts, adding/dropping a leg) doesn't trip it.
 func TestShippedDemoPlantLoaderTypes(t *testing.T) {
 	p, err := Load("../../plants/master.yaml")
-	if err != nil {
-		t.Fatalf("load plants/master.yaml: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load plants/master.yaml")
 
 	byNode := map[string]Claim{}
 	for _, c := range p.Claims {
@@ -82,9 +80,7 @@ func TestShippedDemoPlantLoaderTypes(t *testing.T) {
 // nodes, only that the relationships hold.
 func TestShippedDemoPlantKeepsBothToolingShapesReachable(t *testing.T) {
 	p, err := Load("../../plants/master.yaml")
-	if err != nil {
-		t.Fatalf("load plants/master.yaml: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load plants/master.yaml")
 
 	binTypeOf := map[string]string{}
 	for _, pl := range p.Payloads {
@@ -162,9 +158,7 @@ func TestShippedDemoPlantKeepsBothToolingShapesReachable(t *testing.T) {
 //     its own editor would reject.
 func TestShippedDemoPlantKeepsCarryoverDriveable(t *testing.T) {
 	p, err := Load("../../plants/master.yaml")
-	if err != nil {
-		t.Fatalf("load plants/master.yaml: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load plants/master.yaml")
 	claimFor := func(style string) *Claim {
 		for i := range p.Claims {
 			if p.Claims[i].Style == style {

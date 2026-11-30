@@ -41,9 +41,7 @@ func TestTestCommandService_Create_PersistsRow(t *testing.T) {
 	}
 
 	got, err := db.GetTestCommand(tc.ID)
-	if err != nil {
-		t.Fatalf("GetTestCommand: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetTestCommand")
 	if got.CommandType != "move" || got.RobotID != "R1" || got.Location != "STN-A" {
 		t.Errorf("row = %+v, want move/R1/STN-A", got)
 	}
@@ -56,9 +54,7 @@ func TestTestCommandService_Get_ReturnsRow(t *testing.T) {
 	seed := makeTestCommand(t, svc, "pick", "R2")
 
 	got, err := svc.Get(seed.ID)
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Get")
 	if got.ID != seed.ID || got.CommandType != "pick" {
 		t.Errorf("Get = %+v, want ID=%d type=pick", got, seed.ID)
 	}
@@ -104,18 +100,14 @@ func TestTestCommandService_List_LimitsRows(t *testing.T) {
 
 	// Limit 3 — only 3 rows.
 	rows, err := svc.List(3)
-	if err != nil {
-		t.Fatalf("List(3): %v", err)
-	}
+	testutil.MustNoErr(t, err, "List(3)")
 	if len(rows) != 3 {
 		t.Errorf("len(rows) = %d, want 3", len(rows))
 	}
 
 	// Limit 10 — all 5 rows.
 	rows, err = svc.List(10)
-	if err != nil {
-		t.Fatalf("List(10): %v", err)
-	}
+	testutil.MustNoErr(t, err, "List(10)")
 	if len(rows) != 5 {
 		t.Errorf("len(rows) = %d, want 5", len(rows))
 	}

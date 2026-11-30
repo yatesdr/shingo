@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/schemadump"
 	"shingocore/internal/testdb"
 	"shingocore/store"
@@ -74,9 +75,7 @@ func TestV190_TheLeftoversGoAndDownPutsThemBack(t *testing.T) {
 			defer cancel()
 			inst := start(ctx, t)
 			name, err := inst.BuildFresh(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.MustNoErr(t, err, "")
 			cfg := inst.DBConfigForTest(name)
 			db := openTest(t, inst, name)
 			shape := func(when string) string {
@@ -90,9 +89,7 @@ func TestV190_TheLeftoversGoAndDownPutsThemBack(t *testing.T) {
 			drift := func(when string) []string {
 				t.Helper()
 				sdb, err := store.OpenWithoutMigrate(cfg)
-				if err != nil {
-					t.Fatal(err)
-				}
+				testutil.MustNoErr(t, err, "")
 				defer sdb.Close()
 				lines, err := sdb.SchemaDrift()
 				if err != nil {
@@ -106,9 +103,7 @@ func TestV190_TheLeftoversGoAndDownPutsThemBack(t *testing.T) {
 			recorded := func(when string, want int) {
 				t.Helper()
 				var n int
-				if err := db.QueryRow(`SELECT count(*) FROM audit_log WHERE entity_type = 'schema' AND entity_id = 190`).Scan(&n); err != nil {
-					t.Fatal(err)
-				}
+				testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM audit_log WHERE entity_type = 'schema' AND entity_id = 190`).Scan(&n), "")
 				if n != want {
 					t.Errorf("%s: %d audit_log rows of migration 190, want %d", when, n, want)
 				}
@@ -132,14 +127,10 @@ func TestV190_TheLeftoversGoAndDownPutsThemBack(t *testing.T) {
 			// What the migrations after 190 put back on their way down stands
 			// beside 190's own, in the shape and in the drift report: read at
 			// v190 on this database, which has no leftover.
-			if err := testdb.MigrateDownThrough(cfg, 191); err != nil {
-				t.Fatalf("down to v190: %v", err)
-			}
+			testutil.MustNoErr(t, testdb.MigrateDownThrough(cfg, 191), "down to v190")
 			at190, after190 := shape("at v190"), drift("at v190")
 			leftovers := slices.Sorted(slices.Values(append(slices.Clone(fx.lines), after190...)))
-			if err := store.MigrateDown(cfg, 190); err != nil {
-				t.Fatalf("born on the baseline: migrate down 190: %v", err)
-			}
+			testutil.MustNoErr(t, store.MigrateDown(cfg, 190), "born on the baseline: migrate down 190")
 			if got := shape("down on a baseline-born database"); got != at190 {
 				t.Errorf("down 190 on a database born on the baseline changed its shape:\n%s", shapeDiff(at190, got))
 			}
@@ -150,9 +141,7 @@ func TestV190_TheLeftoversGoAndDownPutsThemBack(t *testing.T) {
 			recorded("baseline-born", 0)
 
 			down("before the leftovers")
-			if err := inst.ApplyRaw(ctx, name, fx.drift); err != nil {
-				t.Fatalf("apply the leftovers: %v", err)
-			}
+			testutil.MustNoErr(t, inst.ApplyRaw(ctx, name, fx.drift), "apply the leftovers")
 			withDrift := shape("with the leftovers")
 			if got := drift("with the leftovers"); !reflect.DeepEqual(got, leftovers) {
 				t.Fatalf("the fixture's drift report is not the plant's:\n got  %s\n want %s",

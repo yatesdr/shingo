@@ -30,6 +30,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/debuglog"
+	"shingo/protocol/testutil"
 	"shingocore/config"
 	"shingocore/dispatch"
 	"shingocore/engine"
@@ -88,9 +89,7 @@ func TestBusOrder_ADeliveryAndACancel(t *testing.T) {
 	eng.Start()
 	t.Cleanup(eng.Stop)
 	dbg, err := debuglog.New(1024, nil)
-	if err != nil {
-		t.Fatalf("debug log: %v", err)
-	}
+	testutil.MustNoErr(t, err, "debug log")
 	dbg.SetStderr(nil)
 	feed := &feedCalls{log: dbg.Func(feedSubsystem)}
 	eng.SubscribeBinsFeed(engine.BinsFeedHooks{
@@ -99,9 +98,7 @@ func TestBusOrder_ADeliveryAndACancel(t *testing.T) {
 		Ended:   func(orderID int64) { feed.add(feedCall{"ended", orderID, 0, nil, nil}) },
 	})
 	handler, stopWeb, err := www.NewRouter(eng, www.NewDoors(eng), dbg)
-	if err != nil {
-		t.Fatalf("build router: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build router")
 	t.Cleanup(stopWeb)
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
@@ -188,13 +185,9 @@ func openTab(t *testing.T, url string) <-chan sseFrame {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel) // before srv.Close: the handler returns when the tab goes
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		t.Fatalf("tab request: %v", err)
-	}
+	testutil.MustNoErr(t, err, "tab request")
 	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("open the tab: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open the tab")
 	frames := make(chan sseFrame, 1024)
 	go func() {
 		defer close(frames)

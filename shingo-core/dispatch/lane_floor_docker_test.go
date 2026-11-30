@@ -15,9 +15,7 @@ import (
 func floorReleaseRecords(t *testing.T, db *store.DB) []string {
 	t.Helper()
 	actions, err := db.ListRecoveryActions(100)
-	if err != nil {
-		t.Fatalf("list recovery actions: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list recovery actions")
 	var out []string
 	for _, a := range actions {
 		if a.Action == floorReleaseAction {
@@ -66,9 +64,7 @@ func TestFloor_WakesAQuiescedPlantAndRecordsTheDefect(t *testing.T) {
 	// the state the floor will later report.
 	d.EvaluateLaneReleases(lane.ID)
 	parked, err := db.GetOrder(dweller.ID)
-	if err != nil {
-		t.Fatalf("reload dweller: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload dweller")
 	if parked.QueueCause != string(CauseLaneDigActive) {
 		t.Fatalf("dweller cause = %q, want %q — the fixture is not reproducing a dig-blocked dwell",
 			parked.QueueCause, CauseLaneDigActive)
@@ -185,9 +181,7 @@ func TestFloor_IsSilentWhenItFreesNobody(t *testing.T) {
 	// And the order really is still waiting — the silence must be because nothing
 	// happened, not because the pass never looked.
 	still, err := db.GetOrder(dweller.ID)
-	if err != nil {
-		t.Fatalf("reload dweller: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload dweller")
 	if still.QueueCause != string(CauseLaneDigActive) {
 		t.Errorf("dweller cause = %q, want %q — if it is no longer blocked the silence proved nothing",
 			still.QueueCause, CauseLaneDigActive)

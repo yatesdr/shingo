@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // master_test.go — plants/master.yaml, the one plant. SHAPE, not tuning: what
@@ -15,18 +17,14 @@ const masterPath = "../../plants/master.yaml"
 func loadMaster(t *testing.T) *Plant {
 	t.Helper()
 	p, err := Load(masterPath)
-	if err != nil {
-		t.Fatalf("load plants/master.yaml: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load plants/master.yaml")
 	return p
 }
 
 func TestMasterPlant_ValidAndCleanAtBirth(t *testing.T) {
 	t.Parallel()
 	p := loadMaster(t)
-	if err := p.Validate(); err != nil {
-		t.Fatalf("plants/master.yaml invalid: %v", err)
-	}
+	testutil.MustNoErr(t, p.Validate(), "plants/master.yaml invalid")
 	if p.BaselineFrozenAt != "" {
 		t.Error("the master declares itself a frozen baseline; it has nothing to excuse")
 	}
@@ -42,9 +40,7 @@ func TestMasterPlant_ValidAndCleanAtBirth(t *testing.T) {
 func TestMasterPlant_EverySectionIsMarked(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(masterPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, tag := range []string{"[demo]", "[multi-cart]", "[4x2]", "[corridor]", "[kanban]", "[kanban5]", "[window]", "[one-node]", "[two-robot-home]"} {
 		if !strings.Contains(string(raw), "# ══ "+tag) && !strings.Contains(string(raw), "# "+tag) {
 			t.Errorf("no section marked %s", tag)

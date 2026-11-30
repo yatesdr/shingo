@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestNoInlineEventHandlersInTemplates pins the "no inline event
@@ -48,9 +50,7 @@ func TestNoInlineEventHandlersInTemplates(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk templates: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk templates")
 }
 
 // TestNoMalformedDataActionInJS refuses a stray ")" or a literal
@@ -98,7 +98,5 @@ func TestNoMalformedDataActionInJS(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk static/pages: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk static/pages")
 }

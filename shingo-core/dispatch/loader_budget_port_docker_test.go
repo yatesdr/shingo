@@ -405,9 +405,7 @@ func TestPortedBudget_SideCycleFailsClosed(t *testing.T) {
 	req.PayloadCode = "PART-A"
 	testutil.MustNoErr(t, db.Close(), "close the db")
 	res, err := sideCycleAsk(d, req, cfg)
-	if err != nil {
-		t.Fatalf("a dead read is a reason, not an error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "a dead read is a reason, not an error")
 	if len(res.Created) != 0 || len(res.Parts) != 1 || (res.Parts[0].Skipped == "" && len(res.Parts[0].HeldBy) == 0) {
 		t.Errorf("created %d, parts %+v; want none and the part's reason", len(res.Created), res.Parts)
 	}

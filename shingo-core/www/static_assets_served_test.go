@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // static_assets_served_test.go — every /static asset a served Core page names
@@ -72,9 +74,7 @@ func TestStaticAssets_EveryTagThePagesNameIsServedAndCompressed(t *testing.T) {
 	resp, err := noFollow.PostForm(srv.URL+"/login", url.Values{
 		"username": {"admin"}, "password": {"admin"},
 	})
-	if err != nil {
-		t.Fatalf("login: %v", err)
-	}
+	testutil.MustNoErr(t, err, "login")
 	for _, c := range resp.Cookies() {
 		adminCookie = c
 	}

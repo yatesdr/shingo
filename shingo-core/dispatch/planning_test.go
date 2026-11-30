@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // TestExtractRemainingUOP_NilEnvelope verifies that a nil envelope returns nil.
@@ -100,9 +101,7 @@ func orderRequestEnvelope(t *testing.T, body []byte) *protocol.Envelope {
 	t.Helper()
 	env, err := protocol.NewEnvelope(protocol.TypeOrderRequest, protocol.Address{Station: "edge.test"},
 		protocol.Address{Station: "core"}, json.RawMessage(body))
-	if err != nil {
-		t.Fatalf("envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "envelope")
 	return env
 }
 

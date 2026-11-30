@@ -5,6 +5,7 @@ package dispatch
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/nodes"
@@ -46,9 +47,7 @@ func TestQuestionSet_PlainEntryDoesNotAskReachability(t *testing.T) {
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 	line, err := db.GetNodeByDotName(sd.LineNode.Name)
-	if err != nil {
-		t.Fatalf("resolve line node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve line node")
 
 	// A bin in the mouth slot buries the one the order wants.
 	testdb.CreateBinAtNode(t, db, "DEFAULT", shallow.ID, "QS-PLAIN-BLOCKER")
@@ -62,9 +61,7 @@ func TestQuestionSet_PlainEntryDoesNotAskReachability(t *testing.T) {
 	})
 
 	admitted, cause, _, err := d.AcquireLanesForOrder(order, deep, line, EntryFreshBin)
-	if err != nil {
-		t.Fatalf("AcquireLanesForOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AcquireLanesForOrder")
 	if !admitted {
 		t.Fatalf("the plain entry path refused on %q for a buried source. It has never asked that "+
 			"question — the audit table in admission.go records the cell as empty and names it an "+
@@ -84,9 +81,7 @@ func TestQuestionSet_PlainEntryStillAsksTheDig(t *testing.T) {
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 	line, err := db.GetNodeByDotName(sd.LineNode.Name)
-	if err != nil {
-		t.Fatalf("resolve line node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve line node")
 
 	foreign := digHolder(t, db, "qs-plain-dig-foreign")
 	if !d.laneLock.TryLock(laneID, foreign.ID) {
@@ -95,9 +90,7 @@ func TestQuestionSet_PlainEntryStillAsksTheDig(t *testing.T) {
 
 	order := admitOrder(t, db, "qs-plain-dig", shallow)
 	admitted, cause, laneName, err := d.AcquireLanesForOrder(order, shallow, line, EntryFreshBin)
-	if err != nil {
-		t.Fatalf("AcquireLanesForOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AcquireLanesForOrder")
 	// The source-lane hold meets the foreign dig's row.
 	if admitted || cause != CauseLaneHeldDig {
 		t.Fatalf("admitted=%v cause=%q, want refused with %q — a plain retrieve never walks into a "+
@@ -143,9 +136,7 @@ func TestQuestionSet_GateStagedRetrieveAsksOccupancy(t *testing.T) {
 	})
 
 	v, err := d.laneGateRetrieveCause(shallow, retrieve)
-	if err != nil {
-		t.Fatalf("laneGateRetrieveCause: %v", err)
-	}
+	testutil.MustNoErr(t, err, "laneGateRetrieveCause")
 	if v.Admitted() || v.Cause() != CauseLaneOccupied {
 		t.Fatalf("a gate-staged retrieve was released into a lane another order is inside "+
 			"(admitted=%v cause=%q). The mouth gate cannot see that order — on `none` it holds no "+
@@ -177,9 +168,7 @@ func TestQuestionSet_GateStagedRetrieveAsksDigAndReachability(t *testing.T) {
 	})
 
 	v, err := d.laneGateRetrieveCause(deep, buried)
-	if err != nil {
-		t.Fatalf("laneGateRetrieveCause (buried): %v", err)
-	}
+	testutil.MustNoErr(t, err, "laneGateRetrieveCause (buried)")
 	if v.Admitted() || v.Cause() != CauseLaneTargetBuried {
 		t.Errorf("buried retrieve: admitted=%v cause=%q, want refused with %q",
 			v.Admitted(), v.Cause(), CauseLaneTargetBuried)
@@ -192,9 +181,7 @@ func TestQuestionSet_GateStagedRetrieveAsksDigAndReachability(t *testing.T) {
 		t.Fatal("foreign dig could not take the lane")
 	}
 	v, err = d.laneGateRetrieveCause(deep, buried)
-	if err != nil {
-		t.Fatalf("laneGateRetrieveCause (dig): %v", err)
-	}
+	testutil.MustNoErr(t, err, "laneGateRetrieveCause (dig)")
 	if v.Admitted() || v.Cause() != CauseLaneDigActive {
 		t.Errorf("dig-held retrieve: admitted=%v cause=%q, want refused with %q — a dig excludes "+
 			"everything and is asked before the burial",
@@ -226,9 +213,7 @@ func TestQuestionSet_CompoundLegSkipsNothing(t *testing.T) {
 	leg := admitOrder(t, db, "qs-compound-leg", shallow)
 	// The zero skip set, spelled the way AdvanceCompoundOrder spells it: omitted.
 	v, err := d.admit(admissionSituation{order: leg, sourceNode: shallow})
-	if err != nil {
-		t.Fatalf("admit: %v", err)
-	}
+	testutil.MustNoErr(t, err, "admit")
 	if v.Admitted() || v.Cause() != CauseLaneOccupied {
 		t.Fatalf("a caller that omitted the skip set was ADMITTED into an occupied lane "+
 			"(admitted=%v cause=%q). The zero value must ask everything: forgetting has to be the "+

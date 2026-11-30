@@ -20,6 +20,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/config"
 	"shingocore/domain"
 )
@@ -47,9 +48,7 @@ func TestTestOrdersToastShots(t *testing.T) {
 	if chrome == "" {
 		t.Fatal("no Chrome binary: set COMPOSER_SHOTS_CHROME")
 	}
-	if err := os.MkdirAll(out, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.MkdirAll(out, 0o755), "")
 	srv := testOrdersShotsServer(t)
 	for _, s := range []struct {
 		file, theme string
@@ -138,9 +137,7 @@ func TestOrderControlsShots(t *testing.T) {
 	if chrome == "" {
 		t.Fatal("no Chrome binary: set COMPOSER_SHOTS_CHROME")
 	}
-	if err := os.MkdirAll(out, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.MkdirAll(out, 0o755), "")
 	at := time.Date(2026, 11, 25, 9, 40, 0, 0, time.UTC)
 	live := &domain.Order{ID: 5101, EdgeUUID: "5a1f0c2e-0000-4000-8000-000000005101", StationUID: "syn.line-1",
 		OrderType: protocol.OrderTypeRetrieve, Status: protocol.StatusInTransit, Quantity: 1,
@@ -240,9 +237,7 @@ func TestTestOrdersFormShots(t *testing.T) {
 	if chrome == "" {
 		t.Fatal("no Chrome binary: set COMPOSER_SHOTS_CHROME")
 	}
-	if err := os.MkdirAll(out, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.MkdirAll(out, 0o755), "")
 	srv := testOrdersShotsServer(t, func(h *Handlers, r chi.Router) {
 		r.Get("/test-orders-forms", func(w http.ResponseWriter, r *http.Request) {
 			rec := httptest.NewRecorder()
@@ -376,9 +371,7 @@ const orderControlsShotDriver = `<script>(function () {
 func testOrdersShotsServer(t *testing.T, mount ...func(h *Handlers, r chi.Router)) *httptest.Server {
 	cfg := config.Defaults()
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte("{}"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(path, []byte("{}"), 0o644), "")
 	eng := configShotsEngine{&configPinEngine{cfg: cfg, path: path}}
 	h := &Handlers{
 		engine: eng, orchestration: eng,

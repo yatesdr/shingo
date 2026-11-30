@@ -194,9 +194,7 @@ func TestStage2_MovePlanDifferential_NGRPDest(t *testing.T) {
 	db.SetPayloadBinTypes(bp.ID, []int64{bt.ID})
 
 	grpType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("get NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP type")
 	grp := &nodes.Node{Name: "MV-GRP", IsSynthetic: true, NodeTypeID: &grpType.ID, Enabled: true}
 	testutil.MustNoErr(t, db.CreateNode(grp), "create NGRP")
 	grp, _ = db.GetNode(grp.ID)
@@ -241,9 +239,7 @@ func TestStage2_MovePlanDifferential_NGRPDest(t *testing.T) {
 	// The resolved concrete dest must be persisted so the scanner dispatches to the
 	// child, not the group.
 	persisted, err := db.GetOrderByUUID(order.EdgeUUID)
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if persisted.DeliveryNode != child.Name {
 		t.Fatalf("persisted delivery_node = %s, want concrete child %s", persisted.DeliveryNode, child.Name)
 	}

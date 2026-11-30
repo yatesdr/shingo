@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // c2c_one_chooser_test.go — one spelling for "choose a drop in this group": the
@@ -23,9 +25,7 @@ import (
 func c2cDispatchSources(t *testing.T) (*token.FileSet, map[string]*ast.File) {
 	t.Helper()
 	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read package dir: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read package dir")
 	fset := token.NewFileSet()
 	files := map[string]*ast.File{}
 	for _, e := range entries {

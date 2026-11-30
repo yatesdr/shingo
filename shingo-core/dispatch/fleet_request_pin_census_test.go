@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // ---------------------------------------------------------------------------
@@ -35,9 +37,7 @@ func TestFleetRequestBuildersCarryTheVehiclePin(t *testing.T) {
 	t.Parallel()
 
 	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read package dir: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read package dir")
 
 	var missing, uncensused []string
 	found := map[string]bool{}

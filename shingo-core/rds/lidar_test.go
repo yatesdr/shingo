@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"math"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // laserFixture is a SYNTHETIC robot_status_laser body in the live shape (DATA
@@ -49,9 +51,7 @@ func approx(t *testing.T, name string, got *float64, want float64) {
 func TestReduceLaserFrame(t *testing.T) {
 	t.Parallel()
 	var f LaserFrame
-	if err := json.Unmarshal([]byte(laserFixture), &f); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(laserFixture), &f), "")
 	got := ReduceLaserFrame(&f)
 	if len(got) != 3 {
 		t.Fatalf("got %d lidars, want 3", len(got))
@@ -87,9 +87,7 @@ func TestReduceLaserFrame(t *testing.T) {
 func TestReduceLaserFrame_Empty(t *testing.T) {
 	t.Parallel()
 	var f LaserFrame
-	if err := json.Unmarshal([]byte(`{"ret_code":0,"lasers":[]}`), &f); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(`{"ret_code":0,"lasers":[]}`), &f), "")
 	if got := ReduceLaserFrame(&f); got == nil || len(got) != 0 {
 		t.Errorf("empty frame = %#v, want empty non-nil slice", got)
 	}

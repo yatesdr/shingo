@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 	"shingocore/store/orders"
 )
@@ -68,9 +69,7 @@ func TestHandleRobotWatch_KeysOnTheEnvelopesStation(t *testing.T) {
 	}
 
 	var named protocol.RobotWatch
-	if err := json.Unmarshal([]byte(`{"station_id":"edge.b","order_uuids":["u-9"]}`), &named); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(`{"station_id":"edge.b","order_uuids":["u-9"]}`), &named), "")
 	e.HandleRobotWatch(from("edge.a"), &named)
 	got = e.robotWatches.live(time.Now())
 	if len(got) != 1 || got[0].station != "edge.a" || !slices.Equal(got[0].uuids, []string{"u-9"}) {

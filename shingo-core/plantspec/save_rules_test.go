@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingo/shared/claimrules"
 	"shingo/shared/saverules"
 )
@@ -61,9 +62,7 @@ func saveRulesPlant(t *testing.T, nodes []saverules.Node) *Plant {
 				SwapMode: "manual_swap", Payload: "PART-A", UOPCapacity: 1000, OutboundDestination: "SM-A"})
 		}
 	}
-	if err := p.Validate(); err != nil {
-		t.Fatalf("the golden's plant with no case's claim must validate, or a finding cannot be told to be the case's: %v", err)
-	}
+	testutil.MustNoErr(t, p.Validate(), "the golden's plant with no case's claim must validate, or a finding cannot be told to be the case's")
 	return p
 }
 
@@ -141,21 +140,15 @@ func TestTableHas_IsTotal(t *testing.T) {
 func TestSaveRules_CoresColumn(t *testing.T) {
 	t.Parallel()
 	file, err := saverules.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	base := saveRulesPlant(t, file.Nodes)
 	got := file.Rendered(func(r *saverules.Row, c saverules.Case) {
 		r.Core = coreSaveAnswer(t, base, r.Mode, c)
 	})
 	b, err := got.Marshal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if *updateSaveRules {
-		if err := os.WriteFile(saveRulesPath, b, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.WriteFile(saveRulesPath, b, 0o644), "")
 		return
 	}
 	if bytes.Equal(b, saverules.Raw()) {

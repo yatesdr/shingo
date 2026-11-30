@@ -5,6 +5,7 @@ package dispatch
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/dispatch/binresolver"
 	"shingocore/domain"
 )
@@ -28,9 +29,7 @@ func TestC2aPin_ANamedLaneStoreTakesTheReachableDeepestSlot(t *testing.T) {
 	_, walled, _, _, wSlots, _, bp := setupDwellGroup(t, db, "C2AS1", 0, false)
 	createTestBinAtNode(t, db, bp.Code, wSlots[1].ID, "C2AS1-MID")
 	res, err := r.Resolve(walled, binresolver.ResolveModeStore, bp.Code, binresolver.NoBinType, domain.Anyone, nil)
-	if err != nil {
-		t.Fatalf("a named-lane store with a lawful slot refused: %v", err)
-	}
+	testutil.MustNoErr(t, err, "a named-lane store with a lawful slot refused")
 	if res.Node.ID != wSlots[0].ID {
 		t.Errorf("with a bin in %s, a named-lane store chose %s; the only reachable slot is %s",
 			wSlots[1].Name, res.Node.Name, wSlots[0].Name)
@@ -39,9 +38,7 @@ func TestC2aPin_ANamedLaneStoreTakesTheReachableDeepestSlot(t *testing.T) {
 	// Shape 2: the lane empty.
 	_, empty, _, _, eSlots, _, bp2 := setupDwellGroup(t, db, "C2AS2", 0, false)
 	res, err = r.Resolve(empty, binresolver.ResolveModeStore, bp2.Code, binresolver.NoBinType, domain.Anyone, nil)
-	if err != nil {
-		t.Fatalf("a named-lane store into an empty lane refused: %v", err)
-	}
+	testutil.MustNoErr(t, err, "a named-lane store into an empty lane refused")
 	if res.Node.ID != eSlots[2].ID {
 		t.Errorf("into an empty lane, a named-lane store chose %s; back-to-front packing is %s",
 			res.Node.Name, eSlots[2].Name)

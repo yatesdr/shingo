@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/dispatch/plan"
 )
 
@@ -82,9 +83,7 @@ func TestTurnRule_WaitsReleaseInOrder(t *testing.T) {
 	t.Parallel()
 	d := ruleDispatcher(map[string]turnNode{"X": {rad: 1.57, side: TableTurnSideLift}})
 	out, err := d.spliceTurnWaits([]resolvedStep{voWait("", WaitKindStation), ttPick("X"), ttDrop("Y"), voWait("", WaitKindStation), ttPick("Y")})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if seg, more, _ := splitSegment(out, 0); shape(seg) != "wait@X:turn" || !more {
 		t.Errorf("after the station's release: %s (more=%v), want only the drive to the turn wait", shape(seg), more)
 	}
@@ -156,13 +155,9 @@ func TestSpliceStepShift_CountsATurnWaitAsInserted(t *testing.T) {
 func TestTurnRule_EverySwapLegUntouchedByAnAngleElsewhere(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join(repoRootFor(t), "shingo-edge", "engine", "testdata", "swap_wire_golden.json"))
-	if err != nil {
-		t.Fatalf("read the Edge's swap wire golden: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the Edge's swap wire golden")
 	var doc any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatalf("parse the swap wire golden: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &doc), "parse the swap wire golden")
 	var legs [][]protocol.ComplexOrderStep
 	var walk func(v any)
 	walk = func(v any) {
@@ -176,13 +171,9 @@ func TestTurnRule_EverySwapLegUntouchedByAnAngleElsewhere(t *testing.T) {
 					continue
 				}
 				b, err := json.Marshal(steps)
-				if err != nil {
-					t.Fatalf("re-marshal a leg: %v", err)
-				}
+				testutil.MustNoErr(t, err, "re-marshal a leg")
 				var leg []protocol.ComplexOrderStep
-				if err := json.Unmarshal(b, &leg); err != nil {
-					t.Fatalf("a leg is not complex steps: %v", err)
-				}
+				testutil.MustNoErr(t, json.Unmarshal(b, &leg), "a leg is not complex steps")
 				legs = append(legs, leg)
 			}
 			for _, w := range x {

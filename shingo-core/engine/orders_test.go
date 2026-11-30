@@ -48,9 +48,7 @@ func TestCreateBinMove_Success_PersistsAndDispatches(t *testing.T) {
 		Priority:     3,
 		Desc:         "manual move",
 	})
-	if err != nil {
-		t.Fatalf("CreateBinMove: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateBinMove")
 	if res == nil || res.OrderID == 0 {
 		t.Fatalf("result missing OrderID: %+v", res)
 	}
@@ -63,9 +61,7 @@ func TestCreateBinMove_Success_PersistsAndDispatches(t *testing.T) {
 
 	// Verify order persisted with the right shape.
 	got, err := db.GetOrder(res.OrderID)
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if got.OrderType != "move" {
 		t.Errorf("OrderType = %q, want move", got.OrderType)
 	}
@@ -183,9 +179,7 @@ func TestCreateBinMove_FleetRefusalQueues(t *testing.T) {
 		t.Fatalf("result %+v, want Queued with the sentence saying what it waits for", res)
 	}
 	o, err := db.GetOrder(res.OrderID)
-	if err != nil {
-		t.Fatalf("reload the move: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload the move")
 	if !protocol.IsAcquiring(o.Status) || o.QueueCode != string(protocol.QueueFleetUnavailable) {
 		t.Errorf("move is %s under %q, want waiting (queued or sourcing) under %q", o.Status, o.QueueCode, protocol.QueueFleetUnavailable)
 	}
@@ -218,9 +212,7 @@ func TestCancelOrder_CancelsActiveOrder(t *testing.T) {
 		StationID:    "term-test",
 		Desc:         "to be cancelled",
 	})
-	if err != nil {
-		t.Fatalf("seed CreateBinMove: %v", err)
-	}
+	testutil.MustNoErr(t, err, "seed CreateBinMove")
 
 	cancelled := make(chan OrderCancelledEvent, 2)
 	eng.Events.SubscribeTypes(func(evt Event) {
@@ -230,9 +222,7 @@ func TestCancelOrder_CancelsActiveOrder(t *testing.T) {
 	testutil.MustNoErr(t, eng.CancelOrder(res.OrderID, "operator-x"), "CancelOrder")
 
 	got, err := db.GetOrder(res.OrderID)
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if got.Status != dispatch.StatusCancelled {
 		t.Errorf("Status = %q, want cancelled", got.Status)
 	}
@@ -430,9 +420,7 @@ func TestFailOrderAndEmit_PopulatesEventFromDB(t *testing.T) {
 	eng.failOrderAndEmit(order.ID, "scanner_err", "scanner-driven failure")
 
 	got, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload order")
 	if got.Status != "failed" {
 		t.Errorf("Status = %q, want failed", got.Status)
 	}

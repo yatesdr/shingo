@@ -347,9 +347,7 @@ func enqueue(t *testing.T, p *Poster, ids ...int64) {
 	for _, id := range ids {
 		rows = append(rows, &cms.Transaction{ID: id, SourceType: "movement"})
 	}
-	if err := p.Enqueue(rows); err != nil {
-		t.Fatalf("Enqueue: %v", err)
-	}
+	testutil.MustNoErr(t, p.Enqueue(rows), "Enqueue")
 }
 
 // ── the class → status map ──────────────────────────────────────────────
@@ -652,9 +650,7 @@ func TestEnqueue_IgnoresRowsWithNoID(t *testing.T) {
 	store := newFakeStore()
 	p := testPoster(t, store, &fakeTransport{})
 	// Unsaved rows have no id and cannot be attached to anything.
-	if err := p.Enqueue([]*cms.Transaction{{SourceType: "movement"}, nil}); err != nil {
-		t.Fatalf("Enqueue: %v", err)
-	}
+	testutil.MustNoErr(t, p.Enqueue([]*cms.Transaction{{SourceType: "movement"}, nil}), "Enqueue")
 	if store.get(1) != nil {
 		t.Error("a posting was created for transactions that have no ids")
 	}

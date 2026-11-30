@@ -164,9 +164,7 @@ func TestClient_PublishEnvelope(t *testing.T) {
 		protocol.Address{Role: protocol.RoleCore},
 		&protocol.OrderRequest{OrderUUID: "test-uuid", OrderType: "retrieve"},
 	)
-	if err != nil {
-		t.Fatalf("create envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create envelope")
 
 	// Should fail since not connected
 	err = client.PublishEnvelope("test-topic", env)
@@ -251,14 +249,10 @@ func TestClient_EnvelopeEncoding(t *testing.T) {
 			Quantity:     1.0,
 		},
 	)
-	if err != nil {
-		t.Fatalf("create envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create envelope")
 
 	data, err := env.Encode()
-	if err != nil {
-		t.Fatalf("encode envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "encode envelope")
 
 	// Verify JSON structure
 	var decoded map[string]any
@@ -280,14 +274,10 @@ func TestClient_DataEnvelope(t *testing.T) {
 		protocol.Address{Role: protocol.RoleCore},
 		&protocol.EdgeHeartbeat{Timezone: "America/Chicago"},
 	)
-	if err != nil {
-		t.Fatalf("create data envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create data envelope")
 
 	data, err := env.Encode()
-	if err != nil {
-		t.Fatalf("encode envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "encode envelope")
 
 	var decoded map[string]any
 	testutil.MustNoErr(t, json.Unmarshal(data, &decoded), "decode envelope")
@@ -415,9 +405,7 @@ func TestKafkaWriterSetsRequiredAcks(t *testing.T) {
 
 	fset := token.NewFileSet()
 	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read package dir: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read package dir")
 
 	found := 0
 	for _, entry := range entries {

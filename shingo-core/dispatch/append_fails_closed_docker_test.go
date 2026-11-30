@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/orders"
 )
@@ -52,9 +53,7 @@ func TestAppendSegment_UnreleasableOrderIsNotSuccess(t *testing.T) {
 	// advanced — the fleet genuinely has the tail and a second append would be a
 	// duplicate. The in-memory struct has to agree with the row.
 	fresh, gerr := db.GetOrder(ord.ID)
-	if gerr != nil {
-		t.Fatalf("reload order: %v", gerr)
-	}
+	testutil.MustNoErr(t, gerr, "reload order")
 	if fresh.WaitIndex != 1 {
 		t.Fatalf("wait_index in the row = %d, want 1", fresh.WaitIndex)
 	}
@@ -80,9 +79,7 @@ func TestAppendSegment_AlreadyInTransitIsIdempotentSuccess(t *testing.T) {
 		o.VendorOrderID = "sg-appendclosed-second"
 	})
 
-	if err := d.appendSegmentAndAdvance(ord, aDropoffSegment(), false, 0, "fails-closed probe"); err != nil {
-		t.Fatalf("a second append on an already-in-transit order is idempotent, not refused: %v", err)
-	}
+	testutil.MustNoErr(t, d.appendSegmentAndAdvance(ord, aDropoffSegment(), false, 0, "fails-closed probe"), "a second append on an already-in-transit order is idempotent, not refused")
 	if ord.WaitIndex != 1 {
 		t.Fatalf("the witness must advance on a completed release; wait_index = %d", ord.WaitIndex)
 	}
@@ -152,9 +149,7 @@ func TestAppendSegment_RefusedAppendIsNotAppendLanded(t *testing.T) {
 	}
 
 	fresh, gerr := db.GetOrder(ord.ID)
-	if gerr != nil {
-		t.Fatalf("reload order: %v", gerr)
-	}
+	testutil.MustNoErr(t, gerr, "reload order")
 	if fresh.WaitIndex != 0 {
 		t.Fatalf("wait_index advanced on an unproven append: %d", fresh.WaitIndex)
 	}

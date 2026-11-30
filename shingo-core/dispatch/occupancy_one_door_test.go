@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestOccupancyIsTakenOnlyAtTheKnownSeams pins the list of files that may write
@@ -40,9 +42,7 @@ func TestOccupancyIsTakenOnlyAtTheKnownSeams(t *testing.T) {
 		"dig_dwell.go": "the release-time resolver, which enters the destination lane it has just chosen",
 	}
 	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read the dispatch package: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the dispatch package")
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {

@@ -7,6 +7,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 )
 
@@ -52,11 +53,9 @@ func TestReleaseOrderSettledAndEvictedStaysIdempotent(t *testing.T) {
 		t.Fatalf("%s should have been evicted", id)
 	}
 
-	if err := s.ReleaseOrder(id, []fleet.OrderBlock{
+	testutil.MustNoErr(t, s.ReleaseOrder(id, []fleet.OrderBlock{
 		{BlockID: "late", Location: "B", BinTask: "JackUnload", Action: protocol.ActionDropoff},
-	}, true); err != nil {
-		t.Fatalf("release of a settled-and-evicted order must stay idempotent: %v", err)
-	}
+	}, true), "release of a settled-and-evicted order must stay idempotent")
 }
 
 // A terminal order still in the map is the same moot case one step earlier, and
@@ -67,11 +66,9 @@ func TestReleaseOrderTerminalButUnevictedStaysIdempotent(t *testing.T) {
 	id := mkTransport(t, s, "terminal")
 	s.DriveState(id, "FINISHED")
 
-	if err := s.ReleaseOrder(id, []fleet.OrderBlock{
+	testutil.MustNoErr(t, s.ReleaseOrder(id, []fleet.OrderBlock{
 		{BlockID: "late", Location: "B", BinTask: "JackUnload", Action: protocol.ActionDropoff},
-	}, true); err != nil {
-		t.Fatalf("release of a terminal order must stay idempotent: %v", err)
-	}
+	}, true), "release of a terminal order must stay idempotent")
 }
 
 // The restart shape, end to end: a live staged mission is released fine; the
@@ -84,18 +81,12 @@ func TestReleaseOrderRefusesAfterTheBackendForgets(t *testing.T) {
 		Blocks:     []fleet.OrderBlock{{BlockID: "head", Location: "A", BinTask: "JackLoad", Action: protocol.ActionPickup}},
 		Complete:   false,
 	})
-	if err != nil {
-		t.Fatalf("CreateOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateOrder")
 	tail := []fleet.OrderBlock{{BlockID: "tail", Location: "B", BinTask: "JackUnload", Action: protocol.ActionDropoff}}
-	if err := s.ReleaseOrder(res.VendorOrderID, tail, true); err != nil {
-		t.Fatalf("release against a live mission must succeed: %v", err)
-	}
+	testutil.MustNoErr(t, s.ReleaseOrder(res.VendorOrderID, tail, true), "release against a live mission must succeed")
 
 	restarted := New() // the fleet a restarted Core wakes up next to
-	if err := s.ReleaseOrder(res.VendorOrderID, tail, true); err != nil {
-		t.Fatalf("sanity: the original backend still holds the mission: %v", err)
-	}
+	testutil.MustNoErr(t, s.ReleaseOrder(res.VendorOrderID, tail, true), "sanity: the original backend still holds the mission")
 	if err := restarted.ReleaseOrder(res.VendorOrderID, tail, true); err == nil {
 		t.Fatal("a backend that never issued the mission must refuse the append")
 	}

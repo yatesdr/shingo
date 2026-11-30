@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestCensus_BinTypeStatements pins every site that resolves a store, and what
@@ -116,9 +118,7 @@ func repoRootForCensus(t *testing.T) string {
 	t.Helper()
 	// dispatch/ -> shingo-core/
 	root, err := filepath.Abs("..")
-	if err != nil {
-		t.Fatalf("resolve repo root: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve repo root")
 	return root
 }
 

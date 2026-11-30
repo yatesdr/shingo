@@ -106,14 +106,10 @@ func episodesForPayload(t *testing.T, db *store.DB, payload string) []episodeRow
 	var out []episodeRow
 	for rows.Next() {
 		var e episodeRow
-		if err := rows.Scan(&e.originID, &e.stationID, &e.closeReason, &e.closedBy, &e.open); err != nil {
-			t.Fatalf("scan episode: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&e.originID, &e.stationID, &e.closeReason, &e.closedBy, &e.open), "scan episode")
 		out = append(out, e)
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("iterate episodes: %v", err)
-	}
+	testutil.MustNoErr(t, rows.Err(), "iterate episodes")
 	return out
 }
 

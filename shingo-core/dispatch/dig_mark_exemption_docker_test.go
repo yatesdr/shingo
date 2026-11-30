@@ -149,9 +149,7 @@ func TestDigMarkExemption_InTransitHolderStillRefusesTheDig(t *testing.T) {
 	// bin it holds nothing on is a pointer wedge.
 	testdb.ReserveBin(t, db, sourceLock.ID, srcBin.ID)
 	admitted, cause, _, err := d.AcquireLanesForOrder(sourceLock, w[2], line, EntryHeldBin)
-	if err != nil {
-		t.Fatalf("source-lock acquire errored: %v", err)
-	}
+	testutil.MustNoErr(t, err, "source-lock acquire errored")
 	if admitted {
 		t.Fatalf("a §R.101 source lock was admitted into %s while order %d is INSIDE the corridor. "+
 			"The widening is about which requesters the exemption serves, not about letting one "+
@@ -330,9 +328,7 @@ func TestDigMarkExemption_SourceLockRetrieveIsAdmittedPastAMarkHolder(t *testing
 	testdb.ClaimBinForTest(t, db, deeper.ID, retrieve.ID)
 
 	admitted, cause, laneName, err := d.AcquireLanesForOrder(retrieve, w[2], line, EntryHeldBin)
-	if err != nil {
-		t.Fatalf("acquire errored: %v", err)
-	}
+	testutil.MustNoErr(t, err, "acquire errored")
 	if !admitted {
 		t.Fatalf("the retrieve was refused (%s on %s) by order %d, which is standing at %s's mark "+
 			"and is not in the corridor. This is the 12c wedge: the retrieve is the only thing that "+

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/config"
 	"shingocore/domain"
 	"shingocore/fleet"
@@ -51,13 +52,9 @@ func TestDriverReportsTheLastBlockBeforeTheOrderFinishes(t *testing.T) {
 		d, s, m, em := newTestDriver(t, cfg, 3)
 		res, err := s.CreateOrder(fleet.CreateOrderRequest{ExternalID: "staged",
 			Blocks: []fleet.OrderBlock{{BlockID: "b0", Location: "P", BinTask: "JackLoad", Action: protocol.ActionPickup}}})
-		if err != nil {
-			t.Fatalf("CreateOrder: %v", err)
-		}
+		testutil.MustNoErr(t, err, "CreateOrder")
 		runTicks(d, m, 20)
-		if err := s.ReleaseOrder(res.VendorOrderID, []fleet.OrderBlock{{BlockID: "b1", Location: "Q", BinTask: "JackUnload", Action: protocol.ActionDropoff}}, true); err != nil {
-			t.Fatalf("ReleaseOrder: %v", err)
-		}
+		testutil.MustNoErr(t, s.ReleaseOrder(res.VendorOrderID, []fleet.OrderBlock{{BlockID: "b1", Location: "Q", BinTask: "JackUnload", Action: protocol.ActionDropoff}}, true), "ReleaseOrder")
 		runTicks(d, m, 20)
 		if got := s.GetOrder(res.VendorOrderID).State; got != "FINISHED" {
 			t.Fatalf("want FINISHED, got %s", got)

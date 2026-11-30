@@ -30,9 +30,7 @@ func TestGetBinDetails_NoFilter(t *testing.T) {
 	defer srv.Close()
 
 	bins, err := client.GetBinDetails()
-	if err != nil {
-		t.Fatalf("GetBinDetails: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetBinDetails")
 	if len(bins) != 2 {
 		t.Fatalf("len(bins) = %d, want 2", len(bins))
 	}
@@ -68,9 +66,7 @@ func TestGetBinDetails_WithGroups(t *testing.T) {
 	defer srv.Close()
 
 	bins, err := client.GetBinDetails("GroupA", "GroupB")
-	if err != nil {
-		t.Fatalf("GetBinDetails: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetBinDetails")
 	if len(bins) != 1 || bins[0].ID != "BIN-A1" {
 		t.Fatalf("bins = %+v, want one bin BIN-A1", bins)
 	}
@@ -128,9 +124,7 @@ func TestCheckBins(t *testing.T) {
 	defer srv.Close()
 
 	results, err := client.CheckBins([]string{"B1", "B2"})
-	if err != nil {
-		t.Fatalf("CheckBins: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CheckBins")
 	if len(results) != 2 {
 		t.Fatalf("len = %d, want 2", len(results))
 	}
@@ -182,9 +176,7 @@ func TestGetScene(t *testing.T) {
 	defer srv.Close()
 
 	scene, err := client.GetScene()
-	if err != nil {
-		t.Fatalf("GetScene: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetScene")
 	if scene == nil {
 		t.Fatal("scene = nil, want non-nil")
 	}

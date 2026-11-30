@@ -72,9 +72,7 @@ func TestOrderService_SetPriority_NoVendorSkipsFleet(t *testing.T) {
 	o := makeOrder(t, db, sd.LineNode.Name)
 
 	resolved, err := svc.SetPriority(o.ID, 7)
-	if err != nil {
-		t.Fatalf("SetPriority: %v", err)
-	}
+	testutil.MustNoErr(t, err, "SetPriority")
 	if resolved == nil || resolved.ID != o.ID {
 		t.Errorf("resolved order = %+v, want order id %d", resolved, o.ID)
 	}
@@ -101,9 +99,7 @@ func TestOrderService_SetPriority_WithVendorCallsFleet(t *testing.T) {
 	testutil.MustNoErr(t, db.UpdateOrderVendor(o.ID, "vendor-abc", "RUNNING", "robot-1"), "UpdateOrderVendor")
 
 	resolved, err := svc.SetPriority(o.ID, 3)
-	if err != nil {
-		t.Fatalf("SetPriority: %v", err)
-	}
+	testutil.MustNoErr(t, err, "SetPriority")
 	if resolved == nil {
 		t.Fatal("resolved is nil")
 	}
@@ -164,9 +160,7 @@ func TestOrderService_GetOrder_ReturnsCreated(t *testing.T) {
 
 	o := makeOrder(t, db, sd.LineNode.Name)
 	got, err := svc.GetOrder(o.ID)
-	if err != nil {
-		t.Fatalf("GetOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOrder")
 	if got == nil || got.ID != o.ID {
 		t.Fatalf("GetOrder returned %+v, want id %d", got, o.ID)
 	}
@@ -192,9 +186,7 @@ func TestOrderService_GetOrderByUUID_ReturnsCreated(t *testing.T) {
 
 	o := makeOrder(t, db, sd.LineNode.Name)
 	got, err := svc.GetOrderByUUID(o.EdgeUUID)
-	if err != nil {
-		t.Fatalf("GetOrderByUUID: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOrderByUUID")
 	if got == nil || got.ID != o.ID {
 		t.Fatalf("GetOrderByUUID returned %+v, want id %d", got, o.ID)
 	}
@@ -220,9 +212,7 @@ func TestOrderService_ListActiveOrders_IncludesPending(t *testing.T) {
 
 	o := makeOrder(t, db, sd.LineNode.Name) // default status "pending" = active
 	active, err := svc.ListActiveOrders()
-	if err != nil {
-		t.Fatalf("ListActiveOrders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListActiveOrders")
 	found := false
 	for _, a := range active {
 		if a.ID == o.ID {
@@ -247,9 +237,7 @@ func TestOrderService_ListOrders_FiltersByStatus(t *testing.T) {
 
 	// status="" => all orders, both included
 	all, err := svc.ListOrders("", 100)
-	if err != nil {
-		t.Fatalf("ListOrders all: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListOrders all")
 	foundPending, foundFailed := false, false
 	for _, o := range all {
 		if o.ID == pending.ID {
@@ -265,9 +253,7 @@ func TestOrderService_ListOrders_FiltersByStatus(t *testing.T) {
 
 	// status="failed" => only failed
 	onlyFailed, err := svc.ListOrders("failed", 100)
-	if err != nil {
-		t.Fatalf("ListOrders failed: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListOrders failed")
 	for _, o := range onlyFailed {
 		if o.Status != "failed" {
 			t.Errorf("ListOrders(failed) included order id %d with status %q", o.ID, o.Status)
@@ -305,9 +291,7 @@ func TestOrderService_ListOrderHistory_ReturnsTransitions(t *testing.T) {
 	}
 
 	history, err := svc.ListOrderHistory(o.ID)
-	if err != nil {
-		t.Fatalf("ListOrderHistory: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListOrderHistory")
 	if len(history) < 2 {
 		t.Fatalf("ListOrderHistory len = %d, want >= 2 (got %+v)", len(history), history)
 	}
@@ -358,9 +342,7 @@ func TestOrderService_ListChildOrders_ReturnsSequencedChildren(t *testing.T) {
 	}
 
 	children, err := svc.ListChildOrders(parent.ID)
-	if err != nil {
-		t.Fatalf("ListChildOrders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListChildOrders")
 	if len(children) != 3 {
 		t.Fatalf("len(children) = %d, want 3 (got %+v)", len(children), children)
 	}
@@ -404,9 +386,7 @@ func TestOrderService_ListOrdersByStation_FiltersByStation(t *testing.T) {
 	testutil.MustNoErr(t, db.CreateOrder(other), "create other")
 
 	got, err := svc.ListOrdersByStation("station-alpha", 50)
-	if err != nil {
-		t.Fatalf("ListOrdersByStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListOrdersByStation")
 	foundMine := false
 	for _, o := range got {
 		if o.StationUID != "station-alpha" {
@@ -445,9 +425,7 @@ func TestOrderService_ListOrdersByStation_AppliesLimit(t *testing.T) {
 	}
 
 	got, err := svc.ListOrdersByStation("station-limit", 3)
-	if err != nil {
-		t.Fatalf("ListOrdersByStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListOrdersByStation")
 	if len(got) != 3 {
 		t.Fatalf("len = %d, want 3 (limit cap)", len(got))
 	}
@@ -465,9 +443,7 @@ func TestOrderService_ListOrdersByStation_UnknownStationEmpty(t *testing.T) {
 	db := testDB(t)
 	svc, _ := newOrderSvc(db, false)
 	got, err := svc.ListOrdersByStation("no-such-station", 50)
-	if err != nil {
-		t.Fatalf("ListOrdersByStation on unknown station should not error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListOrdersByStation on unknown station should not error")
 	if len(got) != 0 {
 		t.Errorf("len = %d, want 0 for unknown station (got %+v)", len(got), got)
 	}

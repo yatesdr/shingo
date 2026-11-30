@@ -40,6 +40,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 
 	"shingocore/rds"
@@ -190,13 +191,9 @@ func jsonTags(v any) map[string]bool {
 func wireKeys(t *testing.T, path string) map[string]map[string]bool {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.FromSlash(path))
-	if err != nil {
-		t.Fatalf("read fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read fixture")
 	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatalf("parse fixture: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &doc), "parse fixture")
 	seen := map[string]map[string]bool{}
 	add := func(p string, m map[string]any) {
 		if seen[p] == nil {
@@ -357,9 +354,7 @@ func TestLocalizationDetailIsNotOnTheWire(t *testing.T) {
 func TestMapperAssignsFromTheWire(t *testing.T) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "mappers.go", nil, 0)
-	if err != nil {
-		t.Fatalf("parse mappers.go: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse mappers.go")
 
 	var lit *ast.CompositeLit
 	var param string
@@ -471,9 +466,7 @@ func TestSceneState_DisabledPathsComeOffTheWire(t *testing.T) {
 	want := map[string]int{"springfield": 4, "hopkinsville": 0}
 	for plant, path := range fixtures {
 		raw, err := os.ReadFile(filepath.FromSlash(path))
-		if err != nil {
-			t.Fatalf("read fixture: %v", err)
-		}
+		testutil.MustNoErr(t, err, "read fixture")
 		var resp rds.RobotsStatusResponse
 		if err := json.Unmarshal(raw, &resp); err != nil {
 			t.Fatalf("%s: parse: %v", plant, err)

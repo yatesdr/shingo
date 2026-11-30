@@ -43,9 +43,7 @@ func TestCompound_ChildWaitsForADigOnItsDestinationLane(t *testing.T) {
 		o.Status = protocol.StatusReshuffling
 	})
 	// The parent owns the source lane's dig — its own legs must still pass.
-	if err := reservations.AcquireLanes(db.DB, parent.ID, reservations.ModeDig, "test", srcLaneID); err != nil {
-		t.Fatalf("parent dig on the source lane: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireLanes(db.DB, parent.ID, reservations.ModeDig, "test", srcLaneID), "parent dig on the source lane")
 	child := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID = "cadm-child"
 		o.StationUID = "line-1"
@@ -59,9 +57,7 @@ func TestCompound_ChildWaitsForADigOnItsDestinationLane(t *testing.T) {
 
 	// Baseline: with no foreign claim the leg goes. This is what makes the
 	// refusal below attributable to the dig rather than to the fixture.
-	if err := d.AdvanceCompoundOrder(parent.ID); err != nil {
-		t.Fatalf("advance (baseline): %v", err)
-	}
+	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent.ID), "advance (baseline)")
 	if !inFlight(t, db, child.ID) {
 		fresh, err := db.GetOrder(child.ID)
 		testutil.MustNoErr(t, err, "db.GetOrder(child.ID)")
@@ -82,14 +78,10 @@ func TestCompound_ChildWaitsForADigOnItsDestinationLane(t *testing.T) {
 	})
 	// parent2 owns its own source dig, exactly as parent did — so the source lane
 	// is not what refuses.
-	if err := reservations.AcquireLanes(db.DB, parent2.ID, reservations.ModeDig, "test", srcLane2); err != nil {
-		t.Fatalf("parent2 dig on its source lane: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireLanes(db.DB, parent2.ID, reservations.ModeDig, "test", srcLane2), "parent2 dig on its source lane")
 	// A STRANGER holds the destination lane, and puts nobody inside it.
 	stranger := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "cadm-stranger" }, asDispatched) // a lane holder is dispatched
-	if err := reservations.AcquireLanes(db.DB, stranger.ID, reservations.ModeDig, "test", dstLane2); err != nil {
-		t.Fatalf("stranger dig on the destination lane: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireLanes(db.DB, stranger.ID, reservations.ModeDig, "test", dstLane2), "stranger dig on the destination lane")
 
 	child2 := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID = "cadm-child2"
@@ -115,9 +107,7 @@ func TestCompound_ChildWaitsForADigOnItsDestinationLane(t *testing.T) {
 		}
 	}
 
-	if err := d.AdvanceCompoundOrder(parent2.ID); err != nil {
-		t.Fatalf("advance (dig on destination): %v", err)
-	}
+	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent2.ID), "advance (dig on destination)")
 	if inFlight(t, db, child2.ID) {
 		t.Error("the leg was dispatched into a lane a DIFFERENT reshuffle holds the dig on. Nobody is " +
 			"inside that lane, so occupancy alone cannot see this — a dig claims the lane for the " +
@@ -144,9 +134,7 @@ func TestCompound_ChildStillPassesItsOwnParentsDig(t *testing.T) {
 		o.StationUID = "line-1"
 		o.Status = protocol.StatusReshuffling
 	})
-	if err := reservations.AcquireLanes(db.DB, parent.ID, reservations.ModeDig, "test", laneID); err != nil {
-		t.Fatalf("parent dig: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireLanes(db.DB, parent.ID, reservations.ModeDig, "test", laneID), "parent dig")
 	child := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID = "cadm-own-child"
 		o.StationUID = "line-1"
@@ -158,9 +146,7 @@ func TestCompound_ChildStillPassesItsOwnParentsDig(t *testing.T) {
 		o.DeliveryNode = sd.LineNode.Name
 	})
 
-	if err := d.AdvanceCompoundOrder(parent.ID); err != nil {
-		t.Fatalf("advance: %v", err)
-	}
+	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent.ID), "advance")
 	if !inFlight(t, db, child.ID) {
 		fresh, err := db.GetOrder(child.ID)
 		testutil.MustNoErr(t, err, "db.GetOrder(child.ID)")

@@ -22,9 +22,7 @@ func gateChoreoLane(t *testing.T, db *store.DB, name, gatePoint string) (laneID 
 	t.Helper()
 	_, laneID, s0 = gatedLane(t, db, name, gatePoint)
 	slots, err := db.ListLaneSlots(laneID)
-	if err != nil {
-		t.Fatalf("list slots: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list slots")
 	for _, s := range slots {
 		dptRaw, err := db.GetSlotDepth(s.ID)
 		if dpt := testutil.Must(t, dptRaw, err, "db.GetSlotDepth(s.ID)"); dpt == 1 {
@@ -59,9 +57,7 @@ func TestGateChoreo_OpenValveCreatesUnsealedThenAppends(t *testing.T) {
 	})
 
 	vendorID, err := d.DispatchDirect(order, line, s0)
-	if err != nil {
-		t.Fatalf("DispatchDirect: %v", err)
-	}
+	testutil.MustNoErr(t, err, "DispatchDirect")
 
 	creates := backend.CreateRequests()
 	if len(creates) != 1 {
@@ -110,9 +106,7 @@ func TestGateChoreo_OpenValveCreatesUnsealedThenAppends(t *testing.T) {
 	// Durable truth on the order row: the tail landed, so wait_index advanced and
 	// the order is no longer gate-staged.
 	reloaded, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	if reloaded.WaitIndex != 1 {
 		t.Errorf("wait_index = %d, want 1 after the tail sealed the order", reloaded.WaitIndex)
 	}
@@ -123,9 +117,7 @@ func TestGateChoreo_OpenValveCreatesUnsealedThenAppends(t *testing.T) {
 		t.Fatal("the gated plan must be persisted for restart recovery")
 	}
 	var steps []resolvedStep
-	if err := json.Unmarshal([]byte(reloaded.StepsJSON), &steps); err != nil {
-		t.Fatalf("stored plan is not parseable: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(reloaded.StepsJSON), &steps), "stored plan is not parseable")
 	if len(steps) != 3 || steps[1].Action != protocol.ActionWait {
 		t.Errorf("stored plan = %+v, want [pickup, wait, dropoff]", steps)
 	}
@@ -174,9 +166,7 @@ func TestGateChoreo_ContendedCreatesUnsealedAndHolds(t *testing.T) {
 	}
 
 	reloaded, err := db.GetOrder(shallow.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	if reloaded.WaitIndex != 0 {
 		t.Errorf("wait_index = %d, want 0 — no tail was appended", reloaded.WaitIndex)
 	}

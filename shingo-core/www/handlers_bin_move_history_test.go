@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
 	"shingocore/store/nodes"
@@ -32,9 +33,7 @@ func TestBinMove_OperatorDoorRecordsItsOwnCreation(t *testing.T) {
 	sd := testdb.SetupStandardData(t, db)
 
 	free := &nodes.Node{Name: "LINE-FREE-FOR-HISTORY", Enabled: true}
-	if err := db.CreateNode(free); err != nil {
-		t.Fatalf("create free node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(free), "create free node")
 	bin := testdb.CreateBinAtNode(t, db, sd.Payload.Code, sd.StorageNode.ID, "BIN-HISTORY")
 
 	resp, status := submitRetrieveSpecific(t, h, bin.Label, free.Name)
@@ -43,9 +42,7 @@ func TestBinMove_OperatorDoorRecordsItsOwnCreation(t *testing.T) {
 	}
 
 	history, err := db.ListOrderHistory(resp.OrderID)
-	if err != nil {
-		t.Fatalf("list order history: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list order history")
 	if len(history) == 0 {
 		t.Fatal("order has no history at all")
 	}

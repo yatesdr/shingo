@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // group_wait_points_post_test.go — the group waiting spots are saved against the
@@ -44,9 +46,7 @@ var (
 func TestGroupWaitPointsPostAgainstTheGroupID(t *testing.T) {
 	t.Parallel()
 	body, err := fs.ReadFile(staticFS, "static/pages/nodes-detail.js")
-	if err != nil {
-		t.Fatalf("read nodes-detail.js: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read nodes-detail.js")
 	js := string(body)
 
 	if !groupPostRe.MatchString(js) {

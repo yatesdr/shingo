@@ -28,9 +28,7 @@ func TestHandoverIDWrite_TheYesRefusesAnEndedRow(t *testing.T) {
 	db := testdb.Open(t)
 	o := &orders.Order{EdgeUUID: "hiw-ended", StationUID: "edge.1", OrderType: "retrieve",
 		Status: protocol.StatusPending, Quantity: 1, DeliveryNode: "LINE"}
-	if err := db.CreateOrder(o); err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateOrder(o), "create")
 	if _, err := db.Exec(`UPDATE orders SET asked_vendor_order_id='sg-hiw-1' WHERE id=$1`, o.ID); err != nil {
 		t.Fatalf("the hand's ask: %v", err)
 	}
@@ -42,13 +40,9 @@ func TestHandoverIDWrite_TheYesRefusesAnEndedRow(t *testing.T) {
 	// The fleet said yes.
 	_, moved, err := db.FleetYes(o.ID, protocol.StatusPending, "sg-hiw-1", "", nil, "vendor order sg-hiw-1 created",
 		store.HistoryReason{}, protocol.OrderUpdate{})
-	if err != nil {
-		t.Fatalf("the yes write: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the yes write")
 	after, err := db.GetOrder(o.ID)
-	if err != nil {
-		t.Fatalf("read: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read")
 	if moved || after.Status != protocol.StatusCancelled || after.VendorOrderID != "" {
 		t.Fatalf("the yes on a cancelled row: moved %v, it reads %s vendor %q; want no write, cancelled, no job",
 			moved, after.Status, after.VendorOrderID)

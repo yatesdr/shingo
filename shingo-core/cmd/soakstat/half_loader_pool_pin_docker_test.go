@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/loaders"
 	"shingocore/store/nodes"
@@ -26,17 +27,11 @@ func TestPinExhaustedCarrierPool_EmptiesOnlyOnUnloaderWindowsAreReported(t *test
 		Name: "SOAK-HALF-UNLOADER", Role: loaders.RoleConsume,
 		Layout: loaders.LayoutSharedWindow, Replenishment: loaders.ReplenishmentOperator,
 	})
-	if err != nil {
-		t.Fatalf("create loader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create loader")
 	for i := 1; i <= 2; i++ {
 		win := &nodes.Node{Name: fmt.Sprintf("SOAK-HALF-W%d", i), Enabled: true}
-		if err := db.CreateNode(win); err != nil {
-			t.Fatalf("create window: %v", err)
-		}
-		if err := db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: win.ID}); err != nil {
-			t.Fatalf("window: %v", err)
-		}
+		testutil.MustNoErr(t, db.CreateNode(win), "create window")
+		testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: win.ID}), "window")
 		seedCarrier(t, db, typeCode, win.ID, fmt.Sprintf("%s-%d", typeCode, i), "")
 	}
 

@@ -14,13 +14,9 @@ import (
 // the one JSON door.
 func TestConfigPage_SettingsShapeOnly(t *testing.T) {
 	tmpl, err := templateFS.ReadFile("templates/config.html")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	js, err := staticFS.ReadFile("static/pages/config.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for name, src := range map[string]string{"config.html": string(tmpl), "config.js": string(js)} {
 		for _, bad := range []*regexp.Regexp{
 			regexp.MustCompile(`style=`),

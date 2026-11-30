@@ -274,9 +274,7 @@ func TestTableTurnDoor_ChecksEveryWaitKeyTheLocationLists(t *testing.T) {
 			f.be.tasks[n.Name] = tc.keys
 			err := f.d.CheckTableTurnProperty(n.ID, PropTableTurnSide, tc.side, false)
 			if tc.want == "" {
-				if err != nil {
-					t.Fatalf("refused: %v", err)
-				}
+				testutil.MustNoErr(t, err, "refused")
 				return
 			}
 			if !errors.Is(err, ErrTableTurnRefused) || !strings.Contains(err.Error(), tc.want) {

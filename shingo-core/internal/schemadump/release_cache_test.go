@@ -12,6 +12,8 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestReleaseKey_EveryFieldReachesTheText changes each field of a releaseKey
@@ -82,9 +84,7 @@ func newCacheFixture(t *testing.T, rebuild string) *cacheFixture {
 		fresh:   []byte("the binary this run's build makes"),
 		dst:     filepath.Join(dir, "work", "boot"+exeSuffix()),
 	}
-	if err := os.MkdirAll(filepath.Dir(f.dst), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.MkdirAll(filepath.Dir(f.dst), 0o755), "")
 	f.bin, f.manifest = f.c.paths(f.name)
 	f.plantedSum, f.freshSum = sha256Hex(f.planted), sha256Hex(f.fresh)
 	f.buildFor = func(dst string) func() error {
@@ -94,12 +94,8 @@ func newCacheFixture(t *testing.T, rebuild string) *cacheFixture {
 		}
 	}
 	src := filepath.Join(dir, "planted")
-	if err := os.WriteFile(src, f.planted, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.c.store(f.name, f.key, src, f.plantedSum); err != nil {
-		t.Fatalf("store the planted entry: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(src, f.planted, 0o644), "")
+	testutil.MustNoErr(t, f.c.store(f.name, f.key, src, f.plantedSum), "store the planted entry")
 	return f
 }
 
@@ -128,9 +124,7 @@ func TestReleaseCache_ServesOnlyAVerifiedEntry(t *testing.T) {
 			rewrite(t, f.manifest, f.plantedSum, f.plantedSum[:10])
 		}, "rebuilt (entry refused: its manifest's sha256 line is malformed)"},
 		{"a torn binary", func(t *testing.T, f *cacheFixture) {
-			if err := os.WriteFile(f.bin, f.planted[:len(f.planted)/2], 0o644); err != nil {
-				t.Fatal(err)
-			}
+			testutil.MustNoErr(t, os.WriteFile(f.bin, f.planted[:len(f.planted)/2], 0o644), "")
 		}, "rebuilt (entry refused: its binary's sha256 is "},
 		{"a binary with no manifest (killed between the two renames)", func(t *testing.T, f *cacheFixture) {
 			mustRemove(t, f.manifest)
@@ -140,9 +134,7 @@ func TestReleaseCache_ServesOnlyAVerifiedEntry(t *testing.T) {
 		}, "rebuilt (entry refused: no binary beside its manifest)"},
 		{"only the temporary file of a writer killed before its rename", func(t *testing.T, f *cacheFixture) {
 			mustRemove(t, f.bin, f.manifest)
-			if err := os.WriteFile(f.bin+".tmp-1234", f.planted, 0o644); err != nil {
-				t.Fatal(err)
-			}
+			testutil.MustNoErr(t, os.WriteFile(f.bin+".tmp-1234", f.planted, 0o644), "")
 		}, "rebuilt (no entry)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -150,9 +142,7 @@ func TestReleaseCache_ServesOnlyAVerifiedEntry(t *testing.T) {
 			f := newCacheFixture(t, "")
 			tc.damage(t, f)
 			source, sum, err := f.c.obtain(f.name, f.key, f.dst, f.buildFor(f.dst))
-			if err != nil {
-				t.Fatalf("obtain: %v", err)
-			}
+			testutil.MustNoErr(t, err, "obtain")
 			if !strings.HasPrefix(source, tc.wantSource) {
 				t.Fatalf("source %q, want it to start %q", source, tc.wantSource)
 			}
@@ -182,16 +172,10 @@ func TestReleaseCache_RebuildNeverReadsAnEntry(t *testing.T) {
 	f := newCacheFixture(t, "GATE_TIER=cert")
 	// The planted entry holds what this build makes, so the audit passes.
 	src := filepath.Join(t.TempDir(), "same")
-	if err := os.WriteFile(src, f.fresh, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.c.store(f.name, f.key, src, f.freshSum); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(src, f.fresh, 0o644), "")
+	testutil.MustNoErr(t, f.c.store(f.name, f.key, src, f.freshSum), "")
 	source, sum, err := f.c.obtain(f.name, f.key, f.dst, f.buildFor(f.dst))
-	if err != nil {
-		t.Fatalf("obtain: %v", err)
-	}
+	testutil.MustNoErr(t, err, "obtain")
 	if source != "rebuilt (forced: GATE_TIER=cert)" || f.builds != 1 || sum != f.freshSum {
 		t.Fatalf("source %q, %d builds, sum %s; want a forced rebuild of the fresh binary", source, f.builds, sum)
 	}
@@ -237,12 +221,8 @@ func TestReleaseCache_AServedBinaryRunsAtOnce(t *testing.T) {
 	f := newCacheFixture(t, "")
 	script := []byte("#!/bin/sh\nexit 0\n")
 	src := filepath.Join(t.TempDir(), "runnable")
-	if err := os.WriteFile(src, script, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.c.store(f.name, f.key, src, sha256Hex(script)); err != nil {
-		t.Fatalf("store the runnable entry: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(src, script, 0o644), "")
+	testutil.MustNoErr(t, f.c.store(f.name, f.key, src, sha256Hex(script)), "store the runnable entry")
 	notBuilt := func() error { return errors.New("the planted entry was not served, and this test builds nothing") }
 
 	const workers, rounds = 8, 100
@@ -307,22 +287,16 @@ func assertBinary(t *testing.T, path string, want []byte) {
 func rewrite(t *testing.T, path, old, replacement string) {
 	t.Helper()
 	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if !strings.Contains(string(b), old) {
 		t.Fatalf("%s does not contain %q", path, old)
 	}
-	if err := os.WriteFile(path, []byte(strings.Replace(string(b), old, replacement, 1)), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(path, []byte(strings.Replace(string(b), old, replacement, 1)), 0o644), "")
 }
 
 func mustRemove(t *testing.T, paths ...string) {
 	t.Helper()
 	for _, p := range paths {
-		if err := os.Remove(p); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.Remove(p), "")
 	}
 }

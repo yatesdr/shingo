@@ -96,9 +96,7 @@ func TestFindCMSBoundary_LogsAtSyntheticRoot(t *testing.T) {
 	root, child := makeCMSBoundary(t, db, "AREA-A")
 
 	got, code, err := material.FindCMSBoundary(db, child.ID)
-	if err != nil {
-		t.Fatalf("boundary walk: %v", err)
-	}
+	testutil.MustNoErr(t, err, "boundary walk")
 	if got == nil {
 		t.Fatalf("expected boundary, got nil")
 	}
@@ -121,9 +119,7 @@ func TestFindCMSBoundary_NoBoundary_NonSyntheticChain(t *testing.T) {
 	testutil.MustNoErr(t, db.CreateNode(n), "create node")
 
 	got, code, err := material.FindCMSBoundary(db, n.ID)
-	if err != nil {
-		t.Fatalf("boundary walk: %v", err)
-	}
+	testutil.MustNoErr(t, err, "boundary walk")
 	if got != nil || code != "" {
 		t.Errorf("expected nil boundary for plain node, got %+v / %q", got, code)
 	}
@@ -160,9 +156,7 @@ func TestRecordMovementTransactions_PersistsAndEmits(t *testing.T) {
 
 	// Two rows expected: one decrement at src boundary, one increment at dst.
 	srcRows, err := db.ListCMSTransactions(srcRoot.ID, 10, 0)
-	if err != nil {
-		t.Fatalf("list src txns: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list src txns")
 	if len(srcRows) != 1 {
 		t.Errorf("src txns = %d, want 1: %+v", len(srcRows), srcRows)
 	} else if srcRows[0].Delta != -5 {
@@ -170,9 +164,7 @@ func TestRecordMovementTransactions_PersistsAndEmits(t *testing.T) {
 	}
 
 	dstRows, err := db.ListCMSTransactions(dstRoot.ID, 10, 0)
-	if err != nil {
-		t.Fatalf("list dst txns: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list dst txns")
 	if len(dstRows) != 1 {
 		t.Errorf("dst txns = %d, want 1: %+v", len(dstRows), dstRows)
 	} else if dstRows[0].Delta != 5 {
@@ -392,9 +384,7 @@ func TestCMSPostingSubscriber_QueuesMovementsAndFiltersCorrections(t *testing.T)
 	countPostings := func() int {
 		t.Helper()
 		var n int
-		if err := db.QueryRow(`SELECT count(*) FROM cms_postings`).Scan(&n); err != nil {
-			t.Fatalf("count postings: %v", err)
-		}
+		testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM cms_postings`).Scan(&n), "count postings")
 		return n
 	}
 
@@ -421,9 +411,7 @@ func TestCMSPostingSubscriber_QueuesMovementsAndFiltersCorrections(t *testing.T)
 
 	// And the posting must actually carry the rows, not just exist.
 	var attached int
-	if err := db.QueryRow(`SELECT count(*) FROM cms_transactions WHERE posting_id IS NOT NULL`).Scan(&attached); err != nil {
-		t.Fatalf("count attached: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM cms_transactions WHERE posting_id IS NOT NULL`).Scan(&attached), "count attached")
 	if attached != 2 {
 		t.Errorf("attached transactions = %d, want 2 (one per boundary)", attached)
 	}

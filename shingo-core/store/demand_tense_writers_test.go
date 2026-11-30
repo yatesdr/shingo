@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/store"
 )
 
@@ -92,9 +93,7 @@ func TestDemandTense_NoProductionWriterWritesAForecast(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk")
 	sort.Strings(got)
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("INSERT INTO demand_origins sites = %v, want exactly %v.\n"+

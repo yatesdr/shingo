@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // WHERE THE NODE TESTS LIVE. A *.test.js that pins page code sits in
@@ -35,9 +37,7 @@ func TestEmbeddedStatic_HoldsNoTestJS(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk the embedded static tree: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk the embedded static tree")
 	if files == 0 {
 		t.Fatal("the embedded static tree is empty, so the walk proved nothing")
 	}
@@ -58,9 +58,7 @@ func TestStaticTree_HoldsNoTestJS(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk static/: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk static/")
 	tests := 0
 	err = filepath.WalkDir(filepath.Join("testdata", "static"), func(p string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -71,9 +69,7 @@ func TestStaticTree_HoldsNoTestJS(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk testdata/static/: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk testdata/static/")
 	if tests == 0 {
 		t.Error("testdata/static/ holds no *.test.js: the node tests are not where their wrappers run them")
 	}

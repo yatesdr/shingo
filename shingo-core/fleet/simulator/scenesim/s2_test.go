@@ -5,6 +5,7 @@ import (
 	"math/rand"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/domain"
 )
 
@@ -34,9 +35,7 @@ func wideLaneScene(t *testing.T, slotCount int) *Scene {
 		})
 	}
 	sc, err := LoadScene(nodes)
-	if err != nil {
-		t.Fatalf("LoadScene: %v", err)
-	}
+	testutil.MustNoErr(t, err, "LoadScene")
 	return sc
 }
 

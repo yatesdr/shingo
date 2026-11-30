@@ -264,13 +264,9 @@ func realRouterFor(t *testing.T, h *Handlers) http.Handler {
 		t.Fatalf("fixture engine is %T, not *engine.Engine — cannot build the real router", h.engine)
 	}
 	dbg, err := debuglog.New(64, nil)
-	if err != nil {
-		t.Fatalf("debuglog: %v", err)
-	}
+	testutil.MustNoErr(t, err, "debuglog")
 	router, stop, err := NewRouter(eng, NewDoors(eng), dbg)
-	if err != nil {
-		t.Fatalf("NewRouter: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewRouter")
 	t.Cleanup(stop)
 	return router
 }

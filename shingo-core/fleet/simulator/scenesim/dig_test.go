@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 )
 
@@ -56,12 +57,8 @@ func TestDig_LiftsBlockerThenTarget(t *testing.T) {
 	sim := newGatedSim(t, 3, 0)
 	sim.PlaceBin("S0") // blocker, shallow
 	sim.PlaceBin("S1") // target, buried behind the blocker
-	if err := sim.AddRobot("DIGGER", "AISLE"); err != nil {
-		t.Fatalf("AddRobot: %v", err)
-	}
-	if err := sim.Submit("DIGGER", digReq("dig-1", "S0", "S1", "LINE"), true); err != nil {
-		t.Fatalf("Submit: %v", err)
-	}
+	testutil.MustNoErr(t, sim.AddRobot("DIGGER", "AISLE"), "AddRobot")
+	testutil.MustNoErr(t, sim.Submit("DIGGER", digReq("dig-1", "S0", "S1", "LINE"), true), "Submit")
 
 	ticks, vios, settled := sim.RunUntilIdle(600)
 	if !settled {
@@ -96,19 +93,11 @@ func TestDig_ExcludesStoreAcrossLegs(t *testing.T) {
 	sim := newGatedSim(t, 3, 0)
 	sim.PlaceBin("S0") // blocker
 	sim.PlaceBin("S1") // dig target (buried)
-	if err := sim.AddRobot("DIGGER", "AISLE"); err != nil {
-		t.Fatalf("AddRobot DIGGER: %v", err)
-	}
-	if err := sim.AddRobot("STORE", "AISLE"); err != nil {
-		t.Fatalf("AddRobot STORE: %v", err)
-	}
-	if err := sim.Submit("DIGGER", digReq("dig-1", "S0", "S1", "LINE"), true); err != nil {
-		t.Fatalf("Submit dig: %v", err)
-	}
+	testutil.MustNoErr(t, sim.AddRobot("DIGGER", "AISLE"), "AddRobot DIGGER")
+	testutil.MustNoErr(t, sim.AddRobot("STORE", "AISLE"), "AddRobot STORE")
+	testutil.MustNoErr(t, sim.Submit("DIGGER", digReq("dig-1", "S0", "S1", "LINE"), true), "Submit dig")
 	// Store wants S0 (which the dig will free). It must wait for the WHOLE dig.
-	if err := sim.Submit("STORE", storeReq("store-1", "LINE", "S0"), false); err != nil {
-		t.Fatalf("Submit store: %v", err)
-	}
+	testutil.MustNoErr(t, sim.Submit("STORE", storeReq("store-1", "LINE", "S0"), false), "Submit store")
 
 	var storeEnteredDuringDig bool
 	var storeCompleted bool
@@ -167,15 +156,9 @@ func TestDig_ReleasesLaneOnCompletion(t *testing.T) {
 	sim := newGatedSim(t, 3, 0)
 	sim.PlaceBin("S0")
 	sim.PlaceBin("S1")
-	if err := sim.AddRobot("DIGGER", "AISLE"); err != nil {
-		t.Fatalf("AddRobot DIGGER: %v", err)
-	}
-	if err := sim.AddRobot("STORE", "AISLE"); err != nil {
-		t.Fatalf("AddRobot STORE: %v", err)
-	}
-	if err := sim.Submit("DIGGER", digReq("dig-1", "S0", "S1", "LINE"), true); err != nil {
-		t.Fatalf("Submit dig: %v", err)
-	}
+	testutil.MustNoErr(t, sim.AddRobot("DIGGER", "AISLE"), "AddRobot DIGGER")
+	testutil.MustNoErr(t, sim.AddRobot("STORE", "AISLE"), "AddRobot STORE")
+	testutil.MustNoErr(t, sim.Submit("DIGGER", digReq("dig-1", "S0", "S1", "LINE"), true), "Submit dig")
 	// Let the dig finish first.
 	_, vios, settled := sim.RunUntilIdle(400)
 	if !settled {
@@ -185,9 +168,7 @@ func TestDig_ReleasesLaneOnCompletion(t *testing.T) {
 		t.Errorf("dig fired a checker: %s: %s", v.Checker, v.Detail)
 	}
 	// Now a store into a shallow slot must enter cleanly — the dig's hold is gone.
-	if err := sim.Submit("STORE", storeReq("store-1", "LINE", "S0"), false); err != nil {
-		t.Fatalf("Submit store after dig: %v", err)
-	}
+	testutil.MustNoErr(t, sim.Submit("STORE", storeReq("store-1", "LINE", "S0"), false), "Submit store after dig")
 	ticks, vios2, settled2 := sim.RunUntilIdle(400)
 	if !settled2 {
 		t.Fatalf("store after dig did not settle (ran %d ticks)", ticks)
@@ -221,18 +202,10 @@ func TestDig_HoldIsArmAgnostic(t *testing.T) {
 			sim.SetPriorityOnly(arm.priorityOnly)
 			sim.PlaceBin("S0")
 			sim.PlaceBin("S1")
-			if err := sim.AddRobot("DIGGER", "AISLE"); err != nil {
-				t.Fatalf("AddRobot DIGGER: %v", err)
-			}
-			if err := sim.AddRobot("STORE", "AISLE"); err != nil {
-				t.Fatalf("AddRobot STORE: %v", err)
-			}
-			if err := sim.Submit("DIGGER", digReq("dig-1", "S0", "S1", "LINE"), true); err != nil {
-				t.Fatalf("Submit dig: %v", err)
-			}
-			if err := sim.Submit("STORE", storeReq("store-1", "LINE", "S0"), false); err != nil {
-				t.Fatalf("Submit store: %v", err)
-			}
+			testutil.MustNoErr(t, sim.AddRobot("DIGGER", "AISLE"), "AddRobot DIGGER")
+			testutil.MustNoErr(t, sim.AddRobot("STORE", "AISLE"), "AddRobot STORE")
+			testutil.MustNoErr(t, sim.Submit("DIGGER", digReq("dig-1", "S0", "S1", "LINE"), true), "Submit dig")
+			testutil.MustNoErr(t, sim.Submit("STORE", storeReq("store-1", "LINE", "S0"), false), "Submit store")
 			storeEnteredDuringDig := false
 			for tick := 0; tick < 400; tick++ {
 				for _, v := range sim.Tick() {

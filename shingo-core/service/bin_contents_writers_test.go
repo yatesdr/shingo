@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // bin_contents_writers_test.go: every LOAD door runs the held-carrier check,
@@ -106,9 +108,7 @@ type parsedFile struct {
 func parseCoreSource(t *testing.T) []parsedFile {
 	t.Helper()
 	root, err := filepath.Abs("..")
-	if err != nil {
-		t.Fatalf("module root: %v", err)
-	}
+	testutil.MustNoErr(t, err, "module root")
 	var out []parsedFile
 	fset := token.NewFileSet()
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, werr error) error {
@@ -139,9 +139,7 @@ func parseCoreSource(t *testing.T) []parsedFile {
 		out = append(out, parsedFile{rel: rel, file: f})
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk shingo-core source: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk shingo-core source")
 	if len(out) < 100 {
 		t.Fatalf("parsed only %d source files from %s; the walk did not see the module", len(out), root)
 	}

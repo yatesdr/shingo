@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/nodes"
@@ -47,9 +48,7 @@ func TestWaitKind_FenceHoldsBothWaysOnOneCoordinatedPlan(t *testing.T) {
 		{Action: protocol.ActionDropoff, Node: target.Name},
 	}
 	planJSON, err := json.Marshal(plan)
-	if err != nil {
-		t.Fatalf("marshal plan: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal plan")
 
 	order := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID = "wk-both"
@@ -59,19 +58,13 @@ func TestWaitKind_FenceHoldsBothWaysOnOneCoordinatedPlan(t *testing.T) {
 		o.DeliveryNode = target.Name
 		o.Status = protocol.StatusStaged
 	})
-	if err := db.UpdateOrderStepsJSON(order.ID, string(planJSON)); err != nil {
-		t.Fatalf("persist plan: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(order.ID, string(planJSON)), "persist plan")
 	// A vendor order is the robot-committed witness IsGateStaged keeps.
-	if err := db.UpdateOrderVendor(order.ID, "WK-BOTH-V1", "CREATED", ""); err != nil {
-		t.Fatalf("set vendor order: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateOrderVendor(order.ID, "WK-BOTH-V1", "CREATED", ""), "set vendor order")
 
 	// ── Position 1: parked at the OPERATOR wait ───────────────────────────
 	atOperator, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	if atOperator.WaitIndex != 0 {
 		t.Fatalf("fixture: wait_index = %d, want 0", atOperator.WaitIndex)
 	}
@@ -85,9 +78,7 @@ func TestWaitKind_FenceHoldsBothWaysOnOneCoordinatedPlan(t *testing.T) {
 	// operator-visible symptom: an evaluator that saw this order would append
 	// past a wait a human still owes, silently.
 	cands, err := d.gateStagedForLane(mustNode(t, db, laneID))
-	if err != nil {
-		t.Fatalf("gateStagedForLane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "gateStagedForLane")
 	if containsOrder(cands, order.ID) {
 		t.Fatal("the lane evaluator listed an order parked at an OPERATOR wait as its candidate. It " +
 			"would append past a wait a human owes — and would run rebindGatedDropoff first, " +
@@ -113,9 +104,7 @@ func TestWaitKind_FenceHoldsBothWaysOnOneCoordinatedPlan(t *testing.T) {
 
 	// ── Position 2: the same order, now parked at the LANE wait ───────────
 	atLane, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload after operator release: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload after operator release")
 	if atLane.WaitIndex != 1 {
 		t.Fatalf("wait_index = %d, want 1 — the operator's release should have consumed exactly its "+
 			"own wait", atLane.WaitIndex)
@@ -128,9 +117,7 @@ func TestWaitKind_FenceHoldsBothWaysOnOneCoordinatedPlan(t *testing.T) {
 
 	// Now the evaluator sees it.
 	cands, err = d.gateStagedForLane(mustNode(t, db, laneID))
-	if err != nil {
-		t.Fatalf("gateStagedForLane (at lane wait): %v", err)
-	}
+	testutil.MustNoErr(t, err, "gateStagedForLane (at lane wait)")
 	if !containsOrder(cands, order.ID) {
 		t.Fatal("the lane evaluator cannot see an order parked at ITS wait. Nothing else advances a " +
 			"lane wait, so the robot dwells until a person finds it")
@@ -145,9 +132,7 @@ func TestWaitKind_FenceHoldsBothWaysOnOneCoordinatedPlan(t *testing.T) {
 			"Core has not cleared", n, before)
 	}
 	final, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload after refused release: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload after refused release")
 	if final.WaitIndex != 1 {
 		t.Errorf("wait_index = %d, want 1 — a refused release must leave the wait unconsumed for the "+
 			"evaluator", final.WaitIndex)
@@ -183,9 +168,7 @@ func TestWaitKind_ValveAuthoredOrdersAreUnmoved(t *testing.T) {
 	}
 
 	dwelling, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	if !IsGateStaged(dwelling) {
 		t.Fatalf("a valve-authored retrieve dwelling at its gate is not gate-staged "+
 			"(steps=%q wait=%d vendor=%q) — the valve must stamp the wait it mints",
@@ -194,9 +177,7 @@ func TestWaitKind_ValveAuthoredOrdersAreUnmoved(t *testing.T) {
 
 	// The stamp is on the persisted plan, not merely on the in-memory one.
 	var persisted []resolvedStep
-	if err := json.Unmarshal([]byte(dwelling.StepsJSON), &persisted); err != nil {
-		t.Fatalf("parse persisted plan: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(dwelling.StepsJSON), &persisted), "parse persisted plan")
 	w, ok := waitAt(persisted, dwelling.WaitIndex)
 	if !ok || w.WaitKind != WaitKindLane || w.WaitLane != laneID {
 		t.Errorf("persisted wait = %+v (ok=%v), want WaitKind %q and lane %d — steps_json is what "+
@@ -209,9 +190,7 @@ func TestWaitKind_ValveAuthoredOrdersAreUnmoved(t *testing.T) {
 	d.EvaluateLaneReleases(laneID)
 
 	sealed, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload after release: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload after release")
 	if sealed.WaitIndex != 1 {
 		t.Fatalf("wait_index = %d, want 1 — the evaluator should have appended the tail", sealed.WaitIndex)
 	}
@@ -241,23 +220,15 @@ func TestWaitKind_UnstampedLaneWaitIsNotSilentlyRescued(t *testing.T) {
 		{Action: protocol.ActionDropoff, Node: "DEST"},
 	}
 	planJSON, err := json.Marshal(plan)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	order := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID = "wk-unstamped"
 		o.StationUID = "line-1"
 	})
-	if err := db.UpdateOrderStepsJSON(order.ID, string(planJSON)); err != nil {
-		t.Fatalf("persist plan: %v", err)
-	}
-	if err := db.UpdateOrderVendor(order.ID, "WK-UNSTAMPED-V1", "CREATED", ""); err != nil {
-		t.Fatalf("set vendor: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(order.ID, string(planJSON)), "persist plan")
+	testutil.MustNoErr(t, db.UpdateOrderVendor(order.ID, "WK-UNSTAMPED-V1", "CREATED", ""), "set vendor")
 	fresh, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 
 	if IsGateStaged(fresh) {
 		t.Fatal("an UNSTAMPED wait was read as a lane wait. That is the deleted fallback arm coming " +

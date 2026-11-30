@@ -311,9 +311,7 @@ func TestVacate_HardReleaseOverridesAHold(t *testing.T) {
 	r := newReleaseRig(t)
 	z, _ := vhHeldReturn(t, r, "VHH")
 	before := r.appends()
-	if err := r.d.HardReleaseStagedOrder(z, "test-engineer"); err != nil {
-		t.Fatalf("hard release of a held leg: %v", err)
-	}
+	testutil.MustNoErr(t, r.d.HardReleaseStagedOrder(z, "test-engineer"), "hard release of a held leg")
 	if n := r.appends() - before; n != 1 {
 		t.Errorf("%d appends, want 1", n)
 	}

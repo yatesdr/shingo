@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 )
 
@@ -44,9 +45,7 @@ func TestGetSceneAreas_CarriesControlHandles(t *testing.T) {
 	t.Parallel()
 
 	areas, err := sceneAdapter(t, sprCurveScene).GetSceneAreas()
-	if err != nil {
-		t.Fatalf("GetSceneAreas: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetSceneAreas")
 	if len(areas) != 1 {
 		t.Fatalf("areas = %d, want 1", len(areas))
 	}

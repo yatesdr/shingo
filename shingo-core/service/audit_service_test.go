@@ -19,9 +19,7 @@ func TestAuditService_Append_PersistsRow(t *testing.T) {
 	testutil.MustNoErr(t, svc.Append("bin", 42, "status", "available", "flagged", "tester"), "Append")
 
 	entries, err := svc.ListForEntity("bin", 42)
-	if err != nil {
-		t.Fatalf("ListForEntity: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListForEntity")
 	if len(entries) != 1 {
 		t.Fatalf("len(entries) = %d, want 1", len(entries))
 	}
@@ -45,9 +43,7 @@ func TestAuditService_Append_PersistsRow(t *testing.T) {
 	// Verify directly through *store.DB so we know the row is real, not just
 	// echoed from a service-side cache.
 	dbRows, err := db.ListEntityAudit("bin", 42)
-	if err != nil {
-		t.Fatalf("db.ListEntityAudit: %v", err)
-	}
+	testutil.MustNoErr(t, err, "db.ListEntityAudit")
 	if len(dbRows) != 1 || dbRows[0].ID != got.ID {
 		t.Errorf("db rows = %+v, want 1 matching service id %d", dbRows, got.ID)
 	}
@@ -65,9 +61,7 @@ func TestAuditService_ListForEntity_OrderedNewestFirst(t *testing.T) {
 	}
 
 	entries, err := svc.ListForEntity("order", 7)
-	if err != nil {
-		t.Fatalf("ListForEntity: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListForEntity")
 	if len(entries) != 3 {
 		t.Fatalf("len(entries) = %d, want 3", len(entries))
 	}
@@ -90,17 +84,13 @@ func TestAuditService_ListForEntity_FiltersByEntity(t *testing.T) {
 	testutil.MustNoErr(t, svc.Append("order", 1, "created", "", "", "ui"), "Append order/1")
 
 	bin1, err := svc.ListForEntity("bin", 1)
-	if err != nil {
-		t.Fatalf("ListForEntity bin/1: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListForEntity bin/1")
 	if len(bin1) != 1 || bin1[0].EntityID != 1 || bin1[0].EntityType != "bin" {
 		t.Errorf("bin/1 = %+v, want exactly the bin/1 row", bin1)
 	}
 
 	order1, err := svc.ListForEntity("order", 1)
-	if err != nil {
-		t.Fatalf("ListForEntity order/1: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListForEntity order/1")
 	if len(order1) != 1 || order1[0].EntityID != 1 || order1[0].EntityType != "order" {
 		t.Errorf("order/1 = %+v, want exactly the order/1 row", order1)
 	}

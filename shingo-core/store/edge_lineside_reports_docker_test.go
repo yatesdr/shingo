@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 )
@@ -35,14 +36,10 @@ func reportRows(t *testing.T, db *store.DB, payload string) []store.EdgeLineside
 	var out []store.EdgeLinesideReport
 	for rows.Next() {
 		var r store.EdgeLinesideReport
-		if err := rows.Scan(&r.StationUID, &r.CoreNodeName, &r.PayloadCode, &r.ReportedAt); err != nil {
-			t.Fatalf("scan report row: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&r.StationUID, &r.CoreNodeName, &r.PayloadCode, &r.ReportedAt), "scan report row")
 		out = append(out, r)
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("report rows: %v", err)
-	}
+	testutil.MustNoErr(t, rows.Err(), "report rows")
 	return out
 }
 

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // The proxy guard, against the bodies Springfield RDS actually returns.
@@ -83,9 +85,7 @@ func TestGeneralRobokitAPI_AcceptsARelayedPayload(t *testing.T) {
 	got, err := c.GeneralRobokitAPI(GeneralRobokitRequest{
 		Vehicle: "AMR-01", Port: RobokitPortStatus, Code: RobokitCodeModelFile,
 	}, 5*time.Second)
-	if err != nil {
-		t.Fatalf("rejected a genuine payload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "rejected a genuine payload")
 	if len(got) != len(body) {
 		t.Errorf("got %d bytes, want %d -- the body must arrive unaltered, or the "+
 			"content hash over it means nothing", len(got), len(body))
@@ -127,9 +127,7 @@ func TestRobokitCommand_AcceptsTheRobotsAckAndNothingElse(t *testing.T) {
 
 			err := NewClient(srv.URL, time.Second).TurnTable("AMR-05", 1.57, 5*time.Second)
 			if tc.want == "" {
-				if err != nil {
-					t.Fatalf("refused the robot's ack: %v", err)
-				}
+				testutil.MustNoErr(t, err, "refused the robot's ack")
 			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want it to mention %q", err, tc.want)
 			}
@@ -138,9 +136,7 @@ func TestRobokitCommand_AcceptsTheRobotsAckAndNothingElse(t *testing.T) {
 					got.Vehicle, got.Port, got.Code, RobokitPortNav, RobokitCodeSpin)
 			}
 			cmd, err := json.Marshal(got.Cmd)
-			if err != nil {
-				t.Fatalf("marshal the sent cmd: %v", err)
-			}
+			testutil.MustNoErr(t, err, "marshal the sent cmd")
 			if string(cmd) != `{"robot_spin_angle":1.57,"spin_direction":0}` {
 				t.Errorf("sent cmd %s, want the absolute angle by the nearest way", cmd)
 			}

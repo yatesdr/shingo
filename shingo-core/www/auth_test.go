@@ -39,9 +39,7 @@ func TestEnsureDefaultAdmin_CreatesWhenEmpty(t *testing.T) {
 	h, db := testHandlers(t)
 
 	exists, err := db.AdminUserExists()
-	if err != nil {
-		t.Fatalf("admin exists pre: %v", err)
-	}
+	testutil.MustNoErr(t, err, "admin exists pre")
 	if exists {
 		t.Fatalf("expected no admin users pre-call")
 	}
@@ -49,9 +47,7 @@ func TestEnsureDefaultAdmin_CreatesWhenEmpty(t *testing.T) {
 	h.ensureDefaultAdmin()
 
 	u, err := db.GetAdminUser("admin")
-	if err != nil {
-		t.Fatalf("get admin after ensureDefaultAdmin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get admin after ensureDefaultAdmin")
 	if u.Username != "admin" {
 		t.Errorf("username: got %q, want admin", u.Username)
 	}

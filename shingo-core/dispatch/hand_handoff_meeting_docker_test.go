@@ -85,12 +85,8 @@ func TestHandMeetsHandOff_NeitherSideAborts(t *testing.T) {
 	if isDeadlock(handErr) || isDeadlock(handoffErr) {
 		t.Fatalf("Postgres aborted a side of the meeting: hand %v; handoff %v; want neither", handErr, handoffErr)
 	}
-	if handoffErr != nil {
-		t.Fatalf("the handoff did not commit: %v", handoffErr)
-	}
-	if handErr != nil {
-		t.Fatalf("the hand did not commit: %v", handErr)
-	}
+	testutil.MustNoErr(t, handoffErr, "the handoff did not commit")
+	testutil.MustNoErr(t, handErr, "the hand did not commit")
 
 	var status, asked string
 	var claimedBy sql.NullInt64

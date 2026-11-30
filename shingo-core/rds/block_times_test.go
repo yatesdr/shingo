@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // startTime / terminateTime have been on the /orderDetails wire the whole
@@ -22,9 +24,7 @@ func TestBlockDetail_ParsesVendorTimes(t *testing.T) {
 	         "startTime":1784956669,"terminateTime":1784956774}`
 
 	var b BlockDetail
-	if err := json.Unmarshal([]byte(raw), &b); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(raw), &b), "unmarshal")
 	if b.StartTime != 1784956669 || b.TerminateTime != 1784956774 {
 		t.Fatalf("times = %d/%d, want 1784956669/1784956774", b.StartTime, b.TerminateTime)
 	}
@@ -40,9 +40,7 @@ func TestBlockDetail_ParsesVendorTimes(t *testing.T) {
 func TestBlockDetail_MissingTimesAreZero(t *testing.T) {
 	t.Parallel()
 	var b BlockDetail
-	if err := json.Unmarshal([]byte(`{"blockId":"b1","state":"FINISHED"}`), &b); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(`{"blockId":"b1","state":"FINISHED"}`), &b), "unmarshal")
 	if b.StartTime != 0 || b.TerminateTime != 0 {
 		t.Fatalf("absent times should be 0, got %d/%d", b.StartTime, b.TerminateTime)
 	}

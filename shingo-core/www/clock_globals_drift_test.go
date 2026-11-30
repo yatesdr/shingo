@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared/clockglobals"
 )
 
@@ -29,9 +30,7 @@ import (
 // in it — the big display board included.
 func TestEveryClockPageCarriesGlobals(t *testing.T) {
 	static, err := fs.Sub(staticFS, "static")
-	if err != nil {
-		t.Fatalf("sub static: %v", err)
-	}
+	testutil.MustNoErr(t, err, "sub static")
 
 	// Core's full pages are layout.html and the standalone dashboards; all of
 	// them now pull the partial, so the partial (or a literal inline) is the
@@ -42,9 +41,7 @@ func TestEveryClockPageCarriesGlobals(t *testing.T) {
 	}
 
 	findings, subject, err := clockglobals.Audit(templateFS, static, carriers)
-	if err != nil {
-		t.Fatalf("audit: %v", err)
-	}
+	testutil.MustNoErr(t, err, "audit")
 	for _, f := range findings {
 		t.Error(clockglobals.Explain(f))
 	}
@@ -83,9 +80,7 @@ func pageJS(t *testing.T) map[string]string {
 		out[path] = string(b)
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk static: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk static")
 	if len(out) < 20 {
 		t.Fatalf("found only %d page modules under static — the walk is broken, not the pages", len(out))
 	}
@@ -165,18 +160,14 @@ func TestEscapeHtmlDefinedOnce(t *testing.T) {
 	files := pageJS(t)
 	sharedDir := filepath.Join("..", "..", "shared")
 	entries, err := os.ReadDir(sharedDir)
-	if err != nil {
-		t.Fatalf("read shared/: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read shared/")
 	for _, e := range entries {
 		n := e.Name()
 		if !strings.HasSuffix(n, ".js") {
 			continue
 		}
 		b, err := os.ReadFile(filepath.Join(sharedDir, n))
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		files["shared/"+n] = string(b)
 	}
 	var defs, shapes []string
@@ -212,18 +203,14 @@ func TestPlantTZReadInTwoFiles(t *testing.T) {
 	}
 	sharedDir := filepath.Join("..", "..", "shared")
 	entries, err := os.ReadDir(sharedDir)
-	if err != nil {
-		t.Fatalf("read shared/: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read shared/")
 	for _, e := range entries {
 		n := e.Name()
 		if !strings.HasSuffix(n, ".js") {
 			continue
 		}
 		b, err := os.ReadFile(filepath.Join(sharedDir, n))
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		if strings.Contains(stripLineComments(string(b)), "PLANT_TZ") {
 			readers["shared/"+n] = true
 		}

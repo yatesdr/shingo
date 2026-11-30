@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/service"
 	"shingocore/store"
@@ -39,9 +40,7 @@ func newTickHarness(t *testing.T) *tickHarness {
 		h.emits = append(h.emits, tickEmit{station, processID, styleID, recordedAt})
 		h.mu.Unlock()
 	})
-	if err := db.EnsureHeartbeatPartitions(time.Now().UTC()); err != nil {
-		t.Fatalf("ensure partitions: %v", err)
-	}
+	testutil.MustNoErr(t, db.EnsureHeartbeatPartitions(time.Now().UTC()), "ensure partitions")
 	// The projection is synchronous in the handler; the waits below still
 	// hold for it (they return at once).
 	return h
@@ -120,11 +119,9 @@ func TestProductionTick_ProjectsEveryColumn(t *testing.T) {
 		recorded                    time.Time
 		edgeID, cv, delta, pid, sid int64
 	)
-	if err := h.db.QueryRow(`SELECT station_uid, recorded_at, edge_snapshot_id, count_value, delta, anomaly, process_id, style_id
+	testutil.MustNoErr(t, h.db.QueryRow(`SELECT station_uid, recorded_at, edge_snapshot_id, count_value, delta, anomaly, process_id, style_id
 		FROM cell_part_events WHERE station_uid='stn-a' AND edge_snapshot_id=41`).
-		Scan(&cell, &recorded, &edgeID, &cv, &delta, &anomaly, &pid, &sid); err != nil {
-		t.Fatalf("read row: %v", err)
-	}
+		Scan(&cell, &recorded, &edgeID, &cv, &delta, &anomaly, &pid, &sid), "read row")
 	if cell != "stn-a" || edgeID != 41 || cv != 1234 || delta != 2 || anomaly != "jump" || pid != 7 || sid != 3 {
 		t.Errorf("row = %s/%d cv=%d delta=%d anomaly=%q pid=%d sid=%d", cell, edgeID, cv, delta, anomaly, pid, sid)
 	}

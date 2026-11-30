@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 	"shingocore/store/nodes"
 	"shingocore/store/scene"
@@ -504,9 +505,7 @@ func TestSyncFleetNodes_UpdatesZoneOnExisting(t *testing.T) {
 	}
 
 	n, err := db.GetNodeByName("bin1")
-	if err != nil {
-		t.Fatalf("bin1 disappeared: %v", err)
-	}
+	testutil.MustNoErr(t, err, "bin1 disappeared")
 	if n.Zone != "AreaA" {
 		t.Errorf("Zone = %q, want %q (zone should have been reconciled)", n.Zone, "AreaA")
 	}
@@ -610,9 +609,7 @@ func TestSyncFleetNodes_NoNodeTypeStillCreates(t *testing.T) {
 		t.Errorf("created = %d, want 1", created)
 	}
 	n, err := db.GetNodeByName("bin1")
-	if err != nil {
-		t.Fatalf("bin1 not created: %v", err)
-	}
+	testutil.MustNoErr(t, err, "bin1 not created")
 	if n.NodeTypeID != nil {
 		t.Errorf("NodeTypeID = %v, want nil when STAG lookup fails", n.NodeTypeID)
 	}
@@ -720,9 +717,7 @@ func TestSync_HappyPath(t *testing.T) {
 	var running atomic.Bool
 
 	total, created, deleted, err := Sync(db, noopLog, nil, syncer, &running, "", nil)
-	if err != nil {
-		t.Fatalf("Sync: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Sync")
 	if total != 2 {
 		t.Errorf("total = %d, want 2", total)
 	}

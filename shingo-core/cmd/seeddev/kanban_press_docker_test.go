@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/domain"
 	"shingocore/internal/testdb"
 	"shingocore/store"
@@ -21,9 +22,7 @@ func TestSeedKanbanPress_CoreHoldsTheKanbans(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	plant := kanbanPressPlant(t)
-	if err := seedCore(db, plant, map[string]int64{}); err != nil {
-		t.Fatalf("seedCore: %v", err)
-	}
+	testutil.MustNoErr(t, seedCore(db, plant, map[string]int64{}), "seedCore")
 
 	node := func(name string) int64 {
 		t.Helper()
@@ -36,9 +35,7 @@ func TestSeedKanbanPress_CoreHoldsTheKanbans(t *testing.T) {
 	levelsOf := func(group int64) map[string]store.KanbanLevel {
 		t.Helper()
 		rows, err := db.ListKanbanLevels(group)
-		if err != nil {
-			t.Fatalf("levels: %v", err)
-		}
+		testutil.MustNoErr(t, err, "levels")
 		out := map[string]store.KanbanLevel{}
 		for _, l := range rows {
 			out[l.BinTypeCode] = l
@@ -48,9 +45,7 @@ func TestSeedKanbanPress_CoreHoldsTheKanbans(t *testing.T) {
 	sourcesOf := func(group int64) []int64 {
 		t.Helper()
 		rows, err := db.ListKanbanSources(group)
-		if err != nil {
-			t.Fatalf("sources: %v", err)
-		}
+		testutil.MustNoErr(t, err, "sources")
 		var out []int64
 		for _, s := range rows {
 			out = append(out, s.SourceNodeID)
@@ -60,9 +55,7 @@ func TestSeedKanbanPress_CoreHoldsTheKanbans(t *testing.T) {
 	supportsOf := func(group int64) []string {
 		t.Helper()
 		rows, err := db.ListKanbanSupports(group)
-		if err != nil {
-			t.Fatalf("supports: %v", err)
-		}
+		testutil.MustNoErr(t, err, "supports")
 		var out []string
 		for _, s := range rows {
 			out = append(out, s.ProcessNodeName)
@@ -81,9 +74,7 @@ func TestSeedKanbanPress_CoreHoldsTheKanbans(t *testing.T) {
 		t.Errorf("K = %+v, want not strict, station edge1.line1", row)
 	}
 	pools, err := db.ListKanbanPools(k)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	fam := func(code string) int64 {
 		bt, err := db.GetBinTypeByCode(code)
 		if err != nil || bt == nil {
@@ -185,24 +176,18 @@ func TestSeedKanbanPress_CoreHoldsTheKanbans(t *testing.T) {
 		t.Errorf("KP-UNLOADER = %+v", l)
 	}
 	homes, err := db.ListLoaderHomes(l.ID)
-	if err != nil {
-		t.Fatalf("windows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "windows")
 	if len(homes) != 4 {
 		t.Errorf("KP-UNLOADER has %d windows, want 4", len(homes))
 	}
 	parts, err := db.ListLoaderPayloads(l.ID)
-	if err != nil {
-		t.Fatalf("parts: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parts")
 	if len(parts) != 6 {
 		t.Errorf("KP-UNLOADER lists %d parts, want the press's six", len(parts))
 	}
 
 	// A re-seed changes nothing it should not.
-	if err := seedCore(db, plant, map[string]int64{}); err != nil {
-		t.Fatalf("re-seed: %v", err)
-	}
+	testutil.MustNoErr(t, seedCore(db, plant, map[string]int64{}), "re-seed")
 	if got := sourcesOf(k); len(got) != 0 {
 		t.Errorf("after a re-seed K's sources = %v", got)
 	}

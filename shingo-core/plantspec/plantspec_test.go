@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // validPlant returns a minimal spec that passes Validate; tests mutate a copy
@@ -55,9 +56,7 @@ func validPlant() *Plant {
 }
 
 func TestValidate_GoldenPlantPasses(t *testing.T) {
-	if err := validPlant().Validate(); err != nil {
-		t.Fatalf("valid plant should pass, got: %v", err)
-	}
+	testutil.MustNoErr(t, validPlant().Validate(), "valid plant should pass, got")
 }
 
 func TestValidate_CatchesProblems(t *testing.T) {
@@ -142,21 +141,15 @@ func TestValidate_TwoRobotWithDestinationPasses(t *testing.T) {
 	p.Claims[1].SwapMode = "two_robot"
 	p.Claims[1].OutboundStaging = ""
 	p.Claims[1].OutboundDestination = "SM-A"
-	if err := p.Validate(); err != nil {
-		t.Fatalf("a complete two_robot claim was refused: %v", err)
-	}
+	testutil.MustNoErr(t, p.Validate(), "a complete two_robot claim was refused")
 	// No staging (brief J J1): the supply waits at a one-node source, as the
 	// sim plant's [two-robot-home] line does at its loader home.
 	p.Claims[1].InboundStaging, p.Claims[1].InboundSource, p.Claims[1].OutboundDestination = "", "LOADER-1", "LOADER-1"
-	if err := p.Validate(); err != nil {
-		t.Fatalf("a two_robot claim with No staging from one node was refused: %v", err)
-	}
+	testutil.MustNoErr(t, p.Validate(), "a two_robot claim with No staging from one node was refused")
 	// From a group (brief M answer 1a): Core sends the wait to the member the
 	// pickup after it resolves (dispatch's wait-at-a-group rule).
 	p.Claims[1].InboundSource, p.Claims[1].OutboundDestination = "SM-A", "SM-A"
-	if err := p.Validate(); err != nil {
-		t.Fatalf("a two_robot claim with No staging from a group was refused: %v", err)
-	}
+	testutil.MustNoErr(t, p.Validate(), "a two_robot claim with No staging from a group was refused")
 }
 
 // A tool change may mark the positions of any line mode a robot serves, given
@@ -167,9 +160,7 @@ func TestValidate_MarksOnAnyLineModePass(t *testing.T) {
 	p.Claims[1].ChangeoverEvacNodes = []string{"PRESS-1"}
 	p.Claims[2].ChangeoverEvacNodes = []string{"LINE1-IN"}
 	p.Claims[2].InboundStaging = "STAGE-P1-IN"
-	if err := p.Validate(); err != nil {
-		t.Fatalf("marks on a single-robot press and a sequential line were refused: %v", err)
-	}
+	testutil.MustNoErr(t, p.Validate(), "marks on a single-robot press and a sequential line were refused")
 }
 
 // A kept spare on its own staging, named by nothing else, is a valid spec: the
@@ -180,15 +171,11 @@ func TestValidate_MarksOnAnyLineModePass(t *testing.T) {
 func TestValidate_KeepStagedAlonePasses(t *testing.T) {
 	p := validPlant()
 	p.Claims[1].KeepStagedNode = p.Claims[1].InboundStaging
-	if err := p.Validate(); err != nil {
-		t.Fatalf("a lone keep-staged claim was refused: %v", err)
-	}
+	testutil.MustNoErr(t, p.Validate(), "a lone keep-staged claim was refused")
 	p = validPlant()
 	p.Stations = append(p.Stations, Station{Name: "STAGE-SEQ-SPOT", Kind: "staging"})
 	p.Claims[2].InboundStaging, p.Claims[2].KeepStagedNode = "STAGE-SEQ-SPOT", "STAGE-SEQ-SPOT"
-	if err := p.Validate(); err != nil {
-		t.Fatalf("a keep-staged sequential claim was refused: %v", err)
-	}
+	testutil.MustNoErr(t, p.Validate(), "a keep-staged sequential claim was refused")
 	p.Claims[2].InboundStaging = ""
 	if err := p.Validate(); err == nil || !strings.Contains(err.Error(), "keep_staged_node \"STAGE-SEQ-SPOT\" is not this claim's inbound staging") {
 		t.Fatalf("a spot beside the claim's inbound staging: err = %v, want the refusal on keep_staged_node", err)
@@ -214,13 +201,9 @@ stations:
 `
 	dir := t.TempDir()
 	path := filepath.Join(dir, "plant.yaml")
-	if err := os.WriteFile(path, []byte(yaml), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(path, []byte(yaml), 0o644), "")
 	p, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Load")
 	if p.StationUID != "edge1.line1" {
 		t.Fatalf("header not parsed: %+v", p)
 	}
@@ -264,9 +247,7 @@ func kanbanPlant() *Plant {
 }
 
 func TestValidate_KanbanPasses(t *testing.T) {
-	if err := kanbanPlant().Validate(); err != nil {
-		t.Fatalf("a valid kanban should pass, got: %v", err)
-	}
+	testutil.MustNoErr(t, kanbanPlant().Validate(), "a valid kanban should pass, got")
 }
 
 // A kanban with no supports declares what it holds and is refilled by others, so
@@ -275,9 +256,7 @@ func TestValidate_AKanbanWithNoSupportsNeedsNoStation(t *testing.T) {
 	p := kanbanPlant()
 	p.Kanbans[0].Station = ""
 	p.Kanbans[0].Supports = nil
-	if err := p.Validate(); err != nil {
-		t.Fatalf("a kanban with no supports and no station should pass, got: %v", err)
-	}
+	testutil.MustNoErr(t, p.Validate(), "a kanban with no supports and no station should pass, got")
 }
 
 func TestValidate_KanbanRefusals(t *testing.T) {
@@ -335,24 +314,18 @@ func TestValidate_KanbanDoesNotRefuseWarnings(t *testing.T) {
 	p := kanbanPlant()
 	// Level fills every position — the UI warns, nothing refuses.
 	p.Kanbans[0].Levels = []KanbanLevel{{BinType: "STANDARD", Want: 4}}
-	if err := p.Validate(); err != nil {
-		t.Fatalf("a full-house level must not be a spec error: %v", err)
-	}
+	testutil.MustNoErr(t, p.Validate(), "a full-house level must not be a spec error")
 	// want=0 declares the type and asks for none of it — a different statement
 	// from leaving the line out, and a legal one.
 	p.Kanbans[0].Levels = []KanbanLevel{{BinType: "STANDARD", Want: 0}}
-	if err := p.Validate(); err != nil {
-		t.Fatalf("want=0 must be a legal declared level: %v", err)
-	}
+	testutil.MustNoErr(t, p.Validate(), "want=0 must be a legal declared level")
 }
 
 // The shipped demo stages a kanban, because phase 2's soak needs the
 // shape and a seed nobody exercises is a seed that rots.
 func TestShippedDemoPlantHasKanban(t *testing.T) {
 	p, err := Load("../../plants/master.yaml")
-	if err != nil {
-		t.Fatalf("load plants/master.yaml: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load plants/master.yaml")
 	if len(p.Kanbans) == 0 {
 		t.Fatal("plants/master.yaml declares no kanban; phase 2's soak has no shape to run against")
 	}
@@ -424,9 +397,7 @@ func TestValidate_SourceKindRefusals(t *testing.T) {
 func TestLoad_UnknownKeyRefusesNamed(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "plant.yaml")
-	if err := os.WriteFile(path, []byte("station_uid: x\nzones:\n  - name: Z\n    no_such_key: on\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(path, []byte("station_uid: x\nzones:\n  - name: Z\n    no_such_key: on\n"), 0o600), "")
 	_, err := Load(path)
 	if err == nil || !strings.Contains(err.Error(), "no_such_key") {
 		t.Fatalf("Load = %v, want a refusal naming no_such_key", err)

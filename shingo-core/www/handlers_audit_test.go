@@ -88,11 +88,9 @@ func TestApiAuditEnrichmentColumns(t *testing.T) {
 	nodeID := sd.StorageNode.ID
 	loaderID := int64(4242)
 	v := 12
-	if err := audit.AppendBinUOP(db.DB, bin.ID, &v, 6,
+	testutil.MustNoErr(t, audit.AppendBinUOP(db.DB, bin.ID, &v, 6,
 		audit.OpSetForProduction, "test", nil, sd.Payload.Code, "OP-ENRICH",
-		audit.BinUOPContext{NodeID: &nodeID, LoaderID: &loaderID, StationUID: "ST-ENRICH"}); err != nil {
-		t.Fatalf("seed enriched audit: %v", err)
-	}
+		audit.BinUOPContext{NodeID: &nodeID, LoaderID: &loaderID, StationUID: "ST-ENRICH"}), "seed enriched audit")
 
 	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/audit/bin/%d", bin.ID), nil)
 	rec := httptest.NewRecorder()

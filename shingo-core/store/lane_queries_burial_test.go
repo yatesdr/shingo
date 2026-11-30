@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/nodes"
@@ -78,9 +79,7 @@ func TestBurialGuard_SoftHoldIsBuriable(t *testing.T) {
 	parked := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.Status, o.QueueCode = protocol.StatusQueued, string(protocol.QueueStorageRearranging)
 	})
-	if err := reservations.Acquire(db.DB, parked.ID, parked.ID, deep.ID, "test"); err != nil {
-		t.Fatalf("acquire soft hold: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.Acquire(db.DB, parked.ID, parked.ID, deep.ID, "test"), "acquire soft hold")
 
 	got, err := db.FindStoreSlotInLane(laneID)
 	if err != nil {
@@ -178,9 +177,7 @@ func TestBurialGuard_ClearedClaimReopensTheLane(t *testing.T) {
 	// The claim clears the way arrival clears it: claimed_by goes to NULL, and
 	// the reservation under it goes with it — ReleaseClaimForBin is that coupled
 	// pair, which is what arrival runs.
-	if err := db.ReleaseClaimForBin(claimed, owner.ID); err != nil {
-		t.Fatalf("release claim: %v", err)
-	}
+	testutil.MustNoErr(t, db.ReleaseClaimForBin(claimed, owner.ID), "release claim")
 
 	got, err := db.FindStoreSlotInLane(laneID)
 	if err != nil {

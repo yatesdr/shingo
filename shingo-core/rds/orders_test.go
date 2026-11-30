@@ -45,9 +45,7 @@ func TestCreateOrder(t *testing.T) {
 			{BlockID: "blk-2", Location: "Loc-B", Operation: "load"},
 		},
 	})
-	if err != nil {
-		t.Fatalf("CreateOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateOrder")
 }
 
 func TestCreateOrder_Error(t *testing.T) {

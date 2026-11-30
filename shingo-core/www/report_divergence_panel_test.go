@@ -4,6 +4,8 @@ import (
 	"io/fs"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // The report-divergence panel sits in the ledger row beside the
@@ -14,9 +16,7 @@ import (
 // Verify-red at the base: there is no container for it.
 func TestInventoryPageHasTheReportDivergencePanel(t *testing.T) {
 	body, err := fs.ReadFile(templateFS, "templates/count-history.html")
-	if err != nil {
-		t.Fatalf("read count-history.html: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read count-history.html")
 	src := string(body)
 	row := strings.Index(src, `<div class="ledger-row">`)
 	panel := strings.Index(src, `<div id="rh-report-divergence"></div>`)

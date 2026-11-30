@@ -5,6 +5,8 @@ import (
 	"go/parser"
 	"go/token"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestShutdown_TheConsumerClosesBeforeTheEngineStops (docket B11): main()
@@ -19,9 +21,7 @@ import (
 // duplicate.
 func TestShutdown_TheConsumerClosesBeforeTheEngineStops(t *testing.T) {
 	f, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
-	if err != nil {
-		t.Fatalf("parse main.go: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse main.go")
 	var body *ast.BlockStmt
 	for _, d := range f.Decls {
 		if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.Name == "main" {

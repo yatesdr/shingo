@@ -51,9 +51,7 @@ func TestResolveNodeStaging_StorageSlotUnderLane(t *testing.T) {
 
 	// LANE node type is seeded by migrations.
 	laneType, err := db.GetNodeTypeByCode("LANE")
-	if err != nil {
-		t.Fatalf("get LANE node type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get LANE node type")
 
 	laneNode := &nodes.Node{Name: "LANE-A", Enabled: true, NodeTypeID: &laneType.ID, ParentID: testdb.MarkedGroup(t, db, "LANE-A-GRP")}
 	testutil.MustNoErr(t, db.CreateNode(laneNode), "create lane node")
@@ -110,9 +108,7 @@ func TestResolveNodeStaging_NGRPRoot(t *testing.T) {
 	eng := newTestEngine(t, db, sim)
 
 	grpType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("get NGRP node type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP node type")
 	grpNode := &nodes.Node{Name: "SMKT-AREA-A", Enabled: true, IsSynthetic: true, NodeTypeID: &grpType.ID}
 	testutil.MustNoErr(t, db.CreateNode(grpNode), "create NGRP")
 	grpNode, _ = db.GetNode(grpNode.ID)
@@ -136,9 +132,7 @@ func TestResolveNodeStaging_NGRPDirectChild(t *testing.T) {
 	eng := newTestEngine(t, db, sim)
 
 	grpType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("get NGRP node type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP node type")
 	grpNode := &nodes.Node{Name: "SMKT-AREA-C", Enabled: true, IsSynthetic: true, NodeTypeID: &grpType.ID}
 	testutil.MustNoErr(t, db.CreateNode(grpNode), "create NGRP")
 

@@ -5,6 +5,7 @@ package dispatch
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/orders"
@@ -102,9 +103,7 @@ func TestPlainOrderRow_StillReleasedAtPickup(t *testing.T) {
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 	// An OUTBOUND hold: the shape a plain retrieve takes while lifting a bin out.
-	if err := reservations.AcquireLanes(db.DB, o.ID, reservations.ModeOutbound, "test", lane); err != nil {
-		t.Fatalf("AcquireLanes: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireLanes(db.DB, o.ID, reservations.ModeOutbound, "test", lane), "AcquireLanes")
 	if got := mouthRowCount(t, db, lane); got != 1 {
 		t.Fatalf("mouth rows after acquire = %d, want 1", got)
 	}
@@ -122,8 +121,6 @@ func TestPlainOrderRow_StillReleasedAtPickup(t *testing.T) {
 func mouthRowCount(t *testing.T, db *store.DB, laneID int64) int {
 	t.Helper()
 	rows, err := reservations.ActiveMouthRows(db.DB, laneID)
-	if err != nil {
-		t.Fatalf("ActiveMouthRows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ActiveMouthRows")
 	return len(rows)
 }

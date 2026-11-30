@@ -27,28 +27,18 @@ func outboxAdjustments(t *testing.T, db *store.DB, binID int64) []protocol.UOPAd
 	t.Helper()
 	rows, err := db.DB.Query(`SELECT payload FROM outbox WHERE msg_type = $1 ORDER BY id`,
 		"data."+protocol.SubjectUOPAdjustment)
-	if err != nil {
-		t.Fatalf("read outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read outbox")
 	defer rows.Close()
 	var out []protocol.UOPAdjustment
 	for rows.Next() {
 		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
-			t.Fatalf("scan outbox row: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&raw), "scan outbox row")
 		var env protocol.Envelope
-		if err := json.Unmarshal(raw, &env); err != nil {
-			t.Fatalf("decode envelope: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(raw, &env), "decode envelope")
 		var data protocol.Data
-		if err := env.DecodePayload(&data); err != nil {
-			t.Fatalf("decode data payload: %v", err)
-		}
+		testutil.MustNoErr(t, env.DecodePayload(&data), "decode data payload")
 		var adj protocol.UOPAdjustment
-		if err := json.Unmarshal(data.Body, &adj); err != nil {
-			t.Fatalf("decode adjustment: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(data.Body, &adj), "decode adjustment")
 		if adj.BinID == binID {
 			out = append(out, adj)
 		}
@@ -74,9 +64,7 @@ func TestSetForProduction_AnnouncesTheNewGenerationOnce(t *testing.T) {
 	bin := createTestBin(t, db, seat.ID, "BIN-ANN-1", "", 0)
 
 	epoch, err := svc.SetForProduction(bin.ID, `{"items":[{"catid":"PART-A","qty":40}]}`, "PART-A", 40, protocol.DeclaredByLifecycle)
-	if err != nil {
-		t.Fatalf("SetForProduction: %v", err)
-	}
+	testutil.MustNoErr(t, err, "SetForProduction")
 
 	msgs := outboxAdjustments(t, db, bin.ID)
 	if len(msgs) != 1 {
@@ -115,9 +103,7 @@ func TestSetForProduction_AnnouncementRollsBackWithTheReset(t *testing.T) {
 	bin := createTestBin(t, db, seat.ID, "BIN-ANN-2", "", 0)
 
 	tx, err := db.Begin()
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "begin")
 	if _, err := svc.setForProductionTx(tx, bin.ID, `{"items":[{"catid":"PART-A","qty":40}]}`, "PART-A", 40, protocol.DeclaredByLifecycle); err != nil {
 		tx.Rollback()
 		t.Fatalf("setForProductionTx: %v", err)
@@ -145,9 +131,7 @@ func TestClearForReuse_AnnouncesTheNewGeneration(t *testing.T) {
 	bin := createTestBin(t, db, seat.ID, "BIN-ANN-3", "PART-A", 100)
 
 	epoch, err := svc.ClearForReuse(bin.ID, nil, protocol.DeclaredByLifecycle)
-	if err != nil {
-		t.Fatalf("ClearForReuse: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ClearForReuse")
 
 	msgs := outboxAdjustments(t, db, bin.ID)
 	if len(msgs) != 1 {
@@ -171,9 +155,7 @@ func TestBumpWithNoNodeAnnouncesNothing(t *testing.T) {
 	svc := announcingService(db)
 
 	bt, err := db.GetBinTypeByCode("DEFAULT")
-	if err != nil {
-		t.Fatalf("bin type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "bin type")
 	bin := &bins.Bin{BinTypeID: bt.ID, Label: "BIN-ANN-4", Status: "available"} // NodeID nil: nowhere
 	testutil.MustNoErr(t, db.CreateBin(bin), "create unplaced bin")
 

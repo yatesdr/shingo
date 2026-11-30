@@ -23,9 +23,7 @@ func plainOrderIntoLane(t *testing.T, db *store.DB, prefix string) (*orders.Orde
 		t.Fatalf("list lane slots: %v (got %d)", err, len(slots))
 	}
 	dest, err := db.GetNodeByDotName(sd.LineNode.Name)
-	if err != nil {
-		t.Fatalf("resolve delivery node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve delivery node")
 
 	o := &orders.Order{
 		EdgeUUID: prefix + "-plain", StationUID: "line-1",
@@ -66,9 +64,7 @@ func TestAcquireLanesForOrder_ForeignDigRefuses(t *testing.T) {
 	}
 
 	admitted, cause, laneName, err := d.AcquireLanesForOrder(o, src, dest, EntryFreshBin)
-	if err != nil {
-		t.Fatalf("AcquireLanesForOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AcquireLanesForOrder")
 	if admitted {
 		t.Fatal("a plain order was admitted into a lane another reshuffle is digging. " +
 			"The dig row is written regardless of enforcement mode; on `none` — what both " +
@@ -103,9 +99,7 @@ func TestAcquireLanesForOrder_OwnDigAdmitsTheDigOwner(t *testing.T) {
 	}
 
 	admitted, cause, _, err := d.AcquireLanesForOrder(o, src, dest, EntryFreshBin)
-	if err != nil {
-		t.Fatalf("AcquireLanesForOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AcquireLanesForOrder")
 	if !admitted {
 		t.Fatalf("the dig OWNER was refused at its own dig row (cause %q). Its own pickup is what "+
 			"releases the lock, so this is a permanent wedge, not a wait", cause)
@@ -134,9 +128,7 @@ func TestAcquireLanesForOrder_OwnDigAdmitsItsOwnLeg(t *testing.T) {
 	testutil.MustNoErr(t, db.CreateOrder(child), "create child leg")
 
 	admitted, cause, _, err := d.AcquireLanesForOrder(child, src, dest, EntryFreshBin)
-	if err != nil {
-		t.Fatalf("AcquireLanesForOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AcquireLanesForOrder")
 	if !admitted {
 		t.Fatalf("a leg of the dig was refused by its OWN parent's dig row (cause %q)", cause)
 	}
@@ -154,9 +146,7 @@ func TestAcquireLanesForOrder_NoDigUnaffected(t *testing.T) {
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 	admitted, cause, laneName, err := d.AcquireLanesForOrder(o, src, dest, EntryFreshBin)
-	if err != nil {
-		t.Fatalf("AcquireLanesForOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AcquireLanesForOrder")
 	if !admitted || cause != "" || laneName != "" {
 		t.Fatalf("un-dug lane: admitted=%v cause=%q lane=%q, want admitted with no cause",
 			admitted, cause, laneName)

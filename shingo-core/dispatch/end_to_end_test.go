@@ -68,9 +68,7 @@ func TestDispatcher_RetrieveOrder_FullLifecycle(t *testing.T) {
 
 	// After dispatch the bin is claimed by the order (via ClaimForDispatch).
 	dispatchedBin, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("get bin after dispatch: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin after dispatch")
 	if dispatchedBin.ClaimedBy == nil || *dispatchedBin.ClaimedBy != order.ID {
 		t.Errorf("after dispatch, bin claimed_by = %v, want %d", dispatchedBin.ClaimedBy, order.ID)
 	}
@@ -87,9 +85,7 @@ func TestDispatcher_RetrieveOrder_FullLifecycle(t *testing.T) {
 
 	// Verify order is confirmed
 	order2, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if order2.Status != StatusConfirmed {
 		t.Errorf("status = %q, want %q", order2.Status, StatusConfirmed)
 	}
@@ -100,9 +96,7 @@ func TestDispatcher_RetrieveOrder_FullLifecycle(t *testing.T) {
 	// After the order completes, the claim is released (TerminalizeOrder on the
 	// confirmed transition), so assert it is gone, not held.
 	completedBin, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("get bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin")
 	if completedBin.ClaimedBy != nil {
 		t.Errorf("bin claimed_by = %v after completion, want nil (claim released on completion)", completedBin.ClaimedBy)
 	}
@@ -169,9 +163,7 @@ func TestDispatcher_MoveOrder_QueuesOnSaturatedNGRP(t *testing.T) {
 	_, lineNode, bp := testdb.SetupTestData(t, db)
 
 	syntheticType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("get NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP type")
 
 	// NGRP supermarket with both child slots occupied (saturated).
 	supermarket := &nodes.Node{Name: "AMR-SUPERMARKET-SAT", IsSynthetic: true, NodeTypeID: &syntheticType.ID, Enabled: true}
@@ -239,9 +231,7 @@ func TestDispatcher_MoveOrder_QueuesOnSaturatedNGRP(t *testing.T) {
 	})
 	dispatchSimpleViaScanner(t, d, db, "l2-sat-2")
 	order2, err := db.GetOrderByUUID("l2-sat-2")
-	if err != nil {
-		t.Fatalf("get order2: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order2")
 	if protocol.IsAcquiring(order2.Status) {
 		t.Errorf("order2 status = %q, want it to dispatch once a slot is free", order2.Status)
 	}
@@ -264,9 +254,7 @@ func TestDispatcher_ComplexOrder_QueuesOnSaturatedNGRP(t *testing.T) {
 	_, lineNode, bp := testdb.SetupTestData(t, db)
 
 	syntheticType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("get NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP type")
 
 	// Construct an NGRP supermarket with both child slots occupied.
 	supermarket := &nodes.Node{Name: "SUPERMARKET-SAT", IsSynthetic: true, NodeTypeID: &syntheticType.ID, Enabled: true}
@@ -341,16 +329,12 @@ func TestDispatcher_ComplexOrder_QueuesOnSaturatedNGRP(t *testing.T) {
 	// would do on EventBinUpdated after the slot opened).
 	testutil.MustNoErr(t, db.DeleteBin(occB.ID), "delete occB to free slotB")
 
-	if err := d.DispatchPreparedComplex(order); err != nil {
-		t.Fatalf("DispatchPreparedComplex after slot opened: %v", err)
-	}
+	testutil.MustNoErr(t, d.DispatchPreparedComplex(order), "DispatchPreparedComplex after slot opened")
 
 	// Re-read; status should be Dispatched now, queue_reason cleared
 	// by the dispatch path.
 	order, err = db.GetOrderByUUID("evac-sat-1")
-	if err != nil {
-		t.Fatalf("re-read order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "re-read order")
 	if order.Status != StatusDispatched {
 		t.Errorf("after replay status = %q, want %q", order.Status, StatusDispatched)
 	}
@@ -464,9 +448,7 @@ func TestDispatcher_SyntheticNodeResolution(t *testing.T) {
 
 	// Look up the seeded synthetic node type (NGRP)
 	syntheticType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("get synthetic node type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get synthetic node type")
 
 	// Create a synthetic parent node (delivery zone)
 	parentNode := &nodes.Node{
@@ -542,9 +524,7 @@ func TestDispatcher_MultiOrderToSyntheticNGRP(t *testing.T) {
 	_, _, _ = testdb.SetupTestData(t, db)
 
 	syntheticType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("get NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP type")
 
 	// Create NGRP zone with 3 physical children
 	zone := &nodes.Node{Name: "PRESS-A1", IsSynthetic: true, NodeTypeID: &syntheticType.ID, Enabled: true}
@@ -1432,13 +1412,9 @@ func TestDispatcher_MoveOrder_NGRPSource_NoBin(t *testing.T) {
 	db := testDB(t)
 
 	grpType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("get NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP type")
 	lanType, err := db.GetNodeTypeByCode("LANE")
-	if err != nil {
-		t.Fatalf("get LANE type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get LANE type")
 	bp := &payloads.Payload{Code: "PART-MVEMPTY", Description: "test"}
 	testutil.MustNoErr(t, db.CreatePayload(bp), "create payload")
 
@@ -1533,9 +1509,7 @@ func TestDispatcher_MoveOrder_NGRPSource_BuriedBin(t *testing.T) {
 	if res.Outcome != OutcomeReshuffle {
 		t.Fatalf("finder outcome %v, want OutcomeReshuffle", res.Outcome)
 	}
-	if err := d.PlanBuriedReshuffle(order, res.Buried); err != nil {
-		t.Fatalf("plan the dig: %v", err)
-	}
+	testutil.MustNoErr(t, d.PlanBuriedReshuffle(order, res.Buried), "plan the dig")
 	order = testdb.RequireOrder(t, db, "move-buried-1")
 	if order.Status != StatusReshuffling {
 		t.Errorf("status = %q, want %q (buried bin should trigger reshuffle)", order.Status, StatusReshuffling)

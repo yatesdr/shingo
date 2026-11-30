@@ -104,9 +104,7 @@ func setupBinForAction(t *testing.T) (*Handlers, *store.DB, *testdb.StandardData
 func mustJSON(t *testing.T, v any) json.RawMessage {
 	t.Helper()
 	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatalf("mustJSON: %v", err)
-	}
+	testutil.MustNoErr(t, err, "mustJSON")
 	return b
 }
 
@@ -114,9 +112,7 @@ func mustJSON(t *testing.T, v any) json.RawMessage {
 func requireAudit(t *testing.T, db *store.DB, binID int64, action, oldVal, newVal, actor string) {
 	t.Helper()
 	entries, err := db.ListEntityAudit("bin", binID)
-	if err != nil {
-		t.Fatalf("list audit: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list audit")
 	// The engine wiring (wiring.go) writes a second audit entry on
 	// EventBinUpdated, actor "system", newer than the handler's (the bus is
 	// synchronous); some actions match the handler's ("locked", "counted",
@@ -357,26 +353,18 @@ func TestExecuteBinAction_LoadPayload(t *testing.T) {
 func adjustmentsForBin(t *testing.T, db *store.DB, binID int64) []protocol.UOPAdjustment {
 	t.Helper()
 	msgs, err := db.ListPendingOutbox(20)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	var out []protocol.UOPAdjustment
 	for _, m := range msgs {
 		if m.MsgType != "data."+protocol.SubjectUOPAdjustment {
 			continue
 		}
 		var env protocol.Envelope
-		if err := json.Unmarshal(m.Payload, &env); err != nil {
-			t.Fatalf("unmarshal envelope: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(m.Payload, &env), "unmarshal envelope")
 		var d protocol.Data
-		if err := json.Unmarshal(env.Payload, &d); err != nil {
-			t.Fatalf("unmarshal data wrapper: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(env.Payload, &d), "unmarshal data wrapper")
 		var a protocol.UOPAdjustment
-		if err := json.Unmarshal(d.Body, &a); err != nil {
-			t.Fatalf("unmarshal uop adjustment: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(d.Body, &a), "unmarshal uop adjustment")
 		if a.BinID == binID {
 			out = append(out, a)
 		}

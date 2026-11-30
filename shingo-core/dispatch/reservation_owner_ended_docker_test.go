@@ -119,9 +119,7 @@ func TestReservations_NoneWrittenForAnOrderEndedBeforeThePass(t *testing.T) {
 	_, err = f.db.TerminalizeOrder(holder.ID, protocol.StatusCancelled, "test: the holder is done")
 	testutil.MustNoErr(t, err, "release the bin")
 	next := f.order(t, "roe1-next")
-	if err := f.d.DispatchPreparedComplex(next); err != nil {
-		t.Fatalf("the next order on the same bin and slot did not dispatch: %v", err)
-	}
+	testutil.MustNoErr(t, f.d.DispatchPreparedComplex(next), "the next order on the same bin and slot did not dispatch")
 	if n := len(f.backend.Orders()); n != 1 {
 		t.Fatalf("fleet orders = %d, want the next order's 1", n)
 	}

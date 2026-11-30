@@ -33,9 +33,7 @@ const oldConnPulseSpreadRem = 0.6
 // user who had asked for no motion.
 func TestKioskConnDotPulseIsCompositedAndHonoursReducedMotion(t *testing.T) {
 	raw, err := fs.ReadFile(staticFS, "static/dashboard.css")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	src := cssCommentRe.ReplaceAllString(string(raw), "")
 	reduced, ok := cssBlockBody(src, "@media (prefers-reduced-motion: reduce)")
 	if !ok {

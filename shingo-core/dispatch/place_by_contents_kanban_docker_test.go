@@ -189,9 +189,7 @@ func TestKanbanArm_AKnockdownOffALinePosition(t *testing.T) {
 		t.Parallel()
 		c := newMTCell(t, "MTK2", protocol.ClaimRoleConsume)
 		c.keep(c.kd, 2, nil)
-		if err := c.db.SetKanbanSupports(c.grp, []int64{c.press.ID, c.deck.ID, c.away.ID}); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, c.db.SetKanbanSupports(c.grp, []int64{c.press.ID, c.deck.ID, c.away.ID}), "")
 		if got := c.moveOff("mtk2", c.away, c.cart(c.away, c.kd, "MTK2-KD", nil)); got != c.out.Name {
 			t.Errorf("went to %s, want the planned drop %s", got, c.out.Name)
 		}

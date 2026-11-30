@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestSoakstat_NeverMigratesTheCoreItMeasures holds soakstat to a read-only
@@ -11,9 +13,7 @@ import (
 // test rewrote that Core's schema mid-run.
 func TestSoakstat_NeverMigratesTheCoreItMeasures(t *testing.T) {
 	src, err := os.ReadFile("main.go")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if strings.Contains(string(src), "store.Open(") {
 		t.Fatal("soakstat opens Core's database with store.Open, which migrates it; use store.OpenWithoutMigrate")
 	}

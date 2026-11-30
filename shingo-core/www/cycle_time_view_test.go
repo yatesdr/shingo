@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/config"
 	"shingocore/domain"
 )
@@ -373,9 +374,7 @@ func TestCycleTimeTemplateKeepsTheThreeStatesDistinct(t *testing.T) {
 		"Rows":          rows, "Events": "1,000", "Unattributable": 0,
 		"UnattributableText": "0", "Limit": 20000,
 	})
-	if err != nil {
-		t.Fatalf("execute cycle-time.html: %v", err)
-	}
+	testutil.MustNoErr(t, err, "execute cycle-time.html")
 	html := buf.String()
 
 	for _, want := range []string{

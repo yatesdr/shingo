@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/bins"
@@ -25,13 +26,9 @@ func TestFindStoreSlot_SkipsReservedSlot(t *testing.T) {
 	o := testdb.CreateOrder(t, db)
 
 	// Reserve the deepest slot (slot3, depth 3) — empty and unclaimed, but held.
-	if err := reservations.AcquireSlot(db.DB, o.ID, slot3ID, "test"); err != nil {
-		t.Fatalf("AcquireSlot: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireSlot(db.DB, o.ID, slot3ID, "test"), "AcquireSlot")
 	got, err := db.FindStoreSlotInLane(laneID)
-	if err != nil {
-		t.Fatalf("FindStoreSlotInLane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "FindStoreSlotInLane")
 	if got.ID != slot2ID {
 		t.Fatalf("store slot = %d (depth %v), want slot2=%d — the reserved deepest slot must be skipped",
 			got.ID, got.Depth, slot2ID)
@@ -53,9 +50,7 @@ func TestFindStoreSlot_SkipsStrandedDeepSlot(t *testing.T) {
 	testdb.CreateBinAtNode(t, db, "PART-A", slot2ID, "BIN-BUBBLE")
 
 	got, err := db.FindStoreSlotInLane(laneID)
-	if err != nil {
-		t.Fatalf("FindStoreSlotInLane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "FindStoreSlotInLane")
 	if got.ID != slot1ID {
 		t.Fatalf("store slot = %d (depth %v), want slot1=%d — the depth-3 slot stranded behind the depth-2 bin must be skipped",
 			got.ID, got.Depth, slot1ID)
@@ -80,9 +75,7 @@ func TestLaneAcceptsInbound(t *testing.T) {
 
 	// An inbound hold shares fine — still compatible.
 	oIn := testdb.CreateOrder(t, db, testdb.FleetHas("sg-accept-in"))
-	if err := reservations.AcquireLanes(db.DB, oIn.ID, reservations.ModeInbound, "test", laneID); err != nil {
-		t.Fatalf("AcquireLanes inbound: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireLanes(db.DB, oIn.ID, reservations.ModeInbound, "test", laneID), "AcquireLanes inbound")
 	if ok, err := db.LaneAcceptsInbound(laneID); err != nil || !ok {
 		t.Fatalf("inbound-held lane: got ok=%v err=%v, want compatible (same-mode share)", ok, err)
 	}
@@ -92,9 +85,7 @@ func TestLaneAcceptsInbound(t *testing.T) {
 
 	// An outbound hold conflicts — incompatible for an inbound store.
 	oOut := testdb.CreateOrder(t, db, testdb.FleetHas("sg-accept-out"))
-	if err := reservations.AcquireLanes(db.DB, oOut.ID, reservations.ModeOutbound, "test", laneID); err != nil {
-		t.Fatalf("AcquireLanes outbound: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireLanes(db.DB, oOut.ID, reservations.ModeOutbound, "test", laneID), "AcquireLanes outbound")
 	if ok, err := db.LaneAcceptsInbound(laneID); err != nil || ok {
 		t.Fatalf("outbound-held lane: got ok=%v err=%v, want incompatible", ok, err)
 	}
@@ -104,9 +95,7 @@ func TestLaneAcceptsInbound(t *testing.T) {
 
 	// A dig excludes everyone — incompatible.
 	oDig := testdb.CreateOrder(t, db, testdb.FleetHas("sg-accept-dig"))
-	if err := reservations.AcquireLanes(db.DB, oDig.ID, reservations.ModeDig, "test", laneID); err != nil {
-		t.Fatalf("AcquireLanes dig: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireLanes(db.DB, oDig.ID, reservations.ModeDig, "test", laneID), "AcquireLanes dig")
 	if ok, err := db.LaneAcceptsInbound(laneID); err != nil || ok {
 		t.Fatalf("dig-held lane: got ok=%v err=%v, want incompatible", ok, err)
 	}
@@ -169,9 +158,7 @@ func TestFindOldestBuriedBin(t *testing.T) {
 	db.ConfirmBinManifest(buriedOlder.ID, "2024-02-01 00:00:00")
 
 	gotBin, gotSlot, err := db.FindOldestBuriedBin(laneID, "PAY-BUR")
-	if err != nil {
-		t.Fatalf("FindOldestBuriedBin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "FindOldestBuriedBin")
 	if gotBin.ID != buriedOlder.ID {
 		t.Errorf("oldest buried bin = %d (%s), want %d (%s)",
 			gotBin.ID, gotBin.Label, buriedOlder.ID, buriedOlder.Label)
@@ -182,9 +169,7 @@ func TestFindOldestBuriedBin(t *testing.T) {
 
 	// Counts covering the lane.
 	n, err := db.CountBinsInLane(laneID)
-	if err != nil {
-		t.Fatalf("CountBinsInLane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CountBinsInLane")
 	if n != 3 {
 		t.Errorf("CountBinsInLane = %d, want 3", n)
 	}
@@ -195,18 +180,14 @@ func TestListLaneSlotsEmpty(t *testing.T) {
 	db := testdb.Open(t)
 	// Non-existent lane id — list should come back empty, no error.
 	slots, err := db.ListLaneSlots(99999)
-	if err != nil {
-		t.Fatalf("ListLaneSlots: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListLaneSlots")
 	if len(slots) != 0 {
 		t.Errorf("unknown lane slots len = %d, want 0", len(slots))
 	}
 
 	// CountBinsInLane on unknown lane = 0
 	c, err := db.CountBinsInLane(99999)
-	if err != nil {
-		t.Fatalf("CountBinsInLane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CountBinsInLane")
 	if c != 0 {
 		t.Errorf("unknown lane count = %d, want 0", c)
 	}
@@ -224,9 +205,7 @@ func TestFindSourceBinInLane_NoMatch(t *testing.T) {
 
 	// FindStoreSlotInLane on an empty lane — deepest is slot3.
 	storeSlot, err := db.FindStoreSlotInLane(laneID)
-	if err != nil {
-		t.Fatalf("FindStoreSlotInLane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "FindStoreSlotInLane")
 	if storeSlot == nil {
 		t.Fatal("store slot should not be nil")
 	}
@@ -267,9 +246,7 @@ func TestLaneSlotAccessibility(t *testing.T) {
 	db.CreateBin(b)
 
 	acc3, err := db.IsSlotAccessible(slot3ID)
-	if err != nil {
-		t.Fatalf("IsSlotAccessible(slot3): %v", err)
-	}
+	testutil.MustNoErr(t, err, "IsSlotAccessible(slot3)")
 	if acc3 {
 		t.Error("slot3 should be blocked by bin at slot1")
 	}
@@ -282,9 +259,7 @@ func TestLaneSlotAccessibility(t *testing.T) {
 
 	// ListLaneSlots returns 3 slots in depth-ascending order.
 	slots, err := db.ListLaneSlots(laneID)
-	if err != nil {
-		t.Fatalf("ListLaneSlots: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListLaneSlots")
 	if len(slots) != 3 {
 		t.Fatalf("slots len = %d, want 3", len(slots))
 	}
@@ -314,9 +289,7 @@ func TestFindBuriedBin_NoBuried(t *testing.T) {
 
 	// But a source lookup should succeed and return it.
 	src, err := db.FindSourceBinInLane(laneID, "PAY-A", 0)
-	if err != nil {
-		t.Fatalf("FindSourceBinInLane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "FindSourceBinInLane")
 	if src.ID != b.ID {
 		t.Errorf("source bin = %d, want %d", src.ID, b.ID)
 	}
@@ -337,13 +310,9 @@ func TestGroupSlotState_AnswersAsTheSelectorsDo(t *testing.T) {
 	db := testdb.Open(t)
 	testdb.SetupStandardData(t, db)
 	ngrp, err := db.GetNodeTypeByCode(protocol.NodeClassNGRP)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	laneType, err := db.GetNodeTypeByCode(protocol.NodeClassLANE)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	grp := &nodes.Node{Name: "GSS-GRP", IsSynthetic: true, Enabled: true, NodeTypeID: &ngrp.ID}
 	mustNo(t, db.CreateNode(grp))
 	testdb.MarkGroup(t, db, grp.ID)
@@ -450,17 +419,13 @@ func TestGroupSlotState_AnswersAsTheSelectorsDo(t *testing.T) {
 		}
 		for _, lane := range []*nodes.Node{l1, l2} {
 			wantS, err := db.ListLaneSlots(lane.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.MustNoErr(t, err, "")
 			if names(wantS) != names(state.LaneSlots(lane.ID)) {
 				t.Errorf("%s: lane %s slots %s in the read, %s from the store", stage, lane.Name,
 					names(state.LaneSlots(lane.ID)), names(wantS))
 			}
 			wantB, err := db.CountBinsInLane(lane.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.MustNoErr(t, err, "")
 			if wantB != state.LaneBins(lane.ID) {
 				t.Errorf("%s: lane %s holds %d bin(s) in the read, %d in the store", stage, lane.Name, state.LaneBins(lane.ID), wantB)
 			}
@@ -471,9 +436,7 @@ func TestGroupSlotState_AnswersAsTheSelectorsDo(t *testing.T) {
 	// THE RELEASE, made in the store and written into the read: A takes L2-S0 as
 	// armor and lets go of L1-S2; its drop is its last, so its delivery follows.
 	state, err := nodes.ReadGroupSlotState(db.DB, grp.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if _, err := db.ConfirmReleaseDrop(l2.ID, s2[0].ID, a.ID, s1[2].ID, nil); err != nil {
 		t.Fatalf("A's release hand: %v", err)
 	}
@@ -494,9 +457,7 @@ func TestGroupSlotState_AnswersAsTheSelectorsDo(t *testing.T) {
 
 func mustNo(t *testing.T, err error) {
 	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 }
 
 func names(ns []*nodes.Node) string {

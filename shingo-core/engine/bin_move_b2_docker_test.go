@@ -302,9 +302,7 @@ func TestBinMoveAsItStands_ConfirmedIsCarriedOut(t *testing.T) {
 	_, err := db.DB.Exec(`UPDATE orders SET vendor_order_id='AIS-JOB' WHERE id=$1`, done.ID)
 	testutil.MustNoErr(t, err, "name the confirmed move's job")
 	res, err := eng.binMoveAsItStands(done, p)
-	if err != nil {
-		t.Fatalf("confirmed move refused: %v", err)
-	}
+	testutil.MustNoErr(t, err, "confirmed move refused")
 	if res.OrderID != done.ID || res.VendorOrderID != "AIS-JOB" || res.Queued {
 		t.Errorf("confirmed move = %+v, want carried out with job AIS-JOB", res)
 	}

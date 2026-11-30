@@ -112,10 +112,8 @@ func awaitPostingSettled(t *testing.T, db *store.DB) (status, txID, lastErr stri
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		if err := db.QueryRow(`SELECT status, transaction_id, last_error
-			FROM cms_postings ORDER BY id DESC LIMIT 1`).Scan(&status, &txID, &lastErr); err != nil {
-			t.Fatalf("read posting: %v", err)
-		}
+		testutil.MustNoErr(t, db.QueryRow(`SELECT status, transaction_id, last_error
+			FROM cms_postings ORDER BY id DESC LIMIT 1`).Scan(&status, &txID, &lastErr), "read posting")
 		switch status {
 		case "posted", "rejected", "failed":
 			return status, txID, lastErr
@@ -291,9 +289,7 @@ func TestCMSEndToEnd_APartialBinShipsItsACTUALCount(t *testing.T) {
 
 	// And the health surface agrees the feed works.
 	health, err := eng.CMSFeedHealth()
-	if err != nil {
-		t.Fatalf("CMSFeedHealth: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CMSFeedHealth")
 	if !health.Healthy {
 		t.Errorf("the feed reports unhealthy after a successful post: %s", health.Why)
 	}
@@ -362,9 +358,7 @@ func TestCMSEndToEnd_RefusalIsTerminalAndCarriesNoCredentials(t *testing.T) {
 
 	// And the feed says so rather than looking quiet.
 	health, err := eng.CMSFeedHealth()
-	if err != nil {
-		t.Fatalf("CMSFeedHealth: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CMSFeedHealth")
 	if health.Healthy {
 		t.Error("the feed reports healthy with a rejected posting in the table")
 	}
@@ -420,9 +414,7 @@ func TestCMSEndToEnd_UntaggedBoundariesPostNothing(t *testing.T) {
 	}
 
 	health, err := eng.CMSFeedHealth()
-	if err != nil {
-		t.Fatalf("CMSFeedHealth: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CMSFeedHealth")
 	if health.Healthy {
 		t.Error("a feed with nothing tagged reported healthy — that is the zero-pending inference")
 	}

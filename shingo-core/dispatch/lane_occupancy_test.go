@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/nodes"
@@ -106,9 +107,7 @@ func TestLaneOccupancy_TerminalChildLeavesNothingBehind(t *testing.T) {
 		t.Fatalf("occupants after dispatch = %v, want one", got)
 	}
 
-	if err := db.FailOrderAtomic(child.ID, "leg failed mid-lane"); err != nil {
-		t.Fatalf("FailOrderAtomic: %v", err)
-	}
+	testutil.MustNoErr(t, db.FailOrderAtomic(child.ID, "leg failed mid-lane"), "FailOrderAtomic")
 
 	if got := occupants(t, db, lane); len(got) != 0 {
 		t.Fatalf("occupants after the leg failed = %v, want empty — a lane cannot stay occupied by an "+
@@ -198,17 +197,13 @@ func TestCompound_UnrecordableOccupancyHoldsTheChild(t *testing.T) {
 
 	blockOccupancyFor(t, db, children[0].ID)
 
-	if err := d.AdvanceCompoundOrder(parent.ID); err != nil {
-		t.Fatalf("advance with an unwritable occupancy row must hold the child, not error out: %v", err)
-	}
+	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent.ID), "advance with an unwritable occupancy row must hold the child, not error out")
 
 	// 1. Leg one is not in the lane: its occupancy is taken when the gate
 	// appends its tail into the lane, and with the write failing nothing is
 	// appended.
 	held, err := db.GetOrder(children[0].ID)
-	if err != nil {
-		t.Fatalf("reload leg one: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload leg one")
 	if inFlight(t, db, children[0].ID) && !IsGateStaged(held) {
 		t.Error("leg one was sent into a lane its occupancy could not be recorded for — the next " +
 			"leg's admission read sees an empty lane and follows it in")
@@ -269,9 +264,7 @@ func TestCompound_RefusedStatusClaimDoesNotDispatch(t *testing.T) {
 
 	unblock := blockAskFor(t, db, children[0].ID)
 
-	if err := d.AdvanceCompoundOrder(parent.ID); err != nil {
-		t.Fatalf("a refused claim must hold the child, not error out: %v", err)
-	}
+	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent.ID), "a refused claim must hold the child, not error out")
 
 	// 1. The loser sends nothing.
 	if inFlight(t, db, children[0].ID) {
@@ -289,9 +282,7 @@ func TestCompound_RefusedStatusClaimDoesNotDispatch(t *testing.T) {
 
 	// 3. Liveness: lift the refusal and the same call sends the leg.
 	unblock()
-	if err := d.AdvanceCompoundOrder(parent.ID); err != nil {
-		t.Fatalf("re-drive after the refusal lifted: %v", err)
-	}
+	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent.ID), "re-drive after the refusal lifted")
 	if !inFlight(t, db, children[0].ID) {
 		c0, _ := db.GetOrder(children[0].ID)
 		t.Fatalf("leg one is %s (vendor %q) after the refusal lifted — the hold was permanent, which is "+

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/domain"
 	"shingocore/fleet"
 	"shingocore/store/bins"
@@ -71,9 +72,7 @@ func TestGetNodesPageData_ComposesOutput(t *testing.T) {
 	}
 
 	pd, err := getNodesPageData(stub)
-	if err != nil {
-		t.Fatalf("getNodesPageData returned error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "getNodesPageData returned error")
 	if pd == nil {
 		t.Fatal("getNodesPageData returned nil pd")
 	}
@@ -161,9 +160,7 @@ func TestGetNodesPageData_KeepsTheStoresOrder(t *testing.T) {
 		},
 	}
 	pd, err := getNodesPageData(stub)
-	if err != nil {
-		t.Fatalf("getNodesPageData: %v", err)
-	}
+	testutil.MustNoErr(t, err, "getNodesPageData")
 	var got []string
 	for _, n := range pd.Nodes {
 		got = append(got, n.Name)
@@ -187,9 +184,7 @@ func TestGetNodesPageData_TransitNode(t *testing.T) {
 		},
 	}
 	pd, err := getNodesPageData(stub)
-	if err != nil {
-		t.Fatalf("getNodesPageData: %v", err)
-	}
+	testutil.MustNoErr(t, err, "getNodesPageData")
 	present := false
 	for _, n := range pd.Nodes {
 		if n.Name == domain.TransitNodeName {
@@ -212,9 +207,7 @@ func TestGetNodesPageData_TransitNode(t *testing.T) {
 func TestGetNodesPageData_NoEdgeAndNoBinTypeAreEmptyLists(t *testing.T) {
 	t.Parallel()
 	pd, err := getNodesPageData(&stubNodesPageDataStore{nodes: []*nodes.Node{{ID: 1, Name: "SLOT-A"}}})
-	if err != nil {
-		t.Fatalf("getNodesPageData: %v", err)
-	}
+	testutil.MustNoErr(t, err, "getNodesPageData")
 	for name, v := range map[string]any{"edges": pd.Edges, "bin types": pd.BinTypes} {
 		b, err := json.Marshal(v)
 		if err != nil {
@@ -258,9 +251,7 @@ func TestGetNodesPageData_RobotAtNode(t *testing.T) {
 		},
 	}
 	pd, err := getNodesPageData(stub)
-	if err != nil {
-		t.Fatalf("getNodesPageData: %v", err)
-	}
+	testutil.MustNoErr(t, err, "getNodesPageData")
 	want := map[int64]nodeRobots{
 		2: {Label: "AMR-05 +1", Title: "At this node: AMR-05, AMR-17 (carrying a bin)"},
 		3: {Label: "AMR-02", Title: "At this node: AMR-02"},
@@ -284,9 +275,7 @@ func TestNodesPage_TileShowsTheRobotStandingOnIt(t *testing.T) {
 			{VehicleID: "AMR-17", Connected: true, CurrentStation: "UTN_013", JackState: 1},
 		},
 	})
-	if err != nil {
-		t.Fatalf("getNodesPageData: %v", err)
-	}
+	testutil.MustNoErr(t, err, "getNodesPageData")
 	html := renderPageWithNamer(t, "nodes.html", &fakeNamer{byUID: map[string]string{}}, map[string]any{
 		"Page": "nodes", "Nodes": pd.Nodes, "Counts": pd.Counts, "TileStates": pd.TileStates,
 		"Zones": pd.Zones, "NodeLabels": pd.NodeLabels, "NodeInfo": pd.NodeInfo, "MapGroups": pd.MapGroups,
@@ -313,9 +302,7 @@ func TestGetNodesPageData_ListsALocationsBinTaskKeys(t *testing.T) {
 			PropertiesJSON: `[{"key":"binTask","type":"json"}]`},
 	}}
 	pd, err := getNodesPageData(stub)
-	if err != nil {
-		t.Fatalf("getNodesPageData: %v", err)
-	}
+	testutil.MustNoErr(t, err, "getNodesPageData")
 	if got := pd.NodeInfo["LOC-1"]; got == nil || got.Tasks != "JackLoad, JackUnload, wait_4548, Wait" || got.BoundMap != "map-a" {
 		t.Errorf("LOC-1 = %+v, want tasks \"JackLoad, JackUnload, wait_4548, Wait\" and bound map map-a", got)
 	}

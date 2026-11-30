@@ -94,9 +94,7 @@ func TestPlanReshuffle_SingleBlocker(t *testing.T) {
 	targetB := createTestBinAtNode(t, db, bp.Code, slots[1].ID, "BIN-B")
 
 	plan, err := PlanReshuffle(db, targetB, slots[1], lane, grp.ID, reservations.Anyone, nil)
-	if err != nil {
-		t.Fatalf("PlanReshuffle: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PlanReshuffle")
 
 	// Verify 2 steps: unbury A, retrieve B (no restock — blockers lie)
 	if len(plan.Steps) != 2 {
@@ -141,9 +139,7 @@ func TestPlanReshuffle_MultipleBlockers(t *testing.T) {
 	target := createTestBinAtNode(t, db, bp.Code, slots[2].ID, "BIN-TGT")
 
 	plan, err := PlanReshuffle(db, target, slots[2], lane, grp.ID, reservations.Anyone, nil)
-	if err != nil {
-		t.Fatalf("PlanReshuffle: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PlanReshuffle")
 
 	// Verify 3 steps: unbury depth 1, unbury depth 2, retrieve depth 3
 	// (no restock — blockers lie where the unbury parked them).
@@ -232,9 +228,7 @@ func TestCompoundOrderCreation(t *testing.T) {
 
 	// Plan the reshuffle
 	plan, err := PlanReshuffle(db, target, slots[1], lane, grp.ID, reservations.Anyone, nil)
-	if err != nil {
-		t.Fatalf("PlanReshuffle: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PlanReshuffle")
 
 	// Create dispatcher with success backend
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
@@ -244,18 +238,14 @@ func TestCompoundOrderCreation(t *testing.T) {
 
 	// Verify parent order status is "reshuffling"
 	parentGot, err := db.GetOrder(parentOrder.ID)
-	if err != nil {
-		t.Fatalf("get parent order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get parent order")
 	if parentGot.Status != StatusReshuffling {
 		t.Errorf("parent status = %q, want %q", parentGot.Status, StatusReshuffling)
 	}
 
 	// Verify child orders
 	children, err := db.ListChildOrders(parentOrder.ID)
-	if err != nil {
-		t.Fatalf("ListChildOrders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListChildOrders")
 	if len(children) != 2 {
 		t.Fatalf("child count = %d, want 2 (unbury + retrieve; no restock)", len(children))
 	}
@@ -368,9 +358,7 @@ func TestHandleChildOrderFailure(t *testing.T) {
 
 	// Verify child 3 is cancelled
 	child3Got, err := db.GetOrder(child3.ID)
-	if err != nil {
-		t.Fatalf("get child3: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get child3")
 	if child3Got.Status != StatusCancelled {
 		t.Errorf("child3 status = %q, want %q", child3Got.Status, StatusCancelled)
 	}
@@ -392,9 +380,7 @@ func TestHandleChildOrderFailure(t *testing.T) {
 	// be re-planned against the lane as it stands. Only the demand's own work
 	// failing fails the demand.
 	parentGot, err := db.GetOrder(parentOrder.ID)
-	if err != nil {
-		t.Fatalf("get parent: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get parent")
 	// The dissolved parent resumes `reshuffling → pending`; no acquirer is wired here.
 	if parentGot.Status != StatusPending {
 		t.Errorf("parent status = %q, want %q — a robot breaking down mid-dig must not take the "+
@@ -410,9 +396,7 @@ func TestHandleChildOrderFailure(t *testing.T) {
 
 	// Verify bin claimed by child3 was unclaimed
 	binGot, err := db.GetBin(binC3.ID)
-	if err != nil {
-		t.Fatalf("get bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin")
 	if binGot.ClaimedBy != nil {
 		t.Errorf("bin claimed_by = %v, want nil (should be unclaimed after cancel)", binGot.ClaimedBy)
 	}
@@ -511,18 +495,14 @@ func TestHandleChildOrderFailure_InFlightSibling(t *testing.T) {
 
 	// VERIFY: child 3 (in_transit) MUST be cancelled, not left as orphan
 	child3Got, err := db.GetOrder(child3.ID)
-	if err != nil {
-		t.Fatalf("get child3: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get child3")
 	if child3Got.Status != StatusCancelled {
 		t.Errorf("BUG: child3 (in_transit) status = %q, want cancelled — in-flight sibling left as orphan robot", child3Got.Status)
 	}
 
 	// VERIFY: child 4 (pending) also cancelled
 	child4Got, err := db.GetOrder(child4.ID)
-	if err != nil {
-		t.Fatalf("get child4: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get child4")
 	if child4Got.Status != StatusCancelled {
 		t.Errorf("child4 (pending) status = %q, want cancelled", child4Got.Status)
 	}
@@ -711,9 +691,7 @@ func TestPlanReshuffleUnburyOnly_NoRetrieveNoRestock(t *testing.T) {
 	_ = createTestBinAtNode(t, db, bp.Code, slots[2].ID, "BIN-UO-TGT")
 
 	plan, err := PlanLaneMouthClear(db, slots[2], lane, grp.ID, reservations.Anyone)
-	if err != nil {
-		t.Fatalf("PlanLaneMouthClear: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PlanLaneMouthClear")
 	if len(plan.Steps) != 2 {
 		t.Fatalf("steps = %d, want 2 (unbury only, no retrieve, no restock)", len(plan.Steps))
 	}
@@ -784,9 +762,7 @@ func TestCreateCompoundOrder_RetrieveInheritsParentDeliveryNode(t *testing.T) {
 	testutil.MustNoErr(t, db.CreateOrder(parentOrder), "create parent")
 
 	plan, err := PlanReshuffle(db, target, slots[1], lane, grp.ID, reservations.Anyone, nil)
-	if err != nil {
-		t.Fatalf("PlanReshuffle: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PlanReshuffle")
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 	testutil.MustNoErr(t, d.CreateCompoundOrder(parentOrder, plan), "CreateCompoundOrder")
 

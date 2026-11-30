@@ -20,24 +20,16 @@ import (
 func laneWithSlots(t *testing.T, db *store.DB, name string, slotCount int) (int64, []*nodes.Node) {
 	t.Helper()
 	laneType, err := db.GetNodeTypeByCode(protocol.NodeClassLANE)
-	if err != nil {
-		t.Fatalf("get LANE type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get LANE type")
 	lane := &nodes.Node{Name: name, IsSynthetic: true, Enabled: true, NodeTypeID: &laneType.ID, ParentID: testdb.MarkedGroup(t, db, name+"-GRP")}
-	if err := db.CreateNode(lane); err != nil {
-		t.Fatalf("create lane: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(lane), "create lane")
 	for i := 0; i < slotCount; i++ {
 		d := i
 		slot := &nodes.Node{Name: fmt.Sprintf("%s-S%d", name, i), Enabled: true, ParentID: &lane.ID, Depth: &d}
-		if err := db.CreateNode(slot); err != nil {
-			t.Fatalf("create slot: %v", err)
-		}
+		testutil.MustNoErr(t, db.CreateNode(slot), "create slot")
 	}
 	slots, err := db.ListLaneSlots(lane.ID)
-	if err != nil {
-		t.Fatalf("list lane slots: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list lane slots")
 	return lane.ID, slots
 }
 
@@ -98,22 +90,16 @@ func TestLaneGateWiring_HeldCompoundLegResumesOnLaneClearingEvent(t *testing.T) 
 
 	eng := newTestEngine(t, db, testdb.NewSuccessBackend())
 
-	if err := eng.dispatcher.AdvanceCompoundOrder(parent.ID); err != nil {
-		t.Fatalf("advance (held): %v", err)
-	}
+	testutil.MustNoErr(t, eng.dispatcher.AdvanceCompoundOrder(parent.ID), "advance (held)")
 
 	dispatched := func() bool {
 		o, err := db.GetOrder(child.ID)
-		if err != nil {
-			t.Fatalf("get child: %v", err)
-		}
+		testutil.MustNoErr(t, err, "get child")
 		return o.VendorOrderID != ""
 	}
 
 	// The lane clears — but nothing has told anyone yet.
-	if err := reservations.ReleaseAllOccupancy(db.DB, foreign.ID); err != nil {
-		t.Fatalf("release foreign occupancy: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.ReleaseAllOccupancy(db.DB, foreign.ID), "release foreign occupancy")
 	if dispatched() {
 		t.Fatal("the leg dispatched before the lane-clearing event was published — something else " +
 			"re-drove it, so this test cannot attribute the resumption to the wiring")

@@ -100,9 +100,7 @@ func TestSummonOwnDigs_GeometryFaultIsLoudAndNamesTheSlot(t *testing.T) {
 	}
 	// (c) AND THE ORDER IS UNTOUCHED — loud is not failed.
 	after, err := db.GetOrder(dweller.ID)
-	if err != nil {
-		t.Fatalf("reload dweller: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload dweller")
 	if after.Status != "staged" {
 		t.Errorf("the dweller is %q after the fault — loud is not failed; the next pass re-asks", after.Status)
 	}

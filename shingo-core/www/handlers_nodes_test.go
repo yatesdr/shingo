@@ -63,9 +63,7 @@ func TestHandleNodeCreate_HappyPathSpecificModes(t *testing.T) {
 
 	// CreateNode happened.
 	nodeList, err := db.ListNodes()
-	if err != nil {
-		t.Fatalf("list nodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list nodes")
 	var created *nodes.Node
 	for _, n := range nodeList {
 		if n.Name == "STORAGE-NEW-1" {
@@ -90,18 +88,14 @@ func TestHandleNodeCreate_HappyPathSpecificModes(t *testing.T) {
 
 	// SetNodeStations populated 2 entries.
 	stations, err := db.ListStationsForNode(created.ID)
-	if err != nil {
-		t.Fatalf("list stations: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list stations")
 	if len(stations) != 2 {
 		t.Errorf("stations: got %v (len %d), want 2", stations, len(stations))
 	}
 
 	// SetNodeBinTypes populated the supplied id.
 	binTypes, err := db.ListBinTypesForNode(created.ID)
-	if err != nil {
-		t.Fatalf("list bin types: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list bin types")
 	if len(binTypes) != 1 || binTypes[0].ID != sd.BinType.ID {
 		t.Errorf("bin types: got %+v, want [%d]", binTypes, sd.BinType.ID)
 	}
@@ -140,9 +134,7 @@ func TestHandleNodeCreate_NonSpecificModesClearAssignments(t *testing.T) {
 	}
 
 	nodeList, err := db.ListNodes()
-	if err != nil {
-		t.Fatalf("list nodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list nodes")
 	var created *nodes.Node
 	for _, n := range nodeList {
 		if n.Name == "STORAGE-NEW-2" {
@@ -164,16 +156,12 @@ func TestHandleNodeCreate_NonSpecificModesClearAssignments(t *testing.T) {
 
 	// Both side-tables are empty (the clear-branch ran).
 	stations, err := db.ListStationsForNode(created.ID)
-	if err != nil {
-		t.Fatalf("list stations: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list stations")
 	if len(stations) != 0 {
 		t.Errorf("stations: got %v, want empty", stations)
 	}
 	binTypes, err := db.ListBinTypesForNode(created.ID)
-	if err != nil {
-		t.Fatalf("list bin types: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list bin types")
 	if len(binTypes) != 0 {
 		t.Errorf("bin types: got %d, want empty", len(binTypes))
 	}
@@ -218,18 +206,14 @@ func TestHandleNodeUpdate_HappyPathRewritesAssignments(t *testing.T) {
 	}
 
 	got, err := db.GetNode(node.ID)
-	if err != nil {
-		t.Fatalf("get node after update: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node after update")
 	if got.Name != "STORAGE-UPD-1-RENAMED" || got.Zone != "B" {
 		t.Errorf("node fields: got name=%q zone=%q, want renamed/B", got.Name, got.Zone)
 	}
 
 	// Stations REPLACED, not appended (delete+insert in SetNodeStations).
 	stations, err := db.ListStationsForNode(node.ID)
-	if err != nil {
-		t.Fatalf("list stations: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list stations")
 	if len(stations) != 2 {
 		t.Errorf("stations after update: got %v (len %d), want 2 (line-new-*)", stations, len(stations))
 	}

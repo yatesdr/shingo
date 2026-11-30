@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/asks"
 	"shingocore/www"
 )
@@ -55,9 +56,7 @@ func TestCensus_AskKinds(t *testing.T) {
 	}
 
 	s, err := buildAskServer(nil, nil, d)
-	if err != nil {
-		t.Fatalf("buildAskServer: %v", err)
-	}
+	testutil.MustNoErr(t, err, "buildAskServer")
 	want := append([]string(nil), protocol.AskKinds()...)
 	sort.Strings(want)
 	if got := s.Kinds(); !slices.Equal(got, want) {
@@ -70,9 +69,7 @@ func TestCensus_AskKinds(t *testing.T) {
 			len(registered), len(census), len(protocol.AskKinds()))
 	}
 	router, err := os.ReadFile("../../www/router.go")
-	if err != nil {
-		t.Fatalf("read www/router.go: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read www/router.go")
 	for i, c := range census {
 		if c.kind != protocol.AskKinds()[i] {
 			t.Errorf("census row %d is %q, protocol.AskKinds has %q there", i, c.kind, protocol.AskKinds()[i])

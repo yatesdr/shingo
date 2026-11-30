@@ -88,15 +88,11 @@ func TestApiInventoryExport_BodyIsValidXLSX(t *testing.T) {
 
 	// Re-open the workbook with excelize to pin the sheet shape.
 	f, err := excelize.OpenReader(bytes.NewReader(rec.Body.Bytes()))
-	if err != nil {
-		t.Fatalf("open xlsx: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open xlsx")
 	defer f.Close()
 
 	rows, err := f.GetRows("Inventory")
-	if err != nil {
-		t.Fatalf("get rows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get rows")
 	if len(rows) < 1 {
 		t.Fatalf("expected at least a header row, got %d", len(rows))
 	}
@@ -251,15 +247,11 @@ func TestApiInventoryExport_LinesideBucketSheet(t *testing.T) {
 		t.Fatalf("status: got %d, want 200", rec.Code)
 	}
 	f, err := excelize.OpenReader(bytes.NewReader(rec.Body.Bytes()))
-	if err != nil {
-		t.Fatalf("open xlsx: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open xlsx")
 	defer f.Close()
 
 	rows, err := f.GetRows("Lineside Buckets")
-	if err != nil {
-		t.Fatalf("the workbook has no \"Lineside Buckets\" sheet: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the workbook has no \"Lineside Buckets\" sheet")
 	if len(rows) < 1 {
 		t.Fatal("lineside sheet has no header row")
 	}

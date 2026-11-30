@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/plantclaims"
@@ -26,25 +27,21 @@ func TestDemandOriginJoinsProcessStyles(t *testing.T) {
 	// The plant-claims mirror, written the way the real feed writes it: the
 	// process's NAME as the key.
 	const proc = "SNF2"
-	if err := plantclaims.ReplaceProcess(db.DB, proc,
+	testutil.MustNoErr(t, plantclaims.ReplaceProcess(db.DB, proc,
 		[]plantclaims.StyleRow{
 			{ProcessID: proc, StyleID: "STYLE-RUNNING", ConfigGen: 7, IsActive: true},
 			{ProcessID: proc, StyleID: "STYLE-IDLE", ConfigGen: 7, IsActive: false},
-		}, nil, 0); err != nil {
-		t.Fatalf("mirror plant claims: %v", err)
-	}
+		}, nil, 0), "mirror plant claims")
 
 	// The demand path, writing an episode for the same process.
 	opened := time.Now().UTC().Add(-30 * time.Minute)
-	if err := db.UpsertDemandOrigin(store.DemandOrigin{
+	testutil.MustNoErr(t, db.UpsertDemandOrigin(store.DemandOrigin{
 		OriginID: "11111111-1111-1111-1111-111111111111", Revision: 1,
 		EpisodeKey: "cell|PLANT.LINE1|" + proc + "|PANEL-B|supply",
 		Kind:       "cell", Direction: "supply",
 		StationUID: "PLANT.LINE1", ProcessID: proc,
 		PayloadCode: "PANEL-B", OpenedAt: opened,
-	}); err != nil {
-		t.Fatalf("upsert demand origin: %v", err)
-	}
+	}), "upsert demand origin")
 
 	// THE JOIN. No ::text, no ::bigint, no lookup table.
 	var style string
@@ -78,20 +75,16 @@ func TestDemandOriginProcessIDRoundTripsAName(t *testing.T) {
 
 	const proc = "PLN-01/L"
 	const id = "22222222-2222-2222-2222-222222222222"
-	if err := db.UpsertDemandOrigin(store.DemandOrigin{
+	testutil.MustNoErr(t, db.UpsertDemandOrigin(store.DemandOrigin{
 		OriginID: id, Revision: 1,
 		EpisodeKey: "cell|PLANT.LINE1|" + proc + "|PANEL-B|supply",
 		Kind:       "cell", Direction: "supply",
 		StationUID: "PLANT.LINE1", ProcessID: proc,
 		PayloadCode: "PANEL-B", OpenedAt: time.Now().UTC(),
-	}); err != nil {
-		t.Fatalf("upsert demand origin: %v", err)
-	}
+	}), "upsert demand origin")
 
 	got, err := db.GetDemandOrigin(id)
-	if err != nil {
-		t.Fatalf("get demand origin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get demand origin")
 	if got == nil {
 		t.Fatal("GetDemandOrigin returned no row for an episode just written")
 	}

@@ -127,9 +127,7 @@ func TestApiBinLoad_WritesBothLedgerRowsOnce(t *testing.T) {
 		t.Fatalf("status: got %d, want 200; body=%s", rec.Code, rec.Body.String())
 	}
 	rows, err := audit.ListBinUOPByBin(db.DB, bin.ID, 100, 0)
-	if err != nil {
-		t.Fatalf("ledger: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ledger")
 	count := map[string]int{}
 	for _, r := range rows {
 		count[r.Op]++
@@ -157,9 +155,7 @@ func TestApiBinLoad_ACarrierThePartMayNotRideIsRefused(t *testing.T) {
 			t.Fatalf("create bin type %s: %v", bt.Code, err)
 		}
 	}
-	if err := db.SetPayloadBinTypes(sd.Payload.ID, []int64{fits.ID}); err != nil {
-		t.Fatalf("the part rides LD-FITS only: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetPayloadBinTypes(sd.Payload.ID, []int64{fits.ID}), "the part rides LD-FITS only")
 	bin := testdb.CreateBinAtNode(t, db, "", sd.StorageNode.ID, "BIN-LD-FOREIGN")
 	if _, err := db.DB.Exec(`UPDATE bins SET bin_type_id=$1 WHERE id=$2`, foreign.ID, bin.ID); err != nil {
 		t.Fatalf("put the bin on the foreign carrier: %v", err)
@@ -181,17 +177,13 @@ func TestApiBinLoad_ACarrierThePartMayNotRideIsRefused(t *testing.T) {
 		t.Errorf("the refusal tells the operator what to do with the carrier: %s", body)
 	}
 	got, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("re-read bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "re-read bin")
 	if got.PayloadCode != bin.PayloadCode || got.UOPRemaining != bin.UOPRemaining {
 		t.Errorf("a refused LOAD wrote the bin: payload %q uop %d, was %q uop %d",
 			got.PayloadCode, got.UOPRemaining, bin.PayloadCode, bin.UOPRemaining)
 	}
 	var flagged bool
-	if err := db.DB.QueryRow(`SELECT undeclared_carrier_at IS NOT NULL FROM bins WHERE id=$1`, bin.ID).Scan(&flagged); err != nil {
-		t.Fatalf("read the finding: %v", err)
-	}
+	testutil.MustNoErr(t, db.DB.QueryRow(`SELECT undeclared_carrier_at IS NOT NULL FROM bins WHERE id=$1`, bin.ID).Scan(&flagged), "read the finding")
 	if flagged {
 		t.Error("a refused LOAD flagged the carrier")
 	}
@@ -262,9 +254,7 @@ func assertHeldAnswer(t *testing.T, db *store.DB, tc heldCase, rec *httptest.Res
 	refusedCode int, bin *bins.Bin, holder int64, payload string) {
 	t.Helper()
 	got, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("re-read bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "re-read bin")
 	if !tc.refused {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status: got %d, want 200; body=%s", rec.Code, rec.Body.String())
@@ -368,9 +358,7 @@ func TestBinDetail_LoadRefusalAgreesWithTheLoadDoors(t *testing.T) {
 			var detail struct {
 				LoadRefusal *string `json:"load_refusal"`
 			}
-			if err := json.Unmarshal(got.Body.Bytes(), &detail); err != nil {
-				t.Fatalf("decode detail: %v", err)
-			}
+			testutil.MustNoErr(t, json.Unmarshal(got.Body.Bytes(), &detail), "decode detail")
 			switch {
 			case tc.refused && (detail.LoadRefusal == nil || *detail.LoadRefusal != heldRefusalSentence(holder)):
 				t.Errorf("the page offers a load the door refuses: load_refusal %v, want %q",

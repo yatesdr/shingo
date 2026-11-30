@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/domain"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
@@ -39,9 +40,7 @@ func TestGroupScan_ASlotChildAsksThePartsCarrierRule(t *testing.T) {
 	t.Parallel()
 	f, group, own := slotChildGroup()
 	got, err := (&GroupResolver{DB: f}).ResolveRetrieve(group, "P1", reservations.Anyone, nil)
-	if err != nil {
-		t.Fatalf("resolve: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve")
 	if got.Bin != own {
 		t.Errorf("group scan took bin %d, want %d: the older carrier is a type P1 may not ride", got.Bin.ID, own.ID)
 	}

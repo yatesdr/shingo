@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestSceneEdge_JSONNamesTheMapReads pins the wire names on /api/map/edges.
@@ -23,13 +25,9 @@ func TestSceneEdge_JSONNamesTheMapReads(t *testing.T) {
 		Ctrl1X: &c1x, Ctrl1Y: &c1y, Ctrl2X: &c2x, Ctrl2Y: &c2y,
 	}
 	b, err := json.Marshal(curved)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	var got map[string]any
-	if err := json.Unmarshal(b, &got); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(b, &got), "unmarshal")
 	for name, want := range map[string]float64{
 		"ctrl1_x": c1x, "ctrl1_y": c1y, "ctrl2_x": c2x, "ctrl2_y": c2y,
 	} {
@@ -51,9 +49,7 @@ func TestSceneEdge_JSONNamesTheMapReads(t *testing.T) {
 		FromX:        -0.544, FromY: 11.787, ToX: 0.886, ToY: 11.807,
 	}
 	sb, err := json.Marshal(straight)
-	if err != nil {
-		t.Fatalf("marshal straight: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal straight")
 	for _, name := range []string{"ctrl1_x", "ctrl1_y", "ctrl2_x", "ctrl2_y"} {
 		if strings.Contains(string(sb), name) {
 			t.Errorf("straight aisle emitted %s; want the key omitted: %s", name, sb)

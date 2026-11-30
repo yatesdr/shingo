@@ -21,6 +21,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"shingo/protocol/testutil"
 	"shingo/shared"
 	"shingocore/config"
 	"shingocore/messaging"
@@ -47,9 +48,7 @@ func TestConfigShots(t *testing.T) {
 	if chrome == "" {
 		t.Fatal("no Chrome binary: set COMPOSER_SHOTS_CHROME")
 	}
-	if err := os.MkdirAll(out, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.MkdirAll(out, 0o755), "")
 
 	srv := configShotsServer(t)
 	for _, s := range []struct {
@@ -96,9 +95,7 @@ func TestConfigShots(t *testing.T) {
 	if m == nil {
 		t.Fatalf("probe wrote nothing")
 	}
-	if err := os.WriteFile(filepath.Join(out, "computed-style-core.json"), []byte(htmlUnescape(m[1])), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(filepath.Join(out, "computed-style-core.json"), []byte(htmlUnescape(m[1])), 0o644), "")
 }
 
 func chromeDOM(t *testing.T, chrome, u string, w, scheme int) string {
@@ -108,9 +105,7 @@ func chromeDOM(t *testing.T, chrome, u string, w, scheme int) string {
 		"--blink-settings=preferredColorScheme="+strconv.Itoa(scheme),
 		fmt.Sprintf("--window-size=%d,900", w), "--virtual-time-budget=8000", "--dump-dom", u)
 	raw, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("chrome --dump-dom: %v", err)
-	}
+	testutil.MustNoErr(t, err, "chrome --dump-dom")
 	return string(raw)
 }
 
@@ -151,9 +146,7 @@ func configShotsServer(t *testing.T) *httptest.Server {
 	pg.MaxOpenConns, pg.MaxIdleConns, pg.ConnMaxLifetime = 25, 10, 5*time.Minute
 
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte("{}"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(path, []byte("{}"), 0o644), "")
 	stub := &configPinEngine{cfg: cfg, path: path}
 	eng := configShotsEngine{stub}
 	h := &Handlers{

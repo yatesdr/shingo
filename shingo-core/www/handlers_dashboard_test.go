@@ -103,9 +103,7 @@ func TestHandleDashboard_ReflectsActiveOrderCount(t *testing.T) {
 
 	// Cross-check via the engine: active order count should include our seed.
 	active, err := db.ListActiveOrders()
-	if err != nil {
-		t.Fatalf("list active orders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list active orders")
 	found := false
 	for _, a := range active {
 		if a.ID == o.ID {

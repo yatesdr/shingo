@@ -211,9 +211,7 @@ func TestPhase0_UOPBranch_PostState(t *testing.T) {
 func testEnvelopeWithUOP(t *testing.T, uop *int) *protocol.Envelope {
 	t.Helper()
 	body, err := json.Marshal(&protocol.OrderRequest{RemainingUOP: uop})
-	if err != nil {
-		t.Fatalf("marshal order request: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal order request")
 	env := testEnvelope()
 	env.Payload = body
 	return env

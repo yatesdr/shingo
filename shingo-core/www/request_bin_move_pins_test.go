@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
 )
@@ -39,9 +40,7 @@ func TestRequestBinMove_FilesAMoveOrderThroughTheManualMoveDoor(t *testing.T) {
 		OrderID int64  `json:"order_id"`
 		Status  string `json:"status"`
 	}
-	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
+	testutil.MustNoErr(t, json.NewDecoder(rec.Body).Decode(&resp), "decode")
 	if resp.OrderID == 0 {
 		t.Fatalf("the answer names no order: the page reported a move that was never filed")
 	}
@@ -80,9 +79,7 @@ func TestRequestBinMove_RefusesWhatTheManualMoveDoorRefuses(t *testing.T) {
 			rec.Code, rec.Body.String())
 	}
 	all, err := db.ListOrders("", 100)
-	if err != nil {
-		t.Fatalf("list orders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list orders")
 	if len(all) != 0 {
 		t.Errorf("%d order(s) written by a refused move, want 0", len(all))
 	}

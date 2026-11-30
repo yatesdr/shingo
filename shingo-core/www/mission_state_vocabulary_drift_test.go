@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // mission-detail.js used to carry its own copy of the vendor→Core state
@@ -66,9 +67,7 @@ func TestMissionDetailStageClassIsTheStatusSet(t *testing.T) {
 	// without either draws an unlabelled or invisible segment.
 	labels := captureBetween(t, src, "var CLASS_LABEL = {", "};")
 	css, err := os.ReadFile(filepath.Join("static", "style.css"))
-	if err != nil {
-		t.Fatalf("read style.css: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read style.css")
 	for _, m := range keys {
 		cls := m[2]
 		if !strings.Contains(labels, cls+":") {

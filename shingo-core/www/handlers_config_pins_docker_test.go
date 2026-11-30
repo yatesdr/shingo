@@ -67,9 +67,7 @@ func TestPinConfig_Password(t *testing.T) {
 				cookie = loggedInSession(t, h)
 			}
 			before, err := h.engine.AdminService().GetUser("admin")
-			if err != nil {
-				t.Fatalf("GetUser before: %v", err)
-			}
+			testutil.MustNoErr(t, err, "GetUser before")
 			cfgBefore, err := os.ReadFile(cfgPath)
 			testutil.MustNoErr(t, err, "read config before")
 
@@ -97,9 +95,7 @@ func TestPinConfig_Password(t *testing.T) {
 			}
 
 			after, err := h.engine.AdminService().GetUser("admin")
-			if err != nil {
-				t.Fatalf("GetUser after: %v", err)
-			}
+			testutil.MustNoErr(t, err, "GetUser after")
 			if rotated := after.PasswordHash != before.PasswordHash; rotated != tc.wantRotated {
 				t.Errorf("hash rotated: got %v, want %v", rotated, tc.wantRotated)
 			}

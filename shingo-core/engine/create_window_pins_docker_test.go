@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/config"
 	"shingocore/dispatch"
 	"shingocore/fleet"
@@ -79,9 +80,7 @@ func cwAnomalies(t *testing.T, eng *Engine, orderID int64) []string {
 func cwAnomaliesFor(t *testing.T, eng *Engine, orderID int64) []*reconciliation.Anomaly {
 	t.Helper()
 	all, err := eng.Reconciliation().ListAnomalies()
-	if err != nil {
-		t.Fatalf("anomalies: %v", err)
-	}
+	testutil.MustNoErr(t, err, "anomalies")
 	var out []*reconciliation.Anomaly
 	for _, a := range all {
 		if a.OrderID != nil && *a.OrderID == orderID {
@@ -171,9 +170,7 @@ func TestCrashInsideACreate_IsNamedAtBootAndAgedByTheStuckFlag(t *testing.T) {
 				t.Errorf("the restarted Core asked the fleet again: %v", got)
 			}
 			tracked, err := db.ListTrackedVendorOrderIDs()
-			if err != nil {
-				t.Fatalf("tracked: %v", err)
-			}
+			testutil.MustNoErr(t, err, "tracked")
 			if len(tracked) != 0 {
 				t.Errorf("Core tracks %q; as built nothing names the job", tracked)
 			}
@@ -185,9 +182,7 @@ func TestCrashInsideACreate_IsNamedAtBootAndAgedByTheStuckFlag(t *testing.T) {
 				t.Errorf("the fleet holds %d job(s), want %d", got, wantHeld)
 			}
 			hist, err := db.ListOrderHistory(o.ID)
-			if err != nil {
-				t.Fatalf("history: %v", err)
-			}
+			testutil.MustNoErr(t, err, "history")
 			for _, h := range hist {
 				if h.Status == protocol.StatusDispatched {
 					t.Errorf("a `dispatched` history row (%q) for a job the fleet never confirmed", h.Detail)
@@ -276,9 +271,7 @@ func TestUnansweredCreate_IsAskedAgainUnderANewID(t *testing.T) {
 		t.Errorf("Core names %q, want the second job %q", o.VendorOrderID, asked[1])
 	}
 	tracked, err := db.ListTrackedVendorOrderIDs()
-	if err != nil {
-		t.Fatalf("tracked: %v", err)
-	}
+	testutil.MustNoErr(t, err, "tracked")
 	if strings.Join(tracked, ",") != asked[1] {
 		t.Errorf("Core tracks %v, want only %s", tracked, asked[1])
 	}
@@ -333,9 +326,7 @@ func TestBootAsk_AnEndedRowsAskGoesToTheTerminateChase(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	ended, err := db.ListEndedWithLiveVendorState(now.Add(-time.Hour), now.Add(time.Minute), 50)
-	if err != nil {
-		t.Fatalf("the chase's list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the chase's list")
 	found := false
 	for _, e := range ended {
 		found = found || e.ID == o.ID

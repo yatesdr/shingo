@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // kanban_pins_family_test.go — the one truth table of "may this cart be asked for that
@@ -28,13 +29,9 @@ type familyTable struct {
 func readFamilyTable(t *testing.T) familyTable {
 	t.Helper()
 	raw, err := os.ReadFile("testdata/same_family.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	var out familyTable
-	if err := json.Unmarshal(raw, &out); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &out), "")
 	return out
 }
 

@@ -80,9 +80,7 @@ func TestLaneGate_ClassifierErrorWritesACause(t *testing.T) {
 	d.EvaluateLaneReleases(lane.ID)
 
 	held, err := db.GetOrder(dweller.ID)
-	if err != nil {
-		t.Fatalf("reload dweller: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload dweller")
 
 	// (a) IT IS STILL DWELLING. Fail-closed: an unreadable lane is a lane nobody
 	// may enter, so the robot stays at the mark.
@@ -122,9 +120,7 @@ func TestLaneGate_ClassifierErrorWritesACause(t *testing.T) {
 			after.Status, after.QueueCause)
 	}
 	out, err := db.GetOrder(dweller.ID)
-	if err != nil {
-		t.Fatalf("reload released dweller: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload released dweller")
 	if out.QueueCode != "" || out.QueueCause != "" {
 		t.Errorf("released dweller still carries queue_code=%q queue_cause=%q; want both cleared",
 			out.QueueCode, out.QueueCause)

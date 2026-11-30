@@ -11,6 +11,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+
+	"shingo/protocol/testutil"
 )
 
 // renderCompressionHandlers builds the minimum a render path touches: a
@@ -79,14 +81,10 @@ func TestRenderPathsAreCompressed(t *testing.T) {
 			}
 
 			zr, err := gzip.NewReader(resp.Body)
-			if err != nil {
-				t.Fatalf("response is not valid gzip: %v", err)
-			}
+			testutil.MustNoErr(t, err, "response is not valid gzip")
 			defer zr.Close()
 			plain, err := io.ReadAll(zr)
-			if err != nil {
-				t.Fatalf("read gzip body: %v", err)
-			}
+			testutil.MustNoErr(t, err, "read gzip body")
 			if len(plain) == 0 {
 				t.Fatal("decompressed body is empty — the template did not render")
 			}

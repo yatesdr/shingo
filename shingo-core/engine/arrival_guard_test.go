@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/store/bins"
 	"shingocore/store/orders"
 )
@@ -107,9 +108,7 @@ func TestArrivalGuard_OneSpelling(t *testing.T) {
 	inline := regexp.MustCompile(`ClaimedBy\s*(==|!=)\s*nil\s*\|\||\*\w+\.ClaimedBy\s*!=\s*\w+\.ID`)
 
 	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read package dir: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read package dir")
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() || !strings.HasSuffix(name, ".go") {

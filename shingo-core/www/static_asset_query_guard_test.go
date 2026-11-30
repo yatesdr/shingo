@@ -3,6 +3,7 @@ package www
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared/assets/assetcheck"
 )
 
@@ -22,9 +23,7 @@ import (
 // branch the render tests never take is held too.
 func TestTemplates_OnlyTheHandlersHashForm(t *testing.T) {
 	problems, err := assetcheck.Templates(templateFS, staticAssets(), "templates/*.html", "templates/partials/*.html")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, p := range problems {
 		t.Error(p)
 	}

@@ -76,15 +76,11 @@ func TestReserveConfirm_EmptyLegClaimsEmptyCarrier(t *testing.T) {
 		t.Fatalf("reserveComplexSlots: %v (outcome %v), want the store drop %s reserved", err, out, storeNode.Name)
 	}
 	assigned, outcome, rerr := d.allocator.reserveComplexPlan(order, plan, d.db)
-	if rerr != nil {
-		t.Fatalf("reserveComplexPlan: %v", rerr)
-	}
+	testutil.MustNoErr(t, rerr, "reserveComplexPlan")
 	if outcome != reserveComplete {
 		t.Fatalf("reserveComplexPlan outcome = %v, want reserveComplete — line full and src empty are both available", outcome)
 	}
-	if cerr := takeComplexHand(t, d, order, plan, assigned); cerr != nil {
-		t.Fatalf("the hand: %v", cerr)
-	}
+	testutil.MustNoErr(t, takeComplexHand(t, d, order, plan, assigned), "the hand")
 
 	// The empty carrier is claimed by this order; the full at the same source is NOT.
 	gotEmpty, _ := db.GetBin(emptyAtSrc.ID)
@@ -122,9 +118,7 @@ func TestDispatcher_ComplexOrder_QueuesOnDryEmptyPool(t *testing.T) {
 	storeNode, lineNode, bp := testdb.SetupTestData(t, db)
 
 	syntheticType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("get NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP type")
 
 	// The empty-carrier supermarket the press pulls fresh carriers from — an NGRP
 	// with one child slot, holding NO empty. A FULL bin sits in the slot, which the
@@ -202,9 +196,7 @@ func TestDispatcher_ComplexOrder_QueuesOnDryEmptyPool(t *testing.T) {
 		t.Fatalf("DispatchPreparedComplex after an empty returned: %v — the queued order must dispatch on retry, not stay stuck", derr)
 	}
 	order, err = db.GetOrderByUUID("empty-dry-1")
-	if err != nil {
-		t.Fatalf("re-read order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "re-read order")
 	if order.Status != StatusDispatched {
 		t.Errorf("after replay status = %q, want %q (empty returned → swap proceeds)", order.Status, StatusDispatched)
 	}

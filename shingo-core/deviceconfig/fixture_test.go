@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // The fixture is a REAL robot's #1500 model file (SJV-SW600, saved by Eric
@@ -18,13 +20,9 @@ const fixturePath = "testdata/SJV-SW600.model"
 func fixture(t *testing.T) *ModelFile {
 	t.Helper()
 	raw, err := os.ReadFile(fixturePath)
-	if err != nil {
-		t.Fatalf("read fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read fixture")
 	m, err := Parse(raw)
-	if err != nil {
-		t.Fatalf("parse fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse fixture")
 	return m
 }
 
@@ -244,13 +242,9 @@ func TestExcludedAtServeOnly(t *testing.T) {
 // sanitized tree; config IS the sanitized bytes.
 func TestSanitizeNoPlaintextInColumns(t *testing.T) {
 	raw, err := os.ReadFile(fixturePath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	m, err := Parse(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	// Re-introduce a plaintext credential exactly where the live payload
 	// carries it, so the test proves the scrub rather than the fixture.
 	for i := range m.DeviceTypes {
@@ -268,16 +262,12 @@ func TestSanitizeNoPlaintextInColumns(t *testing.T) {
 		}
 	}
 	config, err := Sanitize(m)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if jsonContains(config, "12345678") {
 		t.Error("plaintext credential in the config JSONB column")
 	}
 	params, err := json.Marshal(Leaves(m))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if jsonContains(params, "12345678") {
 		t.Error("plaintext credential in the params JSONB column")
 	}
@@ -314,9 +304,7 @@ func TestSanitizeRecursesChoices(t *testing.T) {
 		}},
 	}}}
 	out, err := Sanitize(m)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if jsonContains(out, "topsecret") || jsonContains(out, "nestedsecret") {
 		t.Error("credential survived sanitize (top-level or nested-in-choice)")
 	}

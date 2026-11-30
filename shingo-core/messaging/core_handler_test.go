@@ -115,9 +115,7 @@ func TestCoreHandlerDeduplicatesRedirectByEnvelopeID(t *testing.T) {
 		t.Fatalf("a pre-dispatch redirect must terminate nothing, got %d cancels", backend.cancels)
 	}
 	got, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if got.DeliveryNode != dest.Name {
 		t.Fatalf("expected delivery node %q, got %q", dest.Name, got.DeliveryNode)
 	}
@@ -157,9 +155,7 @@ func TestCoreHandlerDeduplicatesOrderRequestByEnvelopeID(t *testing.T) {
 	dispatchOnce()
 
 	orders, err := db.ListOrders("", 10)
-	if err != nil {
-		t.Fatalf("list orders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list orders")
 	if len(orders) != 1 {
 		t.Fatalf("expected 1 order after duplicate request replay, got %d", len(orders))
 	}
@@ -196,9 +192,7 @@ func TestCoreHandlerDeduplicationPersistsAcrossHandlerRestart(t *testing.T) {
 	dedupMW(env, env.Type, func() { second.HandleOrderRequest(env, req) })
 
 	orders, err := db.ListOrders("", 10)
-	if err != nil {
-		t.Fatalf("list orders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list orders")
 	if len(orders) != 1 {
 		t.Fatalf("expected 1 order after handler restart replay, got %d", len(orders))
 	}
@@ -233,9 +227,7 @@ func TestCoreHandlerDeduplicatesReceiptAcrossHandlerRestart(t *testing.T) {
 	dedupMW(env, env.Type, func() { second.HandleOrderReceipt(env, req) })
 
 	got, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if got.CompletedAt == nil {
 		t.Fatalf("expected completed_at to be set")
 	}
@@ -246,9 +238,7 @@ func TestCoreHandlerDeduplicatesReceiptAcrossHandlerRestart(t *testing.T) {
 	// entry saying so, and its completion is the second. Counting the completions
 	// asks the question the test is named for.
 	history, err := db.ListOrderHistory(order.ID)
-	if err != nil {
-		t.Fatalf("list order history: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list order history")
 	completions := 0
 	for _, h := range history {
 		if h.Status == dispatch.StatusConfirmed {

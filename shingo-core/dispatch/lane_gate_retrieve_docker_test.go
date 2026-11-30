@@ -58,9 +58,7 @@ func TestGateChoreo_RetrieveOpenValveCreatesUnsealedThenAppends(t *testing.T) {
 	})
 
 	vendorID, err := d.DispatchDirect(order, s1, line)
-	if err != nil {
-		t.Fatalf("DispatchDirect: %v", err)
-	}
+	testutil.MustNoErr(t, err, "DispatchDirect")
 
 	creates := backend.CreateRequests()
 	if len(creates) != 1 {
@@ -115,9 +113,7 @@ func TestGateChoreo_RetrieveOpenValveCreatesUnsealedThenAppends(t *testing.T) {
 	// Durable truth on the row: the tail landed, so wait_index advanced and the order
 	// is no longer gate-staged.
 	reloaded, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	if reloaded.WaitIndex != 1 {
 		t.Errorf("wait_index = %d, want 1 after the tail sealed the order", reloaded.WaitIndex)
 	}
@@ -125,9 +121,7 @@ func TestGateChoreo_RetrieveOpenValveCreatesUnsealedThenAppends(t *testing.T) {
 		t.Error("an order whose valve opened must not read as gate-staged")
 	}
 	var steps []resolvedStep
-	if err := json.Unmarshal([]byte(reloaded.StepsJSON), &steps); err != nil {
-		t.Fatalf("stored plan is not parseable: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(reloaded.StepsJSON), &steps), "stored plan is not parseable")
 	if len(steps) != 3 || steps[0].Action != protocol.ActionWait || steps[1].Action != protocol.ActionPickup {
 		t.Errorf("stored plan = %+v, want [wait, pickup, dropoff]", steps)
 	}
@@ -171,9 +165,7 @@ func TestGateChoreo_RetrieveContendedHoldsThenEvaluatorReleases(t *testing.T) {
 		t.Fatalf("append calls = %d, want 0 — a dig-held retrieve must hold its tail", n)
 	}
 	reloaded, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	if !IsGateStaged(reloaded) {
 		t.Fatalf("a dig-held retrieve must read as gate-staged (steps=%q wait=%d vendor=%q)",
 			reloaded.StepsJSON, reloaded.WaitIndex, reloaded.VendorOrderID)
@@ -352,9 +344,7 @@ func TestGateChoreo_RetrieveRebindsWhenItsBinMoved(t *testing.T) {
 	}
 
 	reloaded, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	if reloaded.SourceNode != s0.Name {
 		t.Errorf("source_node = %q, want %q — the rebind must be durable, not only in the blocks it emitted",
 			reloaded.SourceNode, s0.Name)
@@ -364,9 +354,7 @@ func TestGateChoreo_RetrieveRebindsWhenItsBinMoved(t *testing.T) {
 			reloaded.WaitIndex, IsGateStaged(reloaded))
 	}
 	var steps []resolvedStep
-	if err := json.Unmarshal([]byte(reloaded.StepsJSON), &steps); err != nil {
-		t.Fatalf("stored plan is not parseable: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(reloaded.StepsJSON), &steps), "stored plan is not parseable")
 	if len(steps) != 3 || steps[1].Action != protocol.ActionPickup || steps[1].Node != s0.Name {
 		t.Errorf("stored plan = %+v, want the pickup step re-pointed at %s — steps_json is what a crash "+
 			"between rebind and append replays from", steps, s0.Name)

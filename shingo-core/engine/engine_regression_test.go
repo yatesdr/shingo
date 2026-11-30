@@ -106,9 +106,7 @@ func TestRegression_OrderFailedNotifiesEdge(t *testing.T) {
 		SELECT COUNT(*) FROM outbox
 		WHERE msg_type = 'order.error' AND dst_station = $1
 	`, "line-1").Scan(&count)
-	if err != nil {
-		t.Fatalf("query outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "query outbox")
 	if count == 0 {
 		t.Errorf("expected order.error in outbox for line-1 after EventOrderFailed; got 0 rows — " +
 			"EventOrderFailed handler is not pushing failure notifications to Edge")
@@ -239,9 +237,7 @@ func TestRegression_MultiBinMovesOnDelivered(t *testing.T) {
 
 	// Verify junction table was populated (multi-bin path)
 	orderBins, err := db.ListOrderBins(order.ID)
-	if err != nil {
-		t.Fatalf("list order bins: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list order bins")
 	if len(orderBins) < 2 {
 		t.Fatalf("expected >= 2 order_bins rows, got %d", len(orderBins))
 	}

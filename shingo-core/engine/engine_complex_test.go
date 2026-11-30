@@ -54,9 +54,7 @@ func TestComplexOrder_CancelMidTransit(t *testing.T) {
 
 	// Verify bin was claimed
 	bin, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("get bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin")
 	if bin.ClaimedBy == nil || *bin.ClaimedBy != order.ID {
 		t.Fatalf("bin should be claimed by order %d, got %v", order.ID, bin.ClaimedBy)
 	}
@@ -90,9 +88,7 @@ func TestComplexOrder_CancelMidTransit(t *testing.T) {
 	// node would dispatch a robot to an empty location and sit forever.
 	// The bin is left unclaimed for manual recovery.
 	allOrders, err := db.ListOrders("", 50)
-	if err != nil {
-		t.Fatalf("list orders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list orders")
 
 	for _, o := range allOrders {
 		if o.PayloadDesc == "auto_return" {

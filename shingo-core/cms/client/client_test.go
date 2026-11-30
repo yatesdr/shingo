@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"shingo/protocol/testutil"
 )
 
 const (
@@ -560,9 +562,7 @@ func TestGetByTxID_ThreeValuedAnswer(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
+			testutil.MustNoErr(t, err, "unexpected error")
 			if found != tc.wantFound {
 				t.Errorf("found = %v, want %v — %s", found, tc.wantFound, tc.why)
 			}

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/orders"
@@ -30,9 +31,7 @@ func activeBinReservations(t *testing.T, db *store.DB, binID int64) []struct {
 	rows, err := db.DB.Query(`SELECT order_id, state FROM reservations
 		WHERE bin_id=$1 AND resource_kind='bin' AND state IN ('pending','confirmed')
 		ORDER BY order_id`, binID)
-	if err != nil {
-		t.Fatalf("read bin reservations: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read bin reservations")
 	defer rows.Close()
 	var out []struct {
 		OrderID int64
@@ -43,9 +42,7 @@ func activeBinReservations(t *testing.T, db *store.DB, binID int64) []struct {
 			OrderID int64
 			State   string
 		}
-		if err := rows.Scan(&r.OrderID, &r.State); err != nil {
-			t.Fatalf("scan reservation: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&r.OrderID, &r.State), "scan reservation")
 		out = append(out, r)
 	}
 	return out
@@ -73,9 +70,7 @@ func TestDigSteal_ReleasesTheHolderAndClearsItsPointer(t *testing.T) {
 	testdb.ReserveBin(t, db, holder.ID, bin.ID)
 	testdb.HoldCart(t, db, holder.ID, bin.ID)
 	before, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("reload bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload bin")
 	if before.ClaimedBy != nil {
 		t.Fatal("fixture: a soft hold must leave claimed_by NULL, or this exercises the hard arm")
 	}
@@ -88,9 +83,7 @@ func TestDigSteal_ReleasesTheHolderAndClearsItsPointer(t *testing.T) {
 
 	// THE HOLDER'S BOOK IS CLOSED, at the steal and not at some later arrival.
 	after, err := db.GetOrder(holder.ID)
-	if err != nil {
-		t.Fatalf("reload holder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload holder")
 	if testdb.OnlyCart(t, after) != nil {
 		t.Errorf("holder still points at bin %d. bin_id is stamped at soft-reserve time, so the "+
 			"holder would re-enter through dispatchHeldBin and confirm by id — and ConfirmClaim "+
@@ -133,9 +126,7 @@ func TestDigSteal_LedgerRowFollowsTheClaim(t *testing.T) {
 		t.Fatalf("bin has %d active reservation(s) at the leg's birth, want 0 — a leg waiting its "+
 			"turn holds nothing", len(rows))
 	}
-	if err := handOver(t, db, parent.ID, child); err != nil {
-		t.Fatalf("the leg's handover: %v", err)
-	}
+	testutil.MustNoErr(t, handOver(t, db, parent.ID, child), "the leg's handover")
 
 	rows := activeBinReservations(t, db, bin.ID)
 	if len(rows) != 1 {
@@ -153,9 +144,7 @@ func TestDigSteal_LedgerRowFollowsTheClaim(t *testing.T) {
 
 	// The claim and the row agree.
 	got, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("reload bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload bin")
 	if got.ClaimedBy == nil || *got.ClaimedBy != child.Order.ID {
 		t.Errorf("claimed_by = %v, want %d", got.ClaimedBy, child.Order.ID)
 	}
@@ -179,9 +168,7 @@ func TestDigSteal_OneBinTwiceKeepsOneRow(t *testing.T) {
 	if _, err := testdb.CreateCompoundChildren(t, db, kids, nil); err != nil {
 		t.Fatalf("a plan that touches one bin twice must be creatable: %v", err)
 	}
-	if err := handOver(t, db, parent.ID, kids...); err != nil {
-		t.Fatalf("the legs' handovers, in turn: %v", err)
-	}
+	testutil.MustNoErr(t, handOver(t, db, parent.ID, kids...), "the legs' handovers, in turn")
 
 	rows := activeBinReservations(t, db, bin.ID)
 	if len(rows) != 1 {
@@ -214,14 +201,10 @@ func TestDigSteal_TheCompoundsOwnRowIsSupersededNotStolen(t *testing.T) {
 	if _, err := testdb.CreateCompoundChildren(t, db, []store.CompoundChild{child}, nil); err != nil {
 		t.Fatalf("a child must be born over a bin its own parent holds: %v", err)
 	}
-	if err := handOver(t, db, parent.ID, child); err != nil {
-		t.Fatalf("a child must be able to take a bin its own parent holds: %v", err)
-	}
+	testutil.MustNoErr(t, handOver(t, db, parent.ID, child), "a child must be able to take a bin its own parent holds")
 
 	after, err := db.GetOrder(parent.ID)
-	if err != nil {
-		t.Fatalf("reload parent: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload parent")
 	if testdb.OnlyCart(t, after) == nil || *testdb.OnlyCart(t, after) != bin.ID {
 		t.Errorf("the parent's bin_id was cleared — its own compound is not a thief, and the parent " +
 			"still owes a retrieve of that very bin")

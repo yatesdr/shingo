@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/nodes"
@@ -71,13 +72,9 @@ func TestAdmit_PhysicalChecksIgnoreTheEnforcementMode(t *testing.T) {
 
 	// A foreign dig still excludes, on a lane Core does not arbitrate.
 	stranger := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "adm-off-dig" })
-	if err := reservations.AcquireLanes(db.DB, stranger.ID, reservations.ModeDig, "test", laneID); err != nil {
-		t.Fatalf("plant a dig: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireLanes(db.DB, stranger.ID, reservations.ModeDig, "test", laneID), "plant a dig")
 	v, err := d.admit(admissionSituation{order: order, sourceNode: s0})
-	if err != nil {
-		t.Fatalf("admit with a dig on an ungated lane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "admit with a dig on an ungated lane")
 	if v.Admitted() {
 		t.Errorf("admitted into a lane another reshuffle is digging, because the group is not " +
 			"mouth-enforced. Configuration chooses who arbitrates mouth mode-sharing; it does not " +
@@ -93,9 +90,7 @@ func TestAdmit_PhysicalChecksIgnoreTheEnforcementMode(t *testing.T) {
 		t.Fatalf("acquire occupancy: %v", err)
 	}
 	v, err = d.admit(admissionSituation{order: order, sourceNode: s0})
-	if err != nil {
-		t.Fatalf("admit with an occupant on an ungated lane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "admit with an occupant on an ungated lane")
 	if v.Admitted() || v.Cause() != CauseLaneOccupied {
 		t.Errorf("admitted=%v cause=%q into an occupied ungated lane, want refused with %q — "+
 			"TakeLaneOccupancy writes that row without consulting the mode, so reading it behind a "+
@@ -125,17 +120,13 @@ func TestAdmit_ForeignDigRefusesAndOwnDigDoesNot(t *testing.T) {
 	// Tagged as an excavation: a demand's source hold is mode='dig' as well,
 	// so the kind is read off reserved_by (reservations.IsExcavation) and an
 	// untagged row reads as a source lock.
-	if err := reservations.AcquireLanes(db.DB, digger.ID, reservations.ModeDig,
-		reservations.ByExcavation, laneID); err != nil {
-		t.Fatalf("acquire dig: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireLanes(db.DB, digger.ID, reservations.ModeDig,
+		reservations.ByExcavation, laneID), "acquire dig")
 
 	// A stranger is kept out.
 	stranger := admitOrder(t, db, "adm-dig-stranger", s0)
 	v, err := d.admit(admissionSituation{order: stranger, sourceNode: s0})
-	if err != nil {
-		t.Fatalf("admit stranger: %v", err)
-	}
+	testutil.MustNoErr(t, err, "admit stranger")
 	if v.Admitted() || v.Cause() != CauseLaneDigActive {
 		t.Errorf("stranger: admitted=%v cause=%q, want refused with %q — a dig excludes everyone else "+
 			"for the whole reshuffle", v.Admitted(), v.Cause(), CauseLaneDigActive)
@@ -150,9 +141,7 @@ func TestAdmit_ForeignDigRefusesAndOwnDigDoesNot(t *testing.T) {
 		o.ParentOrderID = &digger.ID
 	})
 	v, err = d.admit(admissionSituation{order: leg, sourceNode: s0})
-	if err != nil {
-		t.Fatalf("admit own leg: %v", err)
-	}
+	testutil.MustNoErr(t, err, "admit own leg")
 	if !v.Admitted() {
 		t.Errorf("the dig's OWN leg was refused with %q. The lock exists to let this leg run; parking "+
 			"it behind the lock deadlocks, because the lock only clears when the leg completes",
@@ -180,9 +169,7 @@ func TestAdmit_OccupantRefusesAndSelfDoesNot(t *testing.T) {
 
 	newcomer := admitOrder(t, db, "adm-occ-newcomer", s0)
 	v, err := d.admit(admissionSituation{order: newcomer, sourceNode: s0})
-	if err != nil {
-		t.Fatalf("admit newcomer: %v", err)
-	}
+	testutil.MustNoErr(t, err, "admit newcomer")
 	if v.Admitted() || v.Cause() != CauseLaneOccupied {
 		t.Errorf("newcomer: admitted=%v cause=%q, want refused with %q — a robot is inside a "+
 			"single-file lane", v.Admitted(), v.Cause(), CauseLaneOccupied)
@@ -194,13 +181,9 @@ func TestAdmit_OccupantRefusesAndSelfDoesNot(t *testing.T) {
 	if _, err := reservations.AcquireOccupancy(db.DB, insideAgain.ID, laneID); err != nil {
 		t.Fatalf("acquire second occupancy: %v", err)
 	}
-	if err := reservations.ReleaseAllOccupancy(db.DB, inside.ID); err != nil {
-		t.Fatalf("release first occupant: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.ReleaseAllOccupancy(db.DB, inside.ID), "release first occupant")
 	v, err = d.admit(admissionSituation{order: insideAgain, sourceNode: s0})
-	if err != nil {
-		t.Fatalf("admit self: %v", err)
-	}
+	testutil.MustNoErr(t, err, "admit self")
 	if !v.Admitted() {
 		t.Errorf("an order already inside refused ITSELF with %q — admit is re-asked on every event "+
 			"for an in-flight order, so this would refuse forever from its own dispatch onward", v.Cause())
@@ -236,9 +219,7 @@ func TestAdmit_BuriedRefusesAtThePickupEndOnly(t *testing.T) {
 	})
 
 	v, err := d.admit(admissionSituation{order: order, sourceNode: deep})
-	if err != nil {
-		t.Fatalf("admit buried source: %v", err)
-	}
+	testutil.MustNoErr(t, err, "admit buried source")
 	if v.Admitted() || v.Cause() != CauseLaneTargetBuried {
 		t.Errorf("buried SOURCE: admitted=%v cause=%q, want refused with %q — the bin sits behind "+
 			"another and a robot sent for it cannot reach it",
@@ -250,9 +231,7 @@ func TestAdmit_BuriedRefusesAtThePickupEndOnly(t *testing.T) {
 	// verdict changing is the isSource flag. A different order whose pickup is
 	// outside the lane would leave the mutation green.
 	v, err = d.admit(admissionSituation{order: order, destNode: deep})
-	if err != nil {
-		t.Fatalf("admit buried destination: %v", err)
-	}
+	testutil.MustNoErr(t, err, "admit buried destination")
 	if !v.Admitted() {
 		t.Errorf("buried DESTINATION refused with %q. Where a store lands behind an occupied slot is "+
 			"the placer's question and the ordering gate's, not admission's — refusing here would "+
@@ -345,16 +324,12 @@ func TestAdmit_GatedCallerIsAdmittedPastAForeignDig(t *testing.T) {
 		o.EdgeUUID = "adm-gdig-parent"
 		o.Status = protocol.StatusReshuffling
 	})
-	if err := reservations.AcquireLanes(db.DB, digger.ID, reservations.ModeDig,
-		reservations.ByExcavation, laneID); err != nil {
-		t.Fatalf("acquire dig: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireLanes(db.DB, digger.ID, reservations.ModeDig,
+		reservations.ByExcavation, laneID), "acquire dig")
 	order := admitOrder(t, db, "adm-gdig-gated", s0)
 
 	v, err := d.admit(admissionSituation{order: order, sourceNode: s0})
-	if err != nil {
-		t.Fatalf("admit without the flag: %v", err)
-	}
+	testutil.MustNoErr(t, err, "admit without the flag")
 	if v.Admitted() || v.Cause() != CauseLaneDigActive {
 		t.Fatalf("fixture: without entryWhenGated admitted=%v cause=%q, want refused with %q",
 			v.Admitted(), v.Cause(), CauseLaneDigActive)
@@ -362,9 +337,7 @@ func TestAdmit_GatedCallerIsAdmittedPastAForeignDig(t *testing.T) {
 
 	v, err = d.admit(admissionSituation{order: order, sourceNode: s0,
 		skip: admissionSkips{entryWhenGated: true}})
-	if err != nil {
-		t.Fatalf("admit with the flag: %v", err)
-	}
+	testutil.MustNoErr(t, err, "admit with the flag")
 	if !v.Admitted() {
 		t.Errorf("a caller whose create stops at the wait point was refused with %q. The dig is "+
 			"the gate's question at the tail append; refusing here parks the order before its "+
@@ -396,9 +369,7 @@ func TestAdmit_PickupElsewhereIsARefusalNotAnError(t *testing.T) {
 	})
 	testdb.SeedCartRow(t, db, order.ID, gone.ID, 0, 1)
 	order, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 
 	v, err := d.admit(admissionSituation{order: order, sourceNode: w[0]})
 	if err != nil {

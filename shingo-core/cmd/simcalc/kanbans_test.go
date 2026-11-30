@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/plantspec"
 )
 
@@ -24,9 +25,7 @@ import (
 func kanbanPress(t *testing.T) (*plantspec.Plant, map[string]float64) {
 	t.Helper()
 	p, err := plantspec.Load(filepath.Join("..", "..", "..", "plants", "master.yaml"))
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load")
 	kept := p.Kanbans[:0:0]
 	for _, k := range p.Kanbans {
 		if k.Group == "PRESS-KANBAN" || k.Group == "WELD-KANBAN" {
@@ -35,9 +34,7 @@ func kanbanPress(t *testing.T) (*plantspec.Plant, map[string]float64) {
 	}
 	p.Kanbans = kept
 	edge, err := loadEdge(filepath.Join("..", "..", "..", "shingo-edge", "shingoedge.dev.yaml"))
-	if err != nil {
-		t.Fatalf("load edge: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load edge")
 	return p, processRates(p, edgeRates(edge))
 }
 
@@ -223,14 +220,10 @@ func TestReportKanbans_FailsBelowWantAndOnADrainInsideTheRun(t *testing.T) {
 func TestMasterKanbans_EveryKanbanHoldsTheRun(t *testing.T) {
 	t.Parallel()
 	p, err := plantspec.Load(filepath.Join("..", "..", "..", "plants", "master.yaml"))
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load")
 	edge, err := loadEdge(filepath.Join("..", "..", "..", "shingo-edge", "shingoedge.dev.yaml") + "," +
 		filepath.Join("..", "..", "..", "shingo-edge", "shingoedge.edge2.yaml"))
-	if err != nil {
-		t.Fatalf("load edges: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load edges")
 	rate := processRates(p, edgeRates(edge))
 	if !reportKanbans(p, computeCarriers(p, rate, 7.5, 7.5), rate, 400) {
 		t.Error("a kanban of the master is under its want or its pool, or drains inside the run")
@@ -311,9 +304,7 @@ func setRepairs(t *testing.T, p *plantspec.Plant, outbound string, spares, marke
 func runCarriersAsTheCommand(t *testing.T, state string) (int, string) {
 	t.Helper()
 	self, err := os.Executable()
-	if err != nil {
-		t.Fatalf("find the test binary: %v", err)
-	}
+	testutil.MustNoErr(t, err, "find the test binary")
 	cmd := exec.Command(self, "-test.run=^TestSimcalcChild_CarriersOnTheMaster$")
 	cmd.Env = append(os.Environ(), simcalcChildEnv+"="+state)
 	out, err := cmd.CombinedOutput()
@@ -341,9 +332,7 @@ func TestSimcalcChild_CarriersOnTheMaster(t *testing.T) {
 	}
 	root := filepath.Join("..", "..", "..")
 	p, err := plantspec.Load(filepath.Join(root, "plants", "master.yaml"))
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load")
 	if state != "shipped" {
 		var outbound string
 		var spares, market int
@@ -354,9 +343,7 @@ func TestSimcalcChild_CarriersOnTheMaster(t *testing.T) {
 	}
 	edge, err := loadEdge(filepath.Join(root, "shingo-edge", "shingoedge.dev.yaml") + "," +
 		filepath.Join(root, "shingo-edge", "shingoedge.edge2.yaml"))
-	if err != nil {
-		t.Fatalf("load edges: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load edges")
 	runCarriers(p, processRates(p, edgeRates(edge)), "", "plants/master.yaml", 400,
 		capacityPerMin(edge.Sim.Operators.LoaderAutoLoad), capacityPerMin(edge.Sim.Operators.UnloaderAutoClear))
 	os.Exit(0)

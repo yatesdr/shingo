@@ -39,9 +39,7 @@ func TestSourceabilityPage_GridClaimsAndQueue(t *testing.T) {
 	eng.SourceabilityMonitor().recomputeAll() // refresh the snapshot the page reads
 
 	view, err := eng.SourceabilityPage()
-	if err != nil {
-		t.Fatalf("SourceabilityPage: %v", err)
-	}
+	testutil.MustNoErr(t, err, "SourceabilityPage")
 
 	if view.RunningStyleKnown {
 		t.Error("RunningStyleKnown should be false (Core has no active-style signal)")

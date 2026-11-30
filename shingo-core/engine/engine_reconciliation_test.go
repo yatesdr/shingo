@@ -57,9 +57,7 @@ func TestOrphanedBinClaim_ReconciliationDetectsAndFixes(t *testing.T) {
 	// Step 2: Simulate the pre-fix bug — manually set order to failed
 	// WITHOUT releasing the claim (simulates UnclaimOrderBins failing silently)
 	_, err := db.Exec(`UPDATE orders SET status='failed', error_detail='simulated partial failure', updated_at=NOW() WHERE id=$1`, order.ID)
-	if err != nil {
-		t.Fatalf("manual fail order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "manual fail order")
 	// Bin should still be claimed (the bug state)
 	bin := testdb.RequireBin(t, db, *testdb.OnlyCart(t, order))
 	if bin.ClaimedBy == nil {
@@ -69,9 +67,7 @@ func TestOrphanedBinClaim_ReconciliationDetectsAndFixes(t *testing.T) {
 
 	// Step 3: Verify reconciliation detects the anomaly
 	anomalies, err := db.ListOrderCompletionAnomalies()
-	if err != nil {
-		t.Fatalf("list anomalies: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list anomalies")
 	found := false
 	for _, a := range anomalies {
 		if a.OrderID == order.ID && a.Issue == "terminal_order_still_claims_bin" {
@@ -86,9 +82,7 @@ func TestOrphanedBinClaim_ReconciliationDetectsAndFixes(t *testing.T) {
 
 	// Step 4: Verify full anomaly list includes it via ListReconciliationAnomalies
 	reconAnomalies, err := db.ListReconciliationAnomalies()
-	if err != nil {
-		t.Fatalf("list recon anomalies: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list recon anomalies")
 	foundRecon := false
 	for _, a := range reconAnomalies {
 		if a.Issue == "terminal_order_still_claims_bin" && a.OrderID != nil && *a.OrderID == order.ID {
@@ -104,9 +98,7 @@ func TestOrphanedBinClaim_ReconciliationDetectsAndFixes(t *testing.T) {
 
 	// Step 5: Run the orphan claim sweep
 	released, err := db.ReleaseOrphanedClaims()
-	if err != nil {
-		t.Fatalf("release orphaned claims: %v", err)
-	}
+	testutil.MustNoErr(t, err, "release orphaned claims")
 	if released != 1 {
 		t.Errorf("expected 1 orphaned claim released, got %d", released)
 	}
@@ -117,9 +109,7 @@ func TestOrphanedBinClaim_ReconciliationDetectsAndFixes(t *testing.T) {
 
 	// Step 7: Verify anomalies no longer detect it
 	anomaliesAfter, err := db.ListOrderCompletionAnomalies()
-	if err != nil {
-		t.Fatalf("list anomalies after sweep: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list anomalies after sweep")
 	for _, a := range anomaliesAfter {
 		if a.OrderID == order.ID && a.Issue == "terminal_order_still_claims_bin" {
 			t.Error("anomaly still present after sweep")

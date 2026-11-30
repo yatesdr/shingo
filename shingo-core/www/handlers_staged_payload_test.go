@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
 	"shingocore/store/nodes"
@@ -50,18 +51,12 @@ func TestStagedOrder_TakesThePayloadFromTheBinNotTheOperator(t *testing.T) {
 	// A second real payload, so the operator's wrong answer is a valid code and
 	// gets past the references check rather than being refused for not existing.
 	other := &payloads.Payload{Code: "PART-B", Description: "The other part", UOPCapacity: 1000}
-	if err := db.CreatePayload(other); err != nil {
-		t.Fatalf("create second payload: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreatePayload(other), "create second payload")
 
 	staging := &nodes.Node{Name: "STAGE-FOR-PAYLOAD-TEST", Enabled: true}
-	if err := db.CreateNode(staging); err != nil {
-		t.Fatalf("create staging node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(staging), "create staging node")
 	delivery := &nodes.Node{Name: "DELIV-FOR-PAYLOAD-TEST", Enabled: true}
-	if err := db.CreateNode(delivery); err != nil {
-		t.Fatalf("create delivery node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(delivery), "create delivery node")
 
 	// The bin actually sitting at the source holds PART-A.
 	testdb.CreateBinAtNode(t, db, sd.Payload.Code, sd.StorageNode.ID, "BIN-STAGED-PAYLOAD")
@@ -102,13 +97,9 @@ func TestStagedOrder_DeclaresTheStagingDropoffExclusive(t *testing.T) {
 	// That nil parent is the defect — the role test bails on it before it ever
 	// asks about LANE/NGRP.
 	staging := &nodes.Node{Name: "STAGE-EXCLUSIVE-TEST", Enabled: true}
-	if err := db.CreateNode(staging); err != nil {
-		t.Fatalf("create staging node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(staging), "create staging node")
 	delivery := &nodes.Node{Name: "DELIV-EXCLUSIVE-TEST", Enabled: true}
-	if err := db.CreateNode(delivery); err != nil {
-		t.Fatalf("create delivery node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(delivery), "create delivery node")
 	testdb.CreateBinAtNode(t, db, sd.Payload.Code, sd.StorageNode.ID, "BIN-STAGED-EXCLUSIVE")
 
 	resp, status := submitStaged(t, h, sd.StorageNode.Name, staging.Name, delivery.Name, sd.Payload.Code)
@@ -176,41 +167,27 @@ func TestStagedOrder_KeepsTheOperatorsPayloadWhenTheSourceIsAGroup(t *testing.T)
 	sd := testdb.SetupStandardData(t, db)
 
 	other := &payloads.Payload{Code: "PART-B", Description: "The other part", UOPCapacity: 1000}
-	if err := db.CreatePayload(other); err != nil {
-		t.Fatalf("create second payload: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreatePayload(other), "create second payload")
 
 	svc := h.engine.NodeService()
 	groupID, err := svc.CreateNodeGroup("SUPERMARKET-FOR-PAYLOAD-TEST")
-	if err != nil {
-		t.Fatalf("create node group: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node group")
 	testdb.MarkGroup(t, db, groupID)
 	group, err := db.GetNode(groupID)
-	if err != nil {
-		t.Fatalf("reload node group: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload node group")
 	laneID, err := svc.AddLane(groupID, "SUPERMARKET-FOR-PAYLOAD-TEST-L1")
-	if err != nil {
-		t.Fatalf("add lane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "add lane")
 
 	// One PART-B bin parked inside the group, so the selector has something to
 	// select. The bin's own node is a slot in a lane, not the group itself.
 	slot := &nodes.Node{Name: "SUPERMARKET-FOR-PAYLOAD-TEST-L1-S1", Enabled: true, ParentID: &laneID}
-	if err := db.CreateNode(slot); err != nil {
-		t.Fatalf("create group slot: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(slot), "create group slot")
 	testdb.CreateBinAtNode(t, db, other.Code, slot.ID, "BIN-STAGED-GROUP")
 
 	staging := &nodes.Node{Name: "STAGE-FOR-GROUP-TEST", Enabled: true}
-	if err := db.CreateNode(staging); err != nil {
-		t.Fatalf("create staging node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(staging), "create staging node")
 	delivery := &nodes.Node{Name: "DELIV-FOR-GROUP-TEST", Enabled: true}
-	if err := db.CreateNode(delivery); err != nil {
-		t.Fatalf("create delivery node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(delivery), "create delivery node")
 	_ = sd
 
 	resp, status := submitStaged(t, h, group.Name, staging.Name, delivery.Name, other.Code)

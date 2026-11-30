@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // carrier_pairs_test.go — the A/B two-container rule (carrier_pairs.go).
@@ -87,9 +88,7 @@ func TestCarrierPairs_RedOnAViolatingFixture(t *testing.T) {
 func TestCarrierPairs_ExactTwoMarginPasses(t *testing.T) {
 	t.Parallel()
 	p := abPlant(t, 2, 2)
-	if err := p.Validate(); err != nil {
-		t.Fatalf("the ruling's own minimum (2 positions, 2 carriers) must validate: %v", err)
-	}
+	testutil.MustNoErr(t, p.Validate(), "the ruling's own minimum (2 positions, 2 carriers) must validate")
 }
 
 // TestCarrierPairs_AnUnpairedClaimCannotTripIt: the arm counts paired
@@ -98,9 +97,7 @@ func TestCarrierPairs_ExactTwoMarginPasses(t *testing.T) {
 func TestCarrierPairs_AnUnpairedClaimCannotTripIt(t *testing.T) {
 	t.Parallel()
 	p := abPlant(t, 0, 2)
-	if err := p.Validate(); err != nil {
-		t.Fatalf("an unpaired plant refused: %v", err)
-	}
+	testutil.MustNoErr(t, p.Validate(), "an unpaired plant refused")
 	if cp := p.CarrierPairsAtBirth(); !cp.Clean() {
 		t.Fatalf("an unpaired plant reported shortages: %v", cp.Findings())
 	}

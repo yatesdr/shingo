@@ -48,14 +48,10 @@ func TestAdvanceCompound_RefusesASecondDispatchOfOneChild(t *testing.T) {
 	backend := testdb.NewTrackingBackend()
 	d, _ := newTestDispatcher(t, db, backend)
 
-	if err := d.AdvanceCompoundOrder(parent.ID); err != nil {
-		t.Fatalf("AdvanceCompoundOrder: %v", err)
-	}
+	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent.ID), "AdvanceCompoundOrder")
 
 	reloaded, err := db.GetOrder(child.ID)
-	if err != nil {
-		t.Fatalf("reload child: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload child")
 	if reloaded.VendorOrderID != "sg-already-out-there" {
 		t.Fatalf("child's vendor order id = %q, want the original %q — it was dispatched a SECOND time, "+
 			"which is the 2026-05-27 failure: one leg of work, several robots sent to do it",

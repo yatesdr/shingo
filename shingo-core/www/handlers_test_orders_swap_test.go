@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
 	"shingocore/store/nodes"
@@ -46,9 +47,7 @@ func TestDirectSingleLegSwap_NamesTheProcessNode(t *testing.T) {
 	}
 
 	rows, err := db.ListOrdersByStation("core-direct", 50)
-	if err != nil {
-		t.Fatalf("list direct orders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list direct orders")
 	if len(rows) != 1 {
 		t.Fatalf("got %d orders, want 1 — sequential is a single order", len(rows))
 	}
@@ -81,9 +80,7 @@ func TestDirectTwoRobotSwap_LegsAreLinked(t *testing.T) {
 	// A staging of its own: a staging that is the source is a swap the page
 	// does not send (buildPageSwap, oneNode).
 	stage := &nodes.Node{Name: "LINKED-STAGE", Enabled: true}
-	if err := db.CreateNode(stage); err != nil {
-		t.Fatalf("create staging node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(stage), "create staging node")
 
 	rec := postJSON(t, h.apiDirectComplexOrderSubmit, "/api/test-orders/direct/complex",
 		map[string]any{
@@ -100,9 +97,7 @@ func TestDirectTwoRobotSwap_LegsAreLinked(t *testing.T) {
 	}
 
 	rows, err := db.ListOrdersByStation("core-direct", 50)
-	if err != nil {
-		t.Fatalf("list direct orders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list direct orders")
 	if len(rows) != 2 {
 		t.Fatalf("got %d orders, want 2 (a supply leg and a removal leg)", len(rows))
 	}

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
 )
@@ -57,9 +58,7 @@ func TestRobotMove_MakesNoOrder(t *testing.T) {
 	// The row that must not exist. core-operator is where the manual order
 	// screen's rows land, so anything here is the old behaviour coming back.
 	rows, err := db.ListOrdersByStation("core-operator", 50)
-	if err != nil {
-		t.Fatalf("list operator orders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list operator orders")
 	if len(rows) != 0 {
 		t.Errorf("%d order row(s) written for a robot move — moving a robot is not an order", len(rows))
 	}

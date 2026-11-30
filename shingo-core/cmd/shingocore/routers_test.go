@@ -5,6 +5,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/router"
+	"shingo/protocol/testutil"
 	"shingocore/asks"
 	"shingocore/messaging"
 	"shingocore/service"
@@ -27,9 +28,7 @@ import (
 func testSubjectRouter(t *testing.T) *router.SubjectRouter {
 	t.Helper()
 	r, err := buildSubjectRouter(messaging.NewCoreDataService(nil, nil, service.EpochAnnounce{}), asks.New(nil, nil))
-	if err != nil {
-		t.Fatalf("buildSubjectRouter: %v", err)
-	}
+	testutil.MustNoErr(t, err, "buildSubjectRouter")
 	return r
 }
 
@@ -102,9 +101,7 @@ func TestProtocolRouter_CoversEveryEnvelopeType(t *testing.T) {
 		func(_ *protocol.Envelope, _ any, next func()) { next() },
 		nil, // dataDbg is optional; the builder nil-guards it
 	)
-	if err != nil {
-		t.Fatalf("buildProtocolRouter: %v", err)
-	}
+	testutil.MustNoErr(t, err, "buildProtocolRouter")
 	for _, ty := range protocol.AllTypes() {
 		if !r.Has(ty) {
 			t.Errorf("no handler registered for envelope type %q — "+

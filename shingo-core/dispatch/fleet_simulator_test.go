@@ -194,9 +194,7 @@ func TestSimulator_SimpleRetrieveOrder(t *testing.T) {
 
 	// Verify: order was dispatched
 	order, err := db.GetOrderByUUID("retrieve-tc3")
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if order.Status != StatusDispatched {
 		t.Fatalf("status = %q, want %q", order.Status, StatusDispatched)
 	}
@@ -291,9 +289,7 @@ func TestSimulator_FleetFailure_NoVendorOrderID(t *testing.T) {
 	dispatchSimpleViaScanner(t, d, db, "retrieve-fail-tc5")
 
 	order, err := db.GetOrderByUUID("retrieve-fail-tc5")
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 
 	// The order parks, it does not die: a fleet that refuses a create is a
 	// transient robot-system issue. It parks `dispatched → queued` under

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
@@ -73,9 +74,7 @@ func TestBurialGuard_RefusesInFrontOfABinAnOrderHasResolvedOnto(t *testing.T) {
 	// claimed_by is reaped when an order terminalizes and bin_id is not, so
 	// without a liveness test on the holder a finished order's aim would close
 	// this lane to stores for the life of the plant.
-	if err := db.FailOrderAtomic(demand.ID, "demand went away"); err != nil {
-		t.Fatalf("terminalize the demand: %v", err)
-	}
+	testutil.MustNoErr(t, db.FailOrderAtomic(demand.ID, "demand went away"), "terminalize the demand")
 	after, err := db.FindStoreSlotInLane(laneID)
 	if err != nil || after == nil {
 		t.Fatalf("the lane is still closed to stores (%v) after the only order aiming at that bin "+

@@ -37,13 +37,9 @@ func TestLaneEntry_MotionlessWitnessStopsBlocking(t *testing.T) {
 
 	_, laneID, s0 := gatedLane(t, db, "TEMOT", "")
 	laneNode, err := db.GetNode(laneID)
-	if err != nil {
-		t.Fatalf("get lane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get lane")
 	slots, err := db.ListLaneSlots(laneID)
-	if err != nil {
-		t.Fatalf("list slots: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list slots")
 	var s1 *nodes.Node
 	for _, s := range slots {
 		dptRaw, err := db.GetSlotDepth(s.ID)
@@ -72,9 +68,7 @@ func TestLaneEntry_MotionlessWitnessStopsBlocking(t *testing.T) {
 	backdateNewestRow(t, db, aged.ID, motionlessWitnessBound+time.Minute)
 
 	v, err := d.laneEntryCause(laneNode, shallow, s0)
-	if err != nil {
-		t.Fatalf("aged witness: %v", err)
-	}
+	testutil.MustNoErr(t, err, "aged witness")
 	if !v.Admitted() {
 		t.Fatalf("aged witness: cause=%q — a never-dispatched witness motionless past %s must stop blocking; "+
 			"this is the 14-sim-hour 379/376 wedge", v.Cause(), motionlessWitnessBound)

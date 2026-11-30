@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // verdict_names_cause_test.go — the arm that decides is the arm that names: each
@@ -40,9 +42,7 @@ func TestDigBlockerCauseIsDecidedOnceScan(t *testing.T) {
 	}
 
 	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read the dispatch package: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the dispatch package")
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
@@ -86,9 +86,7 @@ func TestRefusalClassifiersAreNotReimplementedScan(t *testing.T) {
 	}
 
 	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read the dispatch package: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the dispatch package")
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/nodes"
@@ -115,9 +116,7 @@ func TestDigExclusion_GoAndSQLAgree(t *testing.T) {
 			// Reader 2: the rendered SQL, as the sourcing scan asks it. The lane is
 			// absent from the candidate list exactly when the dig excludes the asker.
 			children, err := db.ListChildNodesUnlocked(group.ID, asker)
-			if err != nil {
-				t.Fatalf("ListChildNodesUnlocked: %v", err)
-			}
+			testutil.MustNoErr(t, err, "ListChildNodesUnlocked")
 			sqlSays := !containsNode(children, lane.ID)
 
 			if goSays != c.wantExcluded {
@@ -151,23 +150,17 @@ func TestDigExclusion_UnexemptedSourcingReproducesTheArrest(t *testing.T) {
 
 	// (C1.5: the dig holder is one the fleet has.)
 	parent := testdb.CreateOrder(t, db, testdb.FleetHas("sg-dig-parent"))
-	if err := reservations.AcquireLanes(db.DB, parent.ID, reservations.ModeDig, "paritytest", lane.ID); err != nil {
-		t.Fatalf("fixture: dig hold for parent: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireLanes(db.DB, parent.ID, reservations.ModeDig, "paritytest", lane.ID), "fixture: dig hold for parent")
 
 	withAsker, err := db.ListChildNodesUnlocked(group.ID, reservations.AskerFor(parent.ID, parent.ID))
-	if err != nil {
-		t.Fatalf("ListChildNodesUnlocked(asker): %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListChildNodesUnlocked(asker)")
 	if !containsNode(withAsker, lane.ID) {
 		t.Fatalf("the parent cannot see the lane its own expose dig holds — this is the arrest, " +
 			"not a regression in the test")
 	}
 
 	blind, err := db.ListChildNodesUnlocked(group.ID, reservations.Anyone)
-	if err != nil {
-		t.Fatalf("ListChildNodesUnlocked(Anyone): %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListChildNodesUnlocked(Anyone)")
 	if containsNode(blind, lane.ID) {
 		t.Fatal("reservations.Anyone was supposed to reproduce the owner-blind behaviour and did " +
 			"not. That sentinel is what makes every un-migrated call site provably unchanged; if it " +
@@ -178,18 +171,14 @@ func TestDigExclusion_UnexemptedSourcingReproducesTheArrest(t *testing.T) {
 func seedGroupWithOneLane(t *testing.T, db *store.DB, prefix string) (group, lane *nodes.Node) {
 	t.Helper()
 	groupID, err := db.CreateNodeGroup(prefix + "_GRP")
-	if err != nil {
-		t.Fatalf("create node group: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node group")
 	testdb.MarkGroup(t, db, groupID)
 	group, err = db.GetNode(groupID)
 	if err != nil || group == nil {
 		t.Fatalf("reload node group %d: %v", groupID, err)
 	}
 	lane = &nodes.Node{Name: prefix + "_LANE", NodeTypeCode: protocol.NodeClassLANE, ParentID: &groupID, Enabled: true}
-	if err := db.CreateNode(lane); err != nil {
-		t.Fatalf("create lane: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(lane), "create lane")
 	// Depth 2+, because AcquireLanes exempts depth-1 lanes from taking a mouth row
 	// at all (a single-slot lane is already serialized by its slot reservation) —
 	// a one-slot fixture would take no dig hold and every row would read "not

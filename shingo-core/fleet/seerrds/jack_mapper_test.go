@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/rds"
 )
 
@@ -44,9 +45,7 @@ func TestMapRobotStatus_CarriesTheJackState(t *testing.T) {
 	t.Parallel()
 
 	var loaded rds.RobotStatus
-	if err := json.Unmarshal([]byte(loadedRobotJSON), &loaded); err != nil {
-		t.Fatalf("unmarshal loaded: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(loadedRobotJSON), &loaded), "unmarshal loaded")
 	got := mapRobotStatus(loaded)
 	if got.JackState != 1 {
 		t.Errorf("JackState = %d, want 1 (loading in place)", got.JackState)
@@ -62,9 +61,7 @@ func TestMapRobotStatus_CarriesTheJackState(t *testing.T) {
 	}
 
 	var empty rds.RobotStatus
-	if err := json.Unmarshal([]byte(emptyRobotJSON), &empty); err != nil {
-		t.Fatalf("unmarshal empty: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(emptyRobotJSON), &empty), "unmarshal empty")
 	got = mapRobotStatus(empty)
 	if got.JackState != 3 {
 		t.Errorf("JackState = %d, want 3 (unloading in place)", got.JackState)
@@ -97,9 +94,7 @@ const turnedTableRobotJSON = `{
 func TestMapRobotStatus_CarriesTheTableAngle(t *testing.T) {
 	t.Parallel()
 	var r rds.RobotStatus
-	if err := json.Unmarshal([]byte(turnedTableRobotJSON), &r); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(turnedTableRobotJSON), &r), "unmarshal")
 	got := mapRobotStatus(r)
 	if got.TableAngle != 1.569 {
 		t.Errorf("TableAngle = %v, want 1.569 (rbk_report.spin)", got.TableAngle)

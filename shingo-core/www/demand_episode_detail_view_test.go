@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/domain"
 )
 
@@ -440,15 +441,13 @@ func renderEpisodeDetail(t *testing.T, d EpisodeDetail) string {
 		ParseFS(templateFS, "templates/demand-episode.html"))
 
 	var buf bytes.Buffer
-	if err := page.ExecuteTemplate(&buf, "content", map[string]any{
+	testutil.MustNoErr(t, page.ExecuteTemplate(&buf, "content", map[string]any{
 		"Detail":       d,
 		"OriginID":     d.OriginID,
 		"MinExpected":  2,
 		"WorryAfter":   "45m",
 		"ConcernAfter": "60m",
-	}); err != nil {
-		t.Fatalf("execute demand-episode.html: %v", err)
-	}
+	}), "execute demand-episode.html")
 	return buf.String()
 }
 

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // folder_predicate_census_test.go holds "does this order own legs?" to one SQL
@@ -64,9 +66,7 @@ func TestFolderPredicate_HasExactlyOneSpelling(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk store tree: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk store tree")
 
 	// A census that scanned nothing must not read as a census that found
 	// nothing. Same rule the instruments in this batch are built on.

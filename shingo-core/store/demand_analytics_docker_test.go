@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 )
@@ -56,9 +57,7 @@ func TestCountChildrenByStatus_KeepsTheVendorSplit(t *testing.T) {
 	originID := "bbbbbbbb-0000-0000-0000-000000000001"
 
 	o := originAt("cell|PLANT.LINE9|9|PANEL-Z|supply", originID, 1, now.Add(-time.Hour))
-	if err := db.UpsertDemandOrigin(o); err != nil {
-		t.Fatalf("insert episode: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertDemandOrigin(o), "insert episode")
 
 	// Two cancels either side of the vendor handoff, plus a confirmed order
 	// that HAS a vendor id — so a query that keyed on the id alone rather than
@@ -69,9 +68,7 @@ func TestCountChildrenByStatus_KeepsTheVendorSplit(t *testing.T) {
 	insertOrder(t, db, "PLANT.LINE9", string(protocol.StatusConfirmed), "RDS-10", "attached", originID, now.Add(3*time.Millisecond), nil)
 
 	counts, err := db.CountChildrenByStatus(now.Add(-2 * time.Hour))
-	if err != nil {
-		t.Fatalf("count children: %v", err)
-	}
+	testutil.MustNoErr(t, err, "count children")
 
 	var earlyCancels, lateCancels, confirmed int
 	for _, c := range counts {
@@ -121,24 +118,18 @@ func TestCountChildrenByStatus_ScopeMatchesTheBrowser(t *testing.T) {
 	// "closed_at IS NULL OR closed_at >= since" apart from "opened_at >= since":
 	// a recently-opened episode satisfies both, so it proves nothing.
 	live := originAt("cell|PLANT.L1|1|P|supply", openID, 1, now.Add(-8*time.Hour))
-	if err := db.UpsertDemandOrigin(live); err != nil {
-		t.Fatalf("insert open episode: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertDemandOrigin(live), "insert open episode")
 	closedLongAgo := now.Add(-6 * time.Hour)
 	stale := originAt("cell|PLANT.L2|2|P|supply", staleID, 1, now.Add(-8*time.Hour))
 	stale.ClosedAt = &closedLongAgo
 	stale.CloseReason = "recovered"
-	if err := db.UpsertDemandOrigin(stale); err != nil {
-		t.Fatalf("insert stale episode: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertDemandOrigin(stale), "insert stale episode")
 
 	insertOrder(t, db, "PLANT.L1", string(protocol.StatusConfirmed), "v1", "attached", openID, now, nil)
 	insertOrder(t, db, "PLANT.L2", string(protocol.StatusConfirmed), "v2", "attached", staleID, now, nil)
 
 	counts, err := db.CountChildrenByStatus(since)
-	if err != nil {
-		t.Fatalf("count children: %v", err)
-	}
+	testutil.MustNoErr(t, err, "count children")
 	seen := map[string]bool{}
 	for _, c := range counts {
 		seen[c.OriginID] = true
@@ -183,9 +174,7 @@ func TestOrphanRateBuckets_BucketsOnCreatedAt(t *testing.T) {
 	}
 
 	buckets, err := db.OrphanRateBuckets(base.Add(-time.Minute), time.Hour)
-	if err != nil {
-		t.Fatalf("orphan rate buckets: %v", err)
-	}
+	testutil.MustNoErr(t, err, "orphan rate buckets")
 
 	byHour := map[time.Time]store.OrphanBucket{}
 	for _, b := range buckets {
@@ -235,9 +224,7 @@ func TestSummarizeOrphansBySite_NullOldestLiveScansAsNil(t *testing.T) {
 	insertOrder(t, db, "LIVE-NONE", "confirmed", "v", protocol.OriginClassOrphan, nil, now.Add(-5*time.Hour), &agedAt)
 
 	sites, err := db.SummarizeOrphansBySite()
-	if err != nil {
-		t.Fatalf("summarize orphans by site: %v", err)
-	}
+	testutil.MustNoErr(t, err, "summarize orphans by site")
 	byStation := map[string]store.OrphanSite{}
 	for _, s := range sites {
 		byStation[s.StationID] = s

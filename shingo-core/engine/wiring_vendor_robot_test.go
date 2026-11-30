@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/dispatch"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
@@ -250,9 +251,7 @@ func TestVendorStatus_RobotID_NarrowWrite_SameStatusNewRobot(t *testing.T) {
 func robotsOnUpdates(t *testing.T, db *store.DB, edgeUUID string) []string {
 	t.Helper()
 	outbox, err := db.ListPendingOutbox(500)
-	if err != nil {
-		t.Fatalf("read outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read outbox")
 	var out []string
 	for _, msg := range outbox {
 		if msg.MsgType != protocol.TypeOrderUpdate {
@@ -309,14 +308,10 @@ func TestVendorRobotChange_WritesTheRobotAndNothingElse(t *testing.T) {
 	sim.DriveStateWithRobot(order.VendorOrderID, "RUNNING", "AMB-42")
 	sim.DriveStateWithRobot(order.VendorOrderID, "WAITING", "AMB-42")
 	staged := testdb.AssertOrderStatus(t, db, "rid-order-1", "staged")
-	if err := eng.Dispatcher().Lifecycle().Release(staged, "test"); err != nil {
-		t.Fatalf("release: %v", err)
-	}
+	testutil.MustNoErr(t, eng.Dispatcher().Lifecycle().Release(staged, "test"), "release")
 	pending := func() int {
 		msgs, err := db.ListPendingOutbox(500)
-		if err != nil {
-			t.Fatalf("read outbox: %v", err)
-		}
+		testutil.MustNoErr(t, err, "read outbox")
 		return len(msgs)
 	}
 	sent := pending()
@@ -347,9 +342,7 @@ func TestVendorRobotChange_WritesTheRobotAndNothingElse(t *testing.T) {
 		t.Errorf("order.update robots = %v, want the robot change's in_transit/AMB-99 last", tail)
 	}
 	events, err := db.ListMissionEvents(order.ID)
-	if err != nil {
-		t.Fatalf("mission events: %v", err)
-	}
+	testutil.MustNoErr(t, err, "mission events")
 	last := events[len(events)-1]
 	if last.RobotID != "AMB-99" || last.OldState != "WAITING" || last.NewState != "WAITING" ||
 		last.Detail != "fleet robot: AMB-42 -> AMB-99" {

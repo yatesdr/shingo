@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
@@ -111,9 +112,7 @@ func TestGetNodeOccupancy_DiscrepancyClassification(t *testing.T) {
 	eng := newTestEngine(t, db, fakeFleet)
 
 	results, err := eng.GetNodeOccupancy()
-	if err != nil {
-		t.Fatalf("GetNodeOccupancy: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetNodeOccupancy")
 
 	byID := make(map[string]OccupancyEntry, len(results))
 	for _, r := range results {
@@ -197,9 +196,7 @@ func TestGetNodeOccupancy_EmptyFleetEmptyDB(t *testing.T) {
 	eng := newTestEngine(t, db, fakeFleet)
 
 	out, err := eng.GetNodeOccupancy()
-	if err != nil {
-		t.Fatalf("GetNodeOccupancy: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetNodeOccupancy")
 	if len(out) != 0 {
 		t.Errorf("expected empty result, got %+v", out)
 	}

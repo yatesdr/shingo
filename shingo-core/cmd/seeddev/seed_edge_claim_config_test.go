@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // ---------------------------------------------------------------------------
@@ -39,9 +40,7 @@ func TestSeedEdge_ClaimConfigRoundTrips(t *testing.T) {
 	if err == sql.ErrNoRows {
 		t.Fatal("the press-index claim was not seeded at all")
 	}
-	if err != nil {
-		t.Fatalf("read seeded claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read seeded claim")
 
 	// JSON ARRAYS, because that is what the edge store reads back. A comma join
 	// decodes to nothing and reads as "not configured".

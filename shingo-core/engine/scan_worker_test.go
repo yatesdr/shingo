@@ -22,6 +22,7 @@ import (
 
 	"shingo/protocol/clock"
 	"shingo/protocol/liveness"
+	"shingo/protocol/testutil"
 	"shingocore/fulfillment"
 	"shingocore/store/orders"
 )
@@ -451,9 +452,7 @@ func TestScanWorker_APanicInAPassKillsTheProcess(t *testing.T) {
 	}
 	t.Parallel()
 	exe, err := os.Executable()
-	if err != nil {
-		t.Fatalf("the path of this test binary: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the path of this test binary")
 	for _, by := range []string{"trigger", "timer", "boot"} {
 		t.Run(by, func(t *testing.T) {
 			cmd := exec.Command(exe, "-test.run=^TestScanWorker_APanicInAPassKillsTheProcess$", "-test.timeout=60s")

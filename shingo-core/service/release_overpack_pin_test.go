@@ -112,9 +112,7 @@ func TestPinOverpack_ANegativeReleaseIsWrittenAsZeroAndRecorded(t *testing.T) {
 	fb := createTestBin(t, db, sd.LineNode.ID, "BIN-OVERPACK-FB", "PART-A", 1)
 	fbOrder := createTestOrder(t, db, sd.StorageNode.ID)
 	minus := -1
-	if err := manifest.SyncOrClearForReleasedNoOwner(fb.ID, fbOrder.ID, &minus, "operator"); err != nil {
-		t.Fatalf("the fallback's release declaring -1: %v", err)
-	}
+	testutil.MustNoErr(t, manifest.SyncOrClearForReleasedNoOwner(fb.ID, fbOrder.ID, &minus, "operator"), "the fallback's release declaring -1")
 	if r := releaseRow(t, db, fb.ID); r.op != audit.OpReleasedOverpack || r.after != 0 || r.declared == nil || *r.declared != -1 {
 		t.Errorf("the fallback's row = op %q after %d declared %v, want %q -> 0 declared -1", r.op, r.after, r.declared, audit.OpReleasedOverpack)
 	}

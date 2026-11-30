@@ -38,9 +38,7 @@ func TestPayloadService_Create_PersistsRow(t *testing.T) {
 	}
 
 	got, err := db.GetPayload(p.ID)
-	if err != nil {
-		t.Fatalf("GetPayload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetPayload")
 	if got.Code != "PL-CR-1" || got.UOPCapacity != 50 {
 		t.Errorf("row = %+v, want PL-CR-1/50", got)
 	}
@@ -53,9 +51,7 @@ func TestPayloadService_GetByCode_ReturnsRow(t *testing.T) {
 	p := makePayload(t, svc, "PL-GBC", "by code", 10)
 
 	got, err := svc.GetByCode("PL-GBC")
-	if err != nil {
-		t.Fatalf("GetByCode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetByCode")
 	if got.ID != p.ID {
 		t.Errorf("GetByCode ID = %d, want %d", got.ID, p.ID)
 	}
@@ -98,9 +94,7 @@ func TestPayloadService_List_ReturnsAll(t *testing.T) {
 	makePayload(t, svc, "PL-L-C", "", 1)
 
 	rows, err := svc.List()
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
+	testutil.MustNoErr(t, err, "List")
 	if len(rows) < 3 {
 		t.Errorf("len(rows) = %d, want >= 3", len(rows))
 	}
@@ -129,9 +123,7 @@ func TestPayloadService_CreateAndListManifest(t *testing.T) {
 	}
 
 	items, err := svc.ListManifest(p.ID)
-	if err != nil {
-		t.Fatalf("ListManifest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListManifest")
 	if len(items) != 1 || items[0].PartNumber != "PART-1" || items[0].PartsPerCycle != 3 {
 		t.Errorf("items = %+v, want one PART-1/3", items)
 	}
@@ -205,9 +197,7 @@ func TestPayloadService_SetAndListBinTypes(t *testing.T) {
 
 	testutil.MustNoErr(t, svc.SetBinTypes(p.ID, []int64{bt1.ID, bt2.ID}), "SetBinTypes")
 	got, err := svc.ListBinTypes(p.ID)
-	if err != nil {
-		t.Fatalf("ListBinTypes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListBinTypes")
 	if len(got) != 2 {
 		t.Errorf("len(got) = %d, want 2", len(got))
 	}
@@ -227,14 +217,10 @@ func TestPayloadService_CompatibleNodeNamesByPayload_EmptyByDefault(t *testing.T
 	p := makePayload(t, svc, "PL-CNODES", "", 10)
 
 	byPayload, err := svc.CompatibleNodeNamesByPayload()
-	if err != nil {
-		t.Fatalf("CompatibleNodeNamesByPayload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CompatibleNodeNamesByPayload")
 	// Sanity: matches the per-payload store read.
 	dbRows, err := db.ListNodesForPayload(p.ID)
-	if err != nil {
-		t.Fatalf("ListNodesForPayload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListNodesForPayload")
 	if len(dbRows) != len(byPayload[p.ID]) {
 		t.Errorf("db rows = %d, svc names = %d, should match", len(dbRows), len(byPayload[p.ID]))
 	}

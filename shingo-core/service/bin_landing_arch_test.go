@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestArch_EveryArrivalWriterAnnouncesOrIsNamed pins that every Core writer
@@ -115,9 +117,7 @@ func TestArch_EveryArrivalWriterAnnouncesOrIsNamed(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk")
 	if !found["store/internal/helpers/place_bin.go:PlaceBinTx"] {
 		t.Fatal("the census did not find the placement primitive's own node_id write; the needle no longer matches and every assertion here is vacuous")
 	}

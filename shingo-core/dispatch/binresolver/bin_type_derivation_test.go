@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
 	"shingocore/store/reservations"
@@ -51,9 +52,7 @@ func TestResolveStore_DerivesCarrierType_FencesKnockdown(t *testing.T) {
 
 	r := &GroupResolver{DB: f}
 	got, err := r.ResolveStore(grp, "", UnknownBinType("test: caller names no bin type"), reservations.AskerFor(42, 42))
-	if err != nil {
-		t.Fatalf("ResolveStore: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ResolveStore")
 	if got.Node.ID != kdSlot.ID {
 		t.Errorf("a knockdown resolved to %s, want %s.\n\n"+
 			"The per-node Allowed Bin Types fence was not consulted. Nobody passed a "+
@@ -71,9 +70,7 @@ func TestResolveStore_DerivesCarrierType_FencesTote(t *testing.T) {
 
 	r := &GroupResolver{DB: f}
 	got, err := r.ResolveStore(grp, "", UnknownBinType("test: caller names no bin type"), reservations.AskerFor(42, 42))
-	if err != nil {
-		t.Fatalf("ResolveStore: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ResolveStore")
 	if got.Node.ID != toteSlot.ID {
 		t.Errorf("a tote resolved to %s, want %s", got.Node.Name, toteSlot.Name)
 	}
@@ -111,9 +108,7 @@ func TestResolveStore_ExplicitTypeOverridesDerivation(t *testing.T) {
 	bt := btTote // the caller says tote, and the caller wins
 	r := &GroupResolver{DB: f}
 	got, err := r.ResolveStore(grp, "", KnownBinType(bt), reservations.AskerFor(42, 42))
-	if err != nil {
-		t.Fatalf("ResolveStore: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ResolveStore")
 	if got.Node.ID != toteSlot.ID {
 		t.Errorf("resolved to %s, want %s — an explicit bin type must outrank "+
 			"the derivation, or the level keeper loses the one answer it has",
@@ -146,9 +141,7 @@ func TestResolveStore_AnyoneResolvesUntyped(t *testing.T) {
 
 	r := &GroupResolver{DB: f}
 	got, err := r.ResolveStore(grp, "", UnknownBinType("test: caller names no bin type"), reservations.Anyone)
-	if err != nil {
-		t.Fatalf("ResolveStore: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ResolveStore")
 	if got.Node.ID != toteSlot.ID {
 		t.Errorf("an order-less resolve picked %s; with no order there is no bin type "+
 			"to derive, so the fence must not narrow and the ordinary ranking stands",

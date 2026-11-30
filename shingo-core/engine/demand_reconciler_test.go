@@ -82,10 +82,8 @@ func silenceEdge(t *testing.T, db *store.DB, stationID string, silentFor time.Du
 func mustEdgeStatus(t *testing.T, db *store.DB, stationID string) string {
 	t.Helper()
 	var status string
-	if err := db.QueryRow(`SELECT status FROM edge_registry WHERE station_uid = $1`,
-		stationID).Scan(&status); err != nil {
-		t.Fatalf("read edge status: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT status FROM edge_registry WHERE station_uid = $1`,
+		stationID).Scan(&status), "read edge status")
 	return status
 }
 
@@ -94,7 +92,7 @@ func mustEdgeStatus(t *testing.T, db *store.DB, stationID string) string {
 func openCellEpisode(t *testing.T, db *store.DB, stationID, payloadCode, processID string, age time.Duration) string {
 	t.Helper()
 	originID := uuid.NewString()
-	if err := db.UpsertDemandOrigin(store.DemandOrigin{
+	testutil.MustNoErr(t, db.UpsertDemandOrigin(store.DemandOrigin{
 		OriginID:   originID,
 		Revision:   1,
 		EpisodeKey: protocol.CellEpisodeKey(processID, payloadCode, protocol.ClaimRoleConsume),
@@ -103,9 +101,7 @@ func openCellEpisode(t *testing.T, db *store.DB, stationID, payloadCode, process
 		StationUID: stationID,
 		ProcessID:  processID,
 		OpenedAt:   time.Now().UTC().Add(-age),
-	}); err != nil {
-		t.Fatalf("upsert cell episode: %v", err)
-	}
+	}), "upsert cell episode")
 	return originID
 }
 
@@ -299,7 +295,7 @@ func TestDemandReconciler_ChildlessOnAnUnreachableEdgeIsNotAFinding(t *testing.T
 	// A cell episode — Edge-authored, arriving over the state-transfer seam,
 	// for a station Core has never heard a heartbeat from.
 	originID := uuid.NewString()
-	if err := db.UpsertDemandOrigin(store.DemandOrigin{
+	testutil.MustNoErr(t, db.UpsertDemandOrigin(store.DemandOrigin{
 		OriginID:   originID,
 		Revision:   1,
 		EpisodeKey: protocol.CellEpisodeKey("SNF7", "PANEL-RC4", protocol.ClaimRoleConsume),
@@ -308,9 +304,7 @@ func TestDemandReconciler_ChildlessOnAnUnreachableEdgeIsNotAFinding(t *testing.T
 		StationUID: "PLANT.DARK",
 		ProcessID:  "SNF7",
 		OpenedAt:   time.Now().UTC().Add(-6 * time.Hour),
-	}); err != nil {
-		t.Fatalf("upsert cell episode: %v", err)
-	}
+	}), "upsert cell episode")
 
 	eng.reconcileDemandEpisodes()
 
@@ -464,9 +458,7 @@ func TestDemandReconciler_InferredCloseStepsAsideForTheRealOne(t *testing.T) {
 		ProcessID:  "SNF11",
 		OpenedAt:   time.Now().UTC().Add(-2 * time.Hour),
 	}
-	if err := db.UpsertDemandOrigin(base); err != nil {
-		t.Fatalf("upsert: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertDemandOrigin(base), "upsert")
 
 	eng.reconcileDemandEpisodes()
 	if got := mustGetOrigin(t, db, originID); got.CloseReason != protocol.CloseReasonUnattributed {
@@ -482,9 +474,7 @@ func TestDemandReconciler_InferredCloseStepsAsideForTheRealOne(t *testing.T) {
 	truth.ClosedAt = &closedAt
 	truth.CloseReason = protocol.CloseReasonClaimRemoved
 	truth.ClosedBy = protocol.ClosedByNotification
-	if err := db.UpsertDemandOrigin(truth); err != nil {
-		t.Fatalf("upsert real close: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertDemandOrigin(truth), "upsert real close")
 
 	got := mustGetOrigin(t, db, originID)
 	if got.CloseReason != protocol.CloseReasonClaimRemoved {
@@ -533,9 +523,7 @@ func TestDemandReconciler_AgesOutOldOrphansOnly(t *testing.T) {
 	// A tree that stamped created_at instead of the sweep's clock passes any
 	// "is it set" check and is wrong by two days.
 	findings, err := db.ListOrphanFindings()
-	if err != nil {
-		t.Fatalf("list orphan findings: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list orphan findings")
 	if len(findings) != 2 {
 		t.Fatalf("orphan findings = %d, want 2", len(findings))
 	}
@@ -558,9 +546,7 @@ func TestDemandReconciler_AgesOutOldOrphansOnly(t *testing.T) {
 	firstStamp := *aged.AgedAt
 	eng.reconcileDemandEpisodes()
 	again, err := db.ListOrphanFindings()
-	if err != nil {
-		t.Fatalf("list orphan findings (second pass): %v", err)
-	}
+	testutil.MustNoErr(t, err, "list orphan findings (second pass)")
 	if len(again) != 2 || again[1].AgedAt == nil {
 		t.Fatalf("second pass lost the aged orphan: %+v", again)
 	}
@@ -573,17 +559,13 @@ func TestDemandReconciler_AgesOutOldOrphansOnly(t *testing.T) {
 func orderClassCounts(t *testing.T, db *store.DB) map[string]int {
 	t.Helper()
 	rows, err := db.Query(`SELECT origin_class, COUNT(*) FROM orders GROUP BY origin_class`)
-	if err != nil {
-		t.Fatalf("count classes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "count classes")
 	defer rows.Close()
 	counts := map[string]int{}
 	for rows.Next() {
 		var c string
 		var n int
-		if err := rows.Scan(&c, &n); err != nil {
-			t.Fatalf("scan: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&c, &n), "scan")
 		counts[c] = n
 	}
 	return counts

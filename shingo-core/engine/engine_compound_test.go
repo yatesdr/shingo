@@ -103,9 +103,7 @@ func TestBuriedBin_ReshuffleViaEngine(t *testing.T) {
 
 	// Check compound children were created
 	children, err := db.ListChildOrders(order.ID)
-	if err != nil {
-		t.Fatalf("list children: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list children")
 	if len(children) < 2 {
 		t.Fatalf("expected >= 2 children (unbury, retrieve), got %d", len(children))
 	}
@@ -119,9 +117,7 @@ func TestBuriedBin_ReshuffleViaEngine(t *testing.T) {
 	// Drive each child through the fleet simulator lifecycle
 	for _, child := range children {
 		child, err = db.GetOrder(child.ID)
-		if err != nil {
-			t.Fatalf("get child: %v", err)
-		}
+		testutil.MustNoErr(t, err, "get child")
 		if child.VendorOrderID == "" {
 			t.Fatalf("child %d (seq %d) not dispatched — status=%s", child.ID, child.Sequence, child.Status)
 		}
@@ -136,9 +132,7 @@ func TestBuriedBin_ReshuffleViaEngine(t *testing.T) {
 		})
 
 		child, err = db.GetOrder(child.ID)
-		if err != nil {
-			t.Fatalf("get child after completion: %v", err)
-		}
+		testutil.MustNoErr(t, err, "get child after completion")
 		t.Logf("child %d completed: status=%s", child.ID, child.Status)
 	}
 
@@ -148,9 +142,7 @@ func TestBuriedBin_ReshuffleViaEngine(t *testing.T) {
 
 	// Verify target bin moved from depth-2 slot toward line
 	targetBin, err = db.GetBin(targetBin.ID)
-	if err != nil {
-		t.Fatalf("get target bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get target bin")
 	if targetBin.NodeID != nil && *targetBin.NodeID == lineNode.ID {
 		t.Logf("target bin at line node %s — correct", lineNode.Name)
 	} else {
@@ -159,9 +151,7 @@ func TestBuriedBin_ReshuffleViaEngine(t *testing.T) {
 
 	// Verify the blocker moved out of the lane (no restock — it lies where it landed)
 	blockerBin, err = db.GetBin(blockerBin.ID)
-	if err != nil {
-		t.Fatalf("get blocker bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get blocker bin")
 	t.Logf("blocker bin: node=%v", blockerBin.NodeID)
 
 	// No bins stuck as claimed
@@ -214,9 +204,7 @@ func TestReshuffle_ChildAutoConfirmsWithoutReceipt(t *testing.T) {
 
 	parent := testdb.RequireOrder(t, db, "autoconf-reshuffle-1")
 	children, err := db.ListChildOrders(parent.ID)
-	if err != nil {
-		t.Fatalf("list children: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list children")
 	if len(children) < 2 {
 		t.Fatalf("expected >= 2 children (unbury + retrieve), got %d", len(children))
 	}
@@ -246,9 +234,7 @@ func TestReshuffle_ChildAutoConfirmsWithoutReceipt(t *testing.T) {
 
 	// Target bin reached the line with no operator receipt anywhere.
 	targetBin, err := db.GetBin(sc.TargetBin.ID)
-	if err != nil {
-		t.Fatalf("get target bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get target bin")
 	if targetBin.NodeID == nil || *targetBin.NodeID != sc.LineNode.ID {
 		t.Errorf("target bin at node %v, want line node %d (compound did not complete via auto-confirm)",
 			targetBin.NodeID, sc.LineNode.ID)
@@ -300,9 +286,7 @@ func TestCompound_SequentialChildDispatch_NoDeliveredCascade(t *testing.T) {
 	}
 
 	children, err := db.ListChildOrders(parent.ID)
-	if err != nil {
-		t.Fatalf("list children: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list children")
 	if len(children) != 3 {
 		t.Fatalf("expected 3 children (2 unbury + 1 retrieve; no restock), got %d", len(children))
 	}

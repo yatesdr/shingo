@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // bin_placement_totality_test.go pins that where a bin is has one writer,
@@ -97,9 +99,7 @@ func TestPlacement_HasOneWriter(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk store tree: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk store tree")
 
 	// A census that scanned nothing must not read as a census that found
 	// nothing — the rule every instrument in this batch is built on.

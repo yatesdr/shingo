@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 	"shingocore/rds"
 )
@@ -51,9 +52,7 @@ func TestReleaseOrder_PinsVehicle(t *testing.T) {
 		{BlockID: "sg-42-abc-b3", Location: "LINE-01", BinTask: "JackLoad"},
 		{BlockID: "sg-42-abc-b4", Location: "OUTBOUND-STG", BinTask: "JackUnload"},
 	}, true)
-	if err != nil {
-		t.Fatalf("ReleaseOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReleaseOrder")
 
 	mu.Lock()
 	defer mu.Unlock()

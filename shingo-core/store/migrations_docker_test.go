@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/bins"
@@ -28,14 +29,10 @@ func rowsOf(t *testing.T, db *sql.DB, q string) []string {
 	out := []string{}
 	for rows.Next() {
 		var s string
-		if err := rows.Scan(&s); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&s), "")
 		out = append(out, s)
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, rows.Err(), "")
 	return out
 }
 
@@ -43,9 +40,7 @@ func rowsOf(t *testing.T, db *sql.DB, q string) []string {
 func tableComment(t *testing.T, db *sql.DB, table string) string {
 	t.Helper()
 	var c sql.NullString
-	if err := db.QueryRow(`SELECT obj_description(('public.' || $1)::regclass, 'pg_class')`, table).Scan(&c); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT obj_description(('public.' || $1)::regclass, 'pg_class')`, table).Scan(&c), "")
 	return c.String
 }
 
@@ -78,9 +73,7 @@ func TestV186_ReportRowsPerStationAndProcess(t *testing.T) {
 	}
 	upComment := tableComment(t, db.DB, "plant_claims_reports")
 
-	if err := testdb.MigrateDownThrough(cfg, 186); err != nil {
-		t.Fatalf("down through 186: %v", err)
-	}
+	testutil.MustNoErr(t, testdb.MigrateDownThrough(cfg, 186), "down through 186")
 	if got := key(); got != "PRIMARY KEY (process_id)" {
 		t.Errorf("key after down = %q, want v185's, the process alone", got)
 	}
@@ -121,12 +114,8 @@ func TestV186_ReportRowsPerStationAndProcess(t *testing.T) {
 func TestV187_TheCatalogDigestColumn(t *testing.T) {
 	t.Parallel()
 	db, cfg := testdb.OpenWithConfig(t)
-	if err := db.UpsertEdgeCells("stn-a", []store.EdgeCell{{CellLabel: "PLC-1"}}, "d1"); err != nil {
-		t.Fatal(err)
-	}
-	if err := testdb.MigrateDownThrough(cfg, 187); err != nil {
-		t.Fatalf("down through 187: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertEdgeCells("stn-a", []store.EdgeCell{{CellLabel: "PLC-1"}}, "d1"), "")
+	testutil.MustNoErr(t, testdb.MigrateDownThrough(cfg, 187), "down through 187")
 	if !schema.ColumnAbsent(db, "edge_cells", "catalog_digest") {
 		t.Fatal("edge_cells.catalog_digest is there after down 187")
 	}
@@ -160,10 +149,8 @@ func TestV188_NotesGoAndTheRegistryCommentsAreTrue(t *testing.T) {
 	stationUID := func() string {
 		t.Helper()
 		var c sql.NullString
-		if err := db.QueryRow(`SELECT col_description('public.edge_registry'::regclass,
-			(SELECT attnum FROM pg_attribute WHERE attrelid = 'public.edge_registry'::regclass AND attname = 'station_uid'))`).Scan(&c); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, db.QueryRow(`SELECT col_description('public.edge_registry'::regclass,
+			(SELECT attnum FROM pg_attribute WHERE attrelid = 'public.edge_registry'::regclass AND attname = 'station_uid'))`).Scan(&c), "")
 		return c.String
 	}
 	check := func(when string, notes bool, mints string) {
@@ -178,9 +165,7 @@ func TestV188_NotesGoAndTheRegistryCommentsAreTrue(t *testing.T) {
 		}
 	}
 	check("at this build", false, "by the Edge at its first boot")
-	if err := testdb.MigrateDownThrough(cfg, 188); err != nil {
-		t.Fatalf("down through 188: %v", err)
-	}
+	testutil.MustNoErr(t, testdb.MigrateDownThrough(cfg, 188), "down through 188")
 	check("after down", true, "Core mints")
 	if _, err := db.Exec(`WITH n AS (INSERT INTO nodes (name) VALUES ('V188-N') RETURNING id)
 		INSERT INTO cms_transactions (node_id, cat_id, source_type) SELECT id, 'C1', 'movement' FROM n`); err != nil {
@@ -225,9 +210,7 @@ func TestV189_CellConfigGoesAndV185StillReRuns(t *testing.T) {
 		t.Fatalf("v185 recorded %d times (err %v) after its re-run, want once", applied, err)
 	}
 
-	if err := testdb.MigrateDownThrough(cfg, 189); err != nil {
-		t.Fatalf("down through 189: %v", err)
-	}
+	testutil.MustNoErr(t, testdb.MigrateDownThrough(cfg, 189), "down through 189")
 	if got := schema.ConstraintDef(db, "cell_config", "cell_config_pkey"); got != "PRIMARY KEY (cell_label)" {
 		t.Errorf("cell_config key after down = %q, want PRIMARY KEY (cell_label)", got)
 	}
@@ -236,16 +219,12 @@ func TestV189_CellConfigGoesAndV185StillReRuns(t *testing.T) {
 	}
 	var rows int
 	var comment sql.NullString
-	if err := db.QueryRow(`SELECT (SELECT count(*) FROM cell_config), col_description('public.cell_config'::regclass, 1)`).Scan(&rows, &comment); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT (SELECT count(*) FROM cell_config), col_description('public.cell_config'::regclass, 1)`).Scan(&rows, &comment), "")
 	if rows != 0 || !strings.Contains(comment.String, "(cell_id until v185)") {
 		t.Errorf("after down: %d rows, cell_label comment %q; want an empty table with v185's comment", rows, comment.String)
 	}
 	up, err := store.Open(cfg)
-	if err != nil {
-		t.Fatalf("up again: %v", err)
-	}
+	testutil.MustNoErr(t, err, "up again")
 	up.Close()
 	if !schema.TableAbsent(db, "cell_config") {
 		t.Error("cell_config is there after up again")
@@ -265,9 +244,7 @@ func TestV191_TheThirdPositionGoesAndDownTakesTheOldInsert(t *testing.T) {
 	if there() {
 		t.Fatal("style_claims.second_paired_core_node is there at this build")
 	}
-	if err := testdb.MigrateDownThrough(cfg, 191); err != nil {
-		t.Fatalf("down through 191: %v", err)
-	}
+	testutil.MustNoErr(t, testdb.MigrateDownThrough(cfg, 191), "down through 191")
 	if !there() {
 		t.Fatal("style_claims.second_paired_core_node is missing after down")
 	}
@@ -321,15 +298,11 @@ func newV192Seed(t *testing.T, db *store.DB, prefix string, windows ...string) *
 	s := &v192Seed{db: db, types: map[string]int64{}, nodeID: map[string]int64{}}
 	for _, c := range []string{"A", "B", "C"} {
 		bt := &bins.BinType{Code: prefix + "-" + c}
-		if err := db.CreateBinType(bt); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, db.CreateBinType(bt), "")
 		s.types[c] = bt.ID
 	}
 	grp, err := db.CreateNodeGroup(prefix + "-G")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	s.nodeID["G"] = grp
 	if s.loader, err = db.CreateLoader(loaders.Loader{Name: prefix + "-L", Role: loaders.RoleProduce,
 		Layout: loaders.LayoutSharedWindow, Replenishment: loaders.ReplenishmentOperator}); err != nil {
@@ -340,13 +313,9 @@ func newV192Seed(t *testing.T, db *store.DB, prefix string, windows ...string) *
 		if strings.HasSuffix(w, "-IN-G") {
 			n.ParentID = &grp
 		}
-		if err := db.CreateNode(n); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, db.CreateNode(n), "")
 		s.nodeID[w] = n.ID
-		if err := db.UpsertLoaderHome(loaders.Home{LoaderID: s.loader, PositionNodeID: n.ID, SortOrder: i}); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: s.loader, PositionNodeID: n.ID, SortOrder: i}), "")
 	}
 	return s
 }
@@ -362,12 +331,8 @@ func (s *v192Seed) ids(codes ...string) []int64 {
 // nodeList gives a node its own Allowed Bin Types and mode, as the nodes page.
 func (s *v192Seed) nodeList(t *testing.T, node, mode string, codes ...string) {
 	t.Helper()
-	if err := s.db.SetNodeBinTypes(s.nodeID[node], s.ids(codes...)); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.db.SetNodeProperty(s.nodeID[node], "bin_type_mode", mode); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, s.db.SetNodeBinTypes(s.nodeID[node], s.ids(codes...)), "")
+	testutil.MustNoErr(t, s.db.SetNodeProperty(s.nodeID[node], "bin_type_mode", mode), "")
 }
 
 // windowList writes the loader page's list as the release before did (its
@@ -389,9 +354,7 @@ func (s *v192Seed) windowList(t *testing.T, window string, codes ...string) {
 func (s *v192Seed) effective(t *testing.T, window string) string {
 	t.Helper()
 	bts, err := s.db.GetEffectiveBinTypes(s.nodeID[window])
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	codes := make([]string, 0, len(bts))
 	for _, bt := range bts {
 		codes = append(codes, bt.Code)
@@ -409,18 +372,14 @@ func v192OldRead(t *testing.T, db *sql.DB, loaderID int64) []string {
 		JOIN bin_loader_homes h ON h.position_node_id = t.position_node_id
 		WHERE h.loader_id=$1
 		ORDER BY t.position_node_id, bt.code`, loaderID)
-	if err != nil {
-		t.Fatalf("the release before's read: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the release before's read")
 	defer rows.Close()
 	byNode := map[int64][]string{}
 	var order []int64
 	for rows.Next() {
 		var id int64
 		var code string
-		if err := rows.Scan(&id, &code); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&id, &code), "")
 		if _, seen := byNode[id]; !seen {
 			order = append(order, id)
 		}
@@ -429,9 +388,7 @@ func v192OldRead(t *testing.T, db *sql.DB, loaderID int64) []string {
 	out := []string{}
 	for _, id := range order {
 		var name string
-		if err := db.QueryRow(`SELECT name FROM nodes WHERE id=$1`, id).Scan(&name); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, db.QueryRow(`SELECT name FROM nodes WHERE id=$1`, id).Scan(&name), "")
 		out = append(out, name+":"+strings.Join(byNode[id], ","))
 	}
 	return out
@@ -450,9 +407,7 @@ func v192OldRead(t *testing.T, db *sql.DB, loaderID int64) []string {
 func TestV192_TwoListsThatDisagreeRefuseTheUpgrade(t *testing.T) {
 	t.Parallel()
 	db, cfg := testdb.OpenWithConfig(t)
-	if err := testdb.MigrateDownThrough(cfg, 192); err != nil {
-		t.Fatalf("down through 192: %v", err)
-	}
+	testutil.MustNoErr(t, testdb.MigrateDownThrough(cfg, 192), "down through 192")
 	s := newV192Seed(t, db, "V192R", "CARRY", "EQUAL", "DIFFER", "NONE-IN-G", "SAME-IN-G", "WIDER-IN-G")
 	s.windowList(t, "CARRY", "A")
 	s.nodeList(t, "EQUAL", "all", "A", "B")
@@ -486,9 +441,7 @@ func TestV192_TwoListsThatDisagreeRefuseTheUpgrade(t *testing.T) {
 	s.windowList(t, "DIFFER", "A")
 	s.windowList(t, "WIDER-IN-G", "C")
 	up, err := store.Open(cfg)
-	if err != nil {
-		t.Fatalf("up with the two lists made one: %v", err)
-	}
+	testutil.MustNoErr(t, err, "up with the two lists made one")
 	up.Close()
 	if !schema.TableAbsent(db, "bin_loader_home_bin_types") {
 		t.Error("the table is there after up")
@@ -539,9 +492,7 @@ func TestV192_DownTakesTheOldReadsAndTheyAnswerAsThisBuild(t *testing.T) {
 		}
 	}
 
-	if err := testdb.MigrateDownThrough(cfg, 192); err != nil {
-		t.Fatalf("down through 192: %v", err)
-	}
+	testutil.MustNoErr(t, testdb.MigrateDownThrough(cfg, 192), "down through 192")
 	if got := rowsOf(t, db.DB, `SELECT conname || ' ' || pg_get_constraintdef(oid) FROM pg_constraint
 		WHERE conrelid = 'public.bin_loader_home_bin_types'::regclass ORDER BY conname`); !reflect.DeepEqual(got, []string{
 		"bin_loader_home_bin_types_bin_type_id_fkey FOREIGN KEY (bin_type_id) REFERENCES bin_types(id) ON DELETE CASCADE",
@@ -606,9 +557,7 @@ func TestV193_UpRecordsThePairsGroupsAndGroupsNothing(t *testing.T) {
 	if !there() {
 		t.Fatal("bin_loaders.group_node_id is missing at this build")
 	}
-	if err := testdb.MigrateDownThrough(cfg, 193); err != nil {
-		t.Fatalf("down through 193: %v", err)
-	}
+	testutil.MustNoErr(t, testdb.MigrateDownThrough(cfg, 193), "down through 193")
 	if there() {
 		t.Fatal("bin_loaders.group_node_id is there after down")
 	}
@@ -660,9 +609,7 @@ func TestV193_UpRecordsThePairsGroupsAndGroupsNothing(t *testing.T) {
 	group("V193 DED")
 	ded := loader("V193 DED", "produce", "dedicated_positions", "", nil, false)
 	for _, h := range []string{"V193-H1", "V193-H2"} {
-		if err := db.UpsertLoaderHome(loaders.Home{LoaderID: ded, PositionNodeID: node(h, 0), PayloadCode: "", Kind: "home"}); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: ded, PositionNodeID: node(h, 0), PayloadCode: "", Kind: "home"}), "")
 	}
 	// An archived pair whose group was left behind.
 	group("V193 GONE · stage 2")
@@ -712,9 +659,7 @@ func TestV193_UpRecordsThePairsGroupsAndGroupsNothing(t *testing.T) {
 		t.Fatal(err) // a plant group nobody's row names deletes as before
 	}
 
-	if err := testdb.MigrateDownThrough(cfg, 193); err != nil {
-		t.Fatalf("down through 193 again: %v", err)
-	}
+	testutil.MustNoErr(t, testdb.MigrateDownThrough(cfg, 193), "down through 193 again")
 	if there() {
 		t.Fatal("bin_loaders.group_node_id is there after the second down")
 	}

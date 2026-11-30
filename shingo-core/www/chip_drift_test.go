@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared"
 )
 
@@ -96,9 +97,7 @@ func loadAllCSS(t *testing.T) string {
 		b.WriteString("\n")
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk shared CSS: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk shared CSS")
 
 	err = fs.WalkDir(staticFS, "static", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || filepath.Ext(p) != ".css" {
@@ -112,9 +111,7 @@ func loadAllCSS(t *testing.T) string {
 		b.WriteString("\n")
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk static CSS: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk static CSS")
 
 	if b.Len() == 0 {
 		t.Fatal("no CSS loaded — the test would pass vacuously")

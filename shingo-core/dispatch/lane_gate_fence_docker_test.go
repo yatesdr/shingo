@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/fleet/seerrds"
 	"shingocore/internal/testdb"
 	"shingocore/rds"
@@ -66,26 +67,18 @@ func TestGateWait_StationReleaseIsRefused(t *testing.T) {
 			"depends on it", mapped, protocol.StatusStaged)
 	}
 	parked, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload before staging: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload before staging")
 	// Both transitions: `staged` is not reachable from `dispatched`
 	// (protocol/types.go). The robot drives to the wait point (in_transit)
 	// before it parks on the Wait block; skipping the drive would let the
 	// release bounce on its own status check.
-	if err := d.lifecycle.MarkInTransit(parked, "ROBOT-1", "fleet", protocol.OrderUpdate{}); err != nil {
-		t.Fatalf("mark in_transit (the robot driving to the wait point): %v", err)
-	}
-	if err := d.lifecycle.MarkStaged(parked, "fleet", protocol.OrderUpdate{}); err != nil {
-		t.Fatalf("mark staged (the transition handleVendorStatusChange makes): %v", err)
-	}
+	testutil.MustNoErr(t, d.lifecycle.MarkInTransit(parked, "ROBOT-1", "fleet", protocol.OrderUpdate{}), "mark in_transit (the robot driving to the wait point)")
+	testutil.MustNoErr(t, d.lifecycle.MarkStaged(parked, "fleet", protocol.OrderUpdate{}), "mark staged (the transition handleVendorStatusChange makes)")
 
 	// Precondition, not an assertion about the fence: the release must arrive
 	// at an order Core advertised.
 	advertised, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload after staging: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload after staging")
 	if advertised.Status != protocol.StatusStaged {
 		t.Fatalf("order status = %s, want staged — without it HandleOrderRelease bounces on its own "+
 			"status check and this test proves nothing about the gate", advertised.Status)
@@ -107,9 +100,7 @@ func TestGateWait_StationReleaseIsRefused(t *testing.T) {
 			"precondition is a lane it cannot see. The robot enters a lane Core has not cleared", n)
 	}
 	after, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload after release: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload after release")
 	if after.WaitIndex != 0 {
 		t.Errorf("wait_index = %d, want 0 — the refusal must leave the wait unconsumed so the "+
 			"evaluator can still advance it", after.WaitIndex)
@@ -164,12 +155,8 @@ func TestStationWait_ReleaseStillWorks(t *testing.T) {
 	// Same two transitions as the gate case: the robot drives to the line, then
 	// dwells there awaiting the operator. `staged` is HandleOrderRelease's
 	// precondition and it is not reachable from `dispatched`.
-	if err := d.lifecycle.MarkInTransit(o, "ROBOT-2", "fleet", protocol.OrderUpdate{}); err != nil {
-		t.Fatalf("mark in_transit: %v", err)
-	}
-	if err := d.lifecycle.MarkStaged(o, "fleet", protocol.OrderUpdate{}); err != nil {
-		t.Fatalf("mark staged: %v", err)
-	}
+	testutil.MustNoErr(t, d.lifecycle.MarkInTransit(o, "ROBOT-2", "fleet", protocol.OrderUpdate{}), "mark in_transit")
+	testutil.MustNoErr(t, d.lifecycle.MarkStaged(o, "fleet", protocol.OrderUpdate{}), "mark staged")
 	before := len(backend.ReleaseCalls())
 
 	d.HandleOrderRelease(env, &protocol.OrderRelease{OrderUUID: o.EdgeUUID})
@@ -211,9 +198,7 @@ func TestGateTail_StaleStructDoesNotDoubleAppend(t *testing.T) {
 	// The lane was clear, so the valve already appended and sealed. That is the
 	// durable state an evaluator pass would have left behind had it won the race.
 	sealed, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	if sealed.WaitIndex != 1 {
 		t.Fatalf("fixture: wait_index = %d, want 1 — nothing has appended, so there is no second "+
 			"append for this test to refuse", sealed.WaitIndex)
@@ -238,9 +223,7 @@ func TestGateTail_StaleStructDoesNotDoubleAppend(t *testing.T) {
 			"carries block ids the first already used, which SEER rejects outright", n-before)
 	}
 	final, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload after probe: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload after probe")
 	if final.WaitIndex != 1 {
 		t.Errorf("wait_index = %d, want 1 — a declined append must not advance the row", final.WaitIndex)
 	}
@@ -253,22 +236,16 @@ func TestGateTail_StaleStructDoesNotDoubleAppend(t *testing.T) {
 func onlyOrderError(t *testing.T, db *store.DB) protocol.OrderError {
 	t.Helper()
 	msgs, err := db.ListPendingOutbox(50)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	var found []protocol.OrderError
 	for _, m := range msgs {
 		if m.MsgType != "order.error" {
 			continue
 		}
 		var env protocol.Envelope
-		if uErr := json.Unmarshal(m.Payload, &env); uErr != nil {
-			t.Fatalf("unmarshal outbox envelope: %v", uErr)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(m.Payload, &env), "unmarshal outbox envelope")
 		var p protocol.OrderError
-		if uErr := json.Unmarshal(env.Payload, &p); uErr != nil {
-			t.Fatalf("unmarshal order.error payload: %v", uErr)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(env.Payload, &p), "unmarshal order.error payload")
 		found = append(found, p)
 	}
 	if len(found) != 1 {
@@ -315,19 +292,11 @@ func TestGateWait_StationReleaseIsRefusedAsInvalidState(t *testing.T) {
 	// point, RDS says WAITING, Core writes `staged` and advertises a release.
 	// Both transitions, because `staged` is not reachable from `dispatched`.
 	parked, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload before staging: %v", err)
-	}
-	if err := d.lifecycle.MarkInTransit(parked, "ROBOT-1", "fleet", protocol.OrderUpdate{}); err != nil {
-		t.Fatalf("mark in_transit: %v", err)
-	}
-	if err := d.lifecycle.MarkStaged(parked, "fleet", protocol.OrderUpdate{}); err != nil {
-		t.Fatalf("mark staged: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload before staging")
+	testutil.MustNoErr(t, d.lifecycle.MarkInTransit(parked, "ROBOT-1", "fleet", protocol.OrderUpdate{}), "mark in_transit")
+	testutil.MustNoErr(t, d.lifecycle.MarkStaged(parked, "fleet", protocol.OrderUpdate{}), "mark staged")
 	advertised, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload after staging: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload after staging")
 
 	// Precondition: without a staged, gate-staged order the release bounces on
 	// the status precondition, which also replies invalid_state, and this test

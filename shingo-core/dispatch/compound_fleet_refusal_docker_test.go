@@ -30,18 +30,12 @@ func TestCompound_FleetRefusalParksTheLegAndKeepsTheDemand(t *testing.T) {
 	backend := testdb.NewFailingBackend()
 	d, _ := newTestDispatcher(t, db, backend)
 
-	if err := d.AdvanceCompoundOrder(parent.ID); err != nil {
-		t.Fatalf("advance (fleet refusing): %v", err)
-	}
+	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent.ID), "advance (fleet refusing)")
 
 	leg, err := db.GetOrder(children[0].ID)
-	if err != nil {
-		t.Fatalf("get leg: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get leg")
 	par, err := db.GetOrder(parent.ID)
-	if err != nil {
-		t.Fatalf("get parent: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get parent")
 
 	// (a) THE DEMAND SURVIVES. This is the whole finding: neither the leg nor the
 	// parent may be terminal because a robot system was busy.
@@ -95,9 +89,7 @@ func TestCompound_FleetRefusalParksTheLegAndKeepsTheDemand(t *testing.T) {
 
 	// The cause does not outlive the wait.
 	out, err := db.GetOrder(children[0].ID)
-	if err != nil {
-		t.Fatalf("get dispatched leg: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get dispatched leg")
 	if out.QueueCode != "" || out.QueueCause != "" {
 		t.Errorf("dispatched leg still carries queue_code=%q queue_cause=%q; want both cleared",
 			out.QueueCode, out.QueueCause)

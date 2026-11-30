@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/schemadump"
 	"shingocore/store"
 )
@@ -37,13 +38,9 @@ func TestBaselineIsCurrent(t *testing.T) {
 	inst := start(ctx, t)
 
 	first, err := inst.GenerateBaseline(ctx, root, releaseWork)
-	if err != nil {
-		t.Fatalf("generate the baseline: %v", err)
-	}
+	testutil.MustNoErr(t, err, "generate the baseline")
 	second, err := inst.GenerateBaseline(ctx, root, releaseWork)
-	if err != nil {
-		t.Fatalf("generate the baseline again: %v", err)
-	}
+	testutil.MustNoErr(t, err, "generate the baseline again")
 	if first != second {
 		t.Fatalf("two renders of the baseline differ, so the generator is not deterministic and the "+
 			"staleness check below would fail on an untouched tree:\n%s", firstDiff(first, second, "first", "second"))
@@ -141,23 +138,15 @@ func TestSecondBootChangesNothing(t *testing.T) {
 	defer cancel()
 	inst := start(ctx, t)
 	name, err := inst.BuildFresh(ctx)
-	if err != nil {
-		t.Fatalf("build a fresh database: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build a fresh database")
 	before, err := inst.DumpWithRowsForTest(ctx, name)
-	if err != nil {
-		t.Fatalf("dump: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dump")
 	if !strings.Contains(before, "INSERT INTO public.schema_migrations VALUES ("+itoa(store.RetiredChain)+",") {
 		t.Fatalf("the fresh database's dump records no v%d: the dump read no rows, so the comparison below would compare nothing", store.RetiredChain)
 	}
-	if err := inst.Reboot(ctx, name); err != nil {
-		t.Fatalf("second boot: %v", err)
-	}
+	testutil.MustNoErr(t, inst.Reboot(ctx, name), "second boot")
 	after, err := inst.DumpWithRowsForTest(ctx, name)
-	if err != nil {
-		t.Fatalf("dump after the second boot: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dump after the second boot")
 	if after != before {
 		t.Fatalf("the second boot changed the database:\n%s", firstDiff(before, after, "after one boot", "after two"))
 	}

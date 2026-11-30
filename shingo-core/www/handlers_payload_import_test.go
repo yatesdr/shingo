@@ -235,9 +235,7 @@ func TestReadCSVRows_StripsBOM(t *testing.T) {
 	t.Parallel()
 	in := "\ufeffPayload Code,UoP Capacity,Manifest Part (CATID),Qty\nPL-A,10,,\n"
 	rows, err := readCSVRows(strings.NewReader(in))
-	if err != nil {
-		t.Fatalf("readCSVRows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "readCSVRows")
 	if len(rows) != 2 || rows[0][0] != "Payload Code" {
 		t.Fatalf("rows[0] = %q (len %d), want BOM-free header", rows[0], len(rows))
 	}
@@ -252,9 +250,7 @@ func TestReadCSVRows_RaggedRows(t *testing.T) {
 	t.Parallel()
 	in := "Payload Code,UoP Capacity,Manifest Part (CATID),Qty\nPL-R,10,\n"
 	rows, err := readCSVRows(strings.NewReader(in))
-	if err != nil {
-		t.Fatalf("readCSVRows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "readCSVRows")
 	if len(rows) != 2 {
 		t.Fatalf("rows = %d, want 2", len(rows))
 	}

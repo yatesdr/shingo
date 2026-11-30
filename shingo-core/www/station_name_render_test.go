@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/domain"
 )
 
@@ -49,9 +50,7 @@ func renderPageWithNamer(t *testing.T, page string, namer stationNamer, data map
 	t.Helper()
 
 	pages, err := fs.Glob(templateFS, "templates/*.html")
-	if err != nil {
-		t.Fatalf("glob templates: %v", err)
-	}
+	testutil.MustNoErr(t, err, "glob templates")
 	var found bool
 	for _, p := range pages {
 		if p == "templates/"+page {

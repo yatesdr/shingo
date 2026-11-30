@@ -5,6 +5,7 @@ package store_test
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/service"
 	"shingocore/store/dashboards"
@@ -24,9 +25,7 @@ func TestDashboardCRUD(t *testing.T) {
 		Name:     "  North Cell  ",
 		Stations: []string{"ALN_001", "ALN_002", "ALN_001", "  "},
 	})
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 	if id == 0 {
 		t.Fatal("create returned id 0")
 	}
@@ -50,9 +49,7 @@ func TestDashboardCRUD(t *testing.T) {
 
 	// List contains the created row.
 	list, err := svc.List()
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list")
 	found := false
 	for _, d := range list {
 		if d.ID == id {
@@ -64,11 +61,9 @@ func TestDashboardCRUD(t *testing.T) {
 	}
 
 	// Update: clearing stations means plant-wide; enabled flips on.
-	if err := svc.Update(id, dashboards.Input{
+	testutil.MustNoErr(t, svc.Update(id, dashboards.Input{
 		Name: "North", Kind: "task-board", Stations: nil, Enabled: true,
-	}); err != nil {
-		t.Fatalf("update: %v", err)
-	}
+	}), "update")
 	got2, _ := svc.Get(id)
 	if got2.Name != "North" {
 		t.Errorf("post-update name = %q", got2.Name)
@@ -89,13 +84,9 @@ func TestDashboardCRUD(t *testing.T) {
 	}
 
 	// Delete removes it.
-	if err := svc.Delete(id); err != nil {
-		t.Fatalf("delete: %v", err)
-	}
+	testutil.MustNoErr(t, svc.Delete(id), "delete")
 	gone, err := svc.Get(id)
-	if err != nil {
-		t.Fatalf("get after delete: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get after delete")
 	if gone != nil {
 		t.Error("dashboard still present after delete")
 	}

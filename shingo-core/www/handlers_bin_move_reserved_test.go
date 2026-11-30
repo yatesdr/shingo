@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
 	"shingocore/store"
@@ -69,9 +70,7 @@ func TestBinMove_TakesABinAnotherOrderOnlyReserved(t *testing.T) {
 	}
 
 	after, err := db.GetOrder(holder.ID)
-	if err != nil {
-		t.Fatalf("reload holder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload holder")
 	if testdb.OnlyCart(t, after) != nil && *testdb.OnlyCart(t, after) == bin.ID {
 		t.Errorf("the holder still points at bin %d, which is leaving on the operator's move", bin.ID)
 	}
@@ -131,9 +130,7 @@ func TestBinMove_RefusesABinARobotHasClaimed(t *testing.T) {
 		t.Errorf("message %q does not name the bin %s", resp.Error, bin.Label)
 	}
 	rows, err := db.ListOrdersByStation("core-operator", 50)
-	if err != nil {
-		t.Fatalf("list core-operator orders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list core-operator orders")
 	if len(rows) != 0 {
 		t.Errorf("%d core-operator order row(s) written despite the refusal", len(rows))
 	}

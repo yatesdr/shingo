@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/config"
 )
 
@@ -32,9 +33,7 @@ func TestRobotListerReportsTheDriverPool(t *testing.T) {
 	// Before a tick there is no snapshot, and an empty fleet is the honest
 	// answer rather than an invented one.
 	robots, err := s.GetRobotsStatus()
-	if err != nil {
-		t.Fatalf("GetRobotsStatus: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetRobotsStatus")
 	if len(robots) != 0 {
 		t.Fatalf("want no robots before the driver has stepped, got %d", len(robots))
 	}
@@ -46,9 +45,7 @@ func TestRobotListerReportsTheDriverPool(t *testing.T) {
 	runTicks(d, m, 6)
 
 	robots, err = s.GetRobotsStatus()
-	if err != nil {
-		t.Fatalf("GetRobotsStatus: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetRobotsStatus")
 	// THE WHOLE POOL, not just the working part. A fleet that shrinks when the
 	// plant goes quiet answers "no" to every "is there a robot that could take
 	// this".
@@ -101,9 +98,7 @@ func TestRobotListerKeepsRobotsAfterTheirOrdersFinish(t *testing.T) {
 	runTicks(d, m, 40) // long enough for the order to finish
 
 	robots, err := s.GetRobotsStatus()
-	if err != nil {
-		t.Fatalf("GetRobotsStatus: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetRobotsStatus")
 	if len(robots) != cfg.FleetSize {
 		t.Fatalf("the fleet must not shrink when the plant goes quiet; got %d of %d: %+v",
 			len(robots), cfg.FleetSize, robots)
@@ -118,13 +113,7 @@ func TestRobotListerKeepsRobotsAfterTheirOrdersFinish(t *testing.T) {
 // T2.4: the control ops satisfy RobotLister without erroring (no real robot).
 func TestRobotControlOpsAreNoOps(t *testing.T) {
 	s := New()
-	if err := s.SetAvailability("SIM-ROBOT-1", true); err != nil {
-		t.Fatalf("SetAvailability: %v", err)
-	}
-	if err := s.RetryFailed("SIM-ROBOT-1"); err != nil {
-		t.Fatalf("RetryFailed: %v", err)
-	}
-	if err := s.ForceComplete("SIM-ROBOT-1"); err != nil {
-		t.Fatalf("ForceComplete: %v", err)
-	}
+	testutil.MustNoErr(t, s.SetAvailability("SIM-ROBOT-1", true), "SetAvailability")
+	testutil.MustNoErr(t, s.RetryFailed("SIM-ROBOT-1"), "RetryFailed")
+	testutil.MustNoErr(t, s.ForceComplete("SIM-ROBOT-1"), "ForceComplete")
 }

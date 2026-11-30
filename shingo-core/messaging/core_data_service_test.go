@@ -50,9 +50,7 @@ func TestNodeListResponse_IncludesNodeGroups(t *testing.T) {
 
 	// NGRP node type is created by migrations — look it up
 	grpType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("get NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP type")
 
 	// Create NGRP node (the group container)
 	grpNode := &nodes.Node{
@@ -121,9 +119,7 @@ func TestNodeListResponse_GlobalPath_IncludesNodeGroups(t *testing.T) {
 
 	// NGRP node type is created by migrations — look it up
 	grpType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("get NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP type")
 
 	// Create NGRP node
 	grpNode := &nodes.Node{

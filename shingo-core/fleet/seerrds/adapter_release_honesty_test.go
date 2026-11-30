@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 )
 
@@ -149,9 +150,7 @@ func TestReleaseOrder_MarkCompleteNeitherReadsNorRefuses(t *testing.T) {
 
 	adapter := New(Config{BaseURL: srv.URL, Timeout: 5 * time.Second, DebugLog: func(string, ...any) {}})
 
-	if err := adapter.ReleaseOrder("sg-9-nowait", nil, true); err != nil {
-		t.Fatalf("mark-complete must not be gated on a vehicle: %v", err)
-	}
+	testutil.MustNoErr(t, adapter.ReleaseOrder("sg-9-nowait", nil, true), "mark-complete must not be gated on a vehicle")
 	if n := atomic.LoadInt32(&detailCalls); n != 0 {
 		t.Fatalf("mark-complete has no pin to read; orderDetails called %d times", n)
 	}

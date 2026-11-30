@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
 	"shingocore/store/nodes"
@@ -29,13 +30,9 @@ func TestDirectTwoRobotSwap_SupplyWaitsForItsRemoval(t *testing.T) {
 	h, db := testHandlersWithSim(t, sim)
 	sd := testdb.SetupStandardData(t, db)
 	stage := &nodes.Node{Name: "D7-STAGE", Enabled: true}
-	if err := db.CreateNode(stage); err != nil {
-		t.Fatalf("create staging node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(stage), "create staging node")
 	out := &nodes.Node{Name: "D7-OUT", Enabled: true}
-	if err := db.CreateNode(out); err != nil {
-		t.Fatalf("create outbound node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(out), "create outbound node")
 	testdb.CreateBinAtNode(t, db, sd.Payload.Code, sd.StorageNode.ID, "D7-FRESH")
 	testdb.CreateBinAtNode(t, db, sd.Payload.Code, sd.LineNode.ID, "D7-RESIDENT")
 
@@ -85,9 +82,7 @@ func TestDirectTwoRobotSwap_SupplyWaitsForItsRemoval(t *testing.T) {
 		}
 	}
 	supplyHist, err := db.ListOrderHistory(supply.ID)
-	if err != nil {
-		t.Fatalf("supply history: %v", err)
-	}
+	testutil.MustNoErr(t, err, "supply history")
 	for _, row := range supplyHist {
 		if string(row.Status) == "dispatched" && row.ID < born {
 			t.Errorf("the supply was dispatched (history row %d) before its removal's row existed (born at row "+

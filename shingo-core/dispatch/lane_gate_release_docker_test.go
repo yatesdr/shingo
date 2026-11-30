@@ -24,9 +24,7 @@ import (
 func gateEntryIndexFor(t *testing.T, o *orders.Order) int {
 	t.Helper()
 	var steps []resolvedStep
-	if err := json.Unmarshal([]byte(o.StepsJSON), &steps); err != nil {
-		t.Fatalf("gate entry index: steps_json: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(o.StepsJSON), &steps), "gate entry index: steps_json")
 	_, idx, _, ok := laneEntryAfterWait(steps, o.WaitIndex)
 	if !ok {
 		t.Fatalf("gate entry index: no actionable step after wait %d", o.WaitIndex)
@@ -50,9 +48,7 @@ func stageGatedStore(t *testing.T, db *store.DB, d *Dispatcher, line, slot *node
 		t.Fatalf("DispatchDirect for %s: %v", slot.Name, err)
 	}
 	reloaded, err := db.GetOrder(o.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	return reloaded
 }
 
@@ -161,9 +157,7 @@ func markStaged(t *testing.T, db *store.DB, orderID int64) {
 func deepenLane(t *testing.T, db *store.DB, laneID int64, name string, slotCount int) {
 	t.Helper()
 	existing, err := db.ListLaneSlots(laneID)
-	if err != nil {
-		t.Fatalf("list slots: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list slots")
 	for i := len(existing); i < slotCount; i++ {
 		depth := i
 		n := &nodes.Node{Name: fmt.Sprintf("%s-S%d", name, i), Enabled: true, ParentID: &laneID, Depth: &depth}
@@ -177,9 +171,7 @@ func deepenLane(t *testing.T, db *store.DB, laneID int64, name string, slotCount
 func laneSlotsByDepth(t *testing.T, db *store.DB, laneID int64) []*nodes.Node {
 	t.Helper()
 	slots, err := db.ListLaneSlots(laneID)
-	if err != nil {
-		t.Fatalf("list slots: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list slots")
 	byDepth := map[int]*nodes.Node{}
 	maxD := -1
 	for _, s := range slots {
@@ -293,9 +285,7 @@ func TestGateRelease_StaleCopyCannotDoubleAppend(t *testing.T) {
 	laneID, s0, _ := gateChoreoLane(t, db, "GRSTALE", "GRSTALE-WAIT")
 	line := lineNode(t, db, "GRSTALE-LINE")
 	lane, err := db.GetNode(laneID)
-	if err != nil {
-		t.Fatalf("get lane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get lane")
 
 	staged := stageGatedStore(t, db, d, line, s0, nil)
 	if IsGateStaged(staged) {
@@ -307,9 +297,7 @@ func TestGateRelease_StaleCopyCannotDoubleAppend(t *testing.T) {
 		t.Fatalf("rewind to staged: %v", err)
 	}
 	stale, err := db.GetOrder(staged.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	if !IsGateStaged(stale) {
 		t.Fatalf("fixture: order should read gate-staged (wait=%d vendor=%q)", stale.WaitIndex, stale.VendorOrderID)
 	}
@@ -365,9 +353,7 @@ func TestGateRelease_DoubleFireAppendsOnce(t *testing.T) {
 	if adm, _, _, err := d.AcquireLanesForOrder(blocker, line, deepSlot, EntryFreshBin); err != nil || !adm {
 		t.Fatalf("blocker mouth row: adm=%v err=%v", adm, err)
 	}
-	if err := db.UpdateOrderVendor(blocker.ID, "sg-grdbl-deep", "RUNNING", ""); err != nil {
-		t.Fatalf("blocker vendor: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateOrderVendor(blocker.ID, "sg-grdbl-deep", "RUNNING", ""), "blocker vendor")
 	if _, err := d.DispatchDirect(o, line, s0); err != nil {
 		t.Fatalf("DispatchDirect: %v", err)
 	}
@@ -447,9 +433,7 @@ func TestGateRelease_DeepestFirstAndTier1(t *testing.T) {
 	}
 	// The origin must actually have resolved, or Tier 1 was never exercised.
 	origin, err := d.laneEntryOriginFor(rel)
-	if err != nil {
-		t.Fatalf("origin resolve: %v", err)
-	}
+	testutil.MustNoErr(t, err, "origin resolve")
 	if origin == "" {
 		t.Error("origin did not resolve from the plant-claims mirror — Tier 1 cannot fire, so a same-origin pair would be depth-gated against itself")
 	}
@@ -495,9 +479,7 @@ func TestGateRelease_RebindKeepsItsOwnSlot(t *testing.T) {
 	if dest := d.ReserveStorageDropoff(deep); dest.Refused() {
 		t.Fatalf("reserve deep slot: %v (%s)", dest.Err, dest.Cause)
 	}
-	if err := d.confirmDropoffSlot(deep, slots[1]); err != nil {
-		t.Fatalf("confirm deep slot: %v", err)
-	}
+	testutil.MustNoErr(t, d.confirmDropoffSlot(deep, slots[1]), "confirm deep slot")
 
 	// The owner-blind resolve cannot see the order's own slot, asserted directly.
 	if blind, err := db.FindStoreSlotInLane(laneID); err == nil && blind.ID == slots[1].ID {
@@ -505,9 +487,7 @@ func TestGateRelease_RebindKeepsItsOwnSlot(t *testing.T) {
 	}
 	// Owner-AWARE resolve returns it.
 	aware, err := db.FindStoreSlotInLaneExcluding(laneID, deep.ID)
-	if err != nil {
-		t.Fatalf("owner-aware resolve found nothing — a staged order cannot see its own slot: %v", err)
-	}
+	testutil.MustNoErr(t, err, "owner-aware resolve found nothing — a staged order cannot see its own slot")
 	if aware.ID != slots[1].ID {
 		t.Fatalf("owner-aware resolve returned %s, want the order's own deep slot %s — re-binding would move it shallower",
 			aware.Name, slots[1].Name)
@@ -638,9 +618,7 @@ func swapGateFixture(t *testing.T, db *store.DB, tag string) swapGateCase {
 	deepenLane(t, db, laneID, tag, 3)
 	slots := laneSlotsByDepth(t, db, laneID) // S0 shallow … S2 deepest
 	lane, err := db.GetNode(laneID)
-	if err != nil {
-		t.Fatalf("load lane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load lane")
 	press := lineNode(t, db, tag+"-PRESS")
 	emptySrc := lineNode(t, db, tag+"-EMPTIES")
 
@@ -676,26 +654,18 @@ func swapGateFixture(t *testing.T, db *store.DB, tag string) swapGateCase {
 	// THE CARTS, written the way the allocator writes them: one row per lift, its
 	// pick step and its drop step in the plan.
 	bt := &bins.BinType{Code: tag + "-BT", Description: "tote"}
-	if err := db.CreateBinType(bt); err != nil {
-		t.Fatalf("create bin type: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateBinType(bt), "create bin type")
 	fullBin := &bins.Bin{BinTypeID: bt.ID, Label: tag + "-FULL", NodeID: &press.ID, Status: "available"}
-	if err := db.CreateBin(fullBin); err != nil {
-		t.Fatalf("create full bin: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateBin(fullBin), "create full bin")
 	emptyBin := &bins.Bin{BinTypeID: bt.ID, Label: tag + "-EMPTY", NodeID: &emptySrc.ID, Status: "available"}
-	if err := db.CreateBin(emptyBin); err != nil {
-		t.Fatalf("create empty bin: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateBin(emptyBin), "create empty bin")
 	// step 1 = pickup at the press (the full bin) → step 3, the lane slot.
 	// step 4 = pickup at the empties node        → step 5, back at the press.
 	testdb.SeedCartRow(t, db, swap.ID, fullBin.ID, 1, 3)
 	testdb.SeedCartRow(t, db, swap.ID, emptyBin.ID, 4, 5)
 
 	swap, err = db.GetOrder(swap.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	return swapGateCase{
 		order: swap, lane: lane, press: press, emptySrc: emptySrc,
 		fullBin: fullBin, emptyBin: emptyBin, allocSlot: slots[0],
@@ -761,13 +731,9 @@ func TestGateRebind_SwapPatchesLaneEntryNotFinalDropoff(t *testing.T) {
 	}
 
 	reloaded, err := db.GetOrder(swap.ID)
-	if err != nil {
-		t.Fatalf("reload after rebind: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload after rebind")
 	var steps []resolvedStep
-	if err := json.Unmarshal([]byte(reloaded.StepsJSON), &steps); err != nil {
-		t.Fatalf("steps after rebind: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(reloaded.StepsJSON), &steps), "steps after rebind")
 	if len(steps) != 6 {
 		t.Fatalf("plan has %d steps after rebind, want 6 — the patch rewrote the plan's shape", len(steps))
 	}
@@ -844,13 +810,9 @@ func TestGateRelease_SwapBlocksKeepPressAsFinalDropoff(t *testing.T) {
 	// step rather than recomputed or read from delivery_node, which is the
 	// press and is asserted below.
 	reloaded, err := db.GetOrder(swap.ID)
-	if err != nil {
-		t.Fatalf("reload after release: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload after release")
 	var steps []resolvedStep
-	if err := json.Unmarshal([]byte(reloaded.StepsJSON), &steps); err != nil {
-		t.Fatalf("steps after release: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(reloaded.StepsJSON), &steps), "steps after release")
 	rebound := steps[entryIdx].Node
 	if reloaded.DeliveryNode != press.Name {
 		t.Errorf("delivery_node = %s, want the press %s — the re-bind wrote its interior lane drop into "+

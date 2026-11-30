@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/store"
 	"shingocore/store/plantclaims"
 )
@@ -43,7 +44,7 @@ func TestSystemUOPForPayload_CountsActivePilesOnly(t *testing.T) {
 	)
 
 	// Mirror: node ALN-STRAND runs an active style that consumes P-ACTIVE only.
-	if err := plantclaims.ReplaceProcess(db.DB, "PROC-1",
+	testutil.MustNoErr(t, plantclaims.ReplaceProcess(db.DB, "PROC-1",
 		[]plantclaims.StyleRow{{ProcessID: "PROC-1", StyleID: "STYLE-ACTIVE", ConfigGen: 1, IsActive: true}},
 		[]plantclaims.ClaimRow{{
 			ProcessID:           "PROC-1",
@@ -53,9 +54,7 @@ func TestSystemUOPForPayload_CountsActivePilesOnly(t *testing.T) {
 			PayloadCode:         claimed,
 			AllowedPayloadCodes: []string{claimed},
 		}}, 0,
-	); err != nil {
-		t.Fatalf("seed plant claims: %v", err)
-	}
+	), "seed plant claims")
 
 	insertLinesideBucket(t, db, node, protocol.LinesideBucketActive, claimed, 100)
 	insertLinesideBucket(t, db, node, protocol.LinesideBucketActive, unclaimed, 250)
@@ -63,9 +62,7 @@ func TestSystemUOPForPayload_CountsActivePilesOnly(t *testing.T) {
 	insertLinesideBucket(t, db, unmirrored, protocol.LinesideBucketStranded, unclaimed, 30)
 
 	res, err := svc.SystemUOPForPayload(context.Background(), []string{claimed, unclaimed})
-	if err != nil {
-		t.Fatalf("SystemUOPForPayload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "SystemUOPForPayload")
 	got := map[string]int{}
 	for _, c := range res.Counts {
 		got[c.PayloadCode] = c.BucketUOP

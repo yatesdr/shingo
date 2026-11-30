@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	"shingo/protocol/testutil"
+)
 
 // seed_edge_edges_test.go — one plant file seeds each Edge with its own
 // processes, and a style's pin reaches the Edge's styles row.
@@ -16,9 +20,7 @@ func TestSeedEdge_AnEdgeGetsOnlyItsOwnProcesses(t *testing.T) {
 	}
 	moved := plant.Processes[len(plant.Processes)-1].Name
 	plant.Processes[len(plant.Processes)-1].Edge = "edge2.line1"
-	if err := plant.Validate(); err != nil {
-		t.Fatalf("the split fixture: %v", err)
-	}
+	testutil.MustNoErr(t, plant.Validate(), "the split fixture")
 
 	for _, station := range plant.Edges() {
 		db := freshEdgeDB(t)
@@ -26,9 +28,7 @@ func TestSeedEdge_AnEdgeGetsOnlyItsOwnProcesses(t *testing.T) {
 			t.Fatalf("seed %s: %v", station, err)
 		}
 		var n int
-		if err := db.QueryRow(`SELECT count(*) FROM processes WHERE name = ?`, moved).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM processes WHERE name = ?`, moved).Scan(&n), "")
 		want := 0
 		if station == "edge2.line1" {
 			want = 1
@@ -37,9 +37,7 @@ func TestSeedEdge_AnEdgeGetsOnlyItsOwnProcesses(t *testing.T) {
 			t.Errorf("%s holds %d row(s) of %s, want %d", station, n, moved, want)
 		}
 		var total int
-		if err := db.QueryRow(`SELECT count(*) FROM processes`).Scan(&total); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM processes`).Scan(&total), "")
 		if exp := len(plant.ForEdge(station).Processes); total != exp {
 			t.Errorf("%s holds %d processes, want its own %d", station, total, exp)
 		}
@@ -53,13 +51,9 @@ func TestSeedEdge_AStylesPinIsSeeded(t *testing.T) {
 	plant := loadFixture(t)
 	plant.Styles[0].ExpectedCATID = "1001"
 	db := freshEdgeDB(t)
-	if err := seedEdgeDB(db, plant, map[string]int64{}); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
+	testutil.MustNoErr(t, seedEdgeDB(db, plant, map[string]int64{}), "seed")
 	var pin string
-	if err := db.QueryRow(`SELECT expected_catid FROM styles WHERE name = ?`, plant.Styles[0].Name).Scan(&pin); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT expected_catid FROM styles WHERE name = ?`, plant.Styles[0].Name).Scan(&pin), "")
 	if pin != "1001" {
 		t.Errorf("%s expected_catid = %q, want 1001", plant.Styles[0].Name, pin)
 	}

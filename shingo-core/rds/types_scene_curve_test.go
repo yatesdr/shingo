@@ -7,6 +7,8 @@ import (
 	"math"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // The fixtures below are VERBATIM advanced curves from Springfield's live
@@ -46,9 +48,7 @@ const (
 func decodeCurve(t *testing.T, raw string) AdvancedCurve {
 	t.Helper()
 	var c AdvancedCurve
-	if err := json.Unmarshal([]byte(raw), &c); err != nil {
-		t.Fatalf("unmarshal advanced curve: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(raw), &c), "unmarshal advanced curve")
 	return c
 }
 

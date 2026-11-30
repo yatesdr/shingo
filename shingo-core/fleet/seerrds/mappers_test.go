@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 	"shingocore/rds"
 )
@@ -38,9 +39,7 @@ func TestMapRobotStatus_LocalizationFromWire(t *testing.T) {
 		}
 	}`
 	var in rds.RobotStatus
-	if err := json.Unmarshal([]byte(wire), &in); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(wire), &in), "unmarshal")
 	got := mapRobotStatus(in)
 
 	if !reflect.DeepEqual(got.AreaIDs, []string{"8"}) {
@@ -77,9 +76,7 @@ func TestMapRobotStatus_PlannedRouteFromWire(t *testing.T) {
 		"area_resources_occupied": [{"path_occupied": [{"source_id": "7", "end_id": "31"}]}]
 	}`
 	var in rds.RobotStatus
-	if err := json.Unmarshal([]byte(wire), &in); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(wire), &in), "unmarshal")
 	got := mapRobotStatus(in)
 	if want := []string{"7", "31", "32", "40"}; !reflect.DeepEqual(got.PathIDs, want) {
 		t.Errorf("PathIDs = %v, want %v (the remaining route, current point first)", got.PathIDs, want)

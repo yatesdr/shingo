@@ -54,9 +54,7 @@ func TestDeadlockGate_CoordinatedToOccupiedLine_NotGated(t *testing.T) {
 
 	d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
 
-	if err := d.DispatchPreparedComplex(order); err != nil {
-		t.Fatalf("coordinated delivery to an OCCUPIED line must NOT be gated (2b05dce fast-path), got: %v", err)
-	}
+	testutil.MustNoErr(t, d.DispatchPreparedComplex(order), "coordinated delivery to an OCCUPIED line must NOT be gated (2b05dce fast-path), got")
 	got, _ := db.GetOrderByUUID("coord-occ-line")
 	if got.Status != StatusDispatched {
 		t.Fatalf("status = %q, want dispatched — the occupied line must not block a coordinated delivery", got.Status)

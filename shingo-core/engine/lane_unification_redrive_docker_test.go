@@ -37,13 +37,9 @@ import (
 func laneWithTwoSlots(t *testing.T, db *store.DB, name string) (laneID int64, slots []*nodes.Node) {
 	t.Helper()
 	ngrpType, err := db.GetNodeTypeByCode(protocol.NodeClassNGRP)
-	if err != nil {
-		t.Fatalf("get NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP type")
 	laneType, err := db.GetNodeTypeByCode(protocol.NodeClassLANE)
-	if err != nil {
-		t.Fatalf("get LANE type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get LANE type")
 	grp := &nodes.Node{Name: name + "-GRP", IsSynthetic: true, Enabled: true, NodeTypeID: &ngrpType.ID}
 	testutil.MustNoErr(t, db.CreateNode(grp), "create group")
 	testdb.MarkGroup(t, db, grp.ID)

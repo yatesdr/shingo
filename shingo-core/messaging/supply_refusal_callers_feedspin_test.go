@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestFeedsPin_ListOpenSupplyRefusalsCallers pins who calls Core's open-refusal
@@ -47,9 +49,7 @@ func TestFeedsPin_ListOpenSupplyRefusalsCallers(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk shingo-core: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk shingo-core")
 	want := []string{"../messaging/feeds.go"} // buildRefusalsFeed
 	if !reflect.DeepEqual(callers, want) {
 		t.Errorf("ListOpenSupplyRefusals callers = %v, want %v", callers, want)

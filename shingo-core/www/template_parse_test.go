@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/store/dashboards"
 )
 
@@ -25,9 +26,7 @@ func TestTemplatesParse(t *testing.T) {
 		ParseFS(templateFS, "templates/layout.html", "templates/partials/*.html"))
 
 	pages, err := fs.Glob(templateFS, "templates/*.html")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	tmpls := map[string]*template.Template{}
 	for _, p := range pages {
 		name := strings.TrimPrefix(p, "templates/")
@@ -46,9 +45,7 @@ func TestTemplatesParse(t *testing.T) {
 	}
 	var buf bytes.Buffer
 	d := &dashboards.Dashboard{ID: 7, Name: "North Cell", Kind: "task-board"}
-	if err := disp.ExecuteTemplate(&buf, "dashboard-display.html", map[string]any{"Dashboard": d}); err != nil {
-		t.Fatalf("execute dashboard-display.html: %v", err)
-	}
+	testutil.MustNoErr(t, disp.ExecuteTemplate(&buf, "dashboard-display.html", map[string]any{"Dashboard": d}), "execute dashboard-display.html")
 	out := buf.String()
 	if !strings.Contains(out, "North Cell") || !strings.Contains(out, `data-dashboard-id="7"`) {
 		t.Errorf("display output missing baked-in config; got:\n%s", out)
@@ -61,9 +58,7 @@ func TestTemplatesParse(t *testing.T) {
 	}
 	buf.Reset()
 	dm := &dashboards.Dashboard{ID: 9, Name: "Plant Map", Kind: "robot-map"}
-	if err := mp.ExecuteTemplate(&buf, "dashboard-map.html", map[string]any{"Dashboard": dm}); err != nil {
-		t.Fatalf("execute dashboard-map.html: %v", err)
-	}
+	testutil.MustNoErr(t, mp.ExecuteTemplate(&buf, "dashboard-map.html", map[string]any{"Dashboard": dm}), "execute dashboard-map.html")
 	if !strings.Contains(buf.String(), "Plant Map") || !strings.Contains(buf.String(), `data-dashboard-kind="robot-map"`) {
 		t.Errorf("map output missing baked-in config; got:\n%s", buf.String())
 	}
@@ -76,16 +71,12 @@ func TestTemplatesParse(t *testing.T) {
 func kioskTemplatesMissingColorScheme(t *testing.T) []string {
 	t.Helper()
 	pages, err := fs.Glob(templateFS, "templates/*.html")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	var missing []string
 	dark := 0
 	for _, p := range pages {
 		b, err := fs.ReadFile(templateFS, p)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		src := string(b)
 		if !strings.Contains(src, `<html lang="en" data-theme="dark">`) {
 			continue

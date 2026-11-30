@@ -3,6 +3,8 @@ package plantspec
 import (
 	"path/filepath"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestCommittedSpecsValidate runs the validator over every plant spec in the
@@ -19,9 +21,7 @@ import (
 func TestCommittedSpecsValidate(t *testing.T) {
 	t.Parallel()
 	specs, err := filepath.Glob(filepath.Join("..", "..", "plants", "*.yaml"))
-	if err != nil {
-		t.Fatalf("glob plants: %v", err)
-	}
+	testutil.MustNoErr(t, err, "glob plants")
 	if len(specs) == 0 {
 		t.Fatal("no plant specs found — the path is wrong, and a test that checks nothing passes")
 	}
@@ -29,9 +29,7 @@ func TestCommittedSpecsValidate(t *testing.T) {
 		t.Run(filepath.Base(spec), func(t *testing.T) {
 			t.Parallel()
 			p, err := Load(spec)
-			if err != nil {
-				t.Fatalf("load: %v", err)
-			}
+			testutil.MustNoErr(t, err, "load")
 			if err := p.Validate(); err != nil {
 				t.Errorf("%v", err)
 			}

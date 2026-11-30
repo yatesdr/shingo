@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/nodes"
@@ -70,54 +71,36 @@ func TestLaneGateRelease_ChildRoutesToParent(t *testing.T) {
 func gatedLane(t *testing.T, db *store.DB, name, waitPoint string) (groupID, laneID int64, slot *nodes.Node) {
 	t.Helper()
 	ngrpType, err := db.GetNodeTypeByCode(protocol.NodeClassNGRP)
-	if err != nil {
-		t.Fatalf("get NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP type")
 	laneType, err := db.GetNodeTypeByCode(protocol.NodeClassLANE)
-	if err != nil {
-		t.Fatalf("get LANE type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get LANE type")
 	grp := &nodes.Node{Name: name + "-GRP", IsSynthetic: true, Enabled: true, NodeTypeID: &ngrpType.ID}
-	if err := db.CreateNode(grp); err != nil {
-		t.Fatalf("create group: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(grp), "create group")
 	testdb.MarkGroup(t, db, grp.ID)
 	lane := &nodes.Node{Name: name + "-LANE", IsSynthetic: true, Enabled: true, NodeTypeID: &laneType.ID, ParentID: &grp.ID}
-	if err := db.CreateNode(lane); err != nil {
-		t.Fatalf("create lane: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(lane), "create lane")
 	if waitPoint != "" {
-		if err := db.SetNodeProperty(lane.ID, PropLaneGatePoint, waitPoint); err != nil {
-			t.Fatalf("set wait point: %v", err)
-		}
+		testutil.MustNoErr(t, db.SetNodeProperty(lane.ID, PropLaneGatePoint, waitPoint), "set wait point")
 	}
 	d0, d1 := 0, 1
 	s0 := &nodes.Node{Name: name + "-S0", Enabled: true, ParentID: &lane.ID, Depth: &d0}
-	if err := db.CreateNode(s0); err != nil {
-		t.Fatalf("create slot0: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(s0), "create slot0")
 	s1 := &nodes.Node{Name: name + "-S1", Enabled: true, ParentID: &lane.ID, Depth: &d1}
-	if err := db.CreateNode(s1); err != nil {
-		t.Fatalf("create slot1: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(s1), "create slot1")
 	return grp.ID, lane.ID, s0
 }
 
 func lineNode(t *testing.T, db *store.DB, name string) *nodes.Node {
 	t.Helper()
 	n := &nodes.Node{Name: name, Enabled: true}
-	if err := db.CreateNode(n); err != nil {
-		t.Fatalf("create line node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(n), "create line node")
 	return n
 }
 
 func gateMouthRows(t *testing.T, db *store.DB, laneID int64) int {
 	t.Helper()
 	rows, err := reservations.ActiveMouthRows(db.DB, laneID)
-	if err != nil {
-		t.Fatalf("ActiveMouthRows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ActiveMouthRows")
 	return len(rows)
 }
 
@@ -134,17 +117,13 @@ func TestLaneGate_ResolveHolds(t *testing.T) {
 	line := lineNode(t, db, "RES-LINE")
 
 	holds, err := d.resolveOrderLaneHolds(slot)
-	if err != nil {
-		t.Fatalf("resolve (retrieve): %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve (retrieve)")
 	if len(holds) != 1 || holds[0].laneID != laneID || holds[0].mode != reservations.ModeDig {
 		t.Fatalf("retrieve holds = %+v, want one LOCK on lane %d", holds, laneID)
 	}
 
 	holds, err = d.resolveOrderLaneHolds(line)
-	if err != nil {
-		t.Fatalf("resolve (store): %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve (store)")
 	if len(holds) != 0 {
 		t.Fatalf("store holds = %+v, want none — the store's entry is the gate's, at the tail append", holds)
 	}
@@ -168,9 +147,7 @@ func TestLaneGate_SameLaneSourceAndDest_OneHoldStrongestMode(t *testing.T) {
 
 	// Same node is both source and destination: the operator bin-move shape.
 	holds, err := d.resolveOrderLaneHolds(slot)
-	if err != nil {
-		t.Fatalf("resolve: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve")
 	if len(holds) != 1 || holds[0].laneID != laneID || holds[0].mode != reservations.ModeDig {
 		t.Fatalf("same-lane holds = %+v, want ONE dig hold on lane %d — two rows for one owner on "+
 			"one lane is the incoherent state admitMouth refuses, and the refusal it raises never "+
@@ -202,10 +179,8 @@ func TestLaneGate_CauseDig(t *testing.T) {
 	// Tagged as an excavation: a demand's source hold is mode='dig' as
 	// well, so the kind is read off reserved_by (reservations.IsExcavation).
 	// The source-lock half of the table is in lane_hold_kind_test.go.
-	if err := reservations.AcquireLanes(db.DB, digger.ID, reservations.ModeDig,
-		reservations.ByExcavation, laneID); err != nil {
-		t.Fatalf("digger acquire: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireLanes(db.DB, digger.ID, reservations.ModeDig,
+		reservations.ByExcavation, laneID), "digger acquire")
 	holds, _ := d.resolveOrderLaneHolds(slot) // waiter wants the lane as its source
 	if c := d.causeForLaneHolds(waiter.ID, holds); c != "lane-held-dig" {
 		t.Errorf("cause = %q, want lane-held-dig", c)

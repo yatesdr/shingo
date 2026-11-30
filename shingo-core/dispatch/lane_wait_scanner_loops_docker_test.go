@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/dispatch/plan"
 	"shingocore/internal/testdb"
 	"shingocore/store/nodes"
@@ -33,17 +34,11 @@ func TestReResolve_LaneWaitIsExemptEvenWhenItsNameCollides(t *testing.T) {
 
 	// An NGRP whose name is ALSO what somebody configured as a gate point.
 	ngrpType, err := db.GetNodeTypeByCode(protocol.NodeClassNGRP)
-	if err != nil {
-		t.Fatalf("get NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP type")
 	grp := &nodes.Node{Name: "COLLIDE-GRP", IsSynthetic: true, Enabled: true, NodeTypeID: &ngrpType.ID}
-	if err := db.CreateNode(grp); err != nil {
-		t.Fatalf("create group: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(grp), "create group")
 	child := &nodes.Node{Name: "COLLIDE-SLOT", Enabled: true, ParentID: &grp.ID}
-	if err := db.CreateNode(child); err != nil {
-		t.Fatalf("create child: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(child), "create child")
 
 	steps := []resolvedStep{
 		{Action: protocol.ActionPickup, Node: sd.StorageNode.Name},
@@ -51,9 +46,7 @@ func TestReResolve_LaneWaitIsExemptEvenWhenItsNameCollides(t *testing.T) {
 		{Action: protocol.ActionDropoff, Node: sd.LineNode.Name},
 	}
 	out, _, err := d.pure.ReComplexSteps(steps, plan.Need{PayloadCode: sd.Payload.Code, Asker: reservations.Anyone})
-	if err != nil {
-		t.Fatalf("ReComplexSteps: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReComplexSteps")
 	if out[1].Node != grp.Name {
 		t.Fatalf("the lane wait's node was re-resolved from %q to %q. A gate point is an RDS map "+
 			"point, not a Core node — re-resolving it moves the robot's dwell point into the lane "+
@@ -80,9 +73,7 @@ func TestReResolve_OperatorWaitStillPassesThrough(t *testing.T) {
 		{Action: protocol.ActionDropoff, Node: sd.LineNode.Name},
 	}
 	out, changed, err := d.pure.ReComplexSteps(steps, plan.Need{PayloadCode: sd.Payload.Code, Asker: reservations.Anyone})
-	if err != nil {
-		t.Fatalf("ReComplexSteps: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReComplexSteps")
 	if changed {
 		t.Error("a plan of concrete nodes reported changed; nothing here references an NGRP")
 	}
@@ -111,9 +102,7 @@ func TestWiden_DoesNotStopAtALaneWait(t *testing.T) {
 
 	// A concrete supply anchor with NO bin of the payload: a dry pool.
 	dry := &nodes.Node{Name: "WIDEN-DRY", Enabled: true}
-	if err := db.CreateNode(dry); err != nil {
-		t.Fatalf("create anchor: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(dry), "create anchor")
 	order := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID = "widen-lane-wait"
 		o.StationUID = "line-1"
@@ -150,9 +139,7 @@ func TestWiden_StillStopsAtAnOperatorWait(t *testing.T) {
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 	dry := &nodes.Node{Name: "WIDEN2-DRY", Enabled: true}
-	if err := db.CreateNode(dry); err != nil {
-		t.Fatalf("create anchor: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(dry), "create anchor")
 	order := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID = "widen-operator-wait"
 		o.StationUID = "line-1"
@@ -184,26 +171,18 @@ func TestReResolve_StationWaitAtAGroupKeepsItsKind(t *testing.T) {
 	sd := testdb.SetupStandardData(t, db)
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 	ngrpType, err := db.GetNodeTypeByCode(protocol.NodeClassNGRP)
-	if err != nil {
-		t.Fatalf("get NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP type")
 	grp := &nodes.Node{Name: "SYN-WAIT-GRP", IsSynthetic: true, Enabled: true, NodeTypeID: &ngrpType.ID}
-	if err := db.CreateNode(grp); err != nil {
-		t.Fatalf("create group: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(grp), "create group")
 	child := &nodes.Node{Name: "SYN-WAIT-SLOT", Enabled: true, ParentID: &grp.ID}
-	if err := db.CreateNode(child); err != nil {
-		t.Fatalf("create child: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(child), "create child")
 	steps := []resolvedStep{
 		{Action: protocol.ActionPickup, Node: sd.StorageNode.Name},
 		{Action: protocol.ActionWait, Node: grp.Name, WaitKind: WaitKindStation},
 		{Action: protocol.ActionDropoff, Node: sd.LineNode.Name},
 	}
 	out, _, err := d.pure.ReComplexSteps(steps, plan.Need{PayloadCode: sd.Payload.Code, Asker: reservations.Anyone})
-	if err != nil {
-		t.Fatalf("ReComplexSteps: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReComplexSteps")
 	if out[1].WaitKind != WaitKindStation {
 		t.Errorf("the station wait lost its kind in re-resolution: %+v", out[1])
 	}

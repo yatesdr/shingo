@@ -375,9 +375,7 @@ func TestThresholdMonitor_ReportBelowTheLedger_HoldsAndOpensADivergence(t *testi
 		FROM bin_uop_exception
 		WHERE kind = 'report_divergence' AND station_uid = $1 AND recovered_at IS NULL`, stationID).
 		Scan(&class, &epBin, &edge, &core)
-	if err != nil {
-		t.Fatalf("no open report_divergence episode for the carrier: %v", err)
-	}
+	testutil.MustNoErr(t, err, "no open report_divergence episode for the carrier")
 	if class != "count" || epBin != bin.ID || edge != 10 || core != 150 {
 		t.Errorf("episode = %s bin %d edge %d core %d, want count bin %d edge 10 core 150", class, epBin, edge, core, bin.ID)
 	}

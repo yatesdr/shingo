@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 )
 
@@ -30,17 +31,11 @@ func TestCompound_OpenParentIsNotFinished(t *testing.T) {
 		testdb.SeedOrderStatus(t, db, c.ID, string(protocol.StatusConfirmed), "leg delivered")
 	}
 
-	if err := db.SetCompoundOpen(parent.ID, true); err != nil {
-		t.Fatalf("open the compound: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetCompoundOpen(parent.ID, true), "open the compound")
 
-	if err := d.AdvanceCompoundOrder(parent.ID); err != nil {
-		t.Fatalf("advance an open compound must be a no-op, not an error: %v", err)
-	}
+	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent.ID), "advance an open compound must be a no-op, not an error")
 	got, err := db.GetOrder(parent.ID)
-	if err != nil {
-		t.Fatalf("reload parent: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload parent")
 	if got.Status != protocol.StatusReshuffling {
 		t.Fatalf("parent is %s, want still %s — every leg so far is terminal but the reshuffle is OPEN, "+
 			"so it is between moves, not finished. Completing here ends a dig that has more to do and "+
@@ -49,16 +44,10 @@ func TestCompound_OpenParentIsNotFinished(t *testing.T) {
 	}
 
 	// And the guard is sealedness, not paralysis: seal it and the same call finishes.
-	if err := db.SetCompoundOpen(parent.ID, false); err != nil {
-		t.Fatalf("seal the compound: %v", err)
-	}
-	if err := d.AdvanceCompoundOrder(parent.ID); err != nil {
-		t.Fatalf("advance a sealed compound: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetCompoundOpen(parent.ID, false), "seal the compound")
+	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent.ID), "advance a sealed compound")
 	got, err = db.GetOrder(parent.ID)
-	if err != nil {
-		t.Fatalf("reload parent: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload parent")
 	if got.Status != protocol.StatusConfirmed {
 		t.Fatalf("parent is %s after sealing, want %s — a guard that never lets go is a wedge, not a "+
 			"gate, and this is the arm that tells the two apart", got.Status, protocol.StatusConfirmed)

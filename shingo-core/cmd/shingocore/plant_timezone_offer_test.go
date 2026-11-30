@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestPinPlantTimezone_MainOffersResolvedZone: main() cannot run in a test, so
@@ -12,9 +14,7 @@ import (
 // in www by TestPinPlantTimezone_OfferedToEdges), not the raw yaml value.
 func TestPinPlantTimezone_MainOffersResolvedZone(t *testing.T) {
 	b, err := os.ReadFile("main.go")
-	if err != nil {
-		t.Fatalf("read main.go: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read main.go")
 	src := string(b)
 	if !strings.Contains(src, "coreDataService.SetPlantTimezone(www.OfferedPlantTimezone(cfg.Timezone))") {
 		t.Error("main.go does not offer Edges www.OfferedPlantTimezone(cfg.Timezone)")

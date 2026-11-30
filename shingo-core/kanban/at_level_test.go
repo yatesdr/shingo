@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/domain"
 )
 
@@ -66,9 +67,7 @@ func TestAtLevel_TwoLinesPerType(t *testing.T) {
 				lc.rows = map[int64]int{7: 2}
 			}
 			full, err := AtLevel(levels, c.typeID, c.state, lc.count, lc.row)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.MustNoErr(t, err, "")
 			if full != c.full {
 				t.Errorf("at level = %v, want %v", full, c.full)
 			}

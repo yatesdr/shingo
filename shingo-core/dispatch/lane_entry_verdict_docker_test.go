@@ -5,6 +5,7 @@ package dispatch
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/orders"
 )
@@ -44,13 +45,9 @@ func TestLaneEntryTiers_DepthOneLaneStillAdmits(t *testing.T) {
 	})
 
 	laneNode, err := db.GetNode(laneID)
-	if err != nil {
-		t.Fatalf("get lane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get lane")
 	v, err := d.laneEntryCause(laneNode, order, s0)
-	if err != nil {
-		t.Fatalf("depth-1 lane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "depth-1 lane")
 	if !v.Admitted() {
 		t.Errorf("a single-slot lane refused with %q. There is no ordering to do in a lane with one "+
 			"slot, and refusing here would park every store in every depth-1 lane in the plant",

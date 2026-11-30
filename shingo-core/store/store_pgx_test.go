@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/config"
 )
 
@@ -19,9 +20,7 @@ func TestPgxConnConfig_PinsUTCTimeZone(t *testing.T) {
 		Password: "p",
 		SSLMode:  "disable",
 	})
-	if err != nil {
-		t.Fatalf("pgxConnConfig: %v", err)
-	}
+	testutil.MustNoErr(t, err, "pgxConnConfig")
 	if got := cc.RuntimeParams["timezone"]; got != "UTC" {
 		t.Errorf("RuntimeParams[timezone] = %q, want %q", got, "UTC")
 	}
@@ -42,9 +41,7 @@ func TestPgxConnConfig_TimeoutsSurviveDSNParsing(t *testing.T) {
 		Host: "localhost", Port: 5432, Database: "shingo",
 		User: "u", Password: "p", SSLMode: "disable",
 	})
-	if err != nil {
-		t.Fatalf("pgxConnConfig: %v", err)
-	}
+	testutil.MustNoErr(t, err, "pgxConnConfig")
 	for _, tc := range []struct{ param, want string }{
 		{"lock_timeout", "3000"},
 		{"statement_timeout", "30000"},

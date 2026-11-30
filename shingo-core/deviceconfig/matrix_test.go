@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // The matrix rules under test are Eric's decided UI-spec semantics, each
@@ -211,9 +213,7 @@ func TestCredentialComparesOnFingerprint(t *testing.T) {
 	// route — marshal the WHOLE view and forbid the prefix outright.
 	// Plurality is "" on credential rows; Counts speaks in agree/differ.
 	b, err := json.Marshal(view)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if strings.Contains(string(b), "sha256:") {
 		t.Error("fingerprint shipped in the matrix payload (Plurality/Counts) — redact, don't just blank cells")
 	}

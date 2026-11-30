@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // declarer_census_test.go: who may say a person declared a reset. bumpEpoch
@@ -159,9 +161,7 @@ func reads(by protocol.Declarer) bool {
 }
 `
 	got, err := countPersonAnswers("fixture.go", []byte(src))
-	if err != nil {
-		t.Fatalf("classify fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "classify fixture")
 	if got != 4 {
 		t.Errorf("countPersonAnswers = %d, want 4.\n\nThe fixture holds four answers "+
 			"(argument, struct field, assignment, return) and four reads (==, !=, switch "+

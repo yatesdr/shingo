@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/store"
 )
 
@@ -33,15 +34,11 @@ func TestTemplateDB_HasAllSchema(t *testing.T) {
 	db, cfg := OpenWithConfig(t)
 
 	migrated, err := store.Open(cfg)
-	if err != nil {
-		t.Fatalf("re-open clone through the migrate path: %v", err)
-	}
+	testutil.MustNoErr(t, err, "re-open clone through the migrate path")
 	defer migrated.Close()
 
 	var maxVersion int
-	if err := db.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&maxVersion); err != nil {
-		t.Fatalf("query schema_migrations: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&maxVersion), "query schema_migrations")
 	want := store.LatestMigrationVersion()
 	if want == 0 {
 		t.Fatal("store.LatestMigrationVersion() is 0 after a migrate run — the migration list published no head version")
@@ -203,9 +200,7 @@ func TestAdminConn_OnePoolPerProcess(t *testing.T) {
 
 func testutilMustNoErr(t *testing.T, err error) {
 	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 }
 
 // TestOpenSeeded_SeedsOncePerKeyAndEachCloneIsItsOwn: a key's Write runs once

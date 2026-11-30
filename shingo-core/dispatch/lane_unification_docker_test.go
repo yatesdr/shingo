@@ -5,6 +5,7 @@ package dispatch
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/nodes"
@@ -50,9 +51,7 @@ func TestUnification_PlainStoreParksOnAnOccupiedLane(t *testing.T) {
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 	line, err := db.GetNodeByDotName(sd.LineNode.Name)
-	if err != nil {
-		t.Fatalf("resolve line: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve line")
 
 	inside := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "uni-ask-inside" }, asDispatched) // an occupant is dispatched
 	if _, err := reservations.AcquireOccupancy(db.DB, inside.ID, laneID); err != nil {
@@ -81,9 +80,7 @@ func TestUnification_PlainDispatchRecordsItsOwnPresence(t *testing.T) {
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 	line, err := db.GetNodeByDotName(sd.LineNode.Name)
-	if err != nil {
-		t.Fatalf("resolve line: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve line")
 	if occ := occupantsOf(t, d, laneID); len(occ) != 0 {
 		t.Fatalf("fixture: lane already occupied by %v", occ)
 	}
@@ -117,9 +114,7 @@ func TestUnification_TwoPlainStoresIntoOneLaneSerialize(t *testing.T) {
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 	line, err := db.GetNodeByDotName(sd.LineNode.Name)
-	if err != nil {
-		t.Fatalf("resolve line: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve line")
 
 	first := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID = "uni-ser-1"
@@ -156,9 +151,7 @@ func TestUnification_PlainRetrieveParksOnAnOccupiedSourceLane(t *testing.T) {
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 	line, err := db.GetNodeByDotName(sd.LineNode.Name)
-	if err != nil {
-		t.Fatalf("resolve line: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve line")
 	inside := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "uni-ret-inside" }, asDispatched) // an occupant is dispatched
 	if _, err := reservations.AcquireOccupancy(db.DB, inside.ID, laneID); err != nil {
 		t.Fatalf("acquire occupancy: %v", err)
@@ -182,14 +175,10 @@ func TestUnification_UnoccupiedLaneIsUnaffected(t *testing.T) {
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 	line, err := db.GetNodeByDotName(sd.LineNode.Name)
-	if err != nil {
-		t.Fatalf("resolve line: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve line")
 	store := admitOrder(t, db, "uni-clear", shallow, testdb.AskingFor(StatusPending, "sg-uni-clear")) // the hand takes its lanes inside its ask
 	admitted, cause, laneName, err := d.AcquireLanesForOrder(store, line, shallow, EntryFreshBin)
-	if err != nil {
-		t.Fatalf("AcquireLanesForOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AcquireLanesForOrder")
 	if !admitted || cause != "" || laneName != "" {
 		t.Fatalf("empty lane: admitted=%v cause=%q lane=%q — nothing here is gated",
 			admitted, cause, laneName)
@@ -212,9 +201,7 @@ func TestUnification_FailedDispatchLeavesNoOccupancy(t *testing.T) {
 	d, _ := newTestDispatcher(t, db, testdb.NewFailingBackend())
 
 	line, err := db.GetNodeByDotName(sd.LineNode.Name)
-	if err != nil {
-		t.Fatalf("resolve line: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve line")
 	store := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID = "uni-roll"
 		o.StationUID = "line-1"

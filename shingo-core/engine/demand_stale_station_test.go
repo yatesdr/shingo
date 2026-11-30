@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/fleet/simulator"
 	"shingocore/messaging"
 	"shingocore/store"
@@ -270,9 +271,7 @@ func TestStaleStation_ThresholdEditedWhileDownClosesAsChanged(t *testing.T) {
 		PayloadCode:           payload,
 		ReplenishUOPThreshold: 60,
 	}})
-	if err != nil {
-		t.Fatalf("re-derive with the edited threshold: %v", err)
-	}
+	testutil.MustNoErr(t, err, "re-derive with the edited threshold")
 	m.OnThresholdChanges(changes)
 
 	got := mustGetOrigin(t, db, originID)
@@ -328,9 +327,7 @@ func TestStaleStation_LoaderRetiredWhileDownClosesAsRemovedOnce(t *testing.T) {
 	// aggregate no longer produces an entry for this station, and the change
 	// list carries the binding's disappearance to the monitor.
 	changes, err := db.SyncDemandRegistry(b.stationID, nil)
-	if err != nil {
-		t.Fatalf("re-derive after retiring the loader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "re-derive after retiring the loader")
 	m.OnThresholdChanges(changes)
 
 	rows := episodesForPayload(t, db, payload)

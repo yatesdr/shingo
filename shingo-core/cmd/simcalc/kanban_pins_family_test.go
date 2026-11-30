@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/plantspec"
 )
 
@@ -30,9 +31,7 @@ func pinFamilyPlant(types map[string]struct {
 
 func TestKanbanPin_SimcalcReadsTheFamilyTable(t *testing.T) {
 	raw, err := os.ReadFile("../../kanban/testdata/same_family.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	var table struct {
 		Types map[string]struct {
 			Family    string     `json:"family"`
@@ -43,9 +42,7 @@ func TestKanbanPin_SimcalcReadsTheFamilyTable(t *testing.T) {
 			Same        bool
 		} `json:"cases"`
 	}
-	if err := json.Unmarshal(raw, &table); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &table), "")
 	v := newKanbanView(pinFamilyPlant(table.Types))
 	for _, c := range table.Cases {
 		if same := v.familyOf[c.Cart] == v.familyOf[c.Asked]; same != c.Same {

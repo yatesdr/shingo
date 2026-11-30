@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/dispatch"
 	"shingocore/internal/testdb"
 	"shingocore/store"
@@ -102,9 +103,7 @@ func mustRecord(t *testing.T, db *store.DB, orderID int64, cause string) {
 	t.Helper()
 	detail := `freed by the lane liveness floor, not by an event (gate-staged, lane 1, cause "` +
 		cause + `"). the event that should have ended it: something`
-	if err := db.RecordRecoveryAction(dispatch.FloorReleaseAction, "order", orderID, detail, "system"); err != nil {
-		t.Fatalf("seed floor-release record: %v", err)
-	}
+	testutil.MustNoErr(t, db.RecordRecoveryAction(dispatch.FloorReleaseAction, "order", orderID, detail, "system"), "seed floor-release record")
 }
 
 // TestArmoredWithNoVendorOrder proves the crash sliver's instrument, and proves

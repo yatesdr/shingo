@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestTimelineInsertsStampTheAppClock pins that an INSERT into a timeline table
@@ -77,9 +79,7 @@ func TestTimelineInsertsStampTheAppClock(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk the store package: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk the store package")
 
 	for _, o := range offenders {
 		t.Errorf("%s\n\tThis row is stamped by the DATABASE's wall clock while every row it is read "+

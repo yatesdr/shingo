@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/store"
 	"shingocore/store/audit"
 	"shingocore/store/bins"
@@ -509,9 +510,7 @@ func uaCheckHistory(t *testing.T) {
 	var matches []string
 	for _, dir := range []string{"store", filepath.Join("store", "schema")} {
 		m, err := filepath.Glob(filepath.Join("..", dir, "*.go"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		matches = append(matches, m...)
 	}
 	read := 0

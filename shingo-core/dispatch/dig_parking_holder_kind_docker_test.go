@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/orders"
 	"shingocore/store/reservations"
@@ -35,10 +36,8 @@ func TestRightOfWay_NamesTheKindOfHolderItWasRefusedBy(t *testing.T) {
 
 		digger := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "rowsrc-dig" })
 		holder := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "rowsrc-holder" })
-		if err := reservations.AcquireLanesFor(db.DB, holder.ID, reservations.ModeDig,
-			reservations.Anyone, nil, reservations.BySourceLock, park.ID); err != nil {
-			t.Fatalf("plant the source lock: %v", err)
-		}
+		testutil.MustNoErr(t, reservations.AcquireLanesFor(db.DB, holder.ID, reservations.ModeDig,
+			reservations.Anyone, nil, reservations.BySourceLock, park.ID), "plant the source lock")
 
 		_, err := findShuffleSlots(db, dug.ID, grp.ID, 1, digAskerFor(digger), noClaimantYet, nil)
 		var held *DigParkingHeldError

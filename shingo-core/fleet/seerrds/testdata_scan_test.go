@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // privateIPv4Re is the Go twin of the repolint's plant-addresses rule, with the
@@ -64,17 +66,13 @@ func TestScanFixturesForPrivateAddresses(t *testing.T) {
 	}
 
 	files, err := filepath.Glob(filepath.Join("testdata", "*"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if len(files) == 0 {
 		t.Fatal("no testdata files found — scan is not looking at anything (fixtures live in this package's testdata/)")
 	}
 	for _, f := range files {
 		data, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		if h := privateHits(string(data)); len(h) != 0 {
 			t.Errorf("%s carries private IPv4 addresses %q — derive fixtures with "+
 				"shared/scripts/anonymiserobotsstatus (TEST-NET only); this scan is the CI twin "+

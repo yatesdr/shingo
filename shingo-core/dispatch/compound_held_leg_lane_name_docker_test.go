@@ -5,6 +5,7 @@ package dispatch
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/reservations"
 )
@@ -26,18 +27,12 @@ func TestCompound_HeldLegSentence_NamesTheRefusingLane(t *testing.T) {
 	if _, err := reservations.AcquireOccupancy(db.DB, foreign.ID, lane); err != nil {
 		t.Fatalf("foreign occupancy: %v", err)
 	}
-	if err := d.AdvanceCompoundOrder(parent.ID); err != nil {
-		t.Fatalf("advance (held): %v", err)
-	}
+	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent.ID), "advance (held)")
 
 	held, err := db.GetOrder(children[0].ID)
-	if err != nil {
-		t.Fatalf("get held leg: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get held leg")
 	laneNode, err := db.GetNode(lane)
-	if err != nil {
-		t.Fatalf("get lane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get lane")
 	if held.QueueCause != string(CauseLaneOccupied) {
 		t.Fatalf("queue_cause = %q, want %q", held.QueueCause, CauseLaneOccupied)
 	}

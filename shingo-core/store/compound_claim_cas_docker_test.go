@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/orders"
@@ -76,16 +77,12 @@ func handOver(t *testing.T, db *store.DB, parentID int64, kids ...store.Compound
 	t.Helper()
 	for _, k := range kids {
 		tx, err := db.Begin()
-		if err != nil {
-			t.Fatalf("begin handover: %v", err)
-		}
+		testutil.MustNoErr(t, err, "begin handover")
 		if err := store.ClaimCompoundLegBinTx(tx, *testdb.OnlyCart(t, k.Order), k.Order.ID, parentID); err != nil {
 			_ = tx.Rollback()
 			return err
 		}
-		if err := tx.Commit(); err != nil {
-			t.Fatalf("commit handover: %v", err)
-		}
+		testutil.MustNoErr(t, tx.Commit(), "commit handover")
 	}
 	return nil
 }
@@ -120,9 +117,7 @@ func TestCompoundClaim_RefusesABinHeldOutsideTheCompound(t *testing.T) {
 	}
 
 	after, gErr := db.GetBin(bin.ID)
-	if gErr != nil {
-		t.Fatalf("reload bin: %v", gErr)
-	}
+	testutil.MustNoErr(t, gErr, "reload bin")
 	if after.ClaimedBy == nil || *after.ClaimedBy != stranger.ID {
 		t.Fatalf("bin %d is now claimed by %v, want the unrelated order %d — the claim was taken",
 			bin.ID, after.ClaimedBy, stranger.ID)
@@ -130,9 +125,7 @@ func TestCompoundClaim_RefusesABinHeldOutsideTheCompound(t *testing.T) {
 
 	// The whole transaction rolls back, so no half-built compound is left behind.
 	kids, lErr := db.ListChildOrders(parent.ID)
-	if lErr != nil {
-		t.Fatalf("list children: %v", lErr)
-	}
+	testutil.MustNoErr(t, lErr, "list children")
 	if len(kids) != 0 {
 		t.Errorf("compound left %d child order(s) behind after a refused claim; a compound missing "+
 			"one leg's bin strands mid-dig", len(kids))
@@ -162,9 +155,7 @@ func TestCompoundClaim_AllowsTheOverlapsItsOwnPlanCreates(t *testing.T) {
 		if _, err := testdb.CreateCompoundChildren(t, db, []store.CompoundChild{kid}, nil); err != nil {
 			t.Fatalf("birthing over an unclaimed bin must succeed: %v", err)
 		}
-		if err := handOver(t, db, parent.ID, kid); err != nil {
-			t.Fatalf("claiming an unclaimed bin must succeed: %v", err)
-		}
+		testutil.MustNoErr(t, handOver(t, db, parent.ID, kid), "claiming an unclaimed bin must succeed")
 		assertClaimedByAChildOf(t, db, bin.ID, parent.ID)
 	})
 
@@ -194,13 +185,9 @@ func TestCompoundClaim_AllowsTheOverlapsItsOwnPlanCreates(t *testing.T) {
 		if _, err := testdb.CreateCompoundChildren(t, db, kids, nil); err != nil {
 			t.Fatalf("a plan that touches one bin twice must be creatable: %v", err)
 		}
-		if err := handOver(t, db, parent.ID, kids...); err != nil {
-			t.Fatalf("each leg over one bin must claim it in turn: %v", err)
-		}
+		testutil.MustNoErr(t, handOver(t, db, parent.ID, kids...), "each leg over one bin must claim it in turn")
 		after, err := db.GetBin(bin.ID)
-		if err != nil {
-			t.Fatalf("reload bin: %v", err)
-		}
+		testutil.MustNoErr(t, err, "reload bin")
 		if after.ClaimedBy == nil || *after.ClaimedBy != kids[1].Order.ID {
 			t.Errorf("claimed_by = %v, want the LAST step's child %d — last-write-wins is what "+
 				"wiring_completion.go's teleport-guard skip is written against",

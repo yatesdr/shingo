@@ -5,6 +5,7 @@ package main
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/plantspec"
 	"shingocore/store"
@@ -26,16 +27,10 @@ func TestSeedCore_DemoPlant(t *testing.T) {
 	db := testdb.Open(t)
 
 	plant, err := plantspec.Load("testdata/seed-fixture.yaml")
-	if err != nil {
-		t.Fatalf("load seed fixture: %v", err)
-	}
-	if err := plant.Validate(); err != nil {
-		t.Fatalf("validate seed fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load seed fixture")
+	testutil.MustNoErr(t, plant.Validate(), "validate seed fixture")
 
-	if err := seedCore(db, plant, map[string]int64{}); err != nil {
-		t.Fatalf("seedCore: %v", err)
-	}
+	testutil.MustNoErr(t, seedCore(db, plant, map[string]int64{}), "seedCore")
 
 	// Storage hierarchy: NGRP group → deep lane → depth-ordered slot. SMN_002 is the
 	// depth-2 (buried) slot of Lane_01 in SYN_SM_Stamp — its seeded BIN-LH-02 sits
@@ -95,9 +90,7 @@ func TestSeedCore_DemoPlant(t *testing.T) {
 		t.Fatalf("PLK_LOADER layout: want shared_window, got %q", loader.Layout)
 	}
 	homes, err := db.ListLoaderHomes(loader.ID)
-	if err != nil {
-		t.Fatalf("ListLoaderHomes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListLoaderHomes")
 	gotWindows := map[string]bool{}
 	for _, h := range homes {
 		hn, err := db.GetNode(h.PositionNodeID)
@@ -115,9 +108,7 @@ func TestSeedCore_DemoPlant(t *testing.T) {
 		}
 	}
 	pls, err := db.ListLoaderPayloads(loader.ID)
-	if err != nil {
-		t.Fatalf("ListLoaderPayloads: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListLoaderPayloads")
 	if len(pls) != 1 || pls[0].PayloadCode != "BRKT" {
 		t.Fatalf("PLK_LOADER payloads: want [BRKT], got %+v", pls)
 	}
@@ -145,9 +136,7 @@ func TestSeedCore_DemoPlant(t *testing.T) {
 	}
 	// Step 1: its anchor is materialised as the sole window member (no zero-member loader).
 	x1homes, err := db.ListLoaderHomes(x1.ID)
-	if err != nil {
-		t.Fatalf("ListLoaderHomes PLK_X1: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListLoaderHomes PLK_X1")
 	if len(x1homes) != 1 {
 		t.Fatalf("PLK_X1 homes: want 1 materialised anchor window, got %d", len(x1homes))
 	}
@@ -169,9 +158,7 @@ func TestSeedCore_DemoPlant(t *testing.T) {
 		t.Fatalf("PLK_DECK inbound_source: want SYN_BUF_Deck, got %q", deck.InboundSource)
 	}
 	dh, err := db.ListLoaderHomes(deck.ID)
-	if err != nil {
-		t.Fatalf("ListLoaderHomes PLK_DECK: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListLoaderHomes PLK_DECK")
 	if len(dh) != 2 {
 		t.Fatalf("PLK_DECK homes: want 2 positions, got %d", len(dh))
 	}
@@ -204,9 +191,7 @@ func TestSeedCore_DemoPlant(t *testing.T) {
 	// Step 1 invariant: NO loader resolves to zero members. Every shared loader has its
 	// windows (or a materialised anchor window); every dedicated loader has its positions.
 	all, err := db.ListLoaders()
-	if err != nil {
-		t.Fatalf("ListLoaders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListLoaders")
 	for _, l := range all {
 		h, err := db.ListLoaderHomes(l.ID)
 		if err != nil {
@@ -246,9 +231,7 @@ func TestSeedCore_DemoPlant(t *testing.T) {
 		t.Errorf("SYN_PRESS_EMPTIES kanban = %+v, want strict, station edge1.line1, overflow SYN_SM_Stamp", k)
 	}
 	sources, err := db.ListKanbanSources(mgZone.ID)
-	if err != nil {
-		t.Fatalf("ListKanbanSources: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListKanbanSources")
 	if len(sources) != 1 || sources[0].SourceNodeName != "SYN_SM_Stamp" || sources[0].Rank != 1 {
 		t.Errorf("SYN_PRESS_EMPTIES sources = %+v, want SYN_SM_Stamp at rank 1", sources)
 	}
@@ -257,9 +240,7 @@ func TestSeedCore_DemoPlant(t *testing.T) {
 	}
 
 	levels, err := db.ListKanbanLevels(mgZone.ID)
-	if err != nil {
-		t.Fatalf("ListKanbanLevels: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListKanbanLevels")
 	if len(levels) != 2 {
 		t.Fatalf("kanban levels = %d, want the fixture's mixed level of 2 lines", len(levels))
 	}
@@ -277,28 +258,20 @@ func TestSeedCore_DemoPlant(t *testing.T) {
 	// modal does at save, and for the same reason: Core cannot read an Edge claim
 	// when it has to decide anything.
 	sup, err := db.ListKanbanSupports(mgZone.ID)
-	if err != nil {
-		t.Fatalf("ListKanbanSupports: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListKanbanSupports")
 	if len(sup) != 2 || sup[0].ProcessNodeName != "PLN_001" || sup[1].ProcessNodeName != "PLN_002" {
 		t.Fatalf("kanban supports = %+v, want the two positions PRESS-1's claim names (PLN_001, PLN_002)", sup)
 	}
 
 	// Idempotent: a second run must not error or duplicate.
-	if err := seedCore(db, plant, map[string]int64{}); err != nil {
-		t.Fatalf("seedCore re-run (idempotency): %v", err)
-	}
+	testutil.MustNoErr(t, seedCore(db, plant, map[string]int64{}), "seedCore re-run (idempotency)")
 	levels, err = db.ListKanbanLevels(mgZone.ID)
-	if err != nil {
-		t.Fatalf("ListKanbanLevels after re-seed: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListKanbanLevels after re-seed")
 	if len(levels) != 2 {
 		t.Errorf("kanban levels after re-seed = %d, want 2 (upsert, not insert)", len(levels))
 	}
 	sup, err = db.ListKanbanSupports(mgZone.ID)
-	if err != nil {
-		t.Fatalf("ListKanbanSupports after re-seed: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListKanbanSupports after re-seed")
 	if len(sup) != 2 {
 		t.Errorf("kanban supports after re-seed = %d, want 2 (replace, not append)", len(sup))
 	}

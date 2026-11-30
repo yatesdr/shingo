@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/orders"
@@ -32,9 +33,7 @@ func concurrentWriter(t *testing.T, db *store.DB, lc *LifecycleService, id int64
 		return
 	}
 	cur, err := db.GetOrder(id)
-	if err != nil {
-		t.Fatalf("the concurrent writer's own read: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the concurrent writer's own read")
 	switch to {
 	case protocol.StatusInTransit:
 		err = lc.MarkInTransit(cur, "", "fleet", protocol.OrderUpdate{})

@@ -65,9 +65,7 @@ func TestCMSClearEndToEnd_TheDepartureReachesTheMiddleware(t *testing.T) {
 	bin, nodeID := clearBoundaryBin(t, db, "E2E-CLEAR-PAYLOAD", 24, 10)
 
 	epoch, err := eng.ClearForReuseAndBookDeparture(bin.ID, nodeID, nil)
-	if err != nil {
-		t.Fatalf("ClearForReuseAndBookDeparture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ClearForReuseAndBookDeparture")
 	if epoch == 0 {
 		t.Errorf("epoch = 0 — the clear must still bump the generation it always did")
 	}

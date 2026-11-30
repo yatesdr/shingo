@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 )
@@ -36,27 +37,19 @@ func TestEdgeCellsDigest_KeptWithTheLiveCells(t *testing.T) {
 	live := func(when, station string, want int) {
 		t.Helper()
 		var n int
-		if err := db.QueryRow(`SELECT count(*) FROM edge_cells WHERE station_uid = $1 AND NOT stale`, station).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM edge_cells WHERE station_uid = $1 AND NOT stale`, station).Scan(&n), "")
 		if n != want {
 			t.Errorf("%s: %s has %d live cells, want %d", when, station, n, want)
 		}
 	}
 
 	held("nothing applied", "stn-a", "", false)
-	if err := db.UpsertEdgeCells("stn-a", []store.EdgeCell{cell("PLC-1"), cell("PLC-2")}, "d1"); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.UpsertEdgeCells("stn-b", []store.EdgeCell{cell("PLC-1")}, "e1"); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, db.UpsertEdgeCells("stn-a", []store.EdgeCell{cell("PLC-1"), cell("PLC-2")}, "d1"), "")
+	testutil.MustNoErr(t, db.UpsertEdgeCells("stn-b", []store.EdgeCell{cell("PLC-1")}, "e1"), "")
 	held("a two-cell catalog", "stn-a", "d1", true)
 	held("another station's", "stn-b", "e1", true)
 
-	if err := db.UpsertEdgeCells("stn-a", []store.EdgeCell{cell("PLC-2")}, "d2"); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, db.UpsertEdgeCells("stn-a", []store.EdgeCell{cell("PLC-2")}, "d2"), "")
 	held("a smaller catalog", "stn-a", "d2", true)
 	live("a smaller catalog", "stn-a", 1)
 
@@ -65,9 +58,7 @@ func TestEdgeCellsDigest_KeptWithTheLiveCells(t *testing.T) {
 	}
 	held("live cells of two digests", "stn-a", "", true)
 
-	if err := db.UpsertEdgeCells("stn-a", nil, "d-empty"); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, db.UpsertEdgeCells("stn-a", nil, "d-empty"), "")
 	held("an empty catalog", "stn-a", "", false)
 	live("an empty catalog", "stn-a", 0)
 	held("the other station, untouched", "stn-b", "e1", true)

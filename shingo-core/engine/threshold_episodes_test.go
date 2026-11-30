@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/fleet/simulator"
 	"shingocore/store/demands"
 	"shingocore/store/payloads"
@@ -17,9 +18,7 @@ import (
 func episodeBinding(t *testing.T, eng *Engine, payload string, capacity int) thresholdEntry {
 	t.Helper()
 	if capacity > 0 {
-		if err := eng.db.CreatePayload(&payloads.Payload{Code: payload, UOPCapacity: capacity}); err != nil {
-			t.Fatalf("create payload: %v", err)
-		}
+		testutil.MustNoErr(t, eng.db.CreatePayload(&payloads.Payload{Code: payload, UOPCapacity: capacity}), "create payload")
 	}
 	return thresholdEntry{
 		stationID: "PLANT.LINE1", coreNodeName: "SLN_002", payloadCode: payload, threshold: 100,
@@ -53,9 +52,7 @@ func TestThresholdEpisode_OneEpisodeAcrossManyEvaluations(t *testing.T) {
 	}
 
 	open, err := db.ListOpenThresholdEpisodes()
-	if err != nil {
-		t.Fatalf("list open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list open")
 	if len(open) != 1 {
 		t.Fatalf("five evaluations of one continuous demand produced %d episodes, want 1", len(open))
 	}
@@ -67,9 +64,7 @@ func TestThresholdEpisode_OneEpisodeAcrossManyEvaluations(t *testing.T) {
 	// expected_orders is the system's stated intent, stamped ONCE:
 	// ceil((100-40)/18) = 4.
 	got, err := db.GetDemandOrigin(open[0].OriginID)
-	if err != nil {
-		t.Fatalf("read episode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read episode")
 	if got.ExpectedOrders == nil || *got.ExpectedOrders != 4 {
 		t.Errorf("expected_orders = %v, want 4 — ceil((threshold-opened_total)/capacity)", got.ExpectedOrders)
 	}
@@ -149,9 +144,7 @@ func TestThresholdEpisode_SurvivesRestart(t *testing.T) {
 	}
 
 	open, err := db.ListOpenThresholdEpisodes()
-	if err != nil {
-		t.Fatalf("list open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list open")
 	if len(open) != 1 {
 		t.Fatalf("after a restart there are %d open episodes for one place, want 1", len(open))
 	}
@@ -185,9 +178,7 @@ func TestThresholdEpisode_UnknowableDenominatorIsNull(t *testing.T) {
 		t.Fatalf("no episode opened: %d", len(open))
 	}
 	got, err := db.GetDemandOrigin(open[0].OriginID)
-	if err != nil {
-		t.Fatalf("read episode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read episode")
 	if got.ExpectedOrders != nil {
 		t.Errorf("expected_orders = %d, want NULL — a capacity that cannot be read is not a denominator of 1",
 			*got.ExpectedOrders)
@@ -268,9 +259,7 @@ func TestThresholdEpisode_RemovedBindingClosesEvenWhenPayloadSurvives(t *testing
 	m.reconcileThresholdBindings()
 
 	stillOpen, err := db.ListOpenThresholdEpisodes()
-	if err != nil {
-		t.Fatalf("list open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list open")
 	if len(stillOpen) != 1 {
 		t.Fatalf("%d episodes still open, want 1 (only the survivor)", len(stillOpen))
 	}

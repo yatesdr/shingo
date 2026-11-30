@@ -81,9 +81,7 @@ func TestGatePair_SameOriginPairSerializesAtTheMouth(t *testing.T) {
 	deepenLane(t, db, laneID, "GPSER", 3)
 	slots := laneSlotsByDepth(t, db, laneID) // S0 shallow … S2 deepest
 	lane, err := db.GetNode(laneID)
-	if err != nil {
-		t.Fatalf("get lane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get lane")
 
 	press := lineNode(t, db, "GPSER-PRESS")
 	pressOrigin(t, db, press, "GPSER-PROC", "GPSER-STYLE")
@@ -156,9 +154,7 @@ func TestGatePair_SameOriginPairSerializesAtTheMouth(t *testing.T) {
 	// gateEntryVerdict asks admission before the tiers, so the held partner's
 	// cause names the physical question: lane-occupied, not a tier cause.
 	v, err := d.gateEntryVerdict(lane, shallowAfter, slots[0], false)
-	if err != nil {
-		t.Fatalf("verdict for the held partner: %v", err)
-	}
+	testutil.MustNoErr(t, err, "verdict for the held partner")
 	if v.Admitted() || v.Cause() != CauseLaneOccupied {
 		t.Fatalf("held partner: admitted=%v cause=%q, want refused with %q", v.Admitted(), v.Cause(), CauseLaneOccupied)
 	}
@@ -226,9 +222,7 @@ func TestGatePair_NeitherPartnerIsHeldBeforeTheFleetCreate(t *testing.T) {
 	// Partner 2 is the assertion. Its lane is busy — and that is a gate question,
 	// not a dispatch question.
 	admitted, cause, laneName, err := d.AcquireLanesForOrder(second, press, s0, EntryFreshBin)
-	if err != nil {
-		t.Fatalf("AcquireLanesForOrder second: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AcquireLanesForOrder second")
 	if !admitted {
 		t.Fatalf("the second partner of a same-origin pair was held BEFORE the fleet create "+
 			"(cause %q at %q). That puts the lane's wait back on the PRESS, which is the outcome "+

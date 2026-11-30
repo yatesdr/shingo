@@ -12,6 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 	_ "modernc.org/sqlite"
 
+	"shingo/protocol/testutil"
 	"shingocore/plantspec"
 )
 
@@ -24,12 +25,8 @@ import (
 func kanbanPressPlant(t *testing.T) *plantspec.Plant {
 	t.Helper()
 	p, err := plantspec.Load(filepath.Join("..", "..", "..", "plants", "master.yaml"))
-	if err != nil {
-		t.Fatalf("load plants/master.yaml: %v", err)
-	}
-	if err := p.Validate(); err != nil {
-		t.Fatalf("validate plants/master.yaml: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load plants/master.yaml")
+	testutil.MustNoErr(t, p.Validate(), "validate plants/master.yaml")
 	return p
 }
 
@@ -224,17 +221,13 @@ func TestKanbanPressFixture_DevConfigMatches(t *testing.T) {
 func TestSeedKanbanPress_EdgeBuildsTheBoards(t *testing.T) {
 	t.Parallel()
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "edge.db"))
-	if err != nil {
-		t.Fatalf("open edge db: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open edge db")
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.Exec(edgeDDL); err != nil {
 		t.Fatalf("apply edge DDL: %v", err)
 	}
 	plant := kanbanPressPlant(t)
-	if err := seedEdgeInTx(t, db, plant.ForEdge(plant.Station())); err != nil {
-		t.Fatalf("seedEdgeDB: %v", err)
-	}
+	testutil.MustNoErr(t, seedEdgeInTx(t, db, plant.ForEdge(plant.Station())), "seedEdgeDB")
 
 	onStation := func(code string) []string {
 		rows, err := db.Query(`SELECT pn.core_node_name FROM process_nodes pn
@@ -247,9 +240,7 @@ func TestSeedKanbanPress_EdgeBuildsTheBoards(t *testing.T) {
 		var out []string
 		for rows.Next() {
 			var n string
-			if err := rows.Scan(&n); err != nil {
-				t.Fatalf("scan: %v", err)
-			}
+			testutil.MustNoErr(t, rows.Scan(&n), "scan")
 			out = append(out, n)
 		}
 		return out
@@ -262,15 +253,11 @@ func TestSeedKanbanPress_EdgeBuildsTheBoards(t *testing.T) {
 	}
 
 	var windowClaims, pressClaims int
-	if err := db.QueryRow(`SELECT count(*) FROM style_node_claims WHERE core_node_name LIKE 'ULN_%'`).Scan(&windowClaims); err != nil {
-		t.Fatalf("count window claims: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM style_node_claims WHERE core_node_name LIKE 'ULN_%'`).Scan(&windowClaims), "count window claims")
 	if windowClaims != 0 {
 		t.Errorf("%d claim rows on the windows; Core owns a loader", windowClaims)
 	}
-	if err := db.QueryRow(`SELECT count(*) FROM style_node_claims WHERE core_node_name IN ('PLN_021', 'PLN_022', 'PLN_023', 'PLN_024')`).Scan(&pressClaims); err != nil {
-		t.Fatalf("count press claims: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM style_node_claims WHERE core_node_name IN ('PLN_021', 'PLN_022', 'PLN_023', 'PLN_024')`).Scan(&pressClaims), "count press claims")
 	if pressClaims != 10 {
 		t.Errorf("press claims = %d, want two per style on five styles", pressClaims)
 	}

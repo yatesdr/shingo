@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
 	"shingocore/store/nodes"
@@ -65,18 +66,14 @@ func TestDirectSwap_ResupplyLegDeclaresItsStagingDropoff(t *testing.T) {
 	sd := testdb.SetupStandardData(t, db)
 
 	staging := &nodes.Node{Name: "STAGE-DIRECT-SWAP", Enabled: true}
-	if err := db.CreateNode(staging); err != nil {
-		t.Fatalf("create staging node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(staging), "create staging node")
 
 	if n := submitDirectTwoRobotSwap(t, h, sd.LineNode.Name, staging.Name, sd.StorageNode.Name, sd.StorageNode.Name); n != 2 {
 		t.Fatalf("two_robot produced %d orders, want 2 (supply + removal)", n)
 	}
 
 	rows, err := db.ListOrdersByStation("core-direct", 10)
-	if err != nil {
-		t.Fatalf("list direct orders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list direct orders")
 	if len(rows) != 2 {
 		t.Fatalf("got %d orders, want 2", len(rows))
 	}

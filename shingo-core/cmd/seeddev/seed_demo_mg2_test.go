@@ -9,6 +9,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/plantspec"
 )
@@ -31,12 +32,8 @@ import (
 func demoPlant(t *testing.T) *plantspec.Plant {
 	t.Helper()
 	p, err := plantspec.Load(filepath.Join("..", "..", "..", "plants", "master.yaml"))
-	if err != nil {
-		t.Fatalf("load plants/master.yaml: %v", err)
-	}
-	if err := p.Validate(); err != nil {
-		t.Fatalf("validate plants/master.yaml: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load plants/master.yaml")
+	testutil.MustNoErr(t, p.Validate(), "validate plants/master.yaml")
 	return p
 }
 
@@ -46,9 +43,7 @@ func TestSeedDemo_KanbanIsSeededAtItsPools(t *testing.T) {
 
 	db := testdb.Open(t)
 	plant := demoPlant(t)
-	if err := seedCore(db, plant, map[string]int64{}); err != nil {
-		t.Fatalf("seedCore(demo): %v", err)
-	}
+	testutil.MustNoErr(t, seedCore(db, plant, map[string]int64{}), "seedCore(demo)")
 
 	grp, err := db.GetNodeByName("SYN_PRESS_EMPTIES")
 	if err != nil || grp == nil {
@@ -59,9 +54,7 @@ func TestSeedDemo_KanbanIsSeededAtItsPools(t *testing.T) {
 	// lane means a carrier can be buried, and a level counted over buried
 	// carriers is a number whose meaning changes with what is parked in front.
 	children, err := db.ListChildNodes(grp.ID)
-	if err != nil {
-		t.Fatalf("list positions: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list positions")
 	if len(children) == 0 {
 		t.Fatal("the kanban has no positions")
 	}
@@ -76,9 +69,7 @@ func TestSeedDemo_KanbanIsSeededAtItsPools(t *testing.T) {
 
 	// The declared level, and the carriers standing against it.
 	levels, err := db.ListKanbanLevels(grp.ID)
-	if err != nil {
-		t.Fatalf("list levels: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list levels")
 	want := map[string]int{}
 	total := 0
 	for _, l := range levels {
@@ -191,17 +182,13 @@ func TestSeedDemo_PressesDrawFromTheGroupAndOnlyTheKeeperRefillsIt(t *testing.T)
 
 	path := filepath.Join(t.TempDir(), "edge.db")
 	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatalf("open edge db: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open edge db")
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.Exec(edgeDDL); err != nil {
 		t.Fatalf("apply edge DDL: %v", err)
 	}
 	plant := demoPlant(t)
-	if err := seedEdgeInTx(t, db, plant); err != nil {
-		t.Fatalf("seedEdgeDB(demo): %v", err)
-	}
+	testutil.MustNoErr(t, seedEdgeInTx(t, db, plant), "seedEdgeDB(demo)")
 
 	const group = "SYN_PRESS_EMPTIES"
 

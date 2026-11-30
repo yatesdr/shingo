@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/store"
 )
 
@@ -31,16 +32,12 @@ func TestFreshAndTemplateCloneRecordTheSameMigrations(t *testing.T) {
 	_, cloneCfg := OpenWithConfig(t)
 
 	reopened, err := store.Open(cloneCfg)
-	if err != nil {
-		t.Fatalf("re-open the template clone through the migrate path: %v", err)
-	}
+	testutil.MustNoErr(t, err, "re-open the template clone through the migrate path")
 	defer reopened.Close()
 	cloneRows := migrationVersions(t, reopened.DB)
 
 	fresh, err := store.Open(OpenEmpty(t))
-	if err != nil {
-		t.Fatalf("open + migrate an empty database: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open + migrate an empty database")
 	defer fresh.Close()
 	freshRows := migrationVersions(t, fresh.DB)
 
@@ -58,20 +55,14 @@ func TestFreshAndTemplateCloneRecordTheSameMigrations(t *testing.T) {
 func migrationVersions(t *testing.T, db *sql.DB) []int {
 	t.Helper()
 	rows, err := db.Query(`SELECT version FROM schema_migrations ORDER BY version`)
-	if err != nil {
-		t.Fatalf("read schema_migrations: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read schema_migrations")
 	defer rows.Close()
 	var out []int
 	for rows.Next() {
 		var v int
-		if err := rows.Scan(&v); err != nil {
-			t.Fatalf("scan schema_migrations: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&v), "scan schema_migrations")
 		out = append(out, v)
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("iterate schema_migrations: %v", err)
-	}
+	testutil.MustNoErr(t, rows.Err(), "iterate schema_migrations")
 	return out
 }

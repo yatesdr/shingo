@@ -179,10 +179,8 @@ func loadBinUOPOverrideRows(t *testing.T, db *store.DB, binID int64, op string) 
 	for rows.Next() {
 		var r overrideRow
 		var meta sql.NullString
-		if err := rows.Scan(&r.BinID, &r.BeforeUOP, &r.AfterUOP, &r.Op, &r.Source,
-			&r.OrderID, &r.PayloadCode, &r.Actor, &meta); err != nil {
-			t.Fatalf("scan override row: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&r.BinID, &r.BeforeUOP, &r.AfterUOP, &r.Op, &r.Source,
+			&r.OrderID, &r.PayloadCode, &r.Actor, &meta), "scan override row")
 		if meta.Valid {
 			r.Metadata = []byte(meta.String)
 		}

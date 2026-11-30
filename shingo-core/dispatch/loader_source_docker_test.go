@@ -27,9 +27,7 @@ import (
 func makeLoaderBin(t *testing.T, db *store.DB, payloadCode string, nodeID int64, label string, uop int, loadedAt time.Time) *bins.Bin {
 	t.Helper()
 	bt, err := db.GetBinTypeByCode("DEFAULT")
-	if err != nil {
-		t.Fatalf("get DEFAULT bin type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get DEFAULT bin type")
 	b := &bins.Bin{BinTypeID: bt.ID, Label: label, NodeID: &nodeID, Status: "available"}
 	if err := db.CreateBin(b); err != nil {
 		t.Fatalf("create bin %s: %v", label, err)
@@ -55,9 +53,7 @@ func makeLoaderBin(t *testing.T, db *store.DB, payloadCode string, nodeID int64,
 func makeEmptyBin(t *testing.T, db *store.DB, nodeID int64, label string) *bins.Bin {
 	t.Helper()
 	bt, err := db.GetBinTypeByCode("DEFAULT")
-	if err != nil {
-		t.Fatalf("get DEFAULT bin type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get DEFAULT bin type")
 	b := &bins.Bin{BinTypeID: bt.ID, Label: label, NodeID: &nodeID, Status: "available"}
 	if err := db.CreateBin(b); err != nil {
 		t.Fatalf("create empty bin %s: %v", label, err)
@@ -77,31 +73,19 @@ func makeEmptyBin(t *testing.T, db *store.DB, nodeID int64, label string) *bins.
 // buffer is sourced only because it is marked as such.)
 func dedicatedLoaderFixture(t *testing.T, db *store.DB, role string) (pos *nodes.Node, buffer *nodes.Node) {
 	t.Helper()
-	if err := db.CreatePayload(&payloads.Payload{Code: "PART-X", Description: "X", UOPCapacity: 10}); err != nil {
-		t.Fatalf("create payload PART-X: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: "PART-X", Description: "X", UOPCapacity: 10}), "create payload PART-X")
 	pos = &nodes.Node{Name: "LX-P1", Enabled: true}
-	if err := db.CreateNode(pos); err != nil {
-		t.Fatalf("create position: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(pos), "create position")
 	buffer = &nodes.Node{Name: "LX-B1", Enabled: true}
-	if err := db.CreateNode(buffer); err != nil {
-		t.Fatalf("create buffer: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(buffer), "create buffer")
 	loaderID, err := db.CreateLoader(store.Loader{
 		Name: "LX", Role: role, Layout: "dedicated_positions", Replenishment: "operator",
 	})
-	if err != nil {
-		t.Fatalf("create loader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create loader")
 	// Pinned home position (payload X) + an explicit BUFFER slot (home_kind=buffer,
 	// no payload). The buffer is a real pool member; an unpinned home would be inert.
-	if err := db.UpsertLoaderHome(store.LoaderHome{LoaderID: loaderID, PositionNodeID: pos.ID, PayloadCode: "PART-X", Kind: loaders.HomeKindHome}); err != nil {
-		t.Fatalf("upsert pinned home: %v", err)
-	}
-	if err := db.UpsertLoaderHome(store.LoaderHome{LoaderID: loaderID, PositionNodeID: buffer.ID, Kind: loaders.HomeKindBuffer}); err != nil {
-		t.Fatalf("upsert buffer: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertLoaderHome(store.LoaderHome{LoaderID: loaderID, PositionNodeID: pos.ID, PayloadCode: "PART-X", Kind: loaders.HomeKindHome}), "upsert pinned home")
+	testutil.MustNoErr(t, db.UpsertLoaderHome(store.LoaderHome{LoaderID: loaderID, PositionNodeID: buffer.ID, Kind: loaders.HomeKindBuffer}), "upsert buffer")
 	return pos, buffer
 }
 
@@ -235,9 +219,7 @@ func TestPlanRetrieveEmpty_DedicatedLoaderPool_FillPrefersPartialOverEmpty(t *te
 		t.Fatalf("fill claimed %v, want the partial of X %d (fresh empty was %d)", testdb.OnlyCart(t, order), partial.ID, emptyBin.ID)
 	}
 	got, err := db.GetBin(partial.ID)
-	if err != nil {
-		t.Fatalf("reload partial: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload partial")
 	if got.PayloadCode != "PART-X" || got.UOPRemaining != 5 {
 		t.Fatalf("partial manifest changed by claim: payload=%q uop=%d, want PART-X/5", got.PayloadCode, got.UOPRemaining)
 	}

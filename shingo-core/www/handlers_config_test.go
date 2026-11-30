@@ -372,9 +372,7 @@ func TestHandleConfigPassword_HappyPathRotatesTheHash(t *testing.T) {
 	cookie := loggedInSession(t, h)
 
 	before, err := h.engine.AdminService().GetUser("admin")
-	if err != nil {
-		t.Fatalf("GetUser before: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetUser before")
 
 	rec := postPassword(t, h, cookie,
 		`{"old_password":"admin","new_password":"a-new-password"}`)
@@ -383,9 +381,7 @@ func TestHandleConfigPassword_HappyPathRotatesTheHash(t *testing.T) {
 	}
 
 	after, err := h.engine.AdminService().GetUser("admin")
-	if err != nil {
-		t.Fatalf("GetUser after: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetUser after")
 	if after.PasswordHash == before.PasswordHash {
 		t.Error("password hash unchanged after a successful rotation")
 	}
@@ -404,9 +400,7 @@ func TestHandleConfigPassword_WrongCurrentPasswordIsRejected(t *testing.T) {
 	cookie := loggedInSession(t, h)
 
 	before, err := h.engine.AdminService().GetUser("admin")
-	if err != nil {
-		t.Fatalf("GetUser before: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetUser before")
 
 	rec := postPassword(t, h, cookie,
 		`{"old_password":"not-the-password","new_password":"whatever"}`)
@@ -415,9 +409,7 @@ func TestHandleConfigPassword_WrongCurrentPasswordIsRejected(t *testing.T) {
 	}
 
 	after, err := h.engine.AdminService().GetUser("admin")
-	if err != nil {
-		t.Fatalf("GetUser after: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetUser after")
 	if after.PasswordHash != before.PasswordHash {
 		t.Error("password hash changed despite a rejected current password")
 	}

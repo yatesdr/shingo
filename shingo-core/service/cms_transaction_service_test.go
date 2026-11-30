@@ -47,9 +47,7 @@ func TestCMSTransactionService_ListByNode_FiltersByNode(t *testing.T) {
 	svc := NewCMSTransactionService(db)
 
 	rows, err := svc.ListByNode(nodeA.ID, 10, 0)
-	if err != nil {
-		t.Fatalf("ListByNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListByNode")
 	if len(rows) != 2 {
 		t.Fatalf("len(rows) = %d, want 2", len(rows))
 	}
@@ -74,18 +72,14 @@ func TestCMSTransactionService_ListByNode_RespectsLimitAndOffset(t *testing.T) {
 
 	// First page: 2 rows.
 	page1, err := svc.ListByNode(node.ID, 2, 0)
-	if err != nil {
-		t.Fatalf("ListByNode page1: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListByNode page1")
 	if len(page1) != 2 {
 		t.Errorf("page1 len = %d, want 2", len(page1))
 	}
 
 	// Second page (offset 2): also 2 rows, non-overlapping.
 	page2, err := svc.ListByNode(node.ID, 2, 2)
-	if err != nil {
-		t.Fatalf("ListByNode page2: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListByNode page2")
 	if len(page2) != 2 {
 		t.Errorf("page2 len = %d, want 2", len(page2))
 	}
@@ -111,9 +105,7 @@ func TestCMSTransactionService_ListAll_SpansNodes(t *testing.T) {
 
 	svc := NewCMSTransactionService(db)
 	rows, err := svc.ListAll(50, 0)
-	if err != nil {
-		t.Fatalf("ListAll: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListAll")
 	if len(rows) < 2 {
 		t.Fatalf("len(rows) = %d, want >= 2", len(rows))
 	}

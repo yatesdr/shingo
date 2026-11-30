@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/fleet/simulator"
 	"shingocore/store"
 )
@@ -32,16 +33,14 @@ func TestDemandReconciler_ChildlessChangeoverEpisodeCloses(t *testing.T) {
 	registerActiveEdge(t, db, station)
 
 	originID := uuid.NewString()
-	if err := db.UpsertDemandOrigin(store.DemandOrigin{
+	testutil.MustNoErr(t, db.UpsertDemandOrigin(store.DemandOrigin{
 		OriginID:   originID,
 		Revision:   1,
 		EpisodeKey: protocol.ChangeoverEpisodeKey(station, 42),
 		Kind:       protocol.EpisodeKindChangeover,
 		StationUID: station,
 		OpenedAt:   time.Now().UTC().Add(-time.Hour),
-	}); err != nil {
-		t.Fatalf("upsert changeover episode: %v", err)
-	}
+	}), "upsert changeover episode")
 
 	eng.reconcileDemandEpisodes()
 

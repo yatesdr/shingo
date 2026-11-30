@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"shingo/protocol/clock"
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 )
 
@@ -17,9 +18,7 @@ func TestSimTable_TurnSettlesAfterItsDelay(t *testing.T) {
 	s := New(WithClock(clk))
 	s.SetTableTurnDelay(8 * time.Second)
 
-	if err := s.TurnTable("AMR-05", 1.57); err != nil {
-		t.Fatalf("turn: %v", err)
-	}
+	testutil.MustNoErr(t, s.TurnTable("AMR-05", 1.57), "turn")
 	if st := s.TableStatus("AMR-05"); st.TaskStatus != fleet.TaskStatusRunning || fleet.TableOnAngle(st, 1.57) {
 		t.Errorf("mid-turn: %+v, want the task running and not on angle", st)
 	}
@@ -29,9 +28,7 @@ func TestSimTable_TurnSettlesAfterItsDelay(t *testing.T) {
 	}
 
 	s.SetTableNeverTurns(true)
-	if err := s.TurnTable("AMR-05", 0); err != nil {
-		t.Fatalf("a turn the robot acks: %v", err)
-	}
+	testutil.MustNoErr(t, s.TurnTable("AMR-05", 0), "a turn the robot acks")
 	clk.Advance(time.Minute)
 	if st := s.TableStatus("AMR-05"); !fleet.TableOnAngle(st, 1.57) {
 		t.Errorf("a table that never moves read %.3f, want it left at 1.57", st.TableAngle)

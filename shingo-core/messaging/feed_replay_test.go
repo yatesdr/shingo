@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 type replayEvent struct {
@@ -33,9 +34,7 @@ type replaySeries struct {
 func readFeedReplay(t *testing.T) []*replaySeries {
 	t.Helper()
 	b, err := os.ReadFile("testdata/feed_replay.txt")
-	if err != nil {
-		t.Fatalf("read the replay fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the replay fixture")
 	// An id stands for one digest within its series; 0 is "".
 	digest := func(id string) string {
 		if id == "0" {

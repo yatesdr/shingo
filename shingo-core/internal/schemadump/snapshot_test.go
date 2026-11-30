@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/schemadump"
 	"shingocore/store"
 )
@@ -20,9 +21,7 @@ import (
 func moduleRoot(t *testing.T) string {
 	t.Helper()
 	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testutil.MustNoErr(t, err, "getwd")
 	return filepath.Clean(filepath.Join(wd, "..", ".."))
 }
 
@@ -148,13 +147,9 @@ func TestSchemaConvergesAcrossVintages(t *testing.T) {
 	inst := start(ctx, t)
 
 	freshDB, err := inst.BuildFresh(ctx)
-	if err != nil {
-		t.Fatalf("build fresh database: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build fresh database")
 	fresh, err := inst.Dump(ctx, freshDB)
-	if err != nil {
-		t.Fatalf("dump fresh database: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dump fresh database")
 	freshShape := schemadump.Canonical(schemadump.ExcludePartitions(fresh))
 
 	for _, v := range schemadump.Vintages {
@@ -167,9 +162,7 @@ func TestSchemaConvergesAcrossVintages(t *testing.T) {
 			defer cancel()
 
 			name, err := inst.CreateDatabase("vintage")
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.MustNoErr(t, err, "")
 			if v.DDLRev != "" {
 				ddl, err := schemadump.BaselineFromGit(root, v.DDLRev)
 				if err != nil {
@@ -202,9 +195,7 @@ func TestSchemaConvergesAcrossVintages(t *testing.T) {
 				t.Fatalf("this build's boot of the vintage: %v\n(%s)", err, v.Why)
 			}
 			aged, err := inst.Dump(ctx, name)
-			if err != nil {
-				t.Fatalf("dump the vintage: %v", err)
-			}
+			testutil.MustNoErr(t, err, "dump the vintage")
 			if drift, err := inst.DriftAfterBootForTest(name); err != nil || len(drift) != 0 {
 				t.Errorf("the boot's drift report on the vintage (err %v):\n  %s", err, strings.Join(drift, "\n  "))
 			}
@@ -240,9 +231,7 @@ func bootRelease(ctx context.Context, t *testing.T, inst *schemadump.Instance, r
 func assertRefusedWritingNothing(ctx context.Context, t *testing.T, inst *schemadump.Instance, dbName string, v schemadump.Vintage) {
 	t.Helper()
 	before, err := inst.DumpWithRowsForTest(ctx, dbName)
-	if err != nil {
-		t.Fatalf("dump before the refused boot: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dump before the refused boot")
 	want := "start " + store.RetiredChainRelease + " on this database first"
 	if v.BuiltBy == "" {
 		want = "objects in schema public but no schema_migrations: restore the whole dump"
@@ -254,9 +243,7 @@ func assertRefusedWritingNothing(ctx context.Context, t *testing.T, inst *schema
 	}
 	t.Logf("refused as it should be: %v", err)
 	after, err := inst.DumpWithRowsForTest(ctx, dbName)
-	if err != nil {
-		t.Fatalf("dump after the refused boot: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dump after the refused boot")
 	if after != before {
 		t.Fatalf("the refused boot changed the database (a refusal writes nothing):\n%s",
 			firstDiff(before, after, "before", "after"))

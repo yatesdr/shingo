@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestReadLog_CountsADissolveThatCancelsALegMidLift pins the finding: a dig leg
@@ -19,9 +21,7 @@ core-1  | 2026/09/25 08:06:05 engine: order 300 cancelled: reshuffle dissolved: 
 core-1  | 2026/09/25 08:06:06 engine: order 301 cancelled: reshuffle dissolved: a dig leg failed; the demand re-plans
 `
 	p := filepath.Join(t.TempDir(), "core.log")
-	if err := os.WriteFile(p, []byte(log), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(p, []byte(log), 0o644), "")
 	if got := readLog(p).midLiftDissolves; got != 1 {
 		t.Fatalf("mid-lift dissolves = %d, want 1 (order 212 only: 300 set down first, 301 never lifted)", got)
 	}

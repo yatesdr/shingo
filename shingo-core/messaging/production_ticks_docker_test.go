@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/service"
 	"shingocore/store"
@@ -52,9 +53,7 @@ func TestProductionTicks_BatchProjectsSynchronously(t *testing.T) {
 		t.Errorf("emits after a mixed batch = %+v, want one more for id 14", em)
 	}
 	var rows int
-	if err := h.db.QueryRow(`SELECT count(*) FROM cell_part_events WHERE station_uid='stn-a'`).Scan(&rows); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, h.db.QueryRow(`SELECT count(*) FROM cell_part_events WHERE station_uid='stn-a'`).Scan(&rows), "")
 	if rows != 4 {
 		t.Errorf("rows = %d, want 4", rows)
 	}
@@ -68,13 +67,9 @@ func TestProductionTicks_OneStatementPerMessage(t *testing.T) {
 	t.Parallel()
 	_, cfg := testdb.OpenWithConfig(t)
 	cdb, counter, err := store.OpenCounting(cfg)
-	if err != nil {
-		t.Fatalf("open counting: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open counting")
 	t.Cleanup(func() { cdb.Close() })
-	if err := cdb.EnsureHeartbeatPartitions(time.Now().UTC()); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, cdb.EnsureHeartbeatPartitions(time.Now().UTC()), "")
 	svc := NewCoreDataService(cdb, &captureResponder{}, service.EpochAnnounce{})
 	t0 := msTime(200, 0)
 	batch := protocol.ProductionTicks{Ticks: []protocol.ProductionTickEvent{
@@ -107,9 +102,7 @@ func TestEdgeHeartbeat_RecordsTickLag(t *testing.T) {
 	svc.HandleEdgeHeartbeat(ticksEnv(uid), &protocol.EdgeHeartbeat{TickPending: &pending, TickOldestUnsentAgeMS: &age})
 
 	e, err := db.GetEdgeByUID(uid)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if e.TickPending == nil || *e.TickPending != 12 || e.TickOldestUnsentAgeMS == nil || *e.TickOldestUnsentAgeMS != 4200 || e.TickReportedAt == nil {
 		t.Fatalf("edge lag = %v/%v at %v, want 12/4200 stamped", e.TickPending, e.TickOldestUnsentAgeMS, e.TickReportedAt)
 	}
@@ -117,9 +110,7 @@ func TestEdgeHeartbeat_RecordsTickLag(t *testing.T) {
 
 	svc.HandleEdgeHeartbeat(ticksEnv(uid), &protocol.EdgeHeartbeat{})
 	e, err = db.GetEdgeByUID(uid)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if e.TickPending == nil || *e.TickPending != 12 || e.TickReportedAt == nil || !e.TickReportedAt.Equal(first) {
 		t.Errorf("a heartbeat without lag fields moved the report: %v at %v", e.TickPending, e.TickReportedAt)
 	}
@@ -153,9 +144,7 @@ func TestProductionTicks_BadRowDoesNotSinkThePage(t *testing.T) {
 		t.Errorf("emits = %d, want 2", n)
 	}
 	var rejected int64
-	if err := h.db.QueryRow(`SELECT tick_rejected FROM edge_registry WHERE station_uid = $1`, uid).Scan(&rejected); err != nil {
-		t.Fatalf("read tick_rejected: %v", err)
-	}
+	testutil.MustNoErr(t, h.db.QueryRow(`SELECT tick_rejected FROM edge_registry WHERE station_uid = $1`, uid).Scan(&rejected), "read tick_rejected")
 	if rejected != 1 {
 		t.Errorf("tick_rejected = %d, want 1", rejected)
 	}

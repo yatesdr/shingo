@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
 	"shingocore/store/payloads"
@@ -39,9 +40,7 @@ func TestFIFO_PicksOldestAcrossLanes(t *testing.T) {
 
 	gr := &GroupResolver{DB: f}
 	got, err := gr.ResolveRetrieve(group, "P1", reservations.Anyone, nil)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got.Bin != binB || got.Node != slotB {
 		t.Fatalf("FIFO should pick lane-B's older bin; got bin=%d node=%s", got.Bin.ID, got.Node.Name)
 	}
@@ -110,9 +109,7 @@ func TestFIFO_SkipsLockedLanes(t *testing.T) {
 
 	gr := &GroupResolver{DB: f}
 	got, err := gr.ResolveRetrieve(group, "P1", reservations.Anyone, nil)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got.Bin != newerInOpen {
 		t.Fatal("FIFO must skip locked lane even when it holds the older bin")
 	}
@@ -148,9 +145,7 @@ func TestCOST_PrefersAccessibleOverOlderBuried(t *testing.T) {
 
 	gr := &GroupResolver{DB: f}
 	got, err := gr.ResolveRetrieve(group, "P1", reservations.Anyone, nil)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got.Bin != acc {
 		t.Fatalf("COST must prefer accessible bin; got bin %d", got.Bin.ID)
 	}
@@ -247,9 +242,7 @@ func TestLKND_PrefersConsolidationOverEmptier(t *testing.T) {
 
 	gr := &GroupResolver{DB: f}
 	got, err := gr.ResolveStore(group, "P1", UnknownBinType("test: caller names no carrier"), reservations.Anyone)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got.Node != match {
 		t.Fatalf("LKND should prefer consolidation candidate, got %s", got.Node.Name)
 	}
@@ -274,9 +267,7 @@ func TestLKND_EmptiestWhenNoMatch(t *testing.T) {
 
 	gr := &GroupResolver{DB: f}
 	got, err := gr.ResolveStore(group, "P1", UnknownBinType("test: caller names no carrier"), reservations.Anyone)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got.Node != slotB {
 		t.Fatalf("LKND tie-break must pick emptier lane; got %s", got.Node.Name)
 	}
@@ -306,9 +297,7 @@ func TestLKND_PacksDeepestLaneAheadOfEmptiest(t *testing.T) {
 
 	gr := &GroupResolver{DB: f}
 	got, err := gr.ResolveStore(group, "P1", UnknownBinType("test: caller names no carrier"), reservations.Anyone)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got.Node.Name != "back-slot" {
 		t.Fatalf("LKND should pack the deeper lane (back-slot); got %s", got.Node.Name)
 	}
@@ -332,9 +321,7 @@ func TestLKND_SkipsLaneWithPayloadMismatch(t *testing.T) {
 
 	gr := &GroupResolver{DB: f}
 	got, err := gr.ResolveStore(group, "P1", UnknownBinType("test: caller names no carrier"), reservations.Anyone)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got.Node.Name != "o-slot" {
 		t.Fatalf("LKND should skip restricted lane; got %s", got.Node.Name)
 	}
@@ -356,9 +343,7 @@ func TestLKND_SkipsBinTypeMismatch(t *testing.T) {
 	want := int64(7)
 	gr := &GroupResolver{DB: f}
 	got, err := gr.ResolveStore(group, "", KnownBinType(want), reservations.Anyone)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got.Node != open {
 		t.Fatalf("LKND should skip bin-type-mismatched child; got %s", got.Node.Name)
 	}
@@ -383,9 +368,7 @@ func TestDPTH_LanesBeatDirectChildren(t *testing.T) {
 
 	gr := &GroupResolver{DB: f}
 	got, err := gr.ResolveStore(group, "P1", UnknownBinType("test: caller names no carrier"), reservations.Anyone)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got.Node != laneSlot {
 		t.Fatalf("DPTH should pick the lane slot, got %s", got.Node.Name)
 	}
@@ -406,9 +389,7 @@ func TestDPTH_FallsBackToDirectChild(t *testing.T) {
 
 	gr := &GroupResolver{DB: f}
 	got, err := gr.ResolveStore(group, "", UnknownBinType("test: caller names no carrier"), reservations.Anyone)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got.Node != direct {
 		t.Fatalf("DPTH should fall back to direct child; got %s", got.Node.Name)
 	}

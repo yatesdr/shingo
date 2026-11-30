@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 )
 
@@ -63,24 +64,18 @@ func TestSessionTimeouts_LockWaitAbortsAsLockTimeout(t *testing.T) {
 	// A dedicated connection so the blocking transaction cannot be handed the
 	// same backend as the waiter below.
 	blocker, err := db.Conn(ctx)
-	if err != nil {
-		t.Fatalf("dedicated conn for blocker: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dedicated conn for blocker")
 	defer blocker.Close()
 
 	held, err := blocker.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatalf("begin blocker tx: %v", err)
-	}
+	testutil.MustNoErr(t, err, "begin blocker tx")
 	defer held.Rollback()
 	if _, err := held.ExecContext(ctx, `LOCK TABLE orders IN ACCESS EXCLUSIVE MODE`); err != nil {
 		t.Fatalf("blocker LOCK TABLE: %v", err)
 	}
 
 	waiter, err := db.Begin()
-	if err != nil {
-		t.Fatalf("begin waiter tx: %v", err)
-	}
+	testutil.MustNoErr(t, err, "begin waiter tx")
 	defer waiter.Rollback()
 
 	start := time.Now()
@@ -128,9 +123,7 @@ func TestSessionTimeouts_LockWaitAbortsAsLockTimeout(t *testing.T) {
 
 	// Released, the same read works. Nothing about the aborted waiter is
 	// sticky: no schema changed, no transaction is left holding anything.
-	if err := held.Rollback(); err != nil {
-		t.Fatalf("release blocker: %v", err)
-	}
+	testutil.MustNoErr(t, held.Rollback(), "release blocker")
 	if err := db.QueryRow(`SELECT count(*) FROM orders`).Scan(&blocked); err != nil {
 		t.Errorf("orders not readable after the blocker released: %v", err)
 	}

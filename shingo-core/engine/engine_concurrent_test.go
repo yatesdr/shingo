@@ -267,9 +267,7 @@ func TestComplexOrder_ZeroQuantity(t *testing.T) {
 	})
 
 	order, err := db.GetOrderByUUID("tc12-zero-qty")
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	t.Logf("order status=%s bin=%v vendor=%s", order.Status, testdb.OnlyCart(t, order), order.VendorOrderID)
 }
 
@@ -320,9 +318,7 @@ func TestRedirect_MidTransit(t *testing.T) {
 	})
 
 	order, err := db.GetOrderByUUID("redirect-1")
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if order.Status != dispatch.StatusDispatched {
 		t.Fatalf("order status = %q, want dispatched", order.Status)
 	}
@@ -333,9 +329,7 @@ func TestRedirect_MidTransit(t *testing.T) {
 	sim.DriveState(order.VendorOrderID, "RUNNING")
 
 	order, err = db.GetOrderByUUID("redirect-1")
-	if err != nil {
-		t.Fatalf("get order after RUNNING: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order after RUNNING")
 	if order.Status != dispatch.StatusInTransit {
 		t.Fatalf("after RUNNING: status = %q, want in_transit", order.Status)
 	}
@@ -347,9 +341,7 @@ func TestRedirect_MidTransit(t *testing.T) {
 	})
 
 	order, err = db.GetOrderByUUID("redirect-1")
-	if err != nil {
-		t.Fatalf("get order after redirect: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order after redirect")
 
 	// THE REFUSAL MUST BE INERT. A refusal that had already terminated the vendor
 	// order would be worse than the bug it replaces: the robot's job destroyed and
@@ -402,9 +394,7 @@ func TestFulfillmentScanner_QueueToDispatch(t *testing.T) {
 	})
 
 	order, err := db.GetOrderByUUID("fulfill-1")
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if order.Status != dispatch.StatusQueued {
 		t.Fatalf("order should be queued (no bins), got status=%s", order.Status)
 	}
@@ -423,9 +413,7 @@ func TestFulfillmentScanner_QueueToDispatch(t *testing.T) {
 	// Verify order now dispatched (may have been fulfilled by the event-driven
 	// scan or by the explicit one above — either way is correct).
 	order, err = db.GetOrderByUUID("fulfill-1")
-	if err != nil {
-		t.Fatalf("get order after scan: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order after scan")
 	t.Logf("order after scan: status=%s bin=%v vendor=%s", order.Status, testdb.OnlyCart(t, order), order.VendorOrderID)
 	if order.Status != dispatch.StatusDispatched {
 		t.Errorf("BUG: order not dispatched after fulfillment scan (status=%s)", order.Status)
@@ -445,16 +433,12 @@ func TestFulfillmentScanner_QueueToDispatch(t *testing.T) {
 	})
 
 	order, err = db.GetOrderByUUID("fulfill-1")
-	if err != nil {
-		t.Fatalf("get order after receipt: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order after receipt")
 	if order.Status != dispatch.StatusConfirmed {
 		t.Fatalf("after receipt: status = %q, want confirmed", order.Status)
 	}
 	bin, err := db.GetBin(*testdb.OnlyCart(t, order))
-	if err != nil {
-		t.Fatalf("get bin after completion: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin after completion")
 	if bin.NodeID == nil || *bin.NodeID != lineNode.ID {
 		t.Errorf("bin at wrong node after completion")
 	} else {
