@@ -323,3 +323,90 @@ func TestAdmit_NoOrderIsAnError(t *testing.T) {
 		t.Error("admit with no order ADMITTED the move")
 	}
 }
+
+// TestAdmit_GatedCallerIsAdmittedPastAForeignDig pins that admitLane decides a
+// declaring caller's entry (entryWhenGated) before it reads the dig: the
+// caller's create stops at the wait point, so the dig is the gate's question.
+// The fixture is a lane under a foreign excavation, asked twice by one order:
+// with the flag it is admitted, without it the dig arm refuses it, which shows
+// the fixture reaches that arm.
+//
+// Scar: entryWhenGated once deferred only occupancy. The dig arm ran first, so
+// a gated order whose lane was being dug was parked whole at dispatch, its
+// pre-lane work never sent, and was asked again at the gate anyway.
+func TestAdmit_GatedCallerIsAdmittedPastAForeignDig(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	testdb.SetupStandardData(t, db)
+	_, laneID, s0 := gatedLane(t, db, "ADM-GDIG", "")
+	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
+
+	digger := testdb.CreateOrder(t, db, func(o *orders.Order) {
+		o.EdgeUUID = "adm-gdig-parent"
+		o.Status = protocol.StatusReshuffling
+	})
+	if err := reservations.AcquireLanes(db.DB, digger.ID, reservations.ModeDig,
+		reservations.ByExcavation, laneID); err != nil {
+		t.Fatalf("acquire dig: %v", err)
+	}
+	order := admitOrder(t, db, "adm-gdig-gated", s0)
+
+	v, err := d.admit(admissionSituation{order: order, sourceNode: s0})
+	if err != nil {
+		t.Fatalf("admit without the flag: %v", err)
+	}
+	if v.Admitted() || v.Cause() != CauseLaneDigActive {
+		t.Fatalf("fixture: without entryWhenGated admitted=%v cause=%q, want refused with %q",
+			v.Admitted(), v.Cause(), CauseLaneDigActive)
+	}
+
+	v, err = d.admit(admissionSituation{order: order, sourceNode: s0,
+		skip: admissionSkips{entryWhenGated: true}})
+	if err != nil {
+		t.Fatalf("admit with the flag: %v", err)
+	}
+	if !v.Admitted() {
+		t.Errorf("a caller whose create stops at the wait point was refused with %q. The dig is "+
+			"the gate's question at the tail append; refusing here parks the order before its "+
+			"pre-lane work", v.Cause())
+	}
+}
+
+// TestAdmit_PickupElsewhereIsARefusalNotAnError pins admitLane's reachability
+// arm on a definite answer: when the order's bin is not in the lane it is
+// entering, admission refuses with gate-pickup-elsewhere and no error. The
+// fixture is TestPickupSlot_BinElsewhereIsARefusalNotAnError's: the order's
+// cart row names a bin standing outside the lane, and nothing else is in the
+// way, so the reachability arm is the first that can answer.
+//
+// Scar: this arm once passed the bare error up. The evaluator logged and
+// skipped, the order carried no cause and was never proposed a heal dig, and
+// one order sat ten hours holding a bin, a robot and a lane.
+func TestAdmit_PickupElsewhereIsARefusalNotAnError(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
+
+	_, _, w, _, bp := clearLaneFixture(t, db, "ADMELSE")
+	away := lineNode(t, db, "ADMELSE-AWAY")
+	gone := createTestBinAtNode(t, db, bp.Code, away.ID, "BIN-ADMELSE-GONE")
+	order := testdb.CreateOrder(t, db, func(o *orders.Order) {
+		o.Status = "staged"
+		o.SourceNode = w[0].Name
+	})
+	testdb.SeedCartRow(t, db, order.ID, gone.ID, 0, 1)
+	order, err := db.GetOrder(order.ID)
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+
+	v, err := d.admit(admissionSituation{order: order, sourceNode: w[0]})
+	if err != nil {
+		t.Fatalf("admit returned an error for a bin that is definitely elsewhere: %v. An error "+
+			"leaves the order with no cause, so the evaluator can only log and skip it", err)
+	}
+	if v.Admitted() || v.Cause() != CauseGatePickupElsewhere {
+		t.Errorf("admitted=%v cause=%q, want refused with %q", v.Admitted(), v.Cause(),
+			CauseGatePickupElsewhere)
+	}
+}
