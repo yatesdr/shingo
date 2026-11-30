@@ -3,9 +3,9 @@ package testharness
 // core_guard_test.go — NewCore against the plant binary's composition, by
 // reading both: cmd/shingocore/main.go and routers.go, and core.go here.
 //
-// The harness is a copy: main is package main and its tables are built there,
-// so nothing outside it can call them (design round 4: they stay). A copy
-// drifts unless something compares it, so this does, statement by statement:
+// The harness is a copy: main is package main and builds its tables there, so
+// nothing outside it can call them. A copy drifts unless something compares it,
+// so this does, statement by statement:
 //   - the tables: every registration routers.go's buildSubjectRouter,
 //     buildProtocolRouter and buildAskServer make, and core.go's functions of
 //     the same names, as text; and coreRoutes against routers.go's routed
@@ -16,11 +16,9 @@ package testharness
 //     layer's router, and NewCore's, through its option checks and the
 //     helpers it calls in core.go;
 //   - NewTables's statements, read as NewCore's are, against NewCore's.
-// A statement on one side and not the other fails, unless mainOnly or
-// harnessOnly (coreOnly or tablesOnly) says why, with what to change; and so
-// do the statements both make coming in another order (the order is the
-// program: the bins feed's subscriptions before the screens',
-// TestSubscriberCensus).
+// A statement on one side only fails unless mainOnly or harnessOnly (coreOnly
+// or tablesOnly) says why; so do shared statements in another order (the order
+// is the program: the bins feed subscribes before the screens, TestSubscriberCensus).
 
 import (
 	"bytes"

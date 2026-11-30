@@ -22,27 +22,16 @@ import (
 )
 
 // Core is Core's messaging side and web layer composed around a running engine
-// as the plant binary composes them (cmd/shingocore/main.go, routers.go): the
-// order handler, the data service with the hooks main sets on it and on the
-// engine, the door bodies and the ask server over them, the subject and
-// protocol tables, an ingestor that routes through them, and last the web
-// layer's router over the same doors. A harness Bus delivers the Edge's
-// envelopes into Ingestor. The twin of shingoedge/testharness.NewEdge.
-//
-// What a cell leaves out of a plant's composition it says with options
-// (RoutesOnly, HooksOnly, NoInboxDedup, NoExpiredAnswers). NewCore's
-// statements are main's own, in main's order, but four that differ on purpose
-// (harnessOnly in core_guard_test.go); TestNewCore_MakesWhatMainMakes reads
-// main.go, routers.go and this file and fails when they part or come in
-// another order, naming what to change.
-//
-// Not made here, as NewEdge leaves out its own: the Kafka client and what
-// rides it (the ingestor's subscribe, the robot feed's topic and reader), the
-// stale-edge pass and the heartbeat maintenance loops, the debug log (mainOnly
-// gives each its reason); the outbox drainer (the Bus pumps the outbox); the
-// HTTP server (Web is the handler it would serve); and what main starts on the
-// engine after Start and before this (the scan probe, the after-queue watch,
-// the futility detector). A cell whose Core runs no engine takes NewTables.
+// as cmd/shingocore composes them (main.go, routers.go): the order handler, the
+// data service with main's hooks, the door bodies and the ask server over them,
+// the subject and protocol tables, an ingestor routing through them, and the web
+// router over the same doors; a harness Bus delivers the Edge's envelopes into
+// Ingestor. A cell leaves parts out with options (RoutesOnly, HooksOnly,
+// NoInboxDedup, NoExpiredAnswers); what NewCore never makes (the Kafka client,
+// the loops, the outbox drainer, the HTTP server) is in core_guard_test.go's
+// mainOnly with its reason. The twin of shingoedge/testharness.NewEdge; a cell
+// whose Core runs no engine takes NewTables.
+// PIN: TestNewCore_MakesWhatMainMakes.
 type Core struct {
 	Engine   *engine.Engine
 	Handler  *messaging.CoreHandler
@@ -282,15 +271,12 @@ type Tables struct {
 // NewTables composes Core's tables over db and d, the order handler's
 // dispatcher (nil for a cell that routes no order type), as NewCore composes
 // them around an engine, less what needs one: every hook, the doors and the ask
-// server that answers through them (so an ask that arrives expired is dropped
-// unanswered), and the web layer. The tables are NewCore's builders, which
-// TestNewCore_MakesWhatMainMakes holds to routers.go, and the same guard holds
-// the rest of NewTables to NewCore (coreOnly says why for each statement left
-// out). The config is Core's defaults: station core on shingo.dispatch, no
-// signing.
-//
-// A cell names its routes with RoutesOnly, edge.ask not among them (no ask
-// server), and names no hook. NoInboxDedup and Tap are NewCore's.
+// server (so an ask that arrives expired is dropped unanswered), and the web
+// layer. TestNewCore_MakesWhatMainMakes holds the tables to routers.go and the
+// rest to NewCore (coreOnly says why for each statement left out). The config
+// is Core's defaults: station core on shingo.dispatch, no signing. A cell names
+// its routes with RoutesOnly, edge.ask not among them, and names no hook;
+// NoInboxDedup and Tap are NewCore's.
 func NewTables(t testing.TB, db *store.DB, d messaging.Dispatcher, opts ...CoreOption) *Tables {
 	t.Helper()
 	o := newCoreOptions(t, opts)
