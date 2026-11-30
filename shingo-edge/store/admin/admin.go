@@ -1,9 +1,5 @@
-// Package admin holds admin-user persistence for shingo-edge.
-//
-// Phase 5b of the architecture plan moved the admin_users CRUD out of
-// the flat store/ package and into this sub-package. The outer store/
-// keeps one-line delegate methods on *store.DB; callers name admin.User
-// directly.
+// Package admin holds the Edge's admin_users rows. The root store keeps
+// one-line delegate methods on *store.DB.
 package admin
 
 import (
