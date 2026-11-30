@@ -380,7 +380,6 @@ func (s *BinService) releasedFrom(b *bins.Bin) store.OnPlaced {
 			Released:     true,
 			PlacedSeq:    p.PlacedSeq,
 			Actor:        protocol.AuditActorUI,
-			AdjustedAt:   time.Now().UTC(),
 		}); err != nil {
 			return fmt.Errorf("release bin %d from %s: %w", b.ID, b.NodeName, err)
 		}
@@ -758,7 +757,6 @@ func (s *BinService) announceCount(tx *sql.Tx, binID int64, nodeName string, add
 		NewRemaining: n,
 		Epoch:        epoch,
 		Actor:        actor,
-		AdjustedAt:   time.Now().UTC(),
 	}, f); err != nil {
 		return fmt.Errorf("announce count for bin %d: %w", binID, err)
 	}

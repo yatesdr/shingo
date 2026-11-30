@@ -934,9 +934,6 @@ know them ignores them, and Core deploys first. A plant with no levels sends `gr
 | Field | Type | Omitted when zero | Description |
 |---|---|---|---|
 | `order_uuid` | string |  |  |
-| `bin_type` | string | omitempty |  |
-| `payload` | string |  |  |
-| `from` | string |  |  |
 
 <!-- /generated -->
 
@@ -1645,7 +1642,6 @@ Sent on `inventory.uop_adjustment`: an operator's UoP correction on Core, pushed
 | `core_node_name` | string |  |  |
 | `new_remaining` | integer |  |  |
 | `actor` | string |  |  |
-| `adjusted_at` | timestamp |  |  |
 | `released` | boolean | omitempty | Released, when true, means the bin was MOVED off CoreNodeName in Core (admin Move). Edge clears that node's active_bin_id so its PLC ticks stop attributing consumption to a bin that has left, instead of applying NewRemaining (which is ignored when Released). Reuses this Core→Edge channel rather than a separate subject. Older Edges ignore the field. |
 | `placed_seq` | integer | omitempty | PlacedSeq is set only with Released: the move's own placement stamp (a bin_placement_seq value), taken in the hand move's transaction. Every landing the move ends was stamped before it, and a later return is stamped after it, so the Edge refuses a Released when the seat's placed_seq is greater than PlacedSeq: that seat holds a landing the move did not end (processes.ClearActiveBinIfBound; PIN: TestHandleUOPAdjustment_ALateReleasedDoesNotClearTheCarrierLandedAgain). Absent or 0 is an older Core, and the Edge clears as it always has. Older Edges ignore the field. |
 | `epoch` | integer | omitempty | Epoch carries the bin's delta_epoch. Set on a plain count correction (record_count): when the correction lands on a staged-but-unbound bin, Edge binds it with this epoch, so the resumed delta stream carries the bin's current generation, as Core's epoch-aware dedup needs. Zero on the Released path and from older Cores. |
@@ -1711,7 +1707,6 @@ Sent on `order.status_response`: the answer, plus `unlisted` — orders for that
 | `queue_code` | string | omitempty | QueueCode is the structured category behind QueueReason (protocol.QueueCode). Carried on the snapshot (additive) so an Edge resync doesn't lose the code; old Edge ignores it. |
 | `fault_since` | timestamp | omitempty | Fault fields mirror OrderUpdate's, so a boot reconcile restores a faulted order's clock instead of leaving the board with a badge and no sentence until the next push — which, for an order that is already stuck, may never come. Same semantics: set only while faulted, cleared by the Edge from the status. See OrderUpdate for why they are not QueueReason. |
 | `fault_deadline` | timestamp | omitempty |  |
-| `fault_notice` | boolean | omitempty |  |
 | `fault_notice_after_s` | integer | omitempty |  |
 | `fault_ref` | [`TermRef`](#termref) | omitempty |  |
 | `version` | integer | omitempty | Version is the row's orders.version, as on OrderUpdate: the reconcile applies a snapshot only when it is newer than what the station last applied. 0 is an older Core. |
@@ -2097,8 +2092,7 @@ Status change or ETA update for an in-progress order. May be sent multiple times
 | `robot_id` | string | omitempty | RobotID is the robot Core holds for the order when it sends the update (orders.robot_id, or the fleet's robot on a vendor-status push). The waybill names the robot on its first assignment only, so a robot that changes later reaches the Edge on the next update that carries this. Empty when Core holds none, and an empty one is absent, not a clear: the Edge keeps the robot it has. Additive: an older Edge ignores it. |
 | `fault_since` | timestamp | omitempty | FaultSince is when the order faulted — the faulted history row's created_at, not orders.updated_at, which the vendor poll rewrites. The Edge ticks its clock from this. |
 | `fault_deadline` | timestamp | omitempty | FaultDeadline is when Core gives up (FaultSince + config fault_grace). A live config change mid-grace drifts it, which is acceptable for a countdown and beats the poller's copy, which does not survive a restart. |
-| `fault_notice` | boolean | omitempty | FaultNotice is Core's decision AT PUSH TIME about whether this is a replan or a fault worth the word. Always false on the push that creates the fault, because nothing has been faulted for a minute at the instant it faults — which is exactly why FaultNoticeAfterS rides along. |
-| `fault_notice_after_s` | integer | omitempty | FaultNoticeAfterS is Core's threshold in whole seconds (config rds.fault_notice_after). It is echoed rather than hard-coded so the Edge can flip its own sentence from "Replanning" to "Fault" as the clock passes it, without owning the rule or waiting for another push. Same reasoning as DisplayConstants() on Core's own pages: the number that decides what an operator is told lives in one config file, and every surface is told what it is. Whole seconds because it crosses to a browser that does millisecond arithmetic on it, and a duration string would need a parser at the far end for a number nobody sets below a second. |
+| `fault_notice_after_s` | integer | omitempty | FaultNoticeAfterS is Core's threshold in whole seconds (config rds.fault_notice_after). It is echoed rather than hard-coded so the Edge can flip its own sentence from "Replanning" to "Fault" as the clock passes it, without owning the rule or waiting for another push. No Edge release reads a notice Core decided (an older Core's fault_notice key is dropped by the decoder). Same reasoning as DisplayConstants() on Core's own pages: the number that decides what an operator is told lives in one config file, and every surface is told what it is. Whole seconds because it crosses to a browser that does millisecond arithmetic on it, and a duration string would need a parser at the far end for a number nobody sets below a second. |
 | `fault_ref` | [`TermRef`](#termref) | omitempty | FaultRef is the fleet's reason, the same reference stored on the faulted history row. Nil when the fleet gave none, which is the common case. THE REFERENCE CROSSES, NOT THE SENTENCE, and that is what makes one formatter possible. Detail carries the sentence as it stood at push time, and at push time an order has just faulted, so it always reads "Replanning" — the vendor reason is deliberately withheld under the threshold. An Edge given only Detail could therefore never show the reason, because no second push arrives to reveal it. Given the ref, the Edge calls FormatFaultSentence itself, with the same code Core calls, and crosses the threshold on its own clock. |
 | `version` | integer | omitempty | Version is the order's version at Core when this was written (orders.version): one counter, bumped in the same statement as every write Core tells the station about (its status, its robot, its wait). A station applies a message only when its version is newer than the one it last applied, so a late or repeated copy cannot move the row back. Every order Core holds is at 1 or more; 0 (absent) is an older Core that does not version, and the station then applies as it always did. Additive: an older Edge ignores it. |
 

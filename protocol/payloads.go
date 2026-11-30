@@ -560,18 +560,14 @@ type OrderUpdate struct {
 	// A live config change mid-grace drifts it, which is acceptable for a
 	// countdown and beats the poller's copy, which does not survive a restart.
 	FaultDeadline *time.Time `json:"fault_deadline,omitempty"`
-	// FaultNotice is Core's decision AT PUSH TIME about whether this is a
-	// replan or a fault worth the word. Always false on the push that creates
-	// the fault, because nothing has been faulted for a minute at the instant
-	// it faults — which is exactly why FaultNoticeAfterS rides along.
-	FaultNotice bool `json:"fault_notice,omitempty"`
 	// FaultNoticeAfterS is Core's threshold in whole seconds (config
 	// rds.fault_notice_after). It is echoed rather than hard-coded so the Edge
 	// can flip its own sentence from "Replanning" to "Fault" as the clock
-	// passes it, without owning the rule or waiting for another push. Same
-	// reasoning as DisplayConstants() on Core's own pages: the number that
-	// decides what an operator is told lives in one config file, and every
-	// surface is told what it is.
+	// passes it, without owning the rule or waiting for another push. No Edge
+	// release reads a notice Core decided (an older Core's fault_notice key is
+	// dropped by the decoder). Same reasoning as DisplayConstants() on Core's
+	// own pages: the number that decides what an operator is told lives in one
+	// config file, and every surface is told what it is.
 	//
 	// Whole seconds because it crosses to a browser that does millisecond
 	// arithmetic on it, and a duration string would need a parser at the far
@@ -1620,7 +1616,6 @@ type OrderStatusSnapshot struct {
 	// from the status. See OrderUpdate for why they are not QueueReason.
 	FaultSince        *time.Time `json:"fault_since,omitempty"`
 	FaultDeadline     *time.Time `json:"fault_deadline,omitempty"`
-	FaultNotice       bool       `json:"fault_notice,omitempty"`
 	FaultNoticeAfterS int        `json:"fault_notice_after_s,omitempty"`
 	FaultRef          *TermRef   `json:"fault_ref,omitempty"`
 	// Version is the row's orders.version, as on OrderUpdate: the reconcile
@@ -1847,13 +1842,13 @@ type LinesideBucketLevel struct {
 //
 // CoreNodeName allows Edge to look up the target process node without
 // scanning — it is the canonical cross-system identifier carried on
-// every other protocol envelope.
+// every other protocol envelope. It carries no time: no Edge release reads
+// one, and an older Core's adjusted_at key is dropped by the decoder.
 type UOPAdjustment struct {
-	BinID        int64     `json:"bin_id"`
-	CoreNodeName string    `json:"core_node_name"`
-	NewRemaining int       `json:"new_remaining"`
-	Actor        string    `json:"actor"`
-	AdjustedAt   time.Time `json:"adjusted_at"`
+	BinID        int64  `json:"bin_id"`
+	CoreNodeName string `json:"core_node_name"`
+	NewRemaining int    `json:"new_remaining"`
+	Actor        string `json:"actor"`
 	// Released, when true, means the bin was MOVED off CoreNodeName in Core
 	// (admin Move). Edge clears that node's active_bin_id so its PLC ticks stop
 	// attributing consumption to a bin that has left, instead of applying

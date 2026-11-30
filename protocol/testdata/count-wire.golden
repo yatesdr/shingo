@@ -43,8 +43,8 @@ empty: {"core_node_name":"","payload_code":"","state":"","qty":0,"drained":0,"se
 full:  {"core_node_name":"CoreNodeName","payload_code":"PayloadCode","state":"State","qty":803,"drained":803,"sequence_id":803,"window_end":"2026-11-19T12:00:00Z"}
 
 ## UOPAdjustment
-empty: {"bin_id":0,"core_node_name":"","new_remaining":0,"actor":"","adjusted_at":"0001-01-01T00:00:00Z"}
-full:  {"bin_id":803,"core_node_name":"CoreNodeName","new_remaining":803,"actor":"Actor","adjusted_at":"2026-11-19T12:00:00Z","released":true,"placed_seq":803,"epoch":803,"as_of_net":803,"as_of_seq":803,"as_of_station":"AsOfStation","payload_code":"PayloadCode","payload_known":true}
+empty: {"bin_id":0,"core_node_name":"","new_remaining":0,"actor":""}
+full:  {"bin_id":803,"core_node_name":"CoreNodeName","new_remaining":803,"actor":"Actor","released":true,"placed_seq":803,"epoch":803,"as_of_net":803,"as_of_seq":803,"as_of_station":"AsOfStation","payload_code":"PayloadCode","payload_known":true}
 
 ## PlantClaim
 empty: {"core_node_name":"","role":"","swap_mode":"","payload_code":"","allowed_payload_codes":null,"uop_capacity":0,"reorder_point":0}
@@ -56,7 +56,7 @@ full:  {"node":"Node","bin_id":803,"label":"Label","payload_code":"PayloadCode",
 
 ## NodeBinsRow
 empty: {"node":"","state":"","occupied":false,"manifest_confirmed":false,"stocked":false,"partial":false}
-full:  {"node":"Node","state":"State","members":["Members"],"occupied":true,"bins":803,"bin_id":803,"bin_label":"BinLabel","bin_type_code":"BinTypeCode","bare":true,"payload_code":"PayloadCode","manifest":"Manifest","manifest_confirmed":true,"epoch":803,"stocked":true,"partial":true,"totes_on_cart":803,"totes_per_layer":803,"uop_capacity":803,"held_since":"HeldSince","held_for":"HeldFor","held_uop":803,"display_uop":803,"inbound":[{"order_uuid":"OrderUUID","bin_type":"BinType","payload":"Payload","from":"From"}]}
+full:  {"node":"Node","state":"State","members":["Members"],"occupied":true,"bins":803,"bin_id":803,"bin_label":"BinLabel","bin_type_code":"BinTypeCode","bare":true,"payload_code":"PayloadCode","manifest":"Manifest","manifest_confirmed":true,"epoch":803,"stocked":true,"partial":true,"totes_on_cart":803,"totes_per_layer":803,"uop_capacity":803,"held_since":"HeldSince","held_for":"HeldFor","held_uop":803,"display_uop":803,"inbound":[{"order_uuid":"OrderUUID"}]}
 
 ## NodeBinInfo
 empty: {"node_name":"","uop_remaining":0,"delta_epoch":0,"manifest_confirmed":false,"occupied":false}
@@ -72,7 +72,7 @@ full:  {"node_name":"NodeName","bin_id":803,"epoch":803,"expect":"Expect","paylo
 
 ## BinLoadResponse
 empty: {"bin_id":0,"bin_label":"","delta_epoch":0,"payload_code":"","status":"","uop_remaining":0}
-full:  {"bin_id":803,"bin_label":"BinLabel","delta_epoch":803,"detail":"Detail","error":"Error","payload_code":"PayloadCode","rows":[{"node":"Node","state":"State","members":["Members"],"occupied":true,"bins":803,"bin_id":803,"bin_label":"BinLabel","bin_type_code":"BinTypeCode","bare":true,"payload_code":"PayloadCode","manifest":"Manifest","manifest_confirmed":true,"epoch":803,"stocked":true,"partial":true,"totes_on_cart":803,"totes_per_layer":803,"uop_capacity":803,"held_since":"HeldSince","held_for":"HeldFor","held_uop":803,"display_uop":803,"inbound":[{"order_uuid":"","payload":"","from":""}]}],"status":"Status","uop_remaining":803}
+full:  {"bin_id":803,"bin_label":"BinLabel","delta_epoch":803,"detail":"Detail","error":"Error","payload_code":"PayloadCode","rows":[{"node":"Node","state":"State","members":["Members"],"occupied":true,"bins":803,"bin_id":803,"bin_label":"BinLabel","bin_type_code":"BinTypeCode","bare":true,"payload_code":"PayloadCode","manifest":"Manifest","manifest_confirmed":true,"epoch":803,"stocked":true,"partial":true,"totes_on_cart":803,"totes_per_layer":803,"uop_capacity":803,"held_since":"HeldSince","held_for":"HeldFor","held_uop":803,"display_uop":803,"inbound":[{"order_uuid":""}]}],"status":"Status","uop_remaining":803}
 
 ## BinCountRequest
 empty: {"node_name":"","actual_uop":0,"actor":""}
@@ -80,11 +80,11 @@ full:  {"node_name":"NodeName","bin_id":803,"epoch":803,"actual_uop":803,"actor"
 
 ## BinCountResponse
 empty: {"as_of_net":null,"as_of_seq":null,"as_of_station":"","bin_id":0,"bin_label":"","delta_epoch":0,"discrepancy":false,"expected":0,"status":"","uop_remaining":0,"warning":""}
-full:  {"as_of_net":803,"as_of_seq":803,"as_of_station":"AsOfStation","bin_id":803,"bin_label":"BinLabel","delta_epoch":803,"detail":"Detail","discrepancy":true,"epoch_refresh":{"bin_id":803,"core_node_name":"CoreNodeName","epoch":803},"error":"Error","expected":803,"rows":[{"node":"Node","state":"State","members":["Members"],"occupied":true,"bins":803,"bin_id":803,"bin_label":"BinLabel","bin_type_code":"BinTypeCode","bare":true,"payload_code":"PayloadCode","manifest":"Manifest","manifest_confirmed":true,"epoch":803,"stocked":true,"partial":true,"totes_on_cart":803,"totes_per_layer":803,"uop_capacity":803,"held_since":"HeldSince","held_for":"HeldFor","held_uop":803,"display_uop":803,"inbound":[{"order_uuid":"","payload":"","from":""}]}],"status":"Status","uop_remaining":803,"warning":"Warning"}
+full:  {"as_of_net":803,"as_of_seq":803,"as_of_station":"AsOfStation","bin_id":803,"bin_label":"BinLabel","delta_epoch":803,"detail":"Detail","discrepancy":true,"epoch_refresh":{"bin_id":803,"core_node_name":"CoreNodeName","epoch":803},"error":"Error","expected":803,"rows":[{"node":"Node","state":"State","members":["Members"],"occupied":true,"bins":803,"bin_id":803,"bin_label":"BinLabel","bin_type_code":"BinTypeCode","bare":true,"payload_code":"PayloadCode","manifest":"Manifest","manifest_confirmed":true,"epoch":803,"stocked":true,"partial":true,"totes_on_cart":803,"totes_per_layer":803,"uop_capacity":803,"held_since":"HeldSince","held_for":"HeldFor","held_uop":803,"display_uop":803,"inbound":[{"order_uuid":""}]}],"status":"Status","uop_remaining":803,"warning":"Warning"}
 
 ## BinClearResponse
 empty: {"bin_id":0,"bin_label":"","cleared_bin_type_code":"","cleared_payload_code":"","cleared_uop":0,"delta_epoch":0,"status":""}
-full:  {"bin_id":803,"bin_label":"BinLabel","cleared_bin_type_code":"ClearedBinTypeCode","cleared_payload_code":"ClearedPayloadCode","cleared_uop":803,"delta_epoch":803,"detail":"Detail","error":"Error","rows":[{"node":"Node","state":"State","members":["Members"],"occupied":true,"bins":803,"bin_id":803,"bin_label":"BinLabel","bin_type_code":"BinTypeCode","bare":true,"payload_code":"PayloadCode","manifest":"Manifest","manifest_confirmed":true,"epoch":803,"stocked":true,"partial":true,"totes_on_cart":803,"totes_per_layer":803,"uop_capacity":803,"held_since":"HeldSince","held_for":"HeldFor","held_uop":803,"display_uop":803,"inbound":[{"order_uuid":"","payload":"","from":""}]}],"status":"Status"}
+full:  {"bin_id":803,"bin_label":"BinLabel","cleared_bin_type_code":"ClearedBinTypeCode","cleared_payload_code":"ClearedPayloadCode","cleared_uop":803,"delta_epoch":803,"detail":"Detail","error":"Error","rows":[{"node":"Node","state":"State","members":["Members"],"occupied":true,"bins":803,"bin_id":803,"bin_label":"BinLabel","bin_type_code":"BinTypeCode","bare":true,"payload_code":"PayloadCode","manifest":"Manifest","manifest_confirmed":true,"epoch":803,"stocked":true,"partial":true,"totes_on_cart":803,"totes_per_layer":803,"uop_capacity":803,"held_since":"HeldSince","held_for":"HeldFor","held_uop":803,"display_uop":803,"inbound":[{"order_uuid":""}]}],"status":"Status"}
 
 ## HeldPartial
 empty: {"bin_id":0,"bin_label":"","node_name":"","uop_remaining":0,"held_since":""}

@@ -487,7 +487,7 @@ func subjectFixtures() map[string]subjectFixture {
 		}},
 		"data:" + protocol.SubjectUOPAdjustment: {env: func(w *walk) *protocol.Envelope {
 			return w.dataEnv(protocol.SubjectUOPAdjustment, protocol.UOPAdjustment{BinID: 42, CoreNodeName: "PLN_04", NewRemaining: 7 + w.seq,
-				Actor: "walk", AdjustedAt: time.Now().UTC(), Epoch: 1})
+				Actor: "walk", Epoch: 1})
 		}},
 		"data:" + protocol.SubjectBinEpochRefresh: {env: func(w *walk) *protocol.Envelope {
 			return w.dataEnv(protocol.SubjectBinEpochRefresh, protocol.BinEpochRefresh{BinID: 42, CoreNodeName: "PLN_04", Epoch: 2})

@@ -19,15 +19,14 @@ func TestOrderUpdate_Fault_MixedVersion(t *testing.T) {
 
 	out := OrderUpdate{
 		OrderUUID: "U1", Status: "faulted", Detail: "Fault · cannot replan (60011)",
-		FaultSince: &since, FaultDeadline: &deadline,
-		FaultNotice: true, FaultNoticeAfterS: 60,
+		FaultSince: &since, FaultDeadline: &deadline, FaultNoticeAfterS: 60,
 	}
 	buf, err := json.Marshal(out)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
 
-	// new Edge decodes all four.
+	// new Edge decodes all three.
 	var got OrderUpdate
 	if err := json.Unmarshal(buf, &got); err != nil {
 		t.Fatalf("unmarshal: %v", err)
@@ -38,8 +37,8 @@ func TestOrderUpdate_Fault_MixedVersion(t *testing.T) {
 	if got.FaultDeadline == nil || !got.FaultDeadline.Equal(deadline) {
 		t.Errorf("round-trip lost FaultDeadline: %+v", got.FaultDeadline)
 	}
-	if !got.FaultNotice || got.FaultNoticeAfterS != 60 {
-		t.Errorf("round-trip lost the threshold pair: %+v", got)
+	if got.FaultNoticeAfterS != 60 {
+		t.Errorf("round-trip lost the threshold: %+v", got)
 	}
 
 	// old Edge (struct without the fault fields) ignores them — no error, and
@@ -69,12 +68,12 @@ func TestOrderUpdate_Fault_MixedVersion(t *testing.T) {
 		t.Errorf("old Core wire must leave the clock nil, got %+v / %+v",
 			newEdge.FaultSince, newEdge.FaultDeadline)
 	}
-	if newEdge.FaultNotice || newEdge.FaultNoticeAfterS != 0 {
+	if newEdge.FaultNoticeAfterS != 0 {
 		t.Errorf("old Core wire must leave the threshold zero: %+v", newEdge)
 	}
 }
 
-// A non-faulted update carries none of the four. The Edge derives its clear
+// A non-faulted update carries none of the three. The Edge derives its clear
 // from the status (see the OrderUpdate doc comment and the queue_reason
 // incident it cites), so an absent field must stay absent rather than becoming
 // a zero the Edge could mistake for a pushed value.
@@ -83,7 +82,7 @@ func TestOrderUpdate_Fault_OmittedWhenNotFaulted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	for _, absent := range []string{"fault_since", "fault_deadline", "fault_notice", "fault_notice_after_s"} {
+	for _, absent := range []string{"fault_since", "fault_deadline", "fault_notice_after_s"} {
 		if strings.Contains(string(buf), absent) {
 			t.Errorf("%q must be omitted on a non-faulted update, got %s", absent, buf)
 		}
@@ -99,8 +98,7 @@ func TestOrderStatusSnapshot_Fault_MixedVersion(t *testing.T) {
 
 	out := OrderStatusSnapshot{
 		OrderUUID: "U1", Found: true, Status: "faulted",
-		FaultSince: &since, FaultDeadline: &deadline,
-		FaultNotice: true, FaultNoticeAfterS: 60,
+		FaultSince: &since, FaultDeadline: &deadline, FaultNoticeAfterS: 60,
 	}
 	buf, err := json.Marshal(out)
 	if err != nil {

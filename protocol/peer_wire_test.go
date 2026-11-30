@@ -3,6 +3,7 @@ package protocol
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -70,7 +71,7 @@ func deployedPeerWireCases() []peerWireCase {
 			func() any { return &EdgeRegisterRequest{} }, func() any { return &peerEdgeRegisterRequest{} }, nil},
 		{"OrderProjection", core, []string{"station_id"},
 			func() any { return &OrderProjection{} }, func() any { return &peerOrderProjection{} }, nil},
-		{"OrderStatusSnapshot", core, []string{"station_id", "source_node", "delivery_node", "vendor_order_id"},
+		{"OrderStatusSnapshot", core, []string{"station_id", "source_node", "delivery_node", "vendor_order_id", "fault_notice"},
 			func() any { return &OrderStatusSnapshot{} }, func() any { return &peerOrderStatusSnapshot{} }, nil},
 		{"LinesideLevelReport", edge, []string{"station"},
 			func() any { return &LinesideLevelReport{} }, func() any { return &peerLinesideLevelReport{} }, nil},
@@ -79,7 +80,7 @@ func deployedPeerWireCases() []peerWireCase {
 		{"SupplyRefusalSnapshot", core, []string{"digest"},
 			func() any { return &SupplyRefusalSnapshot{} }, func() any { return &peerSupplyRefusalSnapshot{} }, nil},
 		// The failed tell's code: the Edge clears a changeover drop on it.
-		{"OrderUpdate", core, nil,
+		{"OrderUpdate", core, []string{"fault_notice"},
 			func() any { return &OrderUpdate{} }, func() any { return &peerOrderUpdate{} },
 			map[string]string{"error_code": `"no_bin"`}},
 	}
@@ -129,8 +130,8 @@ func TestPeerWire_TheGoldensAreThePeersWholeShape(t *testing.T) {
 
 // TestPeerWire_AnAddedKeyIsTodaysAndThePeersIgnoreIt: a key this tree adds to
 // a peer's message is today's (a body with it set re-encodes with its value)
-// and harmless to the deployed peer, which decodes that body and holds exactly
-// what it held of its own.
+// and harmless to the deployed peer, which decodes that body and holds what it
+// held of its own, but for the keys the case lets differ.
 func TestPeerWire_AnAddedKeyIsTodaysAndThePeersIgnoreIt(t *testing.T) {
 	t.Parallel()
 	checked := 0
@@ -172,10 +173,7 @@ func TestPeerWire_AnAddedKeyIsTodaysAndThePeersIgnoreIt(t *testing.T) {
 			if err != nil {
 				t.Fatalf("marshal the peer's copy: %v", err)
 			}
-			if !bytes.Equal(held, golden) {
-				t.Errorf("a deployed peer decoding today's %s with %v holds\n%s\nwant what it held of its own body\n%s",
-					c.name, c.added, held, golden)
-			}
+			assertPeerKeysKept(t, c, golden, held, fmt.Sprintf("a deployed peer decoding today's %s with %v", c.name, c.added))
 		})
 	}
 	if checked == 0 {

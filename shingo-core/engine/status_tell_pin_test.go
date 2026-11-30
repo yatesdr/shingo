@@ -362,8 +362,8 @@ func TestStatusTellPin_RowsPerTypedWriter(t *testing.T) {
 		if f.FaultSince == nil || f.FaultDeadline == nil || !f.FaultDeadline.After(*f.FaultSince) {
 			t.Errorf("faulted update clock: since %v deadline %v, want both set and the deadline later", f.FaultSince, f.FaultDeadline)
 		}
-		if f.FaultNoticeAfterS <= 0 || f.FaultNotice {
-			t.Errorf("faulted update threshold %d s, notice %v; want the configured threshold and no notice yet", f.FaultNoticeAfterS, f.FaultNotice)
+		if f.FaultNoticeAfterS <= 0 {
+			t.Errorf("faulted update threshold %d s, want the configured threshold", f.FaultNoticeAfterS)
 		}
 		if f.FaultRef == nil || f.FaultRef.Node != order.DeliveryNode {
 			t.Errorf("faulted update ref = %+v, want the order's node %q", f.FaultRef, order.DeliveryNode)

@@ -30,10 +30,10 @@ func TestNodeBinsSnapshot_Golden(t *testing.T) {
 		{
 			name: "a watched group with two members and an order on its way to it",
 			v: NodeBinsRow{Node: "KD-1", State: BinsStateGroup, Members: []string{"KD-1.SLOT-A", "KD-1.SLOT-B"},
-				Inbound: []NodeBinsInbound{{OrderUUID: "ord-1", Payload: "PART-A", From: "SMN_A1"}}},
+				Inbound: []NodeBinsInbound{{OrderUUID: "ord-1"}}},
 			want: `{"node":"KD-1","state":"group","members":["KD-1.SLOT-A","KD-1.SLOT-B"],"occupied":false,` +
 				`"manifest_confirmed":false,"stocked":false,"partial":false,` +
-				`"inbound":[{"order_uuid":"ord-1","payload":"PART-A","from":"SMN_A1"}]}`,
+				`"inbound":[{"order_uuid":"ord-1"}]}`,
 		},
 		{
 			name: "a stocked tote cart",
@@ -51,12 +51,12 @@ func TestNodeBinsSnapshot_Golden(t *testing.T) {
 			v: NodeBinsRow{
 				Node: "SMN_A3", State: BinsStateOccupied, Occupied: true, Bins: 2, BinID: 29, BinLabel: "KD-9",
 				BinTypeCode: "KD", PayloadCode: "PART-A", Epoch: 7, Stocked: true, Partial: true, UOPCapacity: 40,
-				Inbound: []NodeBinsInbound{{OrderUUID: "ord-2", BinType: "KD", Payload: "PART-A", From: "SM-1.L1"}},
+				Inbound: []NodeBinsInbound{{OrderUUID: "ord-2"}},
 			},
 			want: `{"node":"SMN_A3","state":"occupied","occupied":true,"bins":2,"bin_id":29,"bin_label":"KD-9",` +
 				`"bin_type_code":"KD","payload_code":"PART-A","manifest_confirmed":false,"epoch":7,"stocked":true,` +
 				`"partial":true,"uop_capacity":40,` +
-				`"inbound":[{"order_uuid":"ord-2","bin_type":"KD","payload":"PART-A","from":"SM-1.L1"}]}`,
+				`"inbound":[{"order_uuid":"ord-2"}]}`,
 		},
 		{
 			name: "a full with its count as of the push",
@@ -233,7 +233,7 @@ func TestNodeBinsDigest_Golden(t *testing.T) {
 		"partial":             changed(func(r *NodeBinsRow) { r.Partial = true }),
 		"members":             changed(func(r *NodeBinsRow) { r.Members = []string{"SMN_A1.X"} }),
 		"an order inbound": changed(func(r *NodeBinsRow) {
-			r.Inbound = []NodeBinsInbound{{OrderUUID: "ord-1", Payload: "PART-A", From: "SM-1"}}
+			r.Inbound = []NodeBinsInbound{{OrderUUID: "ord-1"}}
 		}),
 		"another list": {ListDigest: "4f53cda18c2baa0c", Rows: snap.Rows},
 		"no list":      {Rows: snap.Rows},

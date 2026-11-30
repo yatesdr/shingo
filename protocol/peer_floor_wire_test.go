@@ -36,7 +36,7 @@ func peerFloorWireCases() []peerWireCase {
 			func() any { return &EdgeHeartbeatAck{} }, func() any { return &floorEdgeHeartbeatAck{} }, nil},
 		{"v0.19.0/OrderDelivered", core, []string{"staged_expire_at", "uop_remaining", "delta_epoch", "bin_payload_code"},
 			func() any { return &OrderDelivered{} }, func() any { return &floorOrderDelivered{} }, nil},
-		{"v0.19.0/UOPAdjustment", core, []string{"bound"},
+		{"v0.19.0/UOPAdjustment", core, []string{"bound", "adjusted_at"},
 			func() any { return &UOPAdjustment{} }, func() any { return &floorUOPAdjustment{} }, nil},
 	}
 }

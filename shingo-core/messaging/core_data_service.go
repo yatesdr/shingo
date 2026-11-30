@@ -741,7 +741,6 @@ func (s *CoreDataService) attachFaultWindow(snap *protocol.OrderStatusSnapshot, 
 	if h.Ref != nil && !h.Ref.Empty() {
 		snap.FaultRef = h.Ref
 	}
-	snap.FaultNotice = clock.Now().UTC().Sub(since) >= s.faultNoticeAfter
 }
 
 // unlistedFor collects this station's active orders that the Edge did not name.

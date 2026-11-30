@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
-	"time"
 
 	"shingo/protocol"
 
@@ -64,7 +63,6 @@ func (s *BinManifestService) AnnounceLateDrawTx(tx *sql.Tx, binID, epoch int64, 
 			NewRemaining: count,
 			Epoch:        epoch,
 			Actor:        protocol.ActorCoreLifecycle,
-			AdjustedAt:   time.Now().UTC(),
 			AsOfNet:      f.net,
 			AsOfSeq:      f.seq,
 			AsOfStation:  f.station,

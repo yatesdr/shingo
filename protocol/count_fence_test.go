@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"shingo/protocol/testutil"
 )
@@ -16,10 +15,7 @@ import (
 
 func TestCountFence_WireShape(t *testing.T) {
 	t.Parallel()
-	base := UOPAdjustment{
-		BinID: 42, CoreNodeName: "NODE-A", NewRemaining: 50, Actor: "counter-1",
-		AdjustedAt: time.Date(2026, 9, 24, 8, 0, 0, 0, time.UTC), Epoch: 3,
-	}
+	base := UOPAdjustment{BinID: 42, CoreNodeName: "NODE-A", NewRemaining: 50, Actor: "counter-1", Epoch: 3}
 	without, err := json.Marshal(base)
 	testutil.MustNoErr(t, err, "marshal without fence")
 	if strings.Contains(string(without), "as_of") {

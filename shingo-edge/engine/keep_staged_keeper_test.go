@@ -273,7 +273,7 @@ func TestKeepStagedKeeper_DecidesFromTheTable(t *testing.T) {
 		coreNeverAnswers(t, eng)
 		uuid := landedRefill(t, eng, db, nodeID)
 		holdActableBins(t, eng, line, protocol.NodeBinsRow{Node: ksSpot,
-			Inbound: []protocol.NodeBinsInbound{{OrderUUID: uuid, Payload: ksPart, From: ksMarket}}})
+			Inbound: []protocol.NodeBinsInbound{{OrderUUID: uuid}}})
 		eng.sweepCellLevels()
 		if got := readSpotOrders(t, db, nodeID); got.refills != 0 {
 			t.Fatalf("refills = %d behind a refill Core still has inbound, want 0", got.refills)

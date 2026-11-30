@@ -4611,4 +4611,11 @@ No assertion read any of the twelve.
 - mutation: none run for this row; wire-protocol.md's `edge_registry` block renders byte-identical from the baseline (`TestGeneratedBlocksAreCurrent` green with only its marker changed)
 - coverage Δ: not measured (no before/after profile was taken)
 - citations rewritten: none (`git grep` finds the old name only here)
+### DEAD — `TestOrderCartsPin_TheBinsFeedShipsTheCartThatDropsAtTheWatchedNode`
+- test: `TestOrderCartsPin_TheBinsFeedShipsTheCartThatDropsAtTheWatchedNode` · pkg `shingocore/engine` · run `-run '^TestOrderCartsPin_TheBinsFeedShipsTheCartThatDropsAtTheWatchedNode$'` · `shingo-core/engine/order_carts_pins_docker_test.go:428` @ `9ab6851d` · tags `docker`
+- code: DEAD (the bin type an inbound order sets down, `NodeBinsInbound.BinType`, left the wire with its join: no Edge release reads more of an inbound order than its UUID)
+- assertion map: the inbound read lists the swap once for its delivery node: kept by `TestListInFlightByDeliveryNodes_IsTheGatesSet` (every listed row against the dropoff gate's count, with its Edge UUID). The bin type it shipped: none survives, the fact is gone
+- mutation: none run for this row: the column it pinned is not read at the tip, so no mutant of it can exist
+- coverage Δ: not measured (the join it covered is gone)
+- citations rewritten: none (`git grep` finds the name only here)
 - verified at: the commit that adds this row

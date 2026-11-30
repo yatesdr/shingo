@@ -1186,7 +1186,7 @@ func (w *seqWorld) evCoreCount(before seqSnap) (string, *seqStep) {
 	}
 	had, q := before.cells["seat "+s.name], w.typedCount(s)
 	w.eng.HandleUOPAdjustment(protocol.UOPAdjustment{BinID: s.bin, CoreNodeName: s.name, NewRemaining: q,
-		Epoch: before.rt[s.name].ActiveBinEpoch, Actor: "seq-core-op", AdjustedAt: time.Now().UTC()})
+		Epoch: before.rt[s.name].ActiveBinEpoch, Actor: "seq-core-op"})
 	w.in[s.part] += q - had
 	return "core count", &seqStep{
 		desc:  fmt.Sprintf("%s: a person counts %d at Core (the seat read %d)", s.name, q, had),

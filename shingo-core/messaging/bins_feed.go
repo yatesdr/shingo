@@ -454,8 +454,7 @@ func readWatch(q interface {
 	}
 	for _, in := range inbound {
 		id := byName[in.DeliveryNode]
-		r.inbound[id] = append(r.inbound[id], protocol.NodeBinsInbound{
-			OrderUUID: in.EdgeUUID, BinType: in.BinTypeCode, Payload: in.PayloadCode, From: in.SourceNode})
+		r.inbound[id] = append(r.inbound[id], protocol.NodeBinsInbound{OrderUUID: in.EdgeUUID})
 	}
 	atNodes, err := bins.ListByNodes(q, binsReadIDs(places, groups))
 	if err != nil {

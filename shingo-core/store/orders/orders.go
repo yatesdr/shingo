@@ -2112,10 +2112,8 @@ func CountInFlightByDeliveryNodeExcluding(db *sql.DB, deliveryNode string, exclu
 }
 
 // DropoffInbound is one order the dropoff gate counts as on its way to a node:
-// the order (its id), the UUID of the order its station made, the delivery node
-// as the order names it, where it comes from, its payload, and the bin type of
-// the cart it sets down there (the order's row whose drop step is at its
-// delivery node, else the cart the asker named; "" when it names none).
+// the order (its id), the UUID of the order its station made, and the delivery
+// node as the order names it.
 //
 // THE STATION'S ORDER, NOT THE CLAIM'S HOLDER. EdgeUUID is the order a notice
 // about it names (helpers.SpeaksAsUUIDSQL, domain.Order.SpeaksAsParent): a dig
@@ -2132,9 +2130,6 @@ type DropoffInbound struct {
 	OrderID      int64
 	EdgeUUID     string
 	DeliveryNode string
-	SourceNode   string
-	PayloadCode  string
-	BinTypeCode  string
 }
 
 // ListInFlightByDeliveryNodes is the set CountInFlightByDeliveryNodeExcluding
@@ -2152,14 +2147,9 @@ func ListInFlightByDeliveryNodes(db helpers.RowsQuerier, deliveryNodes []string)
 		args[i] = n
 	}
 	rows, err := db.Query(fmt.Sprintf(`SELECT orders.id, `+helpers.SpeaksAsUUIDSQL("orders", "parent")+`,
-		       orders.delivery_node, orders.source_node, orders.payload_code, COALESCE(cbt.code, '')
+		       orders.delivery_node
 		  FROM orders
 		  LEFT JOIN orders parent ON parent.id = orders.parent_order_id
-		  LEFT JOIN LATERAL (SELECT ob.bin_id FROM order_bins ob
-		               WHERE ob.order_id = orders.id AND `+helpers.StepNodeSQL("orders", "ob.drop_step")+` = orders.delivery_node
-		               ORDER BY ob.drop_step DESC LIMIT 1) here ON true
-		  LEFT JOIN bins cb ON cb.id = COALESCE(here.bin_id, orders.named_bin_id)
-		  LEFT JOIN bin_types cbt ON cbt.id = cb.bin_type_id
 		 WHERE orders.delivery_node IN (%s) AND %s
 		 ORDER BY orders.id`, strings.Join(placeholders, ","), InFlightForDropoffSQL()), args...)
 	if err != nil {
@@ -2169,8 +2159,7 @@ func ListInFlightByDeliveryNodes(db helpers.RowsQuerier, deliveryNodes []string)
 	var out []DropoffInbound
 	for rows.Next() {
 		var in DropoffInbound
-		if err := rows.Scan(&in.OrderID, &in.EdgeUUID, &in.DeliveryNode, &in.SourceNode,
-			&in.PayloadCode, &in.BinTypeCode); err != nil {
+		if err := rows.Scan(&in.OrderID, &in.EdgeUUID, &in.DeliveryNode); err != nil {
 			return nil, err
 		}
 		out = append(out, in)

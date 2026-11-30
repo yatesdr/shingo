@@ -173,14 +173,11 @@ type NodeBinsRow struct {
 // for a dig leg its parent's, the station's order the dig serves (a leg's own
 // UUID is one Core minted, and no Edge has a row for it; Core's
 // orders.ListInFlightByDeliveryNodes, pinned by
-// TestListInFlightByDeliveryNodes_ADigLegIsNamedByItsStationsOrder). From is
-// its source node as the order names it; Payload its payload code; BinType the
-// bin type of the carrier it names, when it names one.
+// TestListInFlightByDeliveryNodes_ADigLegIsNamedByItsStationsOrder). It is the
+// one key: no Edge release reads more of an inbound order, so an older Core's
+// bin_type, payload and from keys reach a decoder that drops them.
 type NodeBinsInbound struct {
 	OrderUUID string `json:"order_uuid"`
-	BinType   string `json:"bin_type,omitempty"`
-	Payload   string `json:"payload"`
-	From      string `json:"from"`
 }
 
 // NodeBinsGroup is one outbound group, with levels, of a consume loader that

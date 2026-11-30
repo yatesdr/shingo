@@ -422,29 +422,6 @@ func TestOrderCartsPin_LiftProofIsTheCartsOwnLift(t *testing.T) {
 	}
 }
 
-// TestOrderCartsPin_TheBinsFeedShipsTheCartThatDropsAtTheWatchedNode: the
-// live swap delivers B to P; the inbound read the bins feed ships to the Edge
-// (NodeBinsInbound.BinType) names B's type for P, not A's. RED at main: the read
-// joins COALESCE(bin_id, named_bin_id), which is A (orders.go,
-// ListInFlightByDeliveryNodes).
-func TestOrderCartsPin_TheBinsFeedShipsTheCartThatDropsAtTheWatchedNode(t *testing.T) {
-	t.Parallel()
-	c := newCartsSwap(t, "carts-feed")
-	other := &bins.BinType{Code: "CARTS-OTHER", Description: "the other type"}
-	testutil.MustNoErr(t, c.db.CreateBinType(other), "create B's type")
-	_, err := c.db.DB.Exec(`UPDATE bins SET bin_type_id=$1 WHERE id=$2`, other.ID, c.b.ID)
-	testutil.MustNoErr(t, err, "give B its own type")
-
-	in, err := orders.ListInFlightByDeliveryNodes(c.db.DB, []string{c.p.Name})
-	testutil.MustNoErr(t, err, "the inbound read")
-	if len(in) != 1 || in[0].OrderID != c.order.ID {
-		t.Fatalf("inbound to %s = %+v, want the swap %d once", c.p.Name, in, c.order.ID)
-	}
-	if in[0].BinTypeCode != other.Code {
-		t.Fatalf("the feed ships %q for %s, want %q (B, the cart that drops there)", in[0].BinTypeCode, c.p.Name, other.Code)
-	}
-}
-
 // TestOrderCartsPin_ASingleClaimComplexOrderWritesItsRow: a complex order that
 // claims one cart writes that cart's row at its confirm, with the cart's pick
 // and drop. RED at main: the allocator wrote rows only for len(claimed) > 1

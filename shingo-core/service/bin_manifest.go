@@ -183,7 +183,6 @@ func (s *BinManifestService) bumpEpoch(tx *sql.Tx, binID int64, by protocol.Decl
 		NewRemaining: remaining,
 		Epoch:        epoch,
 		Actor:        by.Actor(),
-		AdjustedAt:   time.Now().UTC(),
 	}
 	// A PERSON'S RESET SAYS WHAT THE CARRIER NOW HOLDS. Somebody at an admin
 	// door set a part on this carrier, or cleared it, and the station counting

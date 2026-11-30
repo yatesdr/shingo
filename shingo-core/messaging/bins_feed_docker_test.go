@@ -863,9 +863,7 @@ func TestBuildNodeBins_InboundOrders(t *testing.T) {
 			got[r.Node] = r.Inbound
 		}
 	}
-	in := func(uuid string) protocol.NodeBinsInbound {
-		return protocol.NodeBinsInbound{OrderUUID: uuid, BinType: "TOTE", Payload: "PART-A", From: "STORE-1"}
-	}
+	in := func(uuid string) protocol.NodeBinsInbound { return protocol.NodeBinsInbound{OrderUUID: uuid} }
 	want := map[string][]protocol.NodeBinsInbound{
 		"SMN_A2":        {in("ord-a2")},
 		"LANE-1.SLOT-1": {in("ord-bare"), in("ord-dotted")},

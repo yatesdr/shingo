@@ -763,9 +763,7 @@ func TestCountByDeliveryNode(t *testing.T) {
 // TestListInFlightByDeliveryNodes_IsTheGatesSet pins the bins row's inbound
 // list to the dropoff gate's count: for every delivery name, the rows listed
 // are exactly as many as CountInFlightByDeliveryNodeExcluding(name, 0) counts,
-// in order id order, each with the order's Edge UUID, source, payload and the
-// bin type of the carrier it sets down there (its row whose drop step is the
-// delivery node, else named_bin_id, else none).
+// in order id order, each with the order's Edge UUID.
 func TestListInFlightByDeliveryNodes_IsTheGatesSet(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -775,7 +773,6 @@ func TestListInFlightByDeliveryNodes_IsTheGatesSet(t *testing.T) {
 		o := newPendingOrder(uuid)
 		o.Status = protocol.Status(status)
 		o.DeliveryNode = dest
-		o.PayloadCode = "PART-" + uuid
 		createAt(t, d, o, "sg-"+uuid)
 		return o.ID
 	}
@@ -789,16 +786,6 @@ func TestListInFlightByDeliveryNodes_IsTheGatesSet(t *testing.T) {
 	for _, uuid := range []string{"d", "t", "n", "other"} {
 		claimABinFor(t, db, uuid)
 	}
-	var kd int64
-	testutil.MustNoErr(t, db.QueryRow(`INSERT INTO bin_types (code, description) VALUES ('KD', 'synthetic') RETURNING id`).Scan(&kd), "kd type")
-	var named int64
-	testutil.MustNoErr(t, db.QueryRow(`INSERT INTO bins (bin_type_id, label, status) VALUES ($1, 'NAMED-1', 'available') RETURNING id`,
-		kd).Scan(&named), "named bin")
-	_, err := db.Exec(`UPDATE orders SET named_bin_id = $1 WHERE id = $2`, named, ids["t"])
-	testutil.MustNoErr(t, err, "name a carrier")
-	var sourced int64
-	testutil.MustNoErr(t, db.QueryRow(`SELECT id FROM bins WHERE claimed_by = $1`, ids["d"]).Scan(&sourced), "the claimed carrier")
-	testdb.SeedCartRow(t, d, ids["d"], sourced, 0, 1) // source a carrier: its row sets it down at LINE1-IN
 
 	names := []string{"LINE1-IN", "GRP.LINE1-IN", "LINE2-IN", "NOWHERE"}
 	got, err := orders.ListInFlightByDeliveryNodes(db, names)
@@ -818,10 +805,10 @@ func TestListInFlightByDeliveryNodes_IsTheGatesSet(t *testing.T) {
 		}
 	}
 	want := []orders.DropoffInbound{
-		{OrderID: ids["d"], EdgeUUID: "d", DeliveryNode: "LINE1-IN", SourceNode: "STORAGE-A1", PayloadCode: "PART-d", BinTypeCode: "DEFAULT"},
-		{OrderID: ids["t"], EdgeUUID: "t", DeliveryNode: "LINE1-IN", SourceNode: "STORAGE-A1", PayloadCode: "PART-t", BinTypeCode: "KD"},
-		{OrderID: ids["n"], EdgeUUID: "n", DeliveryNode: "GRP.LINE1-IN", SourceNode: "STORAGE-A1", PayloadCode: "PART-n"},
-		{OrderID: ids["other"], EdgeUUID: "other", DeliveryNode: "LINE2-IN", SourceNode: "STORAGE-A1", PayloadCode: "PART-other"},
+		{OrderID: ids["d"], EdgeUUID: "d", DeliveryNode: "LINE1-IN"},
+		{OrderID: ids["t"], EdgeUUID: "t", DeliveryNode: "LINE1-IN"},
+		{OrderID: ids["n"], EdgeUUID: "n", DeliveryNode: "GRP.LINE1-IN"},
+		{OrderID: ids["other"], EdgeUUID: "other", DeliveryNode: "LINE2-IN"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("listed %+v\nwant %+v", got, want)
