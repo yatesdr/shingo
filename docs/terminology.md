@@ -658,6 +658,18 @@ against it.
 The loop's carts of a family by place: slot, line, window, flight. Below the pool a cart has left the loop; above it
 a stranger is in it.
 
+### Coming
+The empty carts of one type on their way into a kanban that its keeper did not ask for: an unloader's drained
+empty, a changeover's evac, a person's move (`orders.ListTypedInboundToGroup`, counted by `orders.LevelComing`). A
+cart is coming when a live order's row sets it down in the group or a child of it (the row's drop step), or, with no
+row, it is the cart the order names and the order delivers to the group or a child of it; a cart an order lifts out
+is not coming, and a relayed cart counts once. An order with no cart chosen is not counted: crediting it could
+subtract a cart that never arrives, and an over-ask is bounded by the family's deficit. An order still naming the
+group counts, since one admitted while the group was full keeps the group's name until the scanner's settle resolves
+it to a child before dispatch (dispatch's `resolveSyntheticDropoff`). An order of an open kanban episode is an ask,
+counted as asked (`orders.CountLiveRootsByOrigin`), not here. Tops & bottoms are counted apart, and a parked push
+counts only the carts coming ahead of it (`orders.KanbanComingOfTypeSQL`).
+
 ### Room
 The kanban's slots whose bin types admit the family. Below the pool a return cannot always land.
 
