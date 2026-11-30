@@ -7,6 +7,7 @@
 #
 #   <dir>        the Go and JavaScript files in that directory
 #   <dir>/...    and in every directory under it
+shingo-core/internal/lockorder
 shingo-core/kanban
 shingo-core/scenesync
 shingo-edge/www
