@@ -40,10 +40,8 @@ func TestCoverage_ListInventory(t *testing.T) {
 	nodeB := &nodes.Node{Name: "INV-NODE-B", Zone: "ZB", Enabled: true}
 	nodes.Create(db.DB, nodeB)
 	// The listing's qty is DERIVED from uop_remaining and the template, so the
-	// fixture needs a template. Without one the manifest names parts nobody can
-	// count and every qty is 0, which is what this test asserted against before
-	// the derivation landed. The template is a kit (two lines), and a kit's line
-	// is the count times its parts_per_cycle.
+	// fixture needs a template: without one every qty is 0. The template is a
+	// kit (two lines), and a kit's line is the count times its parts_per_cycle.
 	pay := &payloads.Payload{Code: "PAY-I", UOPCapacity: 10}
 	payloads.Create(db.DB, pay)
 	payloads.CreateItem(db.DB, &payloads.ManifestItem{PayloadID: pay.ID, PartNumber: "CAT-1", PartsPerCycle: 2}, "")
@@ -123,18 +121,16 @@ func TestCoverage_ListInventory(t *testing.T) {
 	}
 }
 
-// TestListInventory_QtyFollowsUOPNotTheManifest is the property the derivation
-// exists for: draw the bin down and the listing follows, with no manifest
-// rewrite anywhere. The stored qty this replaced could not — nothing rewrote a
-// bin's manifest as production consumed it, so a bin at 1 of 10 listed as 10.
-//
-// The template has ONE line, at 2 pieces per assembly cycle: a bin of one part
-// counts pieces, so its qty is the bin's count and the ratio is not read. It
-// listed 20 and 8 (the count x 2) until a bin of one part counted pieces; the
-// kit's product is TestCoverage_ListInventory's.
-//
-// It also covers the other half: a manifest line the template has no line for
+// TestListInventory_QtyFollowsUOPNotTheManifest pins the property the
+// derivation exists for: draw the bin down and the listing follows, with no
+// manifest rewrite anywhere. The template has ONE line, at 2 pieces per
+// assembly cycle: a bin of one part counts pieces, so its qty is the bin's
+// count and the ratio is not read (the kit's product is
+// TestCoverage_ListInventory's). A manifest line the template has no line for
 // reads 0 rather than dropping the bin out of the listing.
+//
+// Scar: qty was once stored on the manifest line, and nothing rewrote it as
+// production drew a bin down, so a bin at 1 of 10 listed as 10.
 func TestListInventory_QtyFollowsUOPNotTheManifest(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

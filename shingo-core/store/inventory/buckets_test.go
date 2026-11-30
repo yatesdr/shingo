@@ -13,13 +13,10 @@ import (
 	"shingocore/store/plantclaims"
 )
 
-// TestListLinesideBuckets_ReturnsAllRowsOrdered pins the Issue 2
-// listing query: every row in lineside_buckets surfaces with the
-// joined node/cell/lane context, and the result set is ordered by
-// cell → station → node → part so the operator-facing inventory page
-// can render the rows without re-sorting on the client.
-//
-// See lineside-buckets-investigation-2026-05-18.md.
+// TestListLinesideBuckets_ReturnsAllRowsOrdered pins the listing query: every
+// row in lineside_buckets surfaces with the joined node/cell/lane context, and
+// the result set is ordered by cell → station → node → part, so the page
+// renders the rows without re-sorting on the client.
 func TestListLinesideBuckets_ReturnsAllRowsOrdered(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -81,15 +78,11 @@ func TestListLinesideBuckets_ReturnsAllRowsOrdered(t *testing.T) {
 	}
 }
 
-// TestListLinesideBuckets_StateIsTheStoredColumn pins the listing's State:
-// the pile's stored state, as the Edge's level set it.
-//
-// This was TestListLinesideBuckets_MarksStranded, which pinned State derived
-// from the plant-claims mirror (a pile whose node's active style no longer
-// covered its payload read "stranded"). FLIPPED BY BRIEF v7 EXPECTED CHANGE
-// #3: stranded is the state set at cutover, so the claims seeded below no
-// longer enter into it: an active row of a part the style does not claim lists
-// as active, and the stranded row lists as stranded beside it.
+// TestListLinesideBuckets_StateIsTheStoredColumn pins the listing's State: the
+// pile's stored state, as the Edge's level set it, not one derived from the
+// plant-claims mirror. Stranded is the state set at cutover, so the claims
+// seeded below do not enter into it: an active row of a part the style does
+// not claim lists as active, and the stranded row lists as stranded beside it.
 func TestListLinesideBuckets_StateIsTheStoredColumn(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -147,8 +140,7 @@ func TestListLinesideBuckets_StateIsTheStoredColumn(t *testing.T) {
 // seat holds at most one row per state (lineside_buckets_node_payload_state_key,
 // the conflict target of the level wire's upsert in uop/applier.go). An active
 // and a stranded row at one seat both land, so each refusal is its own
-// constraint's. It is the runtime half of store's deleted TestV131_PileMirrorShape;
-// the columns that test found gone are the committed snapshot's to show.
+// constraint's.
 func TestLinesideBuckets_ThePileIsKeyedByItsSeatAndOneOfTwoStates(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

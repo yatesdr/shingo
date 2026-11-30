@@ -34,7 +34,7 @@ type RowQuerier interface {
 // epoch) — and whether Core has a dedup row for it at all. One primary-key
 // read.
 //
-// This is the read a record-count fence needs (SYNTH-round2 S7): the
+// This is the read a record-count fence needs: the
 // applied_net and last_seq Core had when it wrote an absolute count, so the
 // station can rebase its own number on the same point in its stream. Pass the
 // record-count transaction as q to read them consistently with the write.

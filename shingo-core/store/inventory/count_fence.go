@@ -13,22 +13,16 @@ type RowsQuerier interface {
 	Query(query string, args ...any) (*sql.Rows, error)
 }
 
-// BinCursors returns Core's cursor for this carrier in this generation for
-// every station that has count messages applied there, by station: the dedup
-// rows of scope ('bin', binID, epoch). A station with no row has had none of
-// its count messages applied in this generation. It is what a count Core
-// states is fenced on, each addressed station at its own cursor
-// (service.cursorFences; SYNTH-round2 S7).
-//
-// WHY NOT THE NODE'S STATION. node_stations is many-to-many (a node lists the
-// stations allowed to order against it, with "all" and inherit modes), and it
-// says nothing about which station counts the carrier sitting there. The dedup
-// row is written by exactly the stream the fence has to splice into, so it is
-// the answer rather than a guess at it.
-//
-// One statement. The table's primary key leads with station, so this is a
-// scan of inventory_delta_dedup rather than a key lookup. It runs on a count
-// Core states (a person's count, a late draw), not per message.
+// BinCursors returns, by station, Core's cursor for this carrier in this
+// generation for every station that has count messages applied there: the
+// dedup rows of scope ('bin', binID, epoch). A station with no row has had
+// none applied. A count Core states is fenced on them, each addressed station
+// at its own cursor (service.cursorFences). They come from the dedup rows, not
+// node_stations, because the dedup row is written by the very stream the fence
+// splices into, and node_stations says which stations may order against a
+// node, not which one counts the carrier there. One statement, a scan (the
+// primary key leads with station), run on a count Core states, not per
+// message.
 func BinCursors(q RowsQuerier, binID, epoch int64) (map[string]DeltaCursor, error) {
 	rs, err := q.Query(`SELECT station_uid, last_seq, applied_net, applied_window_end
 		FROM inventory_delta_dedup
