@@ -1,11 +1,6 @@
-// Package messaging holds outbox + inbox persistence for shingo-core.
-//
-// Phase 5 of the architecture plan moved outbox CRUD and the inbox
-// idempotency record out of the flat store/ package and into this
-// sub-package. The outer store/ keeps the constant + type alias
-// (`store.OutboxMessage = messaging.OutboxMessage`,
-// `store.MaxOutboxRetries = messaging.MaxOutboxRetries`) and one-line
-// delegate methods on *store.DB so external callers see no API change.
+// Package messaging holds Core's outbox rows and the inbox idempotency
+// record. The store package keeps store.MaxOutboxRetries and one-line
+// delegates on *store.DB (store/outbox.go, store/inbox.go).
 package messaging
 
 import (
@@ -17,11 +12,9 @@ import (
 	"shingo/protocol/outbox"
 )
 
-// MaxOutboxRetries is the number of delivery attempts before a message
-// is considered dead-lettered and skipped by the drainer.
-// The cap itself is protocol/outbox's: the drainer that enforces it lives
-// there, and this constant, edge's twin and the drainer's own were three
-// independent spellings of one number.
+// MaxOutboxRetries is the number of delivery attempts before a message is
+// dead-lettered and skipped by the drainer. It is protocol/outbox's cap,
+// named here: the drainer that enforces it lives there.
 const MaxOutboxRetries = outbox.MaxRetries
 
 // OutboxMessage is one queued outbound envelope.
@@ -49,12 +42,12 @@ func EnqueueOutbox(ex Execer, topic string, payload []byte, eventType, dstStatio
 	return nil
 }
 
-// enqueueNotifier is the drainer's doorbell, set once at wiring time.
-//
-// It lives here rather than on DB because both INSERTs into outbox are here
-// (EnqueueOutbox, EnqueueOutboxReturningID), and it is reached two ways: through DB.EnqueueOutbox for an ordinary send,
-// and directly with a transaction for a message that must live or die with the
-// work that caused it. A hook on DB would miss the second.
+// enqueueNotifier is the drainer's doorbell, set once at wiring time. It lives
+// here rather than on DB because both outbox inserts are here (EnqueueOutbox,
+// EnqueueOutboxReturningID), reached through DB.EnqueueOutbox for an ordinary
+// send and directly with a transaction for a message that must live or die
+// with its work: a hook on DB would miss the second.
+// PIN: TestDoorbell_OneInsertIntoOutbox
 var enqueueNotifier atomic.Pointer[func()]
 
 // SetEnqueueNotifier registers fn to run after each successful enqueue. Passing
@@ -117,11 +110,11 @@ func IncrementOutboxRetries(db *sql.DB, id int64) error {
 	return err
 }
 
-// MarkOutboxExhausted forces a row into the implicit dead-letter
-// state in a single UPDATE by setting retries to MaxOutboxRetries.
-// Used by the outbox drainer's per-message panic boundary. reason
-// is accepted to match the protocol/outbox Store interface but is
-// not persisted — the schema doesn't carry a last_error column.
+// MarkOutboxExhausted forces a row into the implicit dead-letter state in a
+// single UPDATE by setting retries to MaxOutboxRetries. The outbox drainer's
+// per-message panic boundary calls it. reason is accepted to match the
+// protocol/outbox Store interface and is not stored: outbox has no column
+// for it.
 func MarkOutboxExhausted(db *sql.DB, id int64, reason string) error {
 	_, err := db.Exec(`UPDATE outbox SET retries=$1 WHERE id=$2`, MaxOutboxRetries, id)
 	return err
@@ -133,17 +126,12 @@ func RequeueOutbox(db *sql.DB, id int64) error {
 	return err
 }
 
-// PurgeOldOutbox deletes sent or dead-lettered outbox rows older than the
-// given duration. Returns the count of deleted rows.
 // PurgeOldOutbox deletes delivered rows past the delivered cutoff and
-// dead-lettered rows past their own, longer one. Two statements in one
-// transaction rather than one with an OR: the cutoffs genuinely differ now, so
-// the statement had to split anyway.
-//
-// Splitting is NOT a performance change and should not be re-opened as one. The
-// OR could use no index on either arm (idx_outbox_pending is
-// `WHERE sent_at IS NULL`, the exact inverse of arm 1), but at ~4k rows a purge
-// that costs nothing measurable — the split is about the cutoffs.
+// dead-lettered rows past their own, longer one, and returns how many went.
+// It is two statements in one transaction because the cutoffs differ, not for
+// speed: an OR could use no index on either arm (idx_outbox_pending is the
+// inverse of the delivered arm), and a purge of a table this small costs
+// nothing measurable either way.
 func PurgeOldOutbox(db *sql.DB, delivered, deadLetter time.Duration) (int64, error) {
 	// Bind a time.Time, not a formatted string: sent_at/created_at are
 	// TIMESTAMPTZ, and a zoneless literal would be compared in the session
@@ -206,32 +194,17 @@ func InboundSeen(db *sql.DB, msgID string) (bool, error) {
 	return seen, err
 }
 
-// InboxRetentionPeriod is how long processed inbound message IDs are kept.
-//
-// Ninety days, matching the heartbeat window, and generous by
-// orders of magnitude: the record only has to outlive the redelivery it
-// guards against, which the outbox bounds at 24 hours.
+// InboxRetentionPeriod is how long processed inbound message IDs are kept:
+// ninety days, the heartbeat partitions' window, and far longer than the
+// redelivery the record guards against, an outbox resend of a message whose
+// publish ack was lost.
 const InboxRetentionPeriod = 90 * 24 * time.Hour
 
 // PurgeOldInbox deletes processed-message records older than the given
-// duration. Returns the count of deleted rows.
-//
-// THIS IS NOT URGENT AND SHOULD NOT BE READ AS SUCH. Measured on the
-// restored Springfield database: 5,525 rows and 1,160 kB spanning
-// 2026-03-25 to 2026-07-26 — 123 days, about 3.5 MB a year, on a Core
-// database where nothing else is measured in single-digit megabytes. It
-// will never be a size problem, and it sits in the same retention census
-// as a table growing at 805 MB/year only because the two share a shape.
-//
-// It is worth ten lines anyway, for two reasons. Its outbox twin has had
-// PurgeOldOutbox since the beginning, so "inbound records are kept forever"
-// reads as an oversight in the symmetry rather than a decision, and every
-// future census re-raises it at the same cost. And idx_inbox_processed_at
-// already exists while processed_at appears nowhere outside the DDL —
-// verified by grep across the repo at f0b1a6a6 — an index built for a purge
-// that was planned (derek's 3e6d3f3a) and never written. Writing the purge
-// is what makes that index earn its keep; the honest alternative was to
-// drop the index.
+// duration and returns how many went. The table grows by a few megabytes a
+// year at a plant, so this is not about size: the inbox is purged as its
+// outbox twin is, rather than kept for ever by omission, and the purge is the
+// reader idx_inbox_processed_at exists for.
 func PurgeOldInbox(db *sql.DB, olderThan time.Duration) (int64, error) {
 	// Bind a time.Time, not a formatted string: processed_at is TIMESTAMPTZ
 	// and a zoneless literal would be compared in the session TimeZone,
@@ -247,8 +220,8 @@ func PurgeOldInbox(db *sql.DB, olderThan time.Duration) (int64, error) {
 
 // EnqueueOutboxReturningID is EnqueueOutbox for a send whose row id a caller
 // keeps: the answer to an ask whose repeat must be answered by re-sending it
-// (RecordInboundReply, ReplayOutbox). The same row, the same doorbell; the
-// second INSERT into outbox, and the only other one.
+// (RecordInboundReply, ReplayOutbox). The same row and the same doorbell; the
+// other of the two outbox inserts (TestDoorbell_OneInsertIntoOutbox).
 func EnqueueOutboxReturningID(db *sql.DB, topic string, payload []byte, eventType, dstStation string) (int64, error) {
 	var id int64
 	if err := db.QueryRow(`INSERT INTO outbox (topic, payload, msg_type, dst_station) VALUES ($1, $2, $3, $4) RETURNING id`,

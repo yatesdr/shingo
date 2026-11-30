@@ -10,15 +10,11 @@ import (
 	"shingocore/store/messaging"
 )
 
-// TestCoverage_PurgeOldInbox closes the retention gap between inbox and its
-// outbox twin. This will never be a size fix — 5,525 rows and 1.2 MB after
-// 123 days on the busiest plant — so what is worth pinning is that the
-// cutoff is honoured in both directions and that expiring a record does not
-// break the idempotency it provides while it is alive.
-//
-// Verified red: with PurgeOldInbox's WHERE clause removed (`DELETE FROM
-// inbox`), this fails with "purged 2 rows, want 1" and then "a record
-// inside the window was purged".
+// TestCoverage_PurgeOldInbox pins that the inbox purge honours its cutoff in
+// both directions and that expiring a record does not break the idempotency
+// it provides while it is alive.
+// MUTATION: remove PurgeOldInbox's WHERE clause and this fails with "purged 2
+// rows, want 1" and then "a record inside the window was purged".
 func TestCoverage_PurgeOldInbox(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -45,9 +41,9 @@ func TestCoverage_PurgeOldInbox(t *testing.T) {
 	if isNew, err := db.RecordInboundMessage("msg-recent", "order.ack"); err != nil || isNew {
 		t.Errorf("a record inside the window was purged: isNew=%v err=%v", isNew, err)
 	}
-	// The expired one no longer does — the accepted cost of retaining
-	// dedup records for a finite time, three months against a redelivery
-	// window the outbox bounds at 24 hours.
+	// The expired one no longer does: the accepted cost of keeping dedup
+	// records for a finite time, three months against a resend that comes
+	// within the outbox's retry window.
 	if isNew, err := db.RecordInboundMessage("msg-old", "order.ack"); err != nil || !isNew {
 		t.Errorf("expired record still suppressing: isNew=%v err=%v", isNew, err)
 	}

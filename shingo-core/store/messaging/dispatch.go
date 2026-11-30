@@ -15,19 +15,16 @@ type Execer interface {
 	Exec(query string, args ...any) (sql.Result, error)
 }
 
-// EpochAnnounce is the addressing needed to tell the plant that a carrier's
-// generation has changed. It lives here, in the outbox package, because both
-// senders need it and they sit either side of an import boundary that exists
-// on purpose: the manifest service announces a reset, the delta applier answers
-// a discarded count, and the applier must not import the service.
-//
-// Passed at construction rather than set afterwards, so a call site cannot end
-// up with something that changes generations and tells nobody — which is the
-// state both plants were in.
-//
-// Point-to-point: every sender addresses the stations that could hold the
-// carrier (service.announceLifecycle has the rule). A broadcast made every Edge
-// that does not model the node parse it and log "process node not found".
+// EpochAnnounce is the addressing that tells the plant a carrier's generation
+// changed. It lives in this package because its two senders sit either side of
+// a deliberate import boundary: the manifest service announces a reset, the
+// delta applier (package uop) answers a discarded count, and the applier must
+// not import the service. It is passed at construction, so no call site can
+// change a generation and tell nobody. A sender addresses the stations that
+// could hold the carrier where it knows them (service.announceLifecycle has the
+// rule), as a broadcast makes every Edge that does not model the node log
+// "process node not found"; a hand move's release (BinService.releasedFrom)
+// broadcasts.
 type EpochAnnounce struct {
 	// Topic is the dispatch topic the outbox row is written to. Empty means
 	// unwired; senders log rather than swallow.
@@ -39,11 +36,9 @@ type EpochAnnounce struct {
 // Wired reports whether this announcer can send.
 func (a EpochAnnounce) Wired() bool { return a.Topic != "" }
 
-// SendTo enqueues a Core→Edge message addressed to one station on ex — a
-// *sql.Tx to make it commit with the work that caused it. The landing (Lane H,
-// H.3), the refresh (§9.4) and the lifecycle announcements (Lane 0 item 5) know
-// which station is behind the carrier, so they say so instead of broadcasting:
-// the other stations would only parse it and drop it.
+// SendTo enqueues a Core→Edge message addressed to station on ex (a *sql.Tx,
+// to commit with the work that caused it); protocol.StationBroadcast addresses
+// every Edge (EpochAnnounce says which sender still broadcasts).
 func (a EpochAnnounce) SendTo(ex Execer, subject, station string, payload any) error {
 	return EnqueueDataToEdge(ex, a.Topic, subject, a.CoreStation, station, payload)
 }

@@ -11,14 +11,17 @@ import (
 	"testing"
 )
 
-// doorbell_test.go — every Core enqueue rings the outbox drainer.
+// doorbell_test.go: every Core enqueue rings the outbox drainer.
 //
-// The drainer wakes on Notify and otherwise waits out its interval (5 s by
-// default). Core has seven enqueue sites; none of them rings the drainer
-// itself. They all reach EnqueueOutbox, which rings on a written row, or its
-// twin EnqueueOutboxReturningID (an ask's answer, whose row id is kept for a
-// replay), which rings the same way; so the sites are pinned here as two
-// facts: both INSERTs ring, and there are only those two, in this file.
+// The drainer wakes on Notify and otherwise waits out its interval
+// (outbox_drain_interval). No enqueue site rings the drainer itself: they all
+// reach EnqueueOutbox, which rings on a written row, or its twin
+// EnqueueOutboxReturningID (an ask's answer, whose row id is kept for a
+// replay), which rings the same way. So this file holds the sites as two
+// facts: an insert rings once per row, and those two are the only outbox
+// inserts, both in messaging.go.
+// PIN: TestDoorbell_EnqueueRingsOncePerRow
+// PIN: TestDoorbell_OneInsertIntoOutbox
 
 type fakeExecer struct{ err error }
 
