@@ -75,6 +75,12 @@ func seedQueuedWithReason(t *testing.T, h *EdgeHandler, db *store.DB, uuid strin
 	return id
 }
 
+// TestHandleOrderUpdate_ClearsQueueReasonOnceMoving pins that a push past the
+// waiting statuses clears the stored queue reason and its code.
+//
+// Scar: the field claimed "non-empty only while waiting" before anything held
+// it, so it was write-once in practice, and at Springfield a station showed a
+// reason two and a half hours old during a later changeover.
 func TestHandleOrderUpdate_ClearsQueueReasonOnceMoving(t *testing.T) {
 	t.Parallel()
 	db := testHandlerDB(t)
