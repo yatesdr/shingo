@@ -9,38 +9,25 @@ import (
 	"shingocore/domain"
 )
 
-// FailureReason is the §3.G Pareto row type.
+// FailureReason is a failure Pareto row.
 type FailureReason = domain.FailureReason
 
-// GetFailures classifies failed orders in the window into categorical reasons
-// for the §3.G failure Pareto.
-//
-// Reads ORDERS, not mission_telemetry. mission_telemetry only gets a row when
-// an order reaches a VENDOR terminal, so 76.6% of terminal orders have no row
-// at all — every skip, most cancels, and every failure that dies in Core's own
-// pipeline (empty payload_code, no source bin, RDS POST failure, reshuffle
-// planning failure, grace-timeout abandon) never becomes a mission. On a live
-// plant that is the bulk of real failures, and this page was blind to all of
-// them while the Overview tile beside it counted from orders. Two populations,
-// two pages, nothing reconciling them.
-//
-// EXPECT THE COUNT TO JUMP. That is the fix, not a regression.
-//
-// mission_telemetry is still LEFT JOINed for the vendor signal — robot alarms,
-// block and error payloads — because that is genuinely what it holds. An order
-// with no mission row simply classifies from its terminal detail instead.
-//
-// Same windowing and filters as the v2 outcome counts (orderOutcomeWhere), so
-// the Pareto and the success-rate tile finally describe one population.
-// Returns the top-10 reasons by count with up to 5 sample order IDs each.
+// GetFailures classifies failed orders in the window into reasons for the
+// failure Pareto: the top 10 by count, with up to 5 sample order ids each. It
+// reads orders, not mission_telemetry, which has a row only for an order that
+// reached a vendor terminal: every skip, most cancels and every failure that
+// dies in Core's own pipeline (no source bin, a fleet POST failure, a planning
+// failure, a grace-timeout abandon) has none. mission_telemetry is LEFT JOINed
+// for the vendor signal (robot alarms, block and error payloads); an order
+// without a mission row classifies from its terminal detail. The windowing and
+// filters are orderOutcomeWhere's, so the Pareto and the success-rate tile
+// describe one population.
 func GetFailures(db *sql.DB, f Filter) ([]FailureReason, error) {
 	where, args := orderOutcomeWhere("o", f)
-	// orderOutcomeWhere already restricts to terminal statuses; narrow to the
-	// ones that can classify as a failure. 'confirmed' never can, and neither
-	// can 'skipped' — ClassifyTermination buckets it as skipped regardless of
-	// detail. The cancels are pulled because only a SUBSET of them are
-	// failures (grace / timeout / structural / abandon), decided in Go below;
-	// operator and RDS cancels drop out there.
+	// Narrowed to the terminals that can classify as a failure: never
+	// 'confirmed', nor 'skipped' (ClassifyTermination buckets it as skipped).
+	// Only some cancels are failures (grace, timeout, structural, abandon),
+	// decided in Go below; operator and fleet cancels drop out there.
 	where += " AND o.status IN ('failed','cancelled','canceled')"
 
 	q := fmt.Sprintf(`SELECT o.id, o.status,

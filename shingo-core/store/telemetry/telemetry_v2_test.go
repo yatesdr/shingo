@@ -23,7 +23,7 @@ func seedTerminalOrder(t *testing.T, db *store.DB, uuid, station, status string)
 	}
 }
 
-// TestCoverage_GetStatsV2 pins the corrected dashboard stats (plan §3.A / §8 #5).
+// TestCoverage_GetStatsV2 pins the corrected dashboard stats.
 // COUNTS come from the orders table — the complete terminal record, including
 // failures that never became a robot mission — so success_rate =
 // Confirmed/(Confirmed+Failed) with cancelled and skipped excluded. DURATIONS
@@ -190,8 +190,8 @@ func TestTimeseries_DayBucketsArePlantDays(t *testing.T) {
 }
 
 // TestTimeseries_DayBucketsAcrossFallBack runs the SQL half of the plant-day cut
-// across a 25-hour day (2025-11-02, America/Chicago). 05:30Z on Nov 3 is still
-// Nov 2 (23:30 CST), and Nov 3 starts at 06:00Z, not 05:00Z.
+// across the fixture's 25-hour day (Nov 2, America/Chicago's fall-back). 05:30Z
+// on Nov 3 is still Nov 2 (23:30 CST), and Nov 3 starts at 06:00Z, not 05:00Z.
 func TestTimeseries_DayBucketsAcrossFallBack(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -231,8 +231,8 @@ func mustTime(t *testing.T, s string) time.Time {
 
 // TestHourlyConcurrency_FallBackDayHasTwentyFiveHours pins that the Today
 // curve's buckets run to the caller's next plant midnight rather than a fixed
-// 24 hours: 2026-11-01 in America/Chicago is 25 hours long, and its last hour
-// (23:00 CST) is a bucket of its own.
+// 24 hours: the fixture's Nov 1 is America/Chicago's 25-hour fall-back day, and
+// its last hour (23:00 CST) is a bucket of its own.
 func TestHourlyConcurrency_FallBackDayHasTwentyFiveHours(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

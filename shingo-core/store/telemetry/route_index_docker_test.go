@@ -11,28 +11,12 @@ import (
 	"shingocore/store/telemetry"
 )
 
-// U3's route index, against a real Postgres.
-//
-// The whole figure lives in one SQL statement — percentile_cont twice, a CTE
-// chain, and a join on a string-concatenation expression that has to be the SAME
-// expression the by-route grouping uses. None of that can be checked by reading
-// it, and the failure modes are quiet ones: a route median taken over the wrong
-// partition still returns a plausible number, and a floor applied in the wrong
-// CTE silently changes which missions count.
-//
-// The fixture is built so the right answer is arithmetic rather than
-// approximately-right — and the FIRST version of it was wrong in a way worth
-// recording, because it is the trap this whole figure sits on. It gave each route
-// four missions from AMR-01 at the nominal duration and four from AMR-02 at twice
-// it, then expected AMR-01 to index 1.0. It measured 0.667, correctly: with half
-// the route's missions at 2x, the route's own median is 1.5x nominal, so the
-// robot running at nominal is BELOW its route's median. A robot's index moves when
-// another robot's behaviour changes, because they share the denominator. That is a
-// real property of the figure and not a fixture artefact, and any reading of the
-// column has to hold it in mind.
-//
-// So the fixture gives every route a majority of BASELINE missions that pin its
-// median, and measures two robots against it:
+// The route index against a real Postgres: the figure is one SQL statement
+// (percentile_cont twice, a CTE chain, a join on the same route expression the
+// grouping uses) whose failures are quiet, so the fixture makes the right answer
+// arithmetic. A robot's index moves when another robot's does, since they share
+// the route's median; so every route has a majority of baseline missions that
+// pin its median, and two robots are measured against it:
 //
 //	route LONG  (SM -> PLN): 6x AMR-BASE @1000 + 2x AMR-01 @1000 + 2x AMR-02 @2000
 //	                         n=10, median 1000, QUALIFIES at 8
@@ -41,7 +25,9 @@ import (
 //	route RARE  (X -> Y)   : 2x AMR-03 @9000/9100 — n=2, does NOT qualify
 //
 // AMR-BASE -> 1.0 over 12 · AMR-01 -> 1.0 over 4 · AMR-02 -> 2.0 over 4 ·
-// AMR-03 -> NO INDEX, and must be absent from the map rather than present at 0.
+// AMR-03 -> no index, absent from the map rather than present at 0.
+
+// seedMission writes one finished mission_telemetry row for the route fixtures.
 func seedMission(t *testing.T, db *store.DB, orderID int64, station, robot, src, dst string, durMS int64) {
 	t.Helper()
 	if err := telemetry.UpsertMission(db.DB, &telemetry.Mission{

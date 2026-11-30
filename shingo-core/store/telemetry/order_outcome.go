@@ -10,27 +10,16 @@ import (
 	"shingocore/store/internal/helpers"
 )
 
-// Orders-table outcome source — the v2 dashboard success/cancel counts.
-//
-// The v2 success rate is an ORDER-FULFILLMENT metric, so its counts come from
-// the orders table (the complete terminal record), NOT from mission_telemetry.
-// mission_telemetry only rolls up a row when an order reaches a *vendor*
-// terminal state (FINISHED/STOPPED — see fleet.IsTerminalState), so every
-// failure that dies in Core's own pipeline before/without a vendor terminal —
-// empty payload_code, no source bin, RDS SetOrder POST failure, reshuffle
-// planning failure, grace-timeout abandon — never becomes a mission and is
-// invisible to mission_telemetry. On a live plant that's the bulk of real
-// failures. orders.status records them as 'failed'.
-//
-// orders.status is authoritative: confirmed / failed / cancelled / skipped are
-// the terminal values ('delivered' is non-terminal — awaiting operator
-// confirm, so it's excluded). success_rate = confirmed / (confirmed + failed);
-// cancelled + skipped are excluded from the denominator (a deliberate cancel or
-// a never-needed skip is not a fulfillment failure). Unlike the old
-// mission_telemetry path there is NO stop reclassification — the orders
-// pipeline already files grace/abandon/structural terminations as 'failed', so
-// they count directly. Durations (execution / lead / P50 / P95) still come from
-// mission_telemetry: only robot missions have a meaningful execution interval.
+// Outcome counts for the dashboard come from the orders table, the complete
+// terminal record, not mission_telemetry, which has a row only for an order that
+// reached a vendor terminal (fleet.IsTerminalState): a failure that dies in
+// Core's own pipeline never becomes a mission, and orders.status records it as
+// 'failed'. success_rate = confirmed / (confirmed + failed); cancelled and
+// skipped are outside the denominator, and 'delivered' (awaiting the operator's
+// confirm) is not terminal. The orders pipeline files grace, abandon and
+// structural terminations as 'failed', so they count as they are. Durations
+// still come from mission_telemetry: only robot missions have an execution
+// interval.
 
 // orderTerminalStatusSQL is the terminal-status set for outcome counts.
 // 'canceled' (US spelling) is included defensively though prod uses 'cancelled'.
@@ -88,12 +77,12 @@ func getOrderOutcomeCounts(db *sql.DB, f Filter) (orderOutcomeCounts, error) {
 	return c, err
 }
 
-// cancelOrigins is the Q-030 origin split of the cancelled bucket.
+// cancelOrigins is the origin split of the cancelled bucket.
 type cancelOrigins struct {
 	shingo, rds, unclassified int64
 }
 
-// getCancelOrigins splits cancelled orders by origin (Q-030) for the Cancelled
+// getCancelOrigins splits cancelled orders by origin for the Cancelled
 // tile sub-stat, sourcing from the orders table joined to each order's terminal
 // order_history detail. Mirrors the retired classifyStops, but over orders and
 // for the cancel set only — failures are no longer mixed into this query.

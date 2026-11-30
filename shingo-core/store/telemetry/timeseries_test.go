@@ -6,9 +6,9 @@ import (
 )
 
 // TestFillBuckets_PlantDaysAcrossDST pins the continuous day series on plant
-// midnights across America/Chicago's 25-hour day (2026-11-01). Stepping a fixed
-// 24 hours from Oct 31 05:00Z would land Nov 2 at 05:00Z — 23:00 CST on Nov 1 —
-// and every later bucket an hour early.
+// midnights across America/Chicago's 25-hour fall-back day (the fixture's Nov
+// 1). Stepping a fixed 24 hours from Oct 31 05:00Z would land Nov 2 at 05:00Z —
+// 23:00 CST on Nov 1 — and every later bucket an hour early.
 func TestFillBuckets_PlantDaysAcrossDST(t *testing.T) {
 	chicago, err := time.LoadLocation("America/Chicago")
 	if err != nil {

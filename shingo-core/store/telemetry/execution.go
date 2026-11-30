@@ -2,33 +2,15 @@ package telemetry
 
 import "fmt"
 
-// Execution time vs lead time (Q-031).
-//
-// duration_ms on mission_telemetry is *lead time*: order-created → terminal,
-// which includes however long the order queued waiting for a robot. That's the
-// right number for "how long from asking to receiving," but wrong for "what the
-// robot actually spent" — utilization, robot busy-time, and the duration trend
-// graphs all want the latter.
-//
-// Execution time = assignment → completion, BOTH endpoints from order_history —
-// shingo's OWN lifecycle log (written by LifecycleService), keyed on canonical
-// statuses. mission_events is the WRONG source: it's fed by the fleet/RDS status
-// poller, so its new_state column holds raw vendor states (RUNNING/WAITING in
-// sim, SEER states in prod), not our canonical acknowledged/in_transit.
-//
-//   - Assignment = earliest acknowledged/in_transit transition (robot started).
-//     Excludes the pre-dispatch queue (pending/queued) and 'dispatched'
-//     (Core→vendor handoff, which can sit in the vendor's queue).
-//   - Completion = earliest terminal-ish transition; for a confirmed mission
-//     that's 'delivered' (robot dropped the load), NOT 'confirmed' — so the
-//     operator-confirm wait is excluded. For failures it's the failure
-//     transition.
-//
-// Sourcing BOTH endpoints from order_history (rather than mt.core_completed)
-// keeps the two on the same clock — correct on prod, and it also survives the
-// dev sim's fast-forward clock drift (which otherwise makes core_completed
-// inconsistent with order_history). Computed on read via correlated subqueries
-// over order_history (indexed by order_id) — migration-free and retroactive.
+// Execution time, as opposed to lead time. mission_telemetry.duration_ms is lead
+// time: order created to terminal, queueing included. Execution time is
+// assignment to completion, both read from order_history (LifecycleService's
+// canonical statuses, on one clock), not mission_events, whose new_state holds
+// raw vendor states. Assignment is the first acknowledged/in_transit row (the
+// queue and the vendor handoff, 'dispatched', excluded); completion is the first
+// terminal-ish row, 'delivered' for a confirmed mission, so the operator's
+// confirm wait is excluded. assignmentExpr and completionExpr read them as
+// correlated subqueries over order_history (indexed by order_id).
 
 // assignmentStatesSQL / completionStatesSQL are the order_history.status sets
 // bounding robot execution. Kept as SQL literals so the persistence layer takes
@@ -58,21 +40,13 @@ func completionExpr(alias string) string {
 }
 
 // faultedDwellMSExpr returns SQL for the total time a mission spent `faulted`,
-// in milliseconds — the sum over each faulted transition of the gap to
-// whatever status came next.
-//
-// Subtracted from execution time, which the Overview shows as run time (the
-// average tile, the P50/P95 trend and their drill). Run time measures the
-// work, not the robot's availability: the grace period is 'faulted' precisely
-// so a transient fleet failure can recover (faulted→in_transit) or be finished
-// by hand (faulted→delivered), and a mission that sat faulted for 45 minutes
-// and then recovered has assignment long before completion. Fleet busy time
-// (fleet.go) keeps faulted time in, because a faulted robot is still on its
-// order and cannot take other work.
-//
-// LEAD over the order's own history gives each faulted interval its end; a
-// mission still faulted at its terminal gets the gap up to that terminal row,
-// which is correct — it was stuck right up until it was given up on.
+// in milliseconds: over each faulted transition, the gap to the next status (a
+// mission still faulted at its terminal counts up to that terminal row). It is
+// subtracted from execution time for the Overview's run time (the average tile,
+// the P50/P95 trend, their drill): run time measures the work, and a mission
+// that sat faulted, then recovered or was finished by hand, has its assignment
+// long before its completion. Fleet busy time (fleet.go) keeps faulted time in:
+// a faulted robot is still on its order.
 func faultedDwellMSExpr(alias string) string {
 	return fmt.Sprintf(`COALESCE((
 		SELECT SUM(EXTRACT(EPOCH FROM (h.next_at - h.created_at))) * 1000
