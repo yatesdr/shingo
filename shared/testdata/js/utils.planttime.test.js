@@ -1,6 +1,6 @@
 // Unit tests for the plant-local time formatters in shared/clock.js —
 // formatTime, formatClock, and the convertTimestamps rollover shim.
-// Run under plain Node via the Go test wrapper. Exit 0 on pass, 1 on
+// Run under plain Node by TestJSUnits. Exit 0 on pass, 1 on
 // any assertion failure.
 //
 // These pin the CLIENT half of the plant-local convention: JS-rendered

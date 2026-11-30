@@ -4218,3 +4218,66 @@ No assertion read any of the twelve.
 - coverage Δ: not measured for this row
 - citations rewritten: none (`git grep` finds the old name only here)
 - verified at: the commit that adds this row
+
+### FOLD — `TestUtilsJSDashboardPrimitives`
+- test: `TestUtilsJSDashboardPrimitives` · pkg `shingo/shared` · run `-run '^TestUtilsJSDashboardPrimitives$'` · `shared/dashboard_test.go:12` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `utils.dashboard.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/utils.dashboard.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestUtilsJSDelegateActions`
+- test: `TestUtilsJSDelegateActions` · pkg `shingo/shared` · run `-run '^TestUtilsJSDelegateActions$'` · `shared/delegate_actions_test.go:12` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `utils.delegateactions.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/utils.delegateactions.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestUtilsEscapeJS`
+- test: `TestUtilsEscapeJS` · pkg `shingo/shared` · run `-run '^TestUtilsEscapeJS$'` · `shared/escape_html_test.go:13` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `utils.escape.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/utils.escape.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestUtilsJSLiveDurations`
+- test: `TestUtilsJSLiveDurations` · pkg `shingo/shared` · run `-run '^TestUtilsJSLiveDurations$'` · `shared/live_durations_test.go:12` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `utils.livedurations.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/utils.livedurations.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestUtilsPlantTimeJS`
+- test: `TestUtilsPlantTimeJS` · pkg `shingo/shared` · run `-run '^TestUtilsPlantTimeJS$'` · `shared/planttimejs_test.go:17` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `utils.planttime.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/utils.planttime.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestUtilsJSSettingsPage`
+- test: `TestUtilsJSSettingsPage` · pkg `shingo/shared` · run `-run '^TestUtilsJSSettingsPage$'` · `shared/settings_page_test.go:13` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `utils.settings.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/utils.settings.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestUtilsJSTableSort`
+- test: `TestUtilsJSTableSort` · pkg `shingo/shared` · run `-run '^TestUtilsJSTableSort$'` · `shared/table_sort_test.go:13` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `utils.tablesort.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/utils.tablesort.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row

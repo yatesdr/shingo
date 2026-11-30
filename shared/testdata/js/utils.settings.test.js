@@ -1,6 +1,6 @@
 // Unit tests for the settings-page helpers in /static/shared/settings.js:
 // durationFromText / durationToText, collectList and settingsPage.
-// Run under plain Node via the Go wrapper settings_page_test.go. Exit 0 on
+// Run under plain Node by TestJSUnits (jsunits_test.go). Exit 0 on
 // pass, 1 on any assertion failure.
 //
 // Self-contained: a DOM stub with just what the helpers touch (classes,

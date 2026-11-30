@@ -1,5 +1,5 @@
 // Unit tests for installLiveDurations / renderLiveDurations in clock.js.
-// Run via the Go wrapper live_durations_test.go. Exit 0 on pass, 1 on failure.
+// Run by TestJSUnits (jsunits_test.go). Exit 0 on pass, 1 on failure.
 //
 // Self-contained: brings a DOM stub with just enough querySelectorAll and
 // parent/child structure for the notice-word swap, and a fake clock so the

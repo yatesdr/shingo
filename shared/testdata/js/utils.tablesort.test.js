@@ -1,6 +1,6 @@
-// Unit tests for installTableSort in /static/shared/list.js. Run via
-// the Go test wrapper table_sort_test.go. Exit 0 on pass, 1 on any
-// assertion failure.
+// Unit tests for installTableSort in /static/shared/list.js. Run by
+// TestJSUnits (jsunits_test.go). Exit 0 on pass, 1 on any assertion
+// failure.
 
 'use strict';
 

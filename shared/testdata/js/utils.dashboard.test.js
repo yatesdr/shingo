@@ -1,6 +1,6 @@
 // Unit tests for the dashboard primitives — reconcileList and createStore
 // (/static/shared/list.js), and the onSSE event bus (/static/shared/bus.js)
-// (mission-telemetry plan §6). Run via the Go wrapper dashboard_test.go. Exit 0 on pass, 1 on
+// (mission-telemetry plan §6). Run by TestJSUnits (jsunits_test.go). Exit 0 on pass, 1 on
 // any assertion failure.
 //
 // Self-contained: brings its own linked-list DOM stub (so insertBefore /

@@ -1,6 +1,6 @@
 // Unit tests for delegateActions (/static/shared/dom.js) and
 // installHtmxTimestampConversion (/static/shared/clock.js). Run under
-// plain Node via the Go test wrapper utils_js_test.go. Exit 0 on pass, 1 on any assertion
+// plain Node by TestJSUnits (jsunits_test.go). Exit 0 on pass, 1 on any assertion
 // failure.
 
 'use strict';

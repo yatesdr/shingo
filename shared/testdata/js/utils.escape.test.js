@@ -1,5 +1,5 @@
 // Pins what escapeHtml and h return, on one input table. Run under plain Node
-// via TestUtilsEscapeJS. Exit 0 on pass, 1 on any assertion failure.
+// by TestJSUnits. Exit 0 on pass, 1 on any assertion failure.
 //
 // History: until 2026-10-05 there were two copies of escapeHtml (this file's
 // and Core app.js's) plus five page-local escapers in Core, all DOM-based
