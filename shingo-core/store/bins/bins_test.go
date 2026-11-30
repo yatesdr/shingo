@@ -662,6 +662,42 @@ func TestFindEmptyCompatible_RulesEnforced_NoMatchReturnsErr(t *testing.T) {
 	}
 }
 
+// TestEmptyFinders_AnEmptyIsACarrierWithNoPayloadCode pins what makes a carrier
+// an empty (EmptyCarrierWhere): no payload code, whatever its manifest says. A
+// carrier holding a manifest left behind, confirmed, with no payload code is an
+// empty; the same carrier with a payload code and no manifest is not.
+//
+// Scar: the empty test once read the manifest too, first `manifest IS NULL` as
+// an arm beside the blank payload code, then `manifest_confirmed = false`.
+// Arrival paths leave the manifest stale, so genuinely empty carriers were
+// refused and a plant order waited on "awaiting inventory" beside empties in
+// plain sight.
+func TestEmptyFinders_AnEmptyIsACarrierWithNoPayloadCode(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	std := testdb.SetupStandardData(t, db)
+
+	b := &bins.Bin{BinTypeID: std.BinType.ID, Label: "BIN-EMPTYDEF", NodeID: &std.StorageNode.ID, Status: "available"}
+	testutil.MustNoErr(t, bins.Create(db.DB, b), "bins.Create")
+	_, err := db.Exec(`UPDATE bins SET manifest = '{"items":[]}', manifest_confirmed = true WHERE id = $1`, b.ID)
+	testutil.MustNoErr(t, err, "leave a confirmed manifest on the carrier")
+
+	got, err := bins.FindEmptyCompatible(db.DB, std.Payload.Code, "", 0, bins.EmptyFence{}, reservations.Anyone, domain.Height{})
+	if err != nil {
+		t.Fatalf("a carrier with a stale confirmed manifest and no payload code was not found as an empty: %v", err)
+	}
+	if got.ID != b.ID {
+		t.Fatalf("found bin %d, want %d, the only carrier", got.ID, b.ID)
+	}
+
+	_, err = db.Exec(`UPDATE bins SET manifest = NULL, manifest_confirmed = false, payload_code = $2 WHERE id = $1`, b.ID, std.Payload.Code)
+	testutil.MustNoErr(t, err, "give the carrier a payload code and no manifest")
+	got, err = bins.FindEmptyCompatible(db.DB, std.Payload.Code, "", 0, bins.EmptyFence{}, reservations.Anyone, domain.Height{})
+	if !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("a carrier with a payload code and no manifest was offered as an empty: got %v, err %v", got, err)
+	}
+}
+
 func TestHasNotes(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
