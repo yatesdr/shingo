@@ -17,14 +17,8 @@ import (
 // this build ships. It is generated (make schema-baseline); the docker test
 // TestBaselineIsCurrent regenerates it and compares. This one reads the
 // committed file and needs no container, so a baseline that misses a migration
-// this build carries fails the plain gate.
-//
-// It is the DDL-totality test of the replaying schema, rewritten for one home.
-// That test asked which half of the schema each table lived in, the baseline
-// DDL or a numbered migration, because both ran on every boot and a table the
-// baseline still declared after a migration dropped it came back every boot.
-// The squash at v183 left one half: the baseline creates every table, and a
-// later migration's table reaches the baseline when it is regenerated.
+// this build carries fails the plain gate. The baseline creates every table; a
+// later migration's table reaches it when it is regenerated.
 
 var (
 	createTableRe = regexp.MustCompile(`(?m)^CREATE TABLE public\.(\w+)`)

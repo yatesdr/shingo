@@ -11,7 +11,7 @@ import _ "embed"
 var Baseline string
 
 // Comments is comments.sql, embedded: the schema's rationale as COMMENT ON
-// statements, which migration 185 applies as its last step.
+// statements, which migration 185 applies.
 //
 //go:embed comments.sql
 var Comments string

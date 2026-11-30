@@ -9,25 +9,18 @@
 //   - comments.sql: the schema's rationale as COMMENT ON statements, which the
 //     generator applies before it dumps.
 //
-// Until the squash at v184 this package held the baseline DDL as a Go
-// constant that every boot replayed ahead of the versioned chain (Apply), and
-// the predicates below served the chain's steps. The constant and Apply went
-// with the chain; the predicates stay for each migration above it
-// (store.migration): its verify, whose post-conditions they read, and the
-// guards that make it idempotent. v185 is the first.
-//
-// The predicates accept the Querier interface so they work equally well with
-// *sql.DB (the connection pool) and *sql.Tx (an in-flight transaction).
+// The predicates serve each migration above the retired chain
+// (store.migration, from v185): its verify, whose post-conditions they read,
+// and the guards that make it idempotent. They take a Querier, so they run on
+// the pool or inside a transaction.
 package schema
 
 import (
 	"database/sql"
 )
 
-// Querier is the subset of database/sql methods these helpers need.
-// *sql.DB and *sql.Tx both satisfy it via Go's structural typing,
-// which lets migration code use the same helpers whether it's
-// running against the connection pool or inside a transaction.
+// Querier is the subset of database/sql methods these helpers need; *sql.DB
+// and *sql.Tx both satisfy it.
 type Querier interface {
 	QueryRow(query string, args ...any) *sql.Row
 	Exec(query string, args ...any) (sql.Result, error)
@@ -63,24 +56,15 @@ func ColumnExists(c Querier, table, column string) bool {
 	return exists
 }
 
-// ColumnAbsent and IndexAbsent are the ABSENCE forms of the Exists helpers
-// below, and they exist because negating those is not the same thing.
-//
-// The Exists helpers return false on a query error, which is the right
-// direction where false means "not applied, re-run an idempotent statement".
-// Written as !ColumnExists(...) to assert a DROP, that direction inverts: a
-// query that could not run reports the post-condition as HOLDING, and the
-// migration is recorded as applied without anything having checked. These
-// return false on error, so a failed check re-runs a DROP ... IF EXISTS and
-// costs nothing.
-//
-// Every VERIFY predicate in migrations.go asserts an absence with these, and
-// TestMigrationVerifyPredicatesAssertAbsenceWithTheAbsenceHelpers keeps it that
-// way. A `!ColumnExists` inside a migration BODY, guarding whether to do the
-// work, has the correct direction for that job: on a failed check it attempts
-// the idempotent DDL rather than skipping it. Swapping those would invert a
-// check that is already right, which is why the lint keys on the parameter
-// type instead of the spelling.
+// ColumnAbsent is the ABSENCE form of ColumnExists (TableAbsent and
+// IndexAbsent are the others), because negating an Exists helper is not the
+// same thing: Exists returns false on a query error, so !ColumnExists in a
+// verify reports a DROP as done when the check could not run, and the
+// migration is recorded applied unchecked. The absence forms return false on
+// error, so a failed check re-runs a DROP ... IF EXISTS. A migration verify
+// asserts an absence with them; a !ColumnExists in a migration BODY, guarding
+// the work, already fails safe (it attempts the idempotent DDL).
+// PIN: TestMigrationVerifyPredicatesAssertAbsenceWithTheAbsenceHelpers
 func ColumnAbsent(c Querier, table, column string) bool {
 	var exists bool
 	if err := c.QueryRow(

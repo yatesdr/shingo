@@ -11,41 +11,17 @@ import (
 )
 
 // station_naming_census_test.go — the station naming rule over the committed
-// baseline, with every column that breaks it today named with what it becomes.
-//
-// THE RULE (the clean column model's): a column holds a station uid if and
-// only if it is named station_uid or ends _station_uid; no column is named
-// station_id or bare station; and station appears in a column name otherwise
-// only in stationNamesAllowed. Which columns hold a uid is not in a name, so the
-// end state says it: endStateUIDColumns.
-//
-// It is red on any tree that breaks the rule. knownNamingViolations lists every
-// way today's baseline breaks it, each with the name the column gets (or that
-// it goes), and the test passes only when the baseline's violations are
-// exactly those: a migration that fixes one without striking it, or a column
-// that breaks the rule anew, fails. The list empties as the migration lands; an
-// empty list is the rule itself.
-//
-// knownStationIndexNames does the same for index and constraint names, whose
-// names follow their columns: each one that covers a column on that list, or
-// whose name breaks the column rule (indexNameBreaksRule), is listed until the
-// migration renames it. A name that carries no column (a _pkey) is listed only
-// while it covers a listed column, so it leaves the list with that column.
-//
-// An end-state uid column that today holds its uid under another name (a
-// column that does not say station: cell_part_events.cell_id,
-// bin_uop_delta_daily.actor, orders.projects_to) is found from the list's own
-// rename: which column holds a uid is the end-state table's word, not a
-// name's. That is the one place the list is trusted rather than checked.
-//
-// PARTITIONS: the baseline is dumped from a migrated database, which
-// has no partition children (they are created per range at runtime, by
-// store/heartbeat and store/robotconfidence); a child would be a CREATE TABLE …
-// PARTITION OF, or an ALTER … ATTACH PARTITION, and is skipped, its parent
-// carrying the columns. The parents are read like any table.
+// baseline. A column holds a station uid if and only if it is named
+// station_uid or ends _station_uid (endStateUIDColumns lists them); no column
+// is named station_id or bare station; and station appears in a column name
+// otherwise only in stationNamesAllowed. Index and constraint names follow
+// their columns (indexNameBreaksRule). knownNamingViolations and
+// knownStationIndexNames list the ways the baseline breaks the rule, each with
+// its new name; both are empty, and the tests pass only when the violations
+// are exactly the lists. Partition children are made at runtime, not dumped;
+// one in the baseline would be skipped, its parent carrying the columns.
 
-// endStateUIDColumns is every table.column that holds a station uid at the
-// end state (the round-2 end-state table with its decided names).
+// endStateUIDColumns is every table.column that holds a station uid.
 var endStateUIDColumns = []string{
 	"bin_loaders.station_uid",
 	"bin_uop_delta_daily.station_uid",
@@ -78,7 +54,7 @@ const (
 	nameAdded        = "(added)"
 )
 
-// knownNamingViolations is every column that breaks the rule in today's
+// knownNamingViolations is every column that breaks the rule in the
 // baseline, as table.column, with the column it becomes ("table.column",
 // nameDropped or nameTableDropped), and every end-state uid column the
 // baseline lacks that no rename makes (nameAdded).
