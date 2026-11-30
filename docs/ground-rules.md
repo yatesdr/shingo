@@ -18,7 +18,8 @@ touched.**
 
 - `docs/` is reference, not record: present tense, no plan tense, no round or brief names, no tombstones for deleted
   mechanisms, no pointers into anyone's workspace. A design record that must be mentioned is "(design record,
-  outside the repo)".
+  outside the repo)". The one record page is [scars.md](scars.md): the incidents behind a rule in the code that no
+  test pins yet ("Comments and scars", rule 8).
 - One home per fact; the other docs link to it.
 - No plant data in a committed file or a commit message: no addresses, hostnames or customer part numbers (synthetic
   `SYN` codes and TEST-NET addresses instead). Plant names and shingo's own node names are fine. Guard: repolint's
@@ -43,17 +44,81 @@ touched.**
 
 ## Comments and scars
 
-These are the rules the codebase's comments cite.
+These are the rules the codebase's comments are held to, and the rules they cite. Every author and reviewer reads a
+comment as the spec, so a false comment is a defect. No guard can tell whether a sentence is true; the review question
+for each one is which test fails if it becomes false.
 
-- **Cite a symbol, not a line, for anything you expect to survive.** Line numbers drift silently. Guards:
-  repolint `comment-references` (any `file:line` in a `.go`, `.js` or `.html` comment), `deadident` (a code-shaped
-  name nothing declares), `testcite` (a test name that does not exist).
-- **A comment that claims something is pinned names its pin:** a test (after a `PIN:` marker) or a symbol.
-  Without one it is a hypothesis: pin it or delete it. Guard: `testcite` reads every `PIN:` marker and every test a
-  comment names.
-- **When code and a comment disagree, the code is fact.** Correct the comment in the same edit that changes the
-  behaviour. Retire by rewriting, and say so: a gravestone ("`TestX` was deleted", "renamed from …") records history
-  on purpose, and the readers exempt it by the words touching the name.
+**The comment standard.** Each rule, why, and an instance from the tree:
+
+1. **A doc comment follows Go's form, says what a caller observes, and sits on its own declaration.** It opens with
+   the name and says what the declaration returns or does, its special cases, its zero value and its concurrency.
+   Why: godoc, gopls and staticcheck attach a comment to the declaration below it, so a doc that runs into the next
+   function documents the wrong one and leaves its own bare. Instance: `admitPlan`'s doc sits on `admitPlan`, not
+   above `Dispatcher.planNodes` (`shingo-core/dispatch/admission.go`). Guards: repolint `doc-placement`; staticcheck
+   ST1000 and ST1020 to ST1022 (`.golangci.yml`).
+2. **A comment fits in 10 lines outside a function body and 5 inside.** Not counted: indented lines (a table,
+   formula, code block or list as gofmt sets it), a line holding `PIN:` and the rest of its paragraph, a
+   "Deprecated:" paragraph, directives, and one `Scar:` paragraph of at most 6 lines in a test's doc. Why: past that,
+   a block is restatement and history, which go stale first and hide the sentence that matters. Instance: a wire
+   field's contract in `protocol/payloads.go` (what an older Core or Edge does with it, the deploy order, absence
+   against zero) is said in ten lines; a table that earns more is indented. The one way past is a line in
+   `shared/scripts/repolint/comment-long.txt` (file, symbol, reason). Guard: repolint `comment-length`.
+3. **Present tense.** History goes in the commit message. When code and a comment disagree, the code is fact:
+   correct the comment in the same edit that changes the behaviour. A gravestone ("`TestX` was deleted", "renamed
+   from …") is one line, kept only while the name could come back, and the readers exempt it by the words touching
+   the name. Why: a story of what used to be is read as what is. Instance: `RetiredChain`'s doc says what the chain
+   is now, and the release that retired it is a commit.
+4. **No dates. No brief, round, ruling, docket, section-sign or working-document reference. No commit sha.** State
+   the rule the ruling made. Why: none of them is anything a reader of the repo can open, and a date says when a
+   thing was said, not whether it still holds. Instance: the order layer's rule 3 below is a rule ("a person takes a
+   stranger's pending hold out loud"), not the ruling that made it. Guards: repolint `comment-dates`,
+   `comment-outside-refs`.
+5. **Cite a symbol or a tracked file, never a line.** Why: line numbers drift with every edit above them, and a
+   cite that still lands inside its file passes for a true one. Instance: `dispatch.LifecycleService`, not its file
+   and a line number. Guards: repolint `comment-references`, `deadident` (a code-shaped name nothing declares),
+   `testcite` (a test name that does not exist).
+6. **"Always", "never", "only" and "pinned" name a test after `PIN:`, or the sentence says "should".** Why: a
+   claim nothing checks is a hypothesis, and it reads as fact. Instance: `protocol/peer_floor.go` names its
+   pins after `PIN:`. `Pin:` and `pin:` are not read. Guards: repolint `pin-claims`; `testcite` resolves every
+   `PIN:` test.
+7. **Plant names are fine; part numbers, hosts and credentials are not; a plant's setup is never a premise.** Why:
+   the repo is public, and a plant's lane setup changes with no commit. Instance: the code names the setting it
+   reads, never "both plants run every lane ungated". Guards: repolint `plant-addresses`,
+   `synthetic-part-numbers`; the premise is review's.
+8. **A scar lives in one of three homes.** An incident a test pins: that test's doc, one `Scar:` paragraph of at
+   most 6 lines, while the code keeps the rule, one line of why and `PIN:` the test. An incident no test pins: an
+   entry in [scars.md](scars.md), the one record page under `docs/`, cited from the code by one line `Scar: <id>`
+   and marked as owing a test. A design fact no single test holds: the subsystem's page in `docs/`, named from the
+   code in one line. Why: a story in the code is reread on every pass and checked by nothing; at the test it sits
+   beside the assertion that fails if it comes back. Instance: the count rule (a UOP is one assembly cycle's worth)
+   is on [uop-architecture.md](uop-architecture.md), named from `protocol/count.go` in one line. Guard: repolint
+   `scars`.
+9. **Say it once.** A fact a table, a test or another comment already holds is cited, not restated. Why: two copies
+   drift, and the reader cannot tell which is current. Instance: a Go comment that leans on a rule here cites this
+   file. Guard: review.
+10. **A test's doc says what it pins and why its fixture has its shape,** plus at most one `Scar:` paragraph. Why:
+    the fixture's shape is the one thing its reader cannot recover from the assertions. Instance:
+    `TestRule5_EveryStepKindAgainstEveryCarrierState` says why its part states no carrier rule: the carrier-rule
+    arm is then out of play. Guards: repolint `comment-length`, `scars`.
+11. **Exempt:** generated files, test data, directives, `CHANGELOG.md`, the test ledger and the scars page. Why:
+    each is written by a tool, or is history by design. Instance: a file whose header says `Code generated ... DO
+    NOT EDIT.` is not read.
+
+**How the standard holds.** The base is the merge base of HEAD and origin/main (`REPOLINT_BASE` names another).
+- A file the base does not have is held to every rule, wherever it is.
+- `shared/scripts/repolint/comment-scope.txt` lists the directories held to every rule. A directory joins when its
+  comments are rewritten to this standard, and never leaves.
+- Every other file is held to its count at the base of dates and outside references, which only falls. Line cites
+  are `comment-references`'s, everywhere.
+- `shared/scripts/repolint/comment-backlog.txt` holds a file the rules hold, or one whose dates or outside
+  references rose since the base, to exactly what it carried when the rules came in. It only falls, against the
+  base's copy or, while the base has none, its first commit's; `go run ./scripts/repolint -root .. -backlog` (from
+  `shared/`) rewrites it to what the files hold now.
+- staticcheck's doc-comment checks run everywhere but the directories that failed them when they came on, one
+  exclusion each in `.golangci.yml`, which goes when the directory joins the scope.
+- The lists `serial-tests.txt`, `test-only-doors.txt` and `test-costs.txt` are held to their earlier copy the same
+  way, so a line they say only goes cannot arrive.
+
 - **Expiry by symbol, never by date:** `EXPIRY: when <symbol> is gone`. Guard: repolint `expiry` fails the change
   that deletes the symbol, so the comment retires in the same edit.
 - **Pair every notification path with a sweep that checks the condition directly.** A hook fires once and can be
