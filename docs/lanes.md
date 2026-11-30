@@ -75,6 +75,12 @@ When a store order targets a node group, the group's `store_algorithm` chooses t
 Either way a lane or slot is skipped when its payload or bin type restrictions (`node_payloads`, `node_bin_types`)
 refuse the incoming bin, and inside the chosen lane the slot is the deepest empty one.
 
+Depth answers two questions in turn. Which lane or flat child takes the store is the ranker's depth arm
+(`bestStorageCandidate`) over each candidate's own depth: a lane node with no depth configured ranks at 0 against its
+siblings, and a flat child directly under a group keeps depth 1 (`nodes.flattenOffLaneSQL`), so the arm usually ties.
+Which slot inside the chosen lane is the slot query's own `ORDER BY COALESCE(n.depth, 0) DESC`
+(`nodes.FindStoreSlotInLaneExcluding`). A store that packed to the wrong place went wrong at one of the two.
+
 ### Retrieve — Direct Access
 
 When a station requests a bin of a specific payload, the group's `retrieve_algorithm` picks it:

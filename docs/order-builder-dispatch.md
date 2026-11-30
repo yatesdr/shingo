@@ -46,6 +46,20 @@ wrong source is not an error), so they are kept exact and the finder is shared
 rather than copied. The `forbidigo` rules on the plant-wide finders
 (`.golangci.yml`) keep every other caller out of tier 5.
 
+### What a group holds
+
+"What is in this group" has two answers, split by what is sourced. The retrieve
+resolver (`binresolver.GroupResolver.scanForBestBin`) walks one level: a LANE
+child through its mouth, a flat child directly, and a nested group (a synthetic
+child that is not a LANE) is skipped, so a loaded carrier in a group inside the
+group is not seen. The group-scoped empty finders (`bins.FindEmptyOfTypeInGroup`,
+`bins.FindEmptyCompatibleInGroup`) compose `nodetree.DescendantsOf` and recurse
+the whole subtree, so an empty in a nested group is a candidate. A kanban
+sidesteps the question: its group is refused a level while it holds lanes or
+nested groups (`shingo-core/service/node_service_kanban_validate.go`). Which reading sourcing
+should follow for every other group is not decided; a change that needs one
+answer settles that first rather than changing one side.
+
 ## Branch on data, not on order type
 
 The dispatch control flow does **not** switch on `protocol.OrderType`
