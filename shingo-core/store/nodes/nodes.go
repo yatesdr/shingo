@@ -1,13 +1,10 @@
-// Package nodes holds node-aggregate persistence for shingo-core.
-//
-// Stage 2D of the architecture plan moved node CRUD, node types,
-// node group/lane layout, node properties, station/payload bindings,
-// and node-state queries out of the flat store/ package and into this
-// sub-package. The outer store/ keeps one-line delegate methods on
-// *store.DB; callers name nodes.Node and its siblings directly. Cross-aggregate helpers (those that join bins or
-// payloads — GetGroupLayout, ListNodeStates, GetEffectivePayloads,
-// FindSourceBinInLane, etc.) stay at the outer store/ level as
-// composition methods.
+// Package nodes holds node-aggregate persistence for shingo-core: node CRUD,
+// node types, group and lane layout, node properties, station and payload
+// bindings, and node-state queries. The outer store/ keeps one-line delegate
+// methods on *store.DB; callers name nodes.Node and its siblings directly.
+// Readers that join bins or payloads (GetGroupLayout, ListNodeStates,
+// GetEffectivePayloads, FindSourceBinInLane) are composition methods at the
+// outer store/ level.
 package nodes
 
 import (
@@ -23,10 +20,9 @@ import (
 	"shingocore/store/reservations"
 )
 
-// Node is the node domain entity. The struct lives in shingocore/domain
-// (Stage 2A); this alias keeps the nodes.Node name used by every read
-// helper, ScanNode, Create/Update, and cross-aggregate callers at the
-// outer store/ level.
+// Node is the node domain entity. The struct lives in shingocore/domain; this
+// alias keeps the nodes.Node name used by every read helper, ScanNode,
+// Create/Update, and cross-aggregate callers at the outer store/ level.
 type Node = domain.Node
 
 // SelectCols and FromClause are exported so cross-aggregate readers
@@ -63,7 +59,7 @@ func ScanNode(row interface{ Scan(...any) error }) (*Node, error) {
 
 // LoaderPinJoin and LoaderPinCols are a group child's part pin, read in the
 // child list's own statement (Node.Pin, Node.LoaderHome): the home of a live
-// dedicated loader standing on the node (n), and the part pinned there.
+// dedicated loader standing on the node (n), and that home's part.
 // bin_loader_homes is unique per position node, so the join adds no row. A
 // shared window's row is not a pin (its windows stage whatever the loader
 // stages), nor is an archived loader's.
@@ -100,61 +96,31 @@ func ScanNodes(rows *sql.Rows) ([]*Node, error) {
 	return nodes, rows.Err()
 }
 
-// ClaimSlot — the un-seatbelted slot CAS — was deleted when the hard slot loop
-// (its only production caller) was removed. The live slot-claim path is the
-// reservation-guarded ClaimSlotTx, reached via db.ConfirmSlotClaim (reserve → claim
-// → confirm in one tx). A forbidigo rule guards against reintroducing a raw slot
-// claim; tests needing a claimed-slot fixture use testdb.ClaimSlotForTest.
-
-// ClaimSlotTx is the reservation-guarded slot claim used by ConfirmSlotClaim — the
-// slot mirror of bins.ClaimTx. It ADDS the demoted-CAS seatbelt to the
-// owner-idempotent CAS + NOT EXISTS(bins) guard: EXISTS a pending slot reservation
-// for (order, node), so a slot can only be hard-claimed under a live plan-time
-// reservation (the split-brain fix). Runs inside the caller's tx so the claim
-// and the reservation confirm commit atomically. Owner-idempotent (claimed_by=$1),
-// so a claimed-but-pending slot heals on retry instead of wedging.
-//
-// This is the only slot-claim path: the un-reserved ClaimSlot and the hard-claim
-// loop that called it are gone (see the note above).
-//
-// ── THE PARTNER ARM ──────────────────────────────────────────────────────────
-//
-// A drop the vacated-slot rule admitted on the PARTNER's lift finds the
-// partner's bin on the node, and the occupancy clause above would refuse it.
-// partnerTaken credits those bins — and only while, inside this statement:
-//
-//   - the bin is held by partnerID the way a confirmed claim leaves it
-//     (claimed_by = partner AND a confirmed reservation by the partner);
-//   - the partner is not terminal; and
-//   - the partner is this order's linked sibling.
-//
-// So a partner that gave its bin back, went terminal leaving a claim behind, or
-// is not this order's partner at all credits nothing, and the claim is refused.
-// partnerID 0 with no bins leaves the arm vacuous: the plain claim, unchanged.
-//
-// ── NOTHING ON THE NODE, AS THE CLAIMING PLAN WILL FIND IT ───────────────────
-//
-// The occupancy clause is unchanged in what it demands — no bin on the node — and
-// its input is the node at the step the plan drops there, not the node now: the
-// bins there, less the ones in takenFirst that this order still holds. takenFirst
-// comes from dispatch's binsAtStep, the one function every plan-time occupancy
-// check asks; the hold is re-read HERE, inside the claim, so a bin that has gone
-// to another order since the plan was read stays on the node and the claim is
-// refused. An empty takenFirst is the plain "nothing on the node" test.
-//
-// IS NOT DISTINCT FROM, not =: an unclaimed bin's claimed_by is NULL, and a NULL
-// inside the NOT would drop the bin from the subquery and wave the claim through
-// on exactly the bin it must refuse.
+// ClaimSlotTx is the reservation-guarded slot claim, the slot mirror of
+// bins.ClaimTx, run in the caller's transaction so the claim and the
+// reservation's confirm commit together (store.DB.ConfirmSlotClaim). It claims
+// a slot unclaimed or already the order's (a claimed, still-pending slot heals
+// on retry), only under the order's own pending slot reservation, for an order
+// not ended (ErrOwnerEnded), and with no bin on the node as the plan will find
+// it: less the bins in takenFirst this order still holds (dispatch's
+// binsAtStep), and less partnerTaken's bins while partnerID holds each by a
+// confirmed claim, is not terminal and is this order's linked sibling. Holds are
+// re-read inside the statement. The un-reserved ClaimSlot is gone.
+// PIN: TestConfirmSlotClaim_RefusesWithoutReservation, TestConfirmSlotClaim_RefusesThePlansOwnBinOnceItLosesTheHold
+// PIN: TestConfirmSlotClaim_ClearsABinThePlanTakesFirst, TestClaimSlotPartner_CreditsALiveSiblingsHeldBin
+// PIN: TestClaimSlotPartner_RefusesWhenThePartnerReleasedItsBin, TestClaimSlotPartner_RefusesASiblingLinkMismatch
 func ClaimSlotTx(tx *sql.Tx, nodeID, orderID int64, takenFirst []int64, partnerID int64, partnerTaken []int64) error {
 	if takenFirst == nil {
-		takenFirst = []int64{} // an array, never NULL: NULL would make the clause vacuous
+		takenFirst = []int64{} // an array, not NULL: NULL would make the clause vacuous
 	}
 	if partnerTaken == nil || partnerID == 0 {
 		partnerTaken = []int64{}
 	}
 	// The owner test is taken before this UPDATE's row lock, the transaction's
-	// first (reservations.OwnerLiveSQL). The partner arm only reads the
-	// partner's row; nothing here locks a second order.
+	// first (reservations.OwnerLiveSQL); the partner arm reads the partner's
+	// row without locking it. IS NOT DISTINCT FROM, not =: an unclaimed bin's NULL
+	// claimed_by inside the NOT would drop the bin from the subquery and wave
+	// the claim through on the bin it must refuse.
 	var live bool
 	var n int
 	err := tx.QueryRow(`WITH live AS (SELECT `+reservations.OwnerLiveSQL(1)+` AS ok),
@@ -195,21 +161,20 @@ func UnclaimSlot(db *sql.DB, nodeID int64) error {
 	return err
 }
 
-// UnclaimOrderSlots releases all slots claimed by a specific order. Mirrors
-// the bin half of store.releaseOrderHoldingsTx — it must be called from the same terminal/cleanup hooks
-// so a terminated order never strands a slot claim (the bin-claim path had a
-// leaked-claim failure mode under partial failure, fixed by reconciliation;
-// the slot claim inherits that by riding the same hooks).
+// UnclaimOrderSlots releases every slot claimed by orderID. The arrival path
+// calls it once the order's bins have landed
+// (engine.Engine.applyBinArrivalForOrder); the terminal path clears slot
+// claims in its own statement (store.releaseOrderHoldingsTx).
 func UnclaimOrderSlots(db *sql.DB, orderID int64) error {
 	_, err := db.Exec(`UPDATE nodes SET claimed_by=NULL, updated_at=NOW() WHERE claimed_by=$1`, orderID)
 	return err
 }
 
-// ErrNameBlank refuses a node, group or lane with no name (docket B2). The
-// fleet, the stations and every order know a node by its name, and "" is what
-// an order's source or delivery holds when it names no node, so a node with no
-// name could be the pickup or the drop of no order. Pinned by
-// TestNodeName_TheFourWritesOfANodesName.
+// ErrNameBlank refuses a node, group or lane with no name. The fleet, the
+// stations and every order know a node by its name, and "" is what an order's
+// source or delivery holds when it names no node, so a node with no name could
+// be the pickup or the drop of no order.
+// PIN: TestNodeName_TheFourWritesOfANodesName
 var ErrNameBlank = errors.New("a node needs a name: the fleet, the stations and every order know a node by it")
 
 // NameIsBlank is the one rule for a node's name: a name with nothing in it but
@@ -244,14 +209,9 @@ func Create(db *sql.DB, n *Node) error {
 // position). It rewrites node $1 and its children, so a lane retyped as a group
 // takes its slots with it. Synthetic nodes keep theirs (a LANE's own depth
 // ranks the lane in its group). A node with no parent has no depth: ClearParent
-// and DeleteGroup clear it as they unparent.
-//
-// It exists because the depth outlived the lane. Moving a slot out of a lane
-// (the Nodes page drops it in the group's direct section with no position)
-// kept it, and so did deleting the group, which cleared the old depth property
-// and not the column. SPR's AMR Supermarket carried depths 1-9 for five months
-// after its lane went (2026-06-16), and storage ranks a flat group's spots by
-// depth (binresolver.candidateBetter), so the group filled in that fixed order.
+// and DeleteGroup clear it as they unparent. A depth left behind matters because
+// storage ranks a flat group's spots by depth (binresolver.candidateBetter).
+// PIN: TestNodeLeavingALaneIsAFlatPosition, TestNodeFormOutOfALaneIsAFlatPosition, TestDeleteGroupLeavesNoDepth
 const flattenOffLaneSQL = `
 	UPDATE nodes c SET depth = 1, updated_at = NOW()
 	WHERE (c.id = $1 OR c.parent_id = $1)
@@ -311,24 +271,21 @@ func Update(db *sql.DB, n *Node) error {
 }
 
 // ErrSlotEnabledFollowsLane refuses to switch one slot of a lane on or off.
-//
-// DISABLE IS LANE-GRAIN (2026-09-19 ruling): one switch for a lane and
-// everything under it, and nobody can switch off slot 2 of 3. A lane is a
-// physical corridor — a robot reaches slot 3 by passing slots 1 and 2 — so a
-// single dead slot in the middle is not a state the plant can act on. Every
-// reader that honours `enabled` would route around a slot that is still
-// physically in the way, and the geometry readers that describe the corridor
-// (helpers.LaneBlockerPredicate and everything composed from it) deliberately
-// do NOT read enabled, because occupancy is physical whatever the switch says.
-//
-// Refusing the state is what keeps those two truths from having to be
-// reconciled: there is no mixed lane to reconcile.
+// Disable is lane-grain: one switch for a lane and everything under it. A lane
+// is a physical corridor (a robot reaches slot 3 by passing slots 1 and 2), so
+// one dead slot in the middle is not a state the plant can act on: readers that
+// honour enabled would route around a slot still physically in the way, while
+// the geometry readers (helpers.LaneBlockerPredicate and everything composed
+// from it) do not read enabled, since occupancy is physical. Refusing the state
+// leaves no mixed lane to reconcile.
+// PIN: TestDeadNode_OneSlotInALaneCannotBeSwitchedOff
 var ErrSlotEnabledFollowsLane = errors.New("a slot's enabled state follows its lane; disable the lane, not one slot in it")
 
 // checkEnabledIsLaneGrain refuses an enabled flip on a node that is a slot in a
 // lane. It compares against the STORED value rather than refusing outright, so
 // every ordinary edit of a slot — renaming it, re-zoning it, reordering depth —
 // still passes; only a change to `enabled` itself is refused.
+// PIN: TestDeadNode_OrdinaryEditsOfASlotStillPass
 func checkEnabledIsLaneGrain(tx *sql.Tx, n *Node) error {
 	var (
 		parentIsLane  bool
@@ -352,17 +309,13 @@ func checkEnabledIsLaneGrain(tx *sql.Tx, n *Node) error {
 	return nil
 }
 
-// cascadeEnabledToSlots carries a LANE's enabled state to every slot under it.
-//
-// The toggle was a single-row UPDATE, so disabling a lane left its slots reading
-// enabled=true and every reader that honours the flag kept sourcing from,
-// digging in, delivering to and counting stock at them. The lane was off and
-// nothing under it was.
-//
-// It runs on every lane update, not only when the flag changed, because that is
-// what heals a plant that already has a mixed lane: slots that drifted before
-// the grain was enforced are brought back in line the next time the lane is
-// saved. Writing the value it already holds costs one statement and no rows.
+// cascadeEnabledToSlots carries a LANE's enabled state to every slot under it,
+// so a lane switched off leaves no slot that a reader honouring the flag would
+// still source from, dig in, deliver to or count stock at. It runs on every
+// lane update, not only when the flag changed: that heals a lane whose slots
+// drifted before the grain was enforced, the next time the lane is saved.
+// Writing the value a slot already holds touches no row.
+// PIN: TestDeadNode_DisablingALaneDisablesEverySlotUnderIt, TestDeadNode_EnablingALaneHealsAMixedLane
 func cascadeEnabledToSlots(tx *sql.Tx, n *Node) error {
 	if n.NodeTypeCode != protocol.NodeClassLANE {
 		return nil
@@ -409,8 +362,8 @@ func GetByDotName(db *sql.DB, name string) (*Node, error) {
 // answers sql.ErrNoRows for is absent. Both arms are GetByDotName's: a name is
 // split at its first dot only, so "A.B.C" asks for a child named "B.C" under a
 // node named "A", and a name with no dot is matched whole. nodes.name is
-// UNIQUE, so no name can resolve to two rows. Pinned against GetByDotName by
-// TestGetByDotNames_AgreesWithGetByDotName.
+// UNIQUE, so no name can resolve to two rows.
+// PIN: TestGetByDotNames_AgreesWithGetByDotName
 func GetByDotNames(db helpers.RowsQuerier, names []string) (map[string]*Node, error) {
 	found := make(map[string]*Node, len(names))
 	if len(names) == 0 {
@@ -470,45 +423,30 @@ func (a askedThenNode) Scan(dest ...any) error {
 }
 
 // DeleteCarrierNodeIfEmpty removes a per-robot carrier node (`_ROBOT:<vehicle>`)
-// once nothing is on it.
+// once no bin is on it. Carrier nodes are created lazily as robots pick bins
+// up (engine's carrierNode), so without this they would accumulate, one per
+// vehicle that ever carried a stranded bin, on a table operators read.
 //
-// The carrier nodes are created lazily as robots pick bins up, so without this
-// they only ever accumulate: one permanent row per vehicle that has ever carried
-// a stranded bin, on a table operators read. With it, a carrier node exists only
-// while a bin is actually riding that deck — which is rare and short — and the
-// node list stays a list of places.
-//
-// ONE STATEMENT, and the NOT EXISTS is the interlock. A concurrent park that has
-// created the node but not yet moved its bin onto it is the only race, and it
-// resolves safely in both orders: if the bin lands first the delete finds it and
-// declines; if the delete wins the park's move fails, logs, and the bin falls to
-// an anomaly the next sweep re-runs. Deleting a node with a bin still on it is
-// the outcome that must not happen, and cannot.
-//
-// Guarded on is_synthetic as well as the name so a hand-made physical node that
-// happens to be called `_ROBOT:something` is never removed by a sweep.
+// One statement, and its NOT EXISTS is the interlock: a park that has created
+// the node but not yet moved its bin onto it either lands first, and the delete
+// declines, or finds the node gone and its move fails. A node with a bin on it
+// is not deleted. The is_synthetic guard spares a hand-made physical node that
+// happens to be named `_ROBOT:something`.
 func DeleteCarrierNodeIfEmpty(db *sql.DB, name string) error {
 	_, err := db.Exec(`DELETE FROM nodes n WHERE n.name=$1 AND n.is_synthetic
 		AND NOT EXISTS (SELECT 1 FROM bins b WHERE b.node_id = n.id)`, name)
 	return err
 }
 
-// RetireEmptyCarrierNodes removes every carrier node that no longer holds a
-// bin, and reports how many went.
-//
-// The per-name call above only fires on the ONE path that places a carried bin
-// itself — the jack watch. A bin can also leave a deck because a recovery order
-// unloaded it, and that path ends in the ordinary arrival handling, which knows
-// nothing about carrier nodes. Sweeping by shape rather than by name covers
-// both, and any third way that appears later.
-//
-// Cheap and idempotent: carrier nodes number at most one per robot, and the
-// predicate is the same NOT EXISTS. The name test is starts_with, a literal
-// prefix: a LIKE would read the prefix's `_` as "any one character".
-//
-// It returns how many went and how many carrier nodes are LEFT (each still
-// carrying a bin), in the one statement: the outer SELECT reads the table as
-// it stood before the DELETE, so the deleted rows are subtracted from it.
+// RetireEmptyCarrierNodes removes every carrier node (synthetic, its name
+// starting with prefix) that holds no bin, and returns how many went and how
+// many are left, each still carrying a bin, in one statement: the outer SELECT
+// reads the table as it stood before the DELETE, so the deleted rows are
+// subtracted. The engine sweeps by shape (engine.Engine.retireEmptyCarrierNodes)
+// because a recovery order's unload ends in arrival handling that knows nothing
+// of carrier nodes. The name test is starts_with, a literal prefix: a LIKE
+// would read the prefix's `_` as any one character. One node a foreign key
+// holds fails the whole statement; the engine then retires node by node.
 func RetireEmptyCarrierNodes(db *sql.DB, prefix string) (deleted, left int64, err error) {
 	err = db.QueryRow(`WITH gone AS (
 			DELETE FROM nodes n WHERE n.is_synthetic AND starts_with(n.name, $1)
@@ -541,11 +479,10 @@ func ListChildren(db *sql.DB, parentID int64) ([]*Node, error) {
 }
 
 // ListPhysicalChildren is the direct non-synthetic children of many parents in
-// one statement, each parent's in name order: what GET
-// /api/telemetry/node/{name}/children reads for include_synthetic=false
-// (ListChildren, synthetic children dropped), batched. A parent with no such
-// child is absent. Pinned against that read by
-// TestListPhysicalChildren_AgreesWithListChildren.
+// one statement, each parent's in name order: ListChildren with synthetic
+// children dropped, batched. A parent with no such child is absent. The bins
+// feed reads a watched group's members with it (messaging's readWatch).
+// PIN: TestListPhysicalChildren_AgreesWithListChildren
 func ListPhysicalChildren(db helpers.RowsQuerier, parentIDs []int64) (map[int64][]*Node, error) {
 	out := make(map[int64][]*Node, len(parentIDs))
 	if len(parentIDs) == 0 {
@@ -596,8 +533,8 @@ func SetParent(db *sql.DB, nodeID, parentID int64) error {
 // sends. Renamed, a top-level physical node is deleted by the next scene sync;
 // a node in a group or lane is kept, and the sync adds a second node under the
 // fleet's name (scenesync.SyncFleetNodes). Empty clears, which renders the
-// fleet's name again. The fleet's name is never touched here, and that is the
-// point.
+// fleet's name again. It writes display_name alone, leaving the fleet's name as
+// it is.
 func SetDisplayName(db *sql.DB, nodeID int64, displayName string) error {
 	_, err := db.Exec(`UPDATE nodes SET display_name=$1, updated_at=NOW() WHERE id=$2`, displayName, nodeID)
 	return err

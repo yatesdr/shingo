@@ -31,8 +31,9 @@ func ListStationsForNode(db *sql.DB, nodeID int64) ([]string, error) {
 	return stations, rows.Err()
 }
 
-// ListNodesForStation returns nodes directly assigned to a station, plus NGRP
-// node group parents whose children are assigned to the station.
+// ListNodesForStation returns the nodes assigned to a station that are
+// top-level or a physical child of an NGRP (a lane slot assigned directly is
+// not listed), plus each NGRP with a direct child assigned to the station.
 func ListNodesForStation(db *sql.DB, stationID string) ([]*Node, error) {
 	rows, err := db.Query(fmt.Sprintf(`
 		SELECT %s %s

@@ -13,9 +13,9 @@ import (
 
 // ErrNodeKept refuses deleting a node a row Core keeps still names by its id:
 // a foreign key the delete may not break, found by the delete itself
-// (Postgres 23503), never guessed beforehand. A *NodeKeptError says which.
-// Before, both group delete doors and the Nodes page's delete answered it as
-// a raw 500 (SNF2 Loader at SPR: its bin ledger rows of 2026-06-23).
+// (Postgres 23503), not guessed beforehand. A *NodeKeptError says which, so a
+// delete door answers why rather than a raw failure.
+// PIN: TestDeleteNodeGroup_ChildrenAndHistoryAreAnsweredNotA500
 var ErrNodeKept = errors.New("rows Core keeps name this node")
 
 // NodeKeptError is ErrNodeKept with the node, the table whose rows name it
@@ -124,25 +124,21 @@ func AddLane(db *sql.DB, groupID int64, name string) (int64, error) {
 	return laneID, nil
 }
 
-// DeleteGroup deletes a node group hierarchy. Physical (non-synthetic)
-// child nodes are unparented and returned to the flat grid. Synthetic
-// nodes (the NGRP, LANE containers) are deleted.
-//
-// The GroupLayout/GroupSlotInfo/GroupLaneInfo/GroupStats types used for
-// rendering live at the outer store/ level because they carry a concrete
-// *bins.Bin pointer; composing them requires crossing the bins aggregate.
+// DeleteGroup deletes a node group hierarchy, two levels deep. Physical
+// (non-synthetic) children and lane slots are unparented, with no depth or
+// role, and returned to the flat grid. Synthetic nodes (the NGRP, LANE
+// containers) are deleted. A root a kept row names is refused (keptBy).
 func DeleteGroup(db *sql.DB, grpID int64) error {
 	type nodeInfo struct {
 		id          int64
 		isSynthetic bool
 	}
 	var descendants []nodeInfo
-	// Propagate ListChildren errors: a transient failure here silently yields an
-	// empty descendant set, so DeleteGroup would delete only the group root and
-	// commit successfully — orphaning the physical children (never unparented)
-	// and synthetic descendants (never deleted). That partial outcome is NOT
-	// caught by the transaction below (no statement errors), so it must be
-	// guarded here.
+	// A ListChildren error is returned, not read as no children: an empty
+	// descendant set unparents and deletes nothing, and the root's delete is
+	// then refused by its children's parent key and reported as a kept node
+	// rather than as the read that failed.
+	// PIN: TestDeleteGroup_ListChildrenError_NoPartialDelete
 	children, err := ListChildren(db, grpID)
 	if err != nil {
 		return fmt.Errorf("list children of group %d: %w", grpID, err)

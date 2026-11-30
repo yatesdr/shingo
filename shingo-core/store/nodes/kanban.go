@@ -11,50 +11,34 @@ import (
 	"shingocore/store/internal/helpers"
 )
 
-// Kanban-group config: the level a node group holds in EMPTY CARRIERS, and
-// which process nodes that level exists to serve.
+// Kanban-group config: the level of EMPTY CARRIERS a node group holds and the
+// process nodes it serves (docs/terminology.md, "Kanban"). The level is Core's
+// to hold: the keeper (engine/kanban_keeper.go) tops each group up to it, the
+// resolver and the capacity plan hold a push to it, and the group's own
+// retrieve/store algorithms decide nothing about it. Not "buffer": that word is
+// bin_loader_homes.home_kind's, a loader slot that counts as a window.
 //
-// A kanban is an NGRP near the equipment it feeds — presses, most of
-// the time — that Core keeps stocked with unclaimed empties of declared types:
-// "four 45x58x32 and two 45x48x24, at all times". The level is Core's to hold;
-// the group's own retrieve/store algorithms decide nothing about it.
-//
-// NOT "buffer". bin_loaders.home_kind='buffer' is a different, existing thing
-// with opposite semantics — a loader slot that counts as a window, is
-// budget-bearing, and has no fallback. The two share nothing but a word, so this
-// side does not use the word.
-//
-// SHAPE: one kanbans row per kanban holding its settings (Kanban below), with
-// the sets (kanban_levels, kanban_supports, kanban_layer_levels, kanban_sources)
-// keyed on it. Production writes all of it through store.SaveKanban, which
-// appends one audit row per changed field or list entry.
-//
-// READ BY THE LEVEL KEEPER (engine/kanban_keeper.go), which tops each group up to
-// its levels, and by the resolver and the capacity plan, which hold a push to
-// them. The layer wants (kanban_layer_levels, v161): a height of 1 or more says
-// which heights a group wants, read by an unloader's group line, and nothing caps
-// or sources on it; the row at 0 layers is a cap of its own (TopsAndBottomsWant).
+// One kanbans row per kanban holds its settings (Kanban); kanban_levels,
+// kanban_supports, kanban_layer_levels, kanban_sources and kanban_families key
+// on it. Production writes them through store.SaveKanban, with audit rows.
 
 const (
 	// PropOverflowDestination is a PLAIN group's overflow: a second group to try
-	// when a push into this one is refused for room. A kanban has none: a sized loop always
-	// has a slot, and a cart that cannot land parks visible. Blank
-	// means none, and none is a real answer: the push then parks holding its bin,
-	// which is backpressure into whatever was pushing — uncomfortable, not
-	// dangerous.
+	// when a push into this one is refused for room. A kanban has none
+	// (overflowTargetSQL answers blank for one): a sized loop should have a slot,
+	// and a cart that cannot land parks visible. Blank means none, and none is a
+	// real answer: the push then parks holding its bin, which is backpressure
+	// into whatever was pushing, uncomfortable but not dangerous.
 	PropOverflowDestination = "overflow_destination"
 )
 
 // KanbanLevel is one line of a kanban's declared level (kanban.TypeLevel).
 type KanbanLevel = kanban.TypeLevel
 
-// KanbanSupport is one process node a kanban serves.
-//
-// NODES, not claims or processes, and the editor's vocabulary is the only place
-// "process" survives. Claims are Edge-local and structurally unreachable from
-// Core, so a rule that had to resolve one at read time could not be evaluated on
-// this side at all; the resolved node set is the thing Core can actually check a
-// need against.
+// KanbanSupport is one process node a kanban serves: a node, not a claim or a
+// process, so a need is checked against a node set that is stored, not
+// resolved from the claims at read time. KanbansSupportingProcess goes from a
+// process to its kanbans through Core's copy of the claims (style_claims).
 type KanbanSupport struct {
 	GroupNodeID     int64  `json:"group_node_id"`
 	ProcessNodeID   int64  `json:"process_node_id"`
@@ -111,9 +95,8 @@ func ReplaceLayerWants(x Execer, kanbanNodeID, binTypeID int64, wants []KanbanLa
 
 // DeleteLevel stops declaring a type, and removes its layer wants: a height of a
 // type the kanban no longer holds says nothing. Distinct from want=0, which keeps
-// the line and says "none right now". The layer wants go here and not by a
-// foreign key from them to the level row: v161 declared them against the group
-// and the type only.
+// the line and says "none right now". The layer wants go here: their foreign
+// keys are to kanbans and bin_types, none to the level row.
 func DeleteLevel(x Execer, kanbanNodeID, binTypeID int64) error {
 	if _, err := x.Exec(`DELETE FROM kanban_layer_levels WHERE kanban_node_id=$1 AND bin_type_id=$2`,
 		kanbanNodeID, binTypeID); err != nil {
@@ -167,8 +150,10 @@ func SetKanbanScalars(x Execer, k Kanban) error {
 	return nil
 }
 
-// Kanban is one kanbans row: a kanban's settings. HasSupports is read beside
-// them because the keeper's skip of a kanban with no station needs it.
+// Kanban is one kanbans row: a kanban's settings. HasSupports, read beside
+// them, is whether the kanban serves any process node: the kanban save warns
+// that a keeper never takes from a source with supports of its own
+// (service NodeService.sourceWarnings).
 type Kanban struct {
 	NodeID      int64
 	StationUID  string
@@ -300,17 +285,13 @@ type OverflowReader interface {
 
 // OverflowGroupOf is a group's configured overflow destination: the node it
 // names, or nil. With nil, why is "" when none is configured (a real answer, not
-// a missing one) and a sentence when one is configured and unusable.
-//
-// no type stated, its own row's. A plain group's is the name in its
-// overflow_destination property, which is why this can still fail to resolve
-// (OverflowTargetOf; the pin of the plain arm is
-// TestOverflow_APlainGroupKeepsItsProperty).
-//
-// THE LOOKUP HALF OF plan.OverflowDestination. The cancel-return policy
-// (engine/cancel_return.go) follows the same overflow for a bin it is returning
-// to a group at its level, and two lookups would be two answers the first time
-// either grows a rule.
+// a missing one) and a sentence when one is configured and unusable. A plain
+// group's overflow is the name in its overflow_destination property, which may
+// not resolve; a kanban has none, whatever a stale copy of the property says
+// (OverflowTargetOf). It is the one lookup behind plan.Planner's
+// OverflowDestination, the cancel-return policy (engine/cancel_return.go) and
+// the loader drains (service/loader_drains.go), so the three read one answer.
+// PIN: TestOverflow_APlainGroupKeepsItsProperty
 func OverflowGroupOf(db OverflowReader, group *Node) (*Node, string) {
 	target, err := db.OverflowTargetOf(group.ID)
 	if err != nil {
@@ -335,7 +316,7 @@ func OverflowGroupOf(db OverflowReader, group *Node) (*Node, string) {
 
 // ResolveDotNameID is GetByDotName's resolution of a name to a node id, on any
 // querier, for the writers that hold a transaction: false when nothing answers.
-// Pinned to GetByDotName by TestGetByDotNames_AgreesWithGetByDotName.
+// PIN: TestGetByDotNames_AgreesWithGetByDotName
 func ResolveDotNameID(q helpers.QueryRower, name string) (int64, bool, error) {
 	var row *sql.Row
 	if parts := strings.SplitN(name, ".", 2); len(parts) == 2 {
@@ -380,26 +361,15 @@ func inTx(db *sql.DB, fn func(*sql.Tx) error) error {
 }
 
 // KanbanLayerWant is how many carts of one level's type, standing a given
-// number of layers high, a kanban wants: one row of
-// kanban_layer_levels.
-//
-// A HEIGHT OF 1 OR MORE IS THE STACK LEVEL SAID BY HEIGHT: the cap is the
-// type's KanbanLevel, those wants are not summed against it, and nothing
-// refuses a push or mints an ask on them. They say which heights the group is
-// short of, so a person at an unloader can be told what to send a cart back as.
-//
-// THE ROW AT 0 LAYERS IS TOPS & BOTTOMS, AND IT IS A CAP (v164): its own line
-// beside the stack level. The store caps judge a cart at 0 against its want
-// (TopsAndBottomsWant, kanban.AtLevel), a group that keeps the
-// type with no such row refuses one, and the save counts it against the
-// group's positions. The keeper never fetches tops & bottoms: it is made at
-// the unloader.
-//
-// A layer want belongs to its level: it is written with the level's save and
-// removed with the level (SetKanbanLevelAndLayerWants, RemoveKanbanLevel).
-// TotesPerLayer is the type's bin_types.totes_per_layer, joined on read; nil
-// when the type does not state one, and then no cart can be counted at a
-// height.
+// number of layers high, a kanban wants: one row of kanban_layer_levels. A
+// height of 1 or more is the stack level said by height: the cap stays the
+// type's KanbanLevel, the wants are not summed against it, and no push is
+// refused and no ask minted on them; they tell a person at an unloader what to
+// send a cart back as (engine/unloader_lines.go). The row at 0 layers is tops &
+// bottoms, a cap of its own (TopsAndBottomsWant; docs/terminology.md, "Tops &
+// Bottoms"). A layer want is written and removed with its level. TotesPerLayer
+// is bin_types.totes_per_layer, joined on read; nil when the type states none,
+// and then no cart counts at a height.
 type KanbanLayerWant struct {
 	GroupNodeID   int64  `json:"group_node_id"`
 	BinTypeID     int64  `json:"bin_type_id"`
@@ -552,8 +522,9 @@ func ListKanbanLevels(db helpers.RowsQuerier, groupNodeID int64) ([]KanbanLevel,
 
 // DeclaresLevel reports whether a group declares a level, in one statement
 // (helpers.DeclaresLevelSQL): whether ListKanbanLevels would answer non-empty.
-// It is the one test of a kanban inbound source: the loader save refuses
-// an unloader whose source is one (service ErrFullsFromAKanban).
+// It is the test of a kanban inbound source: the loader save refuses an
+// unloader whose source is one (service ErrFullsFromAKanban), and a loader
+// drain asks it of its source (dispatch/loader_drain.go).
 func DeclaresLevel(db *sql.DB, groupNodeID int64) (bool, error) {
 	var declares bool
 	if err := db.QueryRow(`SELECT `+helpers.DeclaresLevelSQL("$1"), groupNodeID).Scan(&declares); err != nil {
@@ -629,19 +600,15 @@ func ListKanbanSupports(db helpers.RowsQuerier, groupNodeID int64) ([]KanbanSupp
 	return out, rows.Err()
 }
 
-// GroupFencesAsker reports whether a STRICT kanban excludes an asker
-// that has named it explicitly.
-//
-// bins.FencedNodesCTE's FIRST RULE as an answer, and it exists because the two
-// questions are asked at different moments. The CTE answers "which carriers
-// can this plant-wide scan see", inside the query, silently. This answers "may
-// this need, which NAMED this group, be served from it" — and that one needs a
-// DISPOSITION, not a filter: a need turned away here parks with a cause an
-// operator can read, rather than quietly finding nothing.
-//
-// One predicate, helpers.StrictFencesSQL, in the two places it is asked. A blank
-// processNode is an outsider — an ask that names no process cannot be supported
-// anywhere, and the safe reading of that is "not for you".
+// GroupFencesAsker reports whether a STRICT kanban excludes an asker that has
+// named it explicitly: bins.FencedNodesCTE's first rule as an answer. The CTE
+// answers which carriers a plant-wide scan can see, silently, inside the
+// query; this answers whether a need that named this group may be served from
+// it, and a need turned away here parks with a cause an operator can read
+// rather than quietly finding nothing. Both ask helpers.StrictFencesSQL. A
+// blank processNode is an outsider: an ask that names no process is supported
+// nowhere.
+// PIN: TestKanbanPin_AStrictGroupFencesABlankProcess
 func GroupFencesAsker(db *sql.DB, groupNodeID int64, processNode string) (bool, error) {
 	var fenced bool
 	err := db.QueryRow(`
@@ -681,8 +648,8 @@ func KanbansSupporting(db *sql.DB, processNode string) ([]int64, error) {
 	return out, rows.Err()
 }
 
-// KanbansSupportingProcess returns the kanbans with a supported position a process's
-// claims name (core, paired or second paired), by the same match as the picture's
+// KanbansSupportingProcess returns the kanbans with a supported position a
+// process's claims name (core or paired), by the same match as the picture's
 // connected set. Each once, by id.
 func KanbansSupportingProcess(db *sql.DB, processID string) ([]int64, error) {
 	rows, err := db.Query(`
@@ -710,9 +677,8 @@ func KanbansSupportingProcess(db *sql.DB, processID string) ([]int64, error) {
 // NodeIsUnderAny reports whether nodeID sits inside any of the given subtrees,
 // each root INCLUSIVE.
 //
-// Inclusive because a carrier standing on a group node itself — synthetic and
-// therefore holding none today — would otherwise read as outside the group it
-// is literally on, the day that stops being true.
+// Inclusive because a carrier standing on a group node itself (synthetic, so
+// it should hold none) would otherwise read as outside the group it is on.
 func NodeIsUnderAny(db *sql.DB, nodeID int64, roots []int64) (bool, error) {
 	if nodeID == 0 || len(roots) == 0 {
 		return false, nil

@@ -14,19 +14,16 @@ import (
 	"shingocore/store/nodes"
 )
 
-// TestGetByDotNames_AgreesWithGetByDotName pins the batched resolver to the
-// single-name one: over the same rows and the same table of names, every name
-// GetByDotName resolves is in GetByDotNames' map as the same node, and every
-// name it answers sql.ErrNoRows for is absent. The table covers both arms and
-// their corners: dotted, bare, a child asked for by its bare name, a wrong
-// parent, a grandchild, a three-part name (split at the first dot only), a node
-// whose own name holds a dot, an empty side of the dot, case, untrimmed space,
-// an unknown name and a name asked twice. nodes.name is UNIQUE, so a bare name
-// cannot match several rows; asking the same name twice is the duplicate a
-// caller can send.
-//
-// The want column states which node each name resolves to, so a fixture that
-// stops building what it says fails here rather than agreeing vacuously.
+// TestGetByDotNames_AgreesWithGetByDotName pins the batched resolver, and
+// ResolveDotNameID, to the single-name one: over the same rows and names, every
+// name GetByDotName resolves comes back as the same node, and every name it
+// answers sql.ErrNoRows for is absent. The table covers both arms and their
+// corners: dotted, bare, a child asked bare, a wrong parent, a grandchild, a
+// three-part name (split at the first dot), a node whose own name holds a dot,
+// an empty side of the dot, case, untrimmed space, an unknown name and a name
+// asked twice (the duplicate a caller can send; nodes.name is UNIQUE). The want
+// column states each name's node, so a fixture that stops building what it says
+// fails here rather than agreeing vacuously.
 func TestGetByDotNames_AgreesWithGetByDotName(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

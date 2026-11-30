@@ -13,7 +13,7 @@ import (
 	"shingocore/store/reservations"
 )
 
-// slot_claim_partner_test.go — the seatbelt's partner arm (P8, P11).
+// slot_claim_partner_test.go — the seatbelt's partner arm.
 //
 // A drop the vacated-slot rule admitted on the PARTNER's lift finds the
 // partner's bin on the node. ClaimSlotTx credits that bin only while, inside the
@@ -35,7 +35,7 @@ func newPartnerFixture(t *testing.T, name string) partnerFixture {
 	db := testdb.Open(t)
 	sd := testdb.SetupStandardData(t, db)
 	slot := mkSlotNode(t, db.DB, name+"-SLOT")
-	// (C1.5: both are built as the hand holds them, resting pending with an ask
+	// (Both are built as the hand holds them, resting pending with an ask
 	// open. The partner's lift holds the bin hard, and the order keeps the slot
 	// claim when the arm credits it.)
 	p := &orders.Order{EdgeUUID: name + "-p", StationUID: "edge.1", OrderType: "complex", Status: protocol.StatusPending,
@@ -78,7 +78,8 @@ func (f partnerFixture) assertUnclaimed(t *testing.T, why string) {
 	}
 }
 
-// P8 — the arm credits a live sibling's held bin, and nothing else changes.
+// TestClaimSlotPartner_CreditsALiveSiblingsHeldBin: the arm credits a live
+// sibling's held bin, and a plain claim stays as strict as before.
 func TestClaimSlotPartner_CreditsALiveSiblingsHeldBin(t *testing.T) {
 	t.Parallel()
 	f := newPartnerFixture(t, "CSP-OK")
@@ -95,7 +96,8 @@ func TestClaimSlotPartner_CreditsALiveSiblingsHeldBin(t *testing.T) {
 	}
 }
 
-// P8 — the partner gave its bin back between the gate and the claim.
+// TestClaimSlotPartner_RefusesWhenThePartnerReleasedItsBin: the partner gave its
+// bin back between the gate and the claim.
 func TestClaimSlotPartner_RefusesWhenThePartnerReleasedItsBin(t *testing.T) {
 	t.Parallel()
 	f := newPartnerFixture(t, "CSP-REL")
@@ -108,7 +110,8 @@ func TestClaimSlotPartner_RefusesWhenThePartnerReleasedItsBin(t *testing.T) {
 	f.assertUnclaimed(t, "released partner")
 }
 
-// P8 / P11 — a terminal partner whose claim and reservation lingered.
+// TestClaimSlotPartner_RefusesATerminalPartnersLeakedClaim: a terminal partner
+// whose claim and reservation lingered.
 func TestClaimSlotPartner_RefusesATerminalPartnersLeakedClaim(t *testing.T) {
 	t.Parallel()
 	f := newPartnerFixture(t, "CSP-TERM")
@@ -121,7 +124,8 @@ func TestClaimSlotPartner_RefusesATerminalPartnersLeakedClaim(t *testing.T) {
 	f.assertUnclaimed(t, "terminal partner")
 }
 
-// P8 — the named partner is not this order's sibling.
+// TestClaimSlotPartner_RefusesASiblingLinkMismatch: the named partner is not
+// this order's sibling.
 func TestClaimSlotPartner_RefusesASiblingLinkMismatch(t *testing.T) {
 	t.Parallel()
 	f := newPartnerFixture(t, "CSP-LINK")

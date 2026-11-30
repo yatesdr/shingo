@@ -158,8 +158,8 @@ func TestKanbanSupports_ReplacesWholeSet(t *testing.T) {
 
 // TestKanbanLayerWants_OneTransactionWithTheLevel: a level's save and its
 // layer wants commit together or not at all, and the level's remove takes its
-// layer wants with it (no foreign key does: v161 declared them against nodes
-// and bin_types only).
+// layer wants with it (no foreign key does: theirs are to kanbans and
+// bin_types).
 func TestKanbanLayerWants_OneTransactionWithTheLevel(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

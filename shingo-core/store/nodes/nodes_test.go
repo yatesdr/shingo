@@ -135,8 +135,8 @@ func TestNodeList(t *testing.T) {
 	db := testdb.Open(t)
 	sdb := db.DB
 
-	// Fresh DB: only the synthetic _TRANSIT node from migration v15
-	// (bin-transit-state Phase 1) should be present.
+	// Fresh DB: only the synthetic _TRANSIT node the schema seeds should be
+	// present.
 	empty, err := nodes.List(sdb)
 	if err != nil {
 		t.Fatalf("nodes.List empty: %v", err)
@@ -156,12 +156,12 @@ func TestNodeList(t *testing.T) {
 	if err != nil {
 		t.Fatalf("nodes.List: %v", err)
 	}
-	// 3 created + the _TRANSIT migration row.
+	// 3 created + the _TRANSIT row the schema seeds.
 	if len(got) != 4 {
 		t.Fatalf("nodes.List len = %d, want 4 (3 created + _TRANSIT)", len(got))
 	}
-	// Ordered by name ascending. Underscore sorts after letters in
-	// PostgreSQL's default collation, so _TRANSIT comes last.
+	// Ordered by name ascending. _TRANSIT comes last under a C collation
+	// (underscore after capitals) and a linguistic one (TRANSIT after CHARLIE).
 	if got[0].Name != "ALPHA" || got[1].Name != "BRAVO" || got[2].Name != "CHARLIE" || got[3].Name != "_TRANSIT" {
 		t.Errorf("nodes.List order = [%q, %q, %q, %q], want [ALPHA, BRAVO, CHARLIE, _TRANSIT]",
 			got[0].Name, got[1].Name, got[2].Name, got[3].Name)
@@ -365,7 +365,7 @@ func TestNodeTypeCRUD(t *testing.T) {
 		t.Errorf("nodes.GetTypeByCode ID = %d, want %d", got2.ID, nt.ID)
 	}
 
-	// nodes.Update.
+	// nodes.UpdateType.
 	got.Name = "Storage Slot"
 	got.IsSynthetic = true
 	testutil.MustNoErr(t, nodes.UpdateType(sdb, got), "nodes.UpdateType")
@@ -380,7 +380,7 @@ func TestNodeTypeCRUD(t *testing.T) {
 		t.Errorf("IsSynthetic after update = false, want true")
 	}
 
-	// nodes.List: LANE and NGRP are seeded by migration; TSTOR makes 3 total.
+	// nodes.ListTypes: LANE and NGRP are seeded by the schema; TSTOR makes 3 total.
 	second := &nodes.NodeType{Code: "TSTOR2", Name: "Extra", IsSynthetic: true}
 	testutil.MustNoErr(t, nodes.CreateType(sdb, second), "nodes.CreateType second")
 	list, err := nodes.ListTypes(sdb)
@@ -395,7 +395,7 @@ func TestNodeTypeCRUD(t *testing.T) {
 		t.Errorf("nodes.ListTypes order = [%q, ..., %q], want [LANE, ..., TSTOR2]", list[0].Code, list[3].Code)
 	}
 
-	// nodes.Delete.
+	// nodes.DeleteType.
 	testutil.MustNoErr(t, nodes.DeleteType(sdb, second.ID), "nodes.DeleteType")
 	if _, err := nodes.GetType(sdb, second.ID); err == nil {
 		t.Errorf("nodes.GetType after nodes.DeleteType: expected error, got nil")
@@ -502,7 +502,7 @@ func TestAddLaneMissingGroup(t *testing.T) {
 	db := testdb.Open(t)
 	sdb := db.DB
 
-	// Non-existent group ID — LANE type is pre-seeded by migration.
+	// Non-existent group ID — the schema seeds the LANE type.
 	if _, err := nodes.AddLane(sdb, 99999, "LAN"); err == nil {
 		t.Errorf("nodes.AddLane with missing group: expected error, got nil")
 	}
@@ -513,7 +513,7 @@ func TestDeleteGroupHierarchy(t *testing.T) {
 	db := testdb.Open(t)
 	sdb := db.DB
 
-	// NGRP and LANE types are pre-seeded by migration.
+	// The schema seeds the NGRP and LANE types.
 
 	grpID, err := nodes.CreateGroup(sdb, "GRP-DEL")
 	if err != nil {
@@ -741,18 +741,15 @@ func TestNodeProperties_SetGetDelete(t *testing.T) {
 	var _ *domain.NodeProperty = list2[0]
 }
 
-// TestNodeProperties_UpsertMovesUpdatedAt pins v90's mtime on the row a
-// re-saved property leaves behind.
+// TestNodeProperties_UpsertMovesUpdatedAt pins node_properties.updated_at on
+// the row a re-saved property leaves behind. It moves on every write, a write
+// of the same value included: created_at is when the property appeared,
+// updated_at when somebody last saved it, and whether the save changed
+// anything is the audit_log's question, answered at the property endpoint.
 //
-// The column exists because the UPSERT changes the value IN PLACE: before it, a
-// property edited a hundred times still reported only when it was first written,
-// so the schema could not corroborate the audit trail at all (SPR Finding 3 —
-// "cannot be proven with the current schema").
-//
-// It moves on every write, including a write that stores the same value again.
-// That is the intended reading: created_at is when the property appeared,
-// updated_at is when somebody last saved it, and whether the SAVE CHANGED
-// ANYTHING is the audit_log's question, answered at the property endpoint.
+// Scar: the UPSERT changes the value in place, so before the column a property
+// edited a hundred times still reported only when it was first written, and
+// the schema could not corroborate the audit trail.
 func TestNodeProperties_UpsertMovesUpdatedAt(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -1040,14 +1037,10 @@ func TestPayloadAssignments(t *testing.T) {
 
 // ── The parentage guard ────────────────────────────────────────────────────
 //
-// A node tree cannot be made into a node graph. Seven recursive walks over
-// nodes.parent_id recurse until the chain runs out, so a cycle makes each of
-// them run forever — and hardening seven readers against bad data is the
-// expensive, incomplete answer. The cheap, complete one is refusing to write it.
-//
-// These test the STORE, which is where the guard lives, because that is the only
-// place every write path crosses: Update sets parent_id directly (the node form
-// posts into it) and SetParent carries the reparent endpoint and the lane-slot
+// A node tree cannot be made into a node graph (the guard's reasons are on
+// CheckParentage). These test the store, where the guard lives because every
+// write path crosses it: Update sets parent_id directly (the node form posts
+// into it) and SetParent carries the reparent endpoint and the lane-slot
 // reorder. A guard at a caller is a guard the next caller forgets.
 
 // A node may not be its own parent. The trivial case, and the one a mistyped
@@ -1165,12 +1158,14 @@ func TestParentage_LegalReparentSucceeds(t *testing.T) {
 	testutil.MustNoErr(t, nodes.SetParent(sdb, sib.ID, child.ID), "sib under child")
 }
 
-// TestNodeName_TheFourWritesOfANodesName (docket B2, B19): the four statements
-// that write a node's name (Create, Update, CreateGroup, AddLane), each sent a
-// name with nothing in it, each refuse it (nodes.ErrNameBlank) and write
-// nothing. The fleet, the stations and every order know a node by its name,
-// so a node with none is one no order can name. Before the guard each took it:
-// Create and Update trimmed it to "", CreateGroup and AddLane stored it as sent.
+// TestNodeName_TheFourWritesOfANodesName: the four statements that write a
+// node's name (Create, Update, CreateGroup, AddLane), each sent a name with
+// nothing in it, each refuse it (nodes.ErrNameBlank) and write nothing. The
+// fleet, the stations and every order know a node by its name, so a node with
+// none is one no order can name.
+//
+// Scar: before the guard each took it: Create and Update trimmed it to "", and
+// CreateGroup and AddLane stored it as sent.
 func TestNodeName_TheFourWritesOfANodesName(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

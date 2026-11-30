@@ -13,32 +13,23 @@ import (
 	"shingocore/store/reservations"
 )
 
-// group_slot_state.go — a node group's slot state, read ONCE per gate event
-// (RULINGS-C2c-run-through §3.3: "the group's slot state is read once per
-// event: the per-pass cache serves every waiter after the first at 0 reads").
-//
-// The store selector's questions — which slot of a lane may this order put a
-// bin on (findStoreSlot), which slots are free but for a stranger's paper
-// (PaperSlotsInGroup), which of the group's children does no dig keep this
-// order out of (ListChildNodesUnlocked) — each name the ASKER, so a pass that
-// asked them per waiter read the group once per waiter. What the asker changes
-// is only who is exempt: its own claim, its own row, its own delivery, its own
-// dig, and whether it is a robot the fleet has (the burial guard's committed
-// arm). So the group is read once with every party named, and the questions
-// are answered per asker in Go, by the same predicates spelled over the rows:
+// A group's slot state is read once per gate pass (store.GroupPassReads), so
+// each waiter after the first asks its store questions at no statement. The
+// selector questions (findStoreSlot, PaperSlotsInGroup, ListChildNodesUnlocked)
+// name the asker to exempt its own claim, row, delivery and dig, and to ask
+// whether the fleet has it, so one read names every party and Go answers per
+// asker by the same predicates over the rows:
 //
 //	SlotTakeableSQL      no bin; no hard claim but the owner's; no active slot
-//	                     row but the owner's; no live dispatched order but the
-//	                     owner naming it as its delivery
+//	                     row but the owner's; no live order past pre-dispatch
+//	                     but the owner naming it as its delivery
 //	ReachableSQL         nothing occupied in front of it
 //	storeBurialSQL       no live party but the owner coming for a bin behind it
 //	                     (only parties already moving, for a committed owner)
 //	DigExclusionSQL      no dig the asker does not own holding the child
 //
-// A release inside the pass takes a slot; it moves no bin. NoteReleased writes
-// that take into the rows, so the next waiter in the pass sees it without a
-// read. The equality with the SQL selectors is pinned by
-// TestGroupSlotState_AnswersAsTheSelectorsDo (store, docker).
+// NoteReleased writes a pass's take of a slot (no bin moves) into the rows.
+// PIN: TestGroupSlotState_AnswersAsTheSelectorsDo
 
 // GroupSlotState is one read of a group: every child of it and every slot of
 // its lanes, with every party that holds, names, digs or is coming for one.
@@ -65,7 +56,8 @@ type slotStateRow struct {
 	resPriority  int
 	resCreatedAt time.Time
 	resDemand    int64
-	// namers are the live dispatched orders naming the node as delivery_node.
+	// namers are the live orders past pre-dispatch (helpers.PastPreDispatchSQL:
+	// Core is asking for it or the fleet has it) naming the node as delivery_node.
 	namers []int64
 	// live are the live orders naming it in any status, pre-dispatch included
 	// (orders.CountActiveByDeliveryNode's set).

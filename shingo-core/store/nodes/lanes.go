@@ -37,25 +37,16 @@ func GetSlotDepth(db *sql.DB, nodeID int64) (int, error) {
 	return *depth, nil
 }
 
-// The reachability predicate itself lives in store/internal/helpers, not here
-// beside its readers where it would read most naturally. store/bins needs it too
-// (AccessibleEmptyOrder ranks by it) and the store-sub-pkg-isolation depguard
-// rule forbids one store aggregate importing a sibling — store/internal is the
-// allow-listed exception, and a definition two aggregates must agree on is what
-// that exception is for. helpers.LaneBlockerPredicate carries the argument for
-// the sibling scope, the self-exclusion, and the NULL-depth ruling.
-
 // BlockersInFrontOf returns every occupied slot strictly shallower than
-// slotNodeID in the same lane, shallowest first. It is the set whose emptiness
-// IS reachability: IsSlotAccessible is len()==0 over this, and
-// dispatch.findBuriedBlockers is this list — so the two stopped being two
-// implementations of the same sentence.
+// slotNodeID in the same lane, shallowest first: the set whose emptiness is
+// reachability, by helpers.LaneBlockerPredicate (which says why it lives in
+// store/internal). IsSlotAccessible is its emptiness, and dispatch's
+// findBuriedBlockers reads it.
 //
-// A slot with no parent (not in a lane) or no depth (not a depth-ordered slot)
-// has nothing in front of it: (nil, nil). A slot that cannot be READ is an
-// error, never an empty list. Callers must fail closed — an unreadable lane is
-// treated as blocked, because refusing to move is recoverable and moving into a
-// lane whose state you could not read is not.
+// A slot with no parent or no depth has nothing in front of it: (nil, nil). A
+// slot that cannot be read is an error, not an empty list, and a caller should
+// treat it as blocked: refusing to move is recoverable, moving into a lane
+// whose state could not be read is not.
 func BlockersInFrontOf(db *sql.DB, slotNodeID int64) ([]*Node, error) {
 	slot, err := Get(db, slotNodeID)
 	if err != nil {
@@ -79,15 +70,11 @@ func BlockersInFrontOf(db *sql.DB, slotNodeID int64) ([]*Node, error) {
 	return ScanNodes(rows)
 }
 
-// IsSlotAccessible returns true if no occupied slots exist at a shallower depth
-// in the same lane — the emptiness of BlockersInFrontOf, and nothing more. It
-// stays a named question because two call sites want only the boolean; it is
-// not a second implementation of one.
-//
-// It fails CLOSED: an unreadable lane returns false, and the error alongside it.
-// Callers must not read that false as "reachable, no blockers" — the point of
-// returning both is that "I could not tell" and "nothing is in the way" are
-// different answers and only one of them is safe to drive a robot on.
+// IsSlotAccessible reports whether no occupied slot sits shallower in the same
+// lane: the emptiness of BlockersInFrontOf, for callers that want only the
+// boolean. An unreadable lane returns false with the error, and a caller should
+// not read that false as "nothing in the way": "could not tell" is not an
+// answer to drive a robot on.
 func IsSlotAccessible(db *sql.DB, slotNodeID int64) (bool, error) {
 	blockers, err := BlockersInFrontOf(db, slotNodeID)
 	if err != nil {
@@ -96,63 +83,35 @@ func IsSlotAccessible(db *sql.DB, slotNodeID int64) (bool, error) {
 	return len(blockers) == 0, nil
 }
 
-// FindStoreSlotInLane finds the deepest empty, UNRESERVED slot in a lane for
-// back-to-front packing. Returns *Node, but the WHERE clause checks the bins,
-// reservations, and orders tables — kept here because the return type is owned by
-// nodes/.
-//
-// Deepest-UNRESERVED: the reservations NOT EXISTS makes a slot another order
-// has soft-reserved (pending) or hard-claimed-and-confirmed invisible here, so two
-// stores pack into distinct tiered slots. The bin-emptiness guard stays (a store
-// wants a physically empty slot). The orders.delivery_node string-proxy STAYS too,
-// NOT retired: the reservation read does NOT subsume it — simple store orders set
-// delivery_node but do NOT reserve their slot (that's the #115/#117 gap deferred to
-// the dispatch-path unification), so the proxy is still the only guard against a
-// complex store picking a slot a simple store is heading to. (Equivalence check
-// result: gap found → proxy kept. Retire it when simple-store reserves its slot.)
+// FindStoreSlotInLane finds the deepest slot in a lane a store may put a bin on,
+// for back-to-front packing: takeable (SlotTakeableSQL, so two stores pack into
+// distinct slots), reachable from the mouth, and not in front of a bin a live
+// order is coming for (findStoreSlot). It returns *Node though its WHERE reads
+// bins, reservations and orders. It is FindStoreSlotInLaneExcluding for nobody.
 func FindStoreSlotInLane(db *sql.DB, laneID int64) (*Node, error) {
 	return FindStoreSlotInLaneExcluding(db, laneID, 0)
 }
 
-// FindStoreSlotInLaneExcluding is FindStoreSlotInLane made OWNER-AWARE: every
-// "someone else holds this" guard skips holds belonging to excludeOrderID, so an
-// order that ALREADY holds a slot in this lane can re-resolve and see its own
-// slot as available.
-//
-// This exists for re-binding at release time (the lane gate). The plain resolver
-// cannot be reused there, and the reason is a trap worth stating: its guards are
-// owner-BLIND. A gate-staged order holds its slot's claim, its reservation, AND
-// has delivery_node pointing at it — so it matches all three NOT EXISTS clauses
-// against ITSELF and its own slot is invisible. Re-resolving with the blind
-// version therefore never returns the slot the order already holds; it returns
-// the next-best one, which is SHALLOWER. Re-binding to that would silently undo
-// back-to-front packing and break the deepest-first invariant the whole lane seam
-// exists to enforce — while looking like it worked.
-//
-// Owner-aware, the same call is well behaved in all three cases: the order's own
-// slot is still the best pick (the overwhelmingly common one — resolve returns it
-// and the caller writes nothing), a shallower slot filled and walled it (the
-// accessibility guard excludes it, so a reachable one is returned), or a deeper
-// slot freed while it dwelled (the deeper one wins and the caller re-binds).
-//
-// excludeOrderID = 0 disables the exemption and reproduces the blind behavior
-// exactly: order ids are positive, so `o.id <> 0` and `r.order_id <> 0` hold for
-// every row, and `n.claimed_by = 0` never matches (claimed_by is NULL or a real
-// id). That equivalence is what lets FindStoreSlotInLane delegate here unchanged.
+// FindStoreSlotInLaneExcluding is FindStoreSlotInLane made owner-aware: every
+// "someone else holds this" clause and the burial guard skip excludeOrderID's
+// own holds, so an order that already holds a slot in the lane can re-resolve
+// and see it. The lane gate's re-bind at release needs this: the owner-blind
+// form counts the order's own claim, reservation and delivery_node against its
+// slot, returns a shallower one, and re-binding there undoes back-to-front
+// packing. Owner-aware, the order's own slot comes back while it is still the
+// best reachable pick, and a deeper slot freed meanwhile wins. excludeOrderID 0
+// is the blind form: order ids are positive and claimed_by is NULL or a real id.
+// PIN: TestBurialGuard_OrderPlacesRelativeToItsOwnClaim
 func FindStoreSlotInLaneExcluding(db *sql.DB, laneID, excludeOrderID int64) (*Node, error) {
 	n, err := findStoreSlot(db, laneID, excludeOrderID, true)
 	if err == nil {
 		return n, nil
 	}
-	// WHY THE MISS HAPPENED, asked only on the miss. The callers dispose of a
-	// full lane and a claim-closed lane differently — a full lane is the routine
-	// case and stays quiet, a closed one is rare, new, and the thing the floor
-	// watches — and they cannot tell them apart from an empty result. Re-asking
-	// with the burial clause OFF answers it exactly: if a slot appears without
-	// the clause and not with it, the clause is the reason and nothing else is.
-	//
-	// It costs one extra query per MISS, never per hit, and misses are already
-	// the path that walks to the next lane.
+	// Why the miss, asked only on a miss: callers report a full lane (routine)
+	// and a claim-closed one (rare, watched) differently and cannot tell them
+	// apart from an empty result. A slot that appears with the burial clause off
+	// and not with it was refused by the clause alone.
+	// PIN: TestBurialGuard_AFullLaneIsNotReportedAsClosed
 	if open, oErr := findStoreSlot(db, laneID, excludeOrderID, false); oErr == nil && open != nil {
 		return nil, fmt.Errorf("no empty slot in lane %d: %w", laneID, ErrLaneClosedByClaim)
 	}
@@ -160,147 +119,35 @@ func FindStoreSlotInLaneExcluding(db *sql.DB, laneID, excludeOrderID int64) (*No
 }
 
 // ErrLaneClosedByClaim reports that a lane had a usable slot and the burial
-// guard refused it — a bin a robot is already coming for sits deeper.
-//
-// It exists so a caller can tell "this lane is full" (routine, quiet) from "this
-// lane is closed to stores right now" (rare, watchable, and self-clearing when
-// the claim clears). Both are the same disposition — try the next lane — so the
-// sentinel changes reporting, never control flow.
-//
-// ── THE SENTENCE NAMES BOTH SPELLINGS, AND IT USED TO NAME ONE ────────────
-//
-// It read "a claimed bin sits deeper", and the guard has TWO ways of deciding
-// somebody is coming for a bin (see findStoreSlot's burial clause): the bin is
-// CLAIMED, or an order AIMS at it — `holder.bin_id = bin AND holder.source_node
-// = the slot` — with no claim on the bin at all. The aim arm is not an edge
-// case; a demand that has resolved onto a bin and is waiting to dispatch holds
-// no claim for most of its life, which is exactly why the arm was added.
-//
-// The old sentence sent a reader who hit the aim arm to the bins table to find a
-// claim that was never there. Measured cost: one wedge diagnosis on 2026-08-31,
-// Lane_08 — the bin at SMN_023 was unclaimed and the lane was closed by order 23
-// aiming at it. The sentence now says what the guard tests rather than one of
-// the two ways it can be true. Every caller matches with errors.Is, so the text
-// is reporting only.
+// guard refused it: an order is coming for a bin deeper in the lane. It lets a
+// caller tell "this lane is full" (routine) from "closed to stores right now"
+// (rare, watchable, self-clearing); both try the next lane, so it changes
+// reporting, not control flow. Callers match it with errors.Is. Its text names
+// every arm of helpers.ComingForBinSQL, so a reader who meets an unclaimed bin
+// does not go looking for a claim.
+// PIN: TestErrLaneClosedByClaim_NamesEveryArm
 var ErrLaneClosedByClaim = errors.New(
 	"lane closed to stores: an order is coming for a bin deeper in this lane (claimed, aimed at by an order that lifts it there, or soft-held by a demand that dug for it)")
 
-// findStoreSlot is the selector body. `guard` toggles THE BURIAL CLAUSE, and the
-// off form exists only to attribute a miss (see the caller); nothing in
-// production takes a slot with the guard off.
+// findStoreSlot is the selector body. guard toggles the burial clause
+// (storeBurialSQL); the off form only attributes a miss
+// (FindStoreSlotInLaneExcluding), and nothing takes a slot with it off.
 //
-// ── THE BURIAL GUARD — HARD CLAIMS ONLY ───────────────────────────────────
-//
-// The clause consults `bins.claimed_by` and NOTHING ELSE. A pending (soft)
-// reservation deeper in the lane does NOT refuse a placement. That asymmetry is
-// deliberate, and it is the whole design:
-//
-//   - A SOFT hold is a plan, and plans get recalculated. An order parked
-//     pre-dispatch holding a bin that gets buried re-resolves on its next tick
-//     and turns the burial into a dig (the held-bin path asks reachability and
-//     a buried verdict becomes PlanBuriedReshuffle, 3326c1bb). The cure already
-//     runs; the cost of the burial is time, not a fault.
-//   - A HARD claim is a robot in motion. `claimed_by` is written at
-//     ConfirmForDispatch, immediately before the fleet call, and cleared at
-//     arrival, so it means "a robot is on its way to this bin, or holding it".
-//     Burying that has no cure at all: the robot arrives at a slot it cannot
-//     reach, and nothing re-plans a job the fleet already owns.
-//
-// The soft-inclusive form was worked out and rejected; the reasoning is in
-// FINDINGS-claim-lifecycle-and-burial-guard-2026-08-09.md §4. Short version:
-// soft holds have no time bound (reaping keys on the holder's liveness, never on
-// age), so two cross-lane moves each parked on the other's soft hold refuse each
-// other forever — both holders alive, both correct, and no janitor able to break
-// it because neither claim is stale.
-//
-// ── WHY THIS FORM CANNOT CYCLE, stated here so nobody re-derives it ───────
-//
-// A deadlock needs a cycle of "X waits on Y". Every edge this clause can create
-// runs from a REFUSED STORE to a HOLDER IN MOTION, and there is no edge back:
-//
-//   - The clause only ever refuses a STORE (this is the store-slot selector).
-//   - It only respects holds of parties already moving: a hard claim lives from
-//     confirm to pickup, which is a robot's drive time, and it is cleared by
-//     arrival or by terminalization — neither of which can be blocked by a
-//     parked store.
-//   - A parked store holds nothing the holder needs. Its bin is at a press or a
-//     line, its slot reservation is in a lane the holder is leaving, not
-//     entering.
-//
-// So the wait-for graph is bipartite and one-directional: stores wait on movers,
-// movers wait on nothing here. No cycle can close. The rejected soft form broke
-// exactly this property, because a parked order's soft hold made a WAITER into a
-// HOLDER and closed the loop.
-//
-// ── DIGS ARE STRUCTURALLY EXEMPT, and get no arm here ─────────────────────
-//
-// A reshuffle picks its shuffle slots through findShuffleSlots
-// (dispatch/reshuffle.go), which does not call this selector at all. It shares
-// the availability clauses (SlotTakeableSQL, through TakeableSlotsInGroup) and
-// never this burial clause. So the moves that exist to UNBURY things can never
-// be refused by a burial guard —
-// the deadlock a self-blind guard would cause is prevented by the call graph,
-// not by an exemption, and an exemption added here would be dead code that
-// looked load-bearing.
+// The burial clause refuses a slot in front of a bin a live order other than
+// the requester is coming for (helpers.ComingForBinSQL's arms); a plain soft
+// hold is not one, being a plan re-resolved into a dig. Burying a hard-claimed
+// bin has no cure: nothing re-plans a job the fleet already owns. A reshuffle's
+// shuffle walk does not call this selector: it shares SlotTakeableSQL and asks
+// its own burial set over the same arms (store.DB.SlotsBlockedByHardClaims).
+// PIN: TestBurialGuard_RefusesInFrontOfAHardClaim, TestBurialGuard_SoftHoldIsBuriable
 func findStoreSlot(db *sql.DB, laneID, excludeOrderID int64, guard bool) (*Node, error) {
 	burial := "true"
 	if guard {
-		// ── COMING FOR IT HAS TWO SPELLINGS, AND THIS ASKED ONE ───────────
-		//
-		// claimed_by is the hold; the order's cart rows (order_bins) are the
-		// resolve's durable record of which bin it lifts where. A claim is taken
-		// and released around each movement, so a demand that has picked its bin
-		// and is waiting to be dispatched often holds no claim at all — and that
-		// wait is not a sliver, it is most of the order's life.
-		//
-		// Measured on the lane-stress rig 2026-08-13: order 22 had resolved onto
-		// bin 30 at LSC_033 and was parked under reserve-holding. Order 29, an
-		// ordinary store, was offered LSC_032 — one slot in front of it — and took
-		// it. This clause was asked and said yes, because at that instant nothing
-		// had bin 30 claimed. Order 22 spent the rest of the window walled in
-		// behind a bin that arrived after it had chosen.
-		//
-		// The dig side of this guard carries the same term for the same reason
-		// (SlotsBlockedByHardClaims). The two remain deliberately different in
-		// POLICY — this one exempts the requesting order and does not require the
-		// protected bin to be reachable — and are now the same about the FACT.
-		//
-		// ── THE AIM IS "COMING FOR IT", NOT "CARRYING IT" ─────────────────
-		//
-		// A bare "this order has a row for this bin" says neither. A store
-		// order's row goes on naming its bin after it has PLACED it, so a bare
-		// aim term lets a store close the lane behind itself: four dwellers in
-		// one burst stalled at the mark with the corridor empty, because the one
-		// that had just placed was still "aiming" at what it had put down
-		// (TestStoreBurst_DivertedOntoAMarkedLane_StagesInsteadOfParking).
-		//
-		// The row's pick step is what makes it a direction. An order coming to
-		// collect a bin lifts it at the slot that bin is standing in; an order
-		// that has delivered one lifted it somewhere else, which is not this
-		// lane. So the row and the node of its pick step together say the thing
-		// this guard needs: THIS order is coming to THIS slot for THIS bin.
-		//
-		// THE TERMINAL FILTER IS LOAD-BEARING TOO. claimed_by is reaped when an
-		// order terminalizes and its rows are not, so without it a finished
-		// order's aim would close a lane to stores for the life of the plant. It
-		// is a filter on the HOLDER so both spellings pass one liveness test.
-		//
-		// ── A PLAN NEVER BLOCKS A COMMITTED ROBOT ─────────────────────────
-		//
-		// The requester is committed when the fleet has it and it holds a
-		// slot row, paper or armor, in this lane's GROUP: a robot dispatched to
-		// the group's waiting spot with a bin (D13 F5: under C2c a gated group
-		// drop holds paper until release, so "a confirmed slot in this lane"
-		// no longer names a robot at the spot; reservations.SlotInGroupOfLaneSQL
-		// says why the superset). For it only parties already moving
-		// count (ComingForBinCommittedSQL). The demo jam of 2026-10-08 was the
-		// other reading: a never-sent demand's pending hold on the bin its dig
-		// uncovered closed Lane_04 to a press bin at the mark, and the demand
-		// was waiting for a market slot that robot held. The demand re-makes
-		// its plan on its next pass, and a burial it meets becomes a dig.
-		// A requester that has not been sent still reads all three arms: that
-		// is the naked-target window A.1b closed
-		// (TestBurialGuard_APlanNeverBlocksACommittedRobot).
+		// Coming for a bin has three spellings (the claim, the aim at the bin's
+		// slot, a dug-for demand's pending hold), and a committed requester reads
+		// only parties already moving: storeBurialSQL composes both.
+		// PIN: TestBurialGuard_RefusesInFrontOfABinAnOrderHasResolvedOnto
+		// PIN: TestStoreBurst_DivertedOntoAMarkedLane_StagesInsteadOfParking
 		burial = storeBurialSQL("n", "$1", "$2")
 	}
 	row := db.QueryRow(fmt.Sprintf(`SELECT %s %s
@@ -380,12 +227,15 @@ func findStoreSlot(db *sql.DB, laneID, excludeOrderID int64, guard bool) (*Node,
 }
 
 // storeBurialSQL is findStoreSlot's burial clause for the candidate slot at
-// alias, in the lane at laneExpr, asked for the order at ownerExpr: not in
-// front of a bin a live party is coming for, where a committed requester
-// counts only parties already moving (see findStoreSlot for both halves).
-// PaperSlotsInGroup asks the same clause of a slot it offers, so the paper a
-// chooser may take is fenced exactly as a free slot is (C2c ruling 1: the hard
-// rules before anything else).
+// alias, in the lane at laneExpr, asked for the order at ownerExpr: not in front
+// of a bin a live party other than the owner is coming for (ComingForBinSQL). A
+// committed requester, one the fleet has holding a slot row in the lane's group
+// (reservations.SlotInGroupOfLaneSQL), counts only parties already moving
+// (ComingForBinCommittedSQL): a plan never blocks a committed robot. The holder
+// must not be terminal, since a finished order's cart rows can outlive it.
+// PaperSlotsInGroup asks the same clause of a slot it offers, so paper is fenced
+// exactly as a free slot is.
+// PIN: TestBurialGuard_APlanNeverBlocksACommittedRobot, TestBurialGuard_AnUnsentOrdersAimIsAPlan
 func storeBurialSQL(alias, laneExpr, ownerExpr string) string {
 	committed := fmt.Sprintf(`EXISTS (SELECT 1 FROM orders req WHERE req.id = %s AND NOT (%s) AND %s)`,
 		ownerExpr, helpers.AwaitingFleetSQL("req"), reservations.SlotInGroupOfLaneSQL("req.id", laneExpr))
@@ -401,13 +251,11 @@ func storeBurialSQL(alias, laneExpr, ownerExpr string) string {
 		helpers.ShallowerInSameLane(alias, "held"))
 }
 
-// PaperSlot is one lane slot of a group that is free but for ONE stranger's
-// paper: a pending slot row tagged reservations.GroupRoomTag (C2c ruling 2;
-// D13 F1, the paper anchored on a slot rather than a group row). HolderSent
-// says the fleet has the holder — a committed robot, whose paper an unsent plan
-// never takes (D13 F2). The Holder* rank fields are the demand the holder
-// presents at a rank comparison (orders.LoadDemandRank's columns); this read
-// does not rank.
+// PaperSlot is one lane slot of a group that is free but for one stranger's
+// paper: a pending slot row tagged reservations.GroupRoomTag. HolderSent says
+// the fleet has the holder, a committed robot; the chooser decides from it who
+// may take the paper. The Holder* rank fields are the demand the holder presents
+// at a rank comparison (orders.LoadDemandRank's columns); this read does not rank.
 type PaperSlot struct {
 	Slot            *Node
 	LaneID          int64
@@ -418,21 +266,16 @@ type PaperSlot struct {
 	HolderDemand    int64
 }
 
-// PaperSlotsInGroup returns every lane slot of the group that the store selector
+// PaperSlotsInGroup returns every lane slot of the group the store selector
 // would offer owner but for one stranger's groupRoom paper on it: enabled, not
-// synthetic, takeable once that holder's pending row is set aside, reachable
-// from its lane's mouth, and not in front of a bin a live party is coming for —
-// findStoreSlot's predicate, with the holder's promise lifted. Deepest first
-// within each lane. One statement for the whole group.
-//
-// The chooser (plan.Planner.ChooseDrop) asks it only when the group has no free
-// slot, and offers a row only to an asker that may take it: by rank (the asker
-// outranks an unsent holder) or by commitment (the asker is a robot at the
-// group's spot and the holder was never sent). The take itself is the store's
-// (DB.ConfirmReleaseDrop, DB.TakeSlotByRank), re-checked under lock.
-//
-// LANE SLOTS ONLY. A flat group keeps today's moment and its paper is a plain
-// pending row (C2c ruling 5); nothing here offers one.
+// synthetic, takeable once that holder's pending row is set aside, reachable,
+// and not in front of a bin a live party is coming for (findStoreSlot's
+// predicate, the holder's promise lifted). Deepest first within each lane, one
+// statement for the group. Lane slots only: a flat group's paper is a plain
+// pending row, and nothing here offers one. The chooser (plan.Planner.ChooseDrop)
+// asks it when the group has no free slot and decides who may take a row; the
+// take is the store's (DB.ConfirmReleaseDrop, DB.TakeSlotByRank), re-checked
+// under lock.
 func PaperSlotsInGroup(db *sql.DB, groupID, owner int64) ([]PaperSlot, error) {
 	rows, err := db.Query(fmt.Sprintf(`SELECT %s, n.parent_id, hr.order_id, NOT (%s), %s
 		%s
@@ -484,45 +327,23 @@ func (w withTrailingCols) Scan(dest ...any) error {
 }
 
 // SlotTakeableSQL is the one spelling of "may this order put a bin on this
-// slot": no stranger's hard claim on it, no bin on it, no stranger's active slot
-// reservation on it (pending or confirmed), and no other live order naming it as
-// its delivery_node.
-//
-// alias is the candidate node's alias in the outer query; ownerExpr is the asking
-// order's id (a bind placeholder such as "$2"). Every clause exempts the owner, so
-// an order sees the slot it already holds as takeable; an owner of 0 exempts
-// nobody, since order ids are positive and claimed_by is NULL or a real id.
-//
-// The store selector (findStoreSlot) and the dig's shuffle walk
-// (TakeableSlotsInGroup) both ask it, so the two cannot disagree about which
-// slots are spoken for. They differ only in the rules layered on top: the store
-// selector adds the burial clause, and the shuffle walk adds its dig-only
-// exclusions in Go.
-//
-// The reservation clause is the claim door's own test. A slot reservation is
-// exclusive per node (uq_reservations_slot_active), so a chooser that skips this
-// clause offers a slot whose claim is refused on every ask for as long as the
-// holder holds it. A holder that is reserve-holding (waiting for material, no
-// claimed bin) can hold it indefinitely.
-//
-// ── NAMING A SLOT IS NOT HOLDING IT, BEFORE DISPATCH ──────────────────────
-//
-// The delivery_node clause counts a dispatched order: a robot is bound for the
-// slot. A pre-dispatch order (pending, queued) counts only through the rows it
-// holds, which the reservation clause already reads: an order that holds the slot
-// soft-reserves it. One that holds nothing is a choice it will make again when it
-// is acquired (asIntent), and counting it hid the slot from the store selector
-// and from a dig's parking. The demo wedge of 2026-10-07 was exactly this: parked
-// swap returns that held nothing still named empty mouths, a dwelling dig could
-// not park its blocker, and the market could not drain.
+// slot": no stranger's hard claim, no bin, no stranger's active slot reservation
+// (the claim door's own test, exclusive per node, so a chooser that skips it
+// offers a slot whose claim is refused while the holder holds it), and no other
+// live order past pre-dispatch naming it as delivery_node. A pre-dispatch order
+// counts only through the rows it holds: it chooses again when acquired.
+// alias is the candidate node's alias; ownerExpr is the asking order's id (a
+// placeholder such as "$2"), exempt from every clause; 0 exempts nobody. The
+// store selector and the dig's shuffle walk (TakeableSlotsInGroup) both ask it.
+// PIN: TestSlotSpokenFor_AParkedOrderThatOnlyNamesASlotDoesNotHoldIt
 func SlotTakeableSQL(alias, ownerExpr string) string {
 	return slotTakeable(alias, ownerExpr, "")
 }
 
 // slotTakeable is SlotTakeableSQL with one stranger's promise set aside:
 // pendingHolderExpr's pending slot reservation, and that holder naming the slot
-// as its delivery_node, do not count. "" sets nothing aside. The dig walk's read
-// asks it for a slot a ranked take could have (TakeableSlotsInGroup).
+// as its delivery_node, do not count. "" sets nothing aside. TakeableSlotsInGroup
+// asks it for a slot a ranked take could have, PaperSlotsInGroup for a paper slot.
 func slotTakeable(alias, ownerExpr, pendingHolderExpr string) string {
 	exceptHolder := ""
 	if pendingHolderExpr != "" {
@@ -549,16 +370,12 @@ func slotNotHardClaimedSQL(alias, ownerExpr string) string {
 }
 
 // SlotHeldByStrangerSQL is the part of SlotTakeableSQL that says another order
-// holds the slot: a stranger's hard claim on it, or a stranger's active slot
-// reservation on it. It is built from the same two clauses, so the two cannot
-// disagree.
-//
-// It leaves out SlotTakeableSQL's other two clauses on purpose. A chooser that
-// asks this instead has its own answer to them: loader placement judges a bin on
-// the node by who is lifting it, and for a loader a live order that only names
-// the node does not hold it (the first to claim goes, CheckDropoffCapacity).
-//
-// alias and ownerExpr are as SlotTakeableSQL's; an owner of 0 exempts nobody.
+// holds the slot: a stranger's hard claim or active slot reservation, built from
+// the same two clauses. It leaves out the bin and delivery_node clauses for a
+// chooser with its own answer to them: loader placement judges a bin on the node
+// by who is lifting it, and for a loader a live order that only names the node
+// does not hold it (the first to claim goes, CheckDropoffCapacity). alias and
+// ownerExpr are as SlotTakeableSQL's; an owner of 0 exempts nobody.
 func SlotHeldByStrangerSQL(alias, ownerExpr string) string {
 	return fmt.Sprintf(`(NOT %s OR %s)`,
 		slotNotHardClaimedSQL(alias, ownerExpr),
@@ -592,23 +409,15 @@ func SlotSpokenForByStranger(db *sql.DB, nodeID, owner int64) (bool, error) {
 	return spoken, nil
 }
 
-// TakeableSlotsInGroup returns the ids of every node in a group's shuffle pool —
-// its direct children and the slots of its lanes — that SlotTakeableSQL admits
-// for owner. One statement for the whole group, so a caller walking many
-// candidates reads availability once rather than once per candidate.
-//
-// It answers availability only. Enabled, synthetic, lane-being-dug, burial,
-// entombing and accessibility are the caller's rules and are not applied here.
-//
-// AND THE SLOTS A RANKED TAKE COULD HAVE (C2b A.3, Rule 2 ⚖; P0 ruling Q2). A
-// slot that would be takeable but for one stranger's PENDING slot reservation —
-// a promise, no claim, no bin, held by an order not yet sent to the fleet (a
-// sent one is a robot coming, whatever state its row is in) — comes back with
-// Free false and its holder, and
-// the demand that holder presents at a rank comparison (the same columns
-// orders.LoadDemandRank reads). The caller decides with DemandRank.Outranks
-// whether its own demand may take it; this read does not rank. Same statement,
-// +0. A slot that is neither free nor held only by a promise is absent.
+// TakeableSlotsInGroup returns, by node id, every node of a group's shuffle pool
+// (its direct children and the slots of its lanes) that SlotTakeableSQL admits
+// for owner, in one statement for the group. It answers availability only:
+// enabled, synthetic, lane-being-dug, burial, entombing and accessibility are
+// the caller's rules. A slot takeable but for one stranger's pending slot
+// reservation, held by an order not yet sent to the fleet, comes back with Free
+// false, its Holder and the holder's demand rank (orders.LoadDemandRank's
+// columns); the caller decides with DemandRank.Outranks whether it may take it.
+// A slot neither free nor held only by such a promise is absent.
 func TakeableSlotsInGroup(db *sql.DB, groupID, owner int64) (map[int64]SlotTake, error) {
 	rows, err := db.Query(`
 		SELECT n.id, (`+SlotTakeableSQL("n", "$2")+`),
@@ -660,12 +469,11 @@ type SlotTake struct {
 }
 
 // LaneForNode returns the LANE node that directly parents nodeID, or (nil, nil)
-// if nodeID is not a direct child slot of a lane. A one-hop parent walk (§8): a
-// lane is modeled as a LANE-class node whose direct children are its
-// depth-ordered slots, so a node's lane is its parent exactly when that parent is
-// a LANE. Group-direct nodes, staging, and a lane node itself return (nil, nil) —
-// they take no mouth exclusion. AuditLaneGeometry flags single-file geometry this
-// walk cannot see.
+// if nodeID is not a direct child slot of a lane: a lane is a LANE-class node
+// whose direct children are its depth-ordered slots, so the walk is one hop.
+// Group-direct nodes, staging and a lane node itself return (nil, nil) and take
+// no mouth exclusion. AuditLaneGeometry flags single-file geometry this walk
+// cannot see.
 func LaneForNode(db *sql.DB, nodeID int64) (*Node, error) {
 	n, err := Get(db, nodeID)
 	if err != nil {
@@ -686,11 +494,11 @@ func LaneForNode(db *sql.DB, nodeID int64) (*Node, error) {
 
 // LaneOf is LaneForNode for a node the caller already holds: the same walk from
 // n's own ParentID, so one read (the parent's) where LaneForNode makes two, and
-// none for a node with no parent. n must be a whole row as the doors read it
-// (Get, GetByName, GetByDotName, ListChildren: every scan of SelectCols), never a
+// none for a node with no parent. n should be a whole row as the doors read it
+// (Get, GetByName, GetByDotName, ListChildren: every scan of SelectCols), not a
 // node built by hand, which carries no ParentID and would read as no lane.
-// LaneForNode keeps its own two reads, so the agreement pin
-// (TestLaneOf_AgreesWithLaneForNode, dot_names_test.go) compares two walks.
+// LaneForNode keeps its own two reads, so the agreement test compares two walks.
+// PIN: TestLaneOf_AgreesWithLaneForNode
 func LaneOf(db *sql.DB, n *Node) (*Node, error) {
 	return LaneOfWith(n, func(id int64) (*Node, error) { return Get(db, id) })
 }
@@ -728,23 +536,15 @@ func GroupOf(db *sql.DB, nodeID int64) (*Node, error) {
 	return n, err
 }
 
-// AuditLaneGeometry returns human-readable warnings about single-file lane
-// geometry that LaneForNode's one-hop parent walk cannot see, so a misconfigured
-// scene is loud at startup rather than silently ungated (§8). Two smells:
-//
-//  1. A real (non-synthetic) node with a depth other than 1 whose parent is
-//     NOT a LANE — it is tiered like a lane slot but hangs off a group
-//     directly, so it never gets a mouth exclusion (the "NGRP-direct
-//     single-file" case). Depth 1 is a flat position (plantspec's rule), and
-//     every node write keeps a depth directly under a group at 1
-//     (nodes.flattenOffLaneSQL, v177), so under a group only a row written
-//     another way can draw this.
-//  2. A LANE nested directly under another LANE — the one-hop walk stops at the
-//     inner lane and never reaches the outer, so the deeper slots stay ungated
-//     (the "deep-nested" case).
-//
-// It is a diagnostic only: it changes nothing, and an empty result means the
-// scene is fully walkable. Callers log each line at boot.
+// AuditLaneGeometry returns warnings about single-file lane geometry that
+// LaneForNode's one-hop walk cannot see, so a misconfigured scene is loud at
+// boot rather than silently ungated. Two smells: a real node with a depth other
+// than 1 under a parent that is not a LANE, tiered like a lane slot but with no
+// mouth exclusion (depth 1 is a flat position, plantspec's rule, and every node
+// write keeps a depth directly under a group at 1, flattenOffLaneSQL); and a
+// LANE nested directly under a LANE, whose slots the walk does not reach. It
+// changes nothing, and an empty result means the scene is fully walkable. The
+// boot logs each line.
 func AuditLaneGeometry(db *sql.DB) ([]string, error) {
 	var warnings []string
 
@@ -798,28 +598,15 @@ func AuditLaneGeometry(db *sql.DB) ([]string, error) {
 	return warnings, nested.Err()
 }
 
-// AuditLaneDepths returns startup warnings about lane children that HOLD A BIN
-// but have no depth. Nothing in the runtime path forbids one: plantspec rejects
-// Depth <= 0 for a spec'd slot (plantspec.validate), but ListLaneSlots filters
-// nothing and a scene can be edited outside the spec.
-//
-// This exists because of the ruling in laneBlockerPredicate. A depth-less
-// sibling is IGNORED — it is not a depth-ordered slot, so it cannot be in front
-// of anything — which was the majority reading and is now the only one. That
-// ruling is almost certainly right, and it is also unfalsifiable from inside the
-// code: if the geometry never occurs, the ruling costs nothing and this audit
-// never fires; if it does occur, a bin is sitting in a lane and NOTHING in the
-// system will ever treat it as being in the way. The two spellings used to
-// disagree about that case silently. Turning the silence into a boot warning is
-// the cheap half of the fix.
-//
-// It filters neither is_synthetic nor enabled, deliberately: the reachability
-// predicate filters neither, and this audit's whole job is to have exactly the
-// same reach as the thing it is auditing.
-//
-// A diagnostic only — it changes nothing, and an empty result means no lane is
-// holding inventory the reachability reader cannot see. Callers log each line at
-// boot.
+// AuditLaneDepths returns boot warnings about lane children that hold a bin but
+// have no depth. Nothing in the runtime path forbids one: plantspec refuses a
+// spec'd slot's depth <= 0 (plantspec.Plant.Validate), but a scene can be edited
+// outside the spec. Reachability ignores a depth-less sibling
+// (helpers.LaneBlockerPredicate), so such a bin stands in a lane and nothing
+// treats it as in the way; this makes that geometry loud. It filters neither
+// is_synthetic nor enabled, as the reachability predicate filters neither, so
+// it has the same reach as what it audits. It changes nothing, and the boot
+// logs each line.
 func AuditLaneDepths(db *sql.DB) ([]string, error) {
 	rows, err := db.Query(`
 		SELECT n.name, ln.name, COUNT(b.id)

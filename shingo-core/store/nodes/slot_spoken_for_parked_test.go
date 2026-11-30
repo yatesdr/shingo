@@ -60,21 +60,16 @@ func namingOrder(t *testing.T, db *store.DB, uuid string, status protocol.Status
 	return o.ID
 }
 
-// TestSlotSpokenFor_AParkedOrderThatOnlyNamesASlotDoesNotHoldIt is the demo
-// wedge's read (C2b, 2026-10-07 runs on 62666564).
+// TestSlotSpokenFor_AParkedOrderThatOnlyNamesASlotDoesNotHoldIt pins that a
+// pre-dispatch order counts only through the rows it holds: a queued order that
+// only names a slot as delivery_node (a parked swap return, whose parkPair
+// released its slot) does not hold it; one that soft-reserves it does, and so
+// does a dispatched one naming it.
 //
-// A parked swap return holds nothing: parkPair released its slot with every
-// other holding. Its delivery_node still names the empty mouth intake chose, and
-// asIntent does not change that: it re-chooses the step, lands on the slot the
-// order already names, and writes nothing. Counted as spoken for, that slot was
-// missing from a dwelling dig's parking (SlotTakeableSQL, through
-// TakeableSlotsInGroup), and so were the slots in front of it
-// (EntombsASpokenForSlotSQL, through SlotsThatWouldEntombASpokenForSlot): the dig
-// stood under no-shuffle-slot and the market could not drain.
-//
-// A pre-dispatch order counts only through the rows it holds. One that holds the
-// slot soft-reserves it, and the reservation clause counts that. Once dispatched,
-// naming the slot still counts.
+// Scar: in a demo run such a slot, counted as spoken for, was missing from a
+// dwelling dig's parking (SlotTakeableSQL, through TakeableSlotsInGroup), and so
+// were the slots in front of it (EntombsASpokenForSlotSQL): the dig stood under
+// no-shuffle-slot and the market could not drain.
 func TestSlotSpokenFor_AParkedOrderThatOnlyNamesASlotDoesNotHoldIt(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

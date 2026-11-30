@@ -33,10 +33,13 @@ func wantDepth(t *testing.T, step string, got *int, want int) {
 }
 
 // TestNodeLeavingALaneIsAFlatPosition: a depth is a slot's place in a LANE. A
-// slot moved out of its lane into the group's direct section stands at depth 1,
-// as a flat position (the Nodes page sends no position there, and the old
-// depth used to stay: SPR's AMR Supermarket kept 1-9 for five months). Moved
-// back into a lane at a position it takes that position; loose it has none.
+// slot moved out of its lane into the group's direct section (the Nodes page
+// sends no position there) stands at depth 1, a flat position. Moved back into
+// a lane at a position it takes that position; loose it has none.
+//
+// Scar: the depth outlived the lane. SPR's AMR Supermarket kept depths 1-9 for
+// five months after its lane went, and storage ranks a flat group's spots by
+// depth (binresolver.candidateBetter), so the group filled in that fixed order.
 func TestNodeLeavingALaneIsAFlatPosition(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -83,8 +86,8 @@ func TestNodeFormOutOfALaneIsAFlatPosition(t *testing.T) {
 }
 
 // TestDeleteGroupLeavesNoDepth: a group deleted with its lane unparents the
-// lane's slots, and a loose node has no depth (the delete cleared the old
-// depth property and left the column).
+// lane's slots, and a loose node has no depth: DeleteGroup clears the depth
+// column as well as the old depth property.
 func TestDeleteGroupLeavesNoDepth(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

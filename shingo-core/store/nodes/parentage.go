@@ -9,21 +9,14 @@ import (
 	"shingocore/store/internal/nodetree"
 )
 
-// The parentage guard: a node tree cannot be made into a node graph.
-//
-// WHY IT IS HERE AND NOT IN THE READERS. Every recursive walk over
-// nodes.parent_id — the inheritance lookups, the group-scoped finders, the
-// boundary sum — recurses until the chain runs out, so a cycle makes them run
-// forever. There are seven of them and none is cycle-safe (see the nodetree
-// package doc). Hardening seven readers against bad data is the expensive,
-// incomplete answer; the cheap, complete one is upstream, where the bad data
-// would be written. A cycle that cannot be created does not have to be survived.
-//
-// WHAT IS DELIBERATELY NOT HERE: any repair for a cycle that already exists in a
-// database. Detection at write time makes new ones impossible; pre-existing
-// corruption is an operator/SQL matter, and an auto-repair would have to guess
-// which edge in the loop was the mistake. CENSUS-mg1-queries-2026-08-17.sql
-// carries a read-only query so a plant can be checked.
+// The parentage guard: a node tree cannot be made into a node graph. Every
+// recursive walk over nodes.parent_id (the inheritance lookups, the
+// group-scoped finders, the boundary sum) recurses until the chain runs out,
+// and none but this guard's bounded walk is cycle-safe (nodetree), so a cycle
+// makes them run forever. Refusing the cycle where it would be written is cheaper and more
+// complete than hardening every reader. Nothing here repairs a cycle already in
+// a database: an auto-repair would have to guess which edge in the loop was the
+// mistake, so existing corruption is a matter for an operator and SQL.
 
 // MaxNodeDepth bounds the ancestor walk the guard performs, in HOPS up the
 // parent chain — not to be confused with nodes.depth, which is a slot's position
@@ -69,22 +62,15 @@ func IsParentCycle(err error) bool {
 	return errors.As(err, &pce)
 }
 
-// CheckParentage refuses a parent assignment that would create a loop.
-//
-// Called by every write that sets a non-null parent_id — Update and SetParent,
-// which is every live path between them (Reparent goes through SetParent, and
-// Create cannot cycle: a node's id does not exist when its parent is chosen, so
-// it can be nobody's ancestor).
-//
-// THE CHECK IS "IS THE PROPOSED PARENT ALREADY BELOW ME", asked by walking UP
-// from the parent. Walking down from the node would mean enumerating a whole
-// subtree; walking up is one chain, bounded, and it terminates at the root in
-// the overwhelmingly common case where there is no cycle at all.
-//
-// A read failure REFUSES rather than allows. "The rules say no" and "we could
-// not find out" are different answers, but only one of them is safe to guess at
-// here: letting a write through on a query that failed is how the corruption
-// this exists to prevent gets in.
+// CheckParentage refuses a parent assignment that would create a loop. Update
+// and SetParent call it, the two writes that set a non-null parent_id on an
+// existing node (Reparent goes through SetParent; Create cannot cycle, since a
+// new node's id is nobody's ancestor yet). It asks whether the proposed parent
+// is already below the node by walking UP from the parent: one bounded chain,
+// ending at the root when there is no cycle, where walking down would list a
+// whole subtree. A read failure refuses rather than allows: a write let through
+// on a failed query is how the corruption this prevents gets in.
+// PIN: TestParentage_TwoNodeCycleRefused, TestParentage_DeepCycleRefused
 func CheckParentage(db *sql.DB, nodeID, parentID int64) error {
 	if nodeID == 0 || parentID == 0 {
 		return nil

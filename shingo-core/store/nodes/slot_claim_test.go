@@ -24,7 +24,7 @@ func mkSlotOrder(t *testing.T, sdb *sql.DB, uuid string) int64 {
 
 // mkSlotHolder is an order that ends the test holding a confirmed slot claim, so
 // it is built as the hand holds it: resting pending with its ask open, the
-// create in flight (C1.5: holds-at-rest exempts an order Core is asking for).
+// create in flight (holds-at-rest exempts an order Core is asking for).
 func mkSlotHolder(t *testing.T, db *store.DB, uuid string) int64 {
 	t.Helper()
 	id := mkSlotOrderAt(t, db.DB, uuid, protocol.StatusPending)
@@ -50,15 +50,11 @@ func mkSlotNode(t *testing.T, sdb *sql.DB, name string) int64 {
 	return n.ID
 }
 
-// TestClaimSlot_CASSemantics was deleted with nodes.ClaimSlot, and so was
-// TestClaimSlot_RefusesOccupiedSlot: the CAS/owner-idempotency/occupied-refusal behavior
-// now lives on the seatbelted path and is covered by TestConfirmSlotClaim_* below
-// (owner-idempotent heal, refuses-without-reservation, refuses-occupied, one-tx).
+// TestClaimSlot_CASSemantics was deleted with nodes.ClaimSlot; the ConfirmSlotClaim tests cover its rules.
 
-// TestUnclaimOrderSlots releases every slot an order holds — the terminal-cleanup
-// path (mirrors UnclaimOrderBins). Setup uses the sanctioned testdb.ClaimSlotForTest
-// raw claim; the assertion reads claimed_by directly (the deleted ClaimSlot's CAS is
-// no longer available to prove re-claimability).
+// TestUnclaimOrderSlots releases every slot an order holds, as the arrival path
+// does once its bins land. Setup uses the fixture claim testdb.ClaimSlotForTest,
+// and the assertion reads claimed_by directly.
 func TestUnclaimOrderSlots(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -80,8 +76,7 @@ func TestUnclaimOrderSlots(t *testing.T) {
 	}
 }
 
-// TestRace_AcquireSlot_SingleWinner is the Hopkinsville #115/#117 characterization,
-// now at the reservation layer: N orders race to RESERVE the SAME slot
+// TestRace_AcquireSlot_SingleWinner: N orders race to RESERVE the SAME slot
 // concurrently — exactly one wins via uq_reservations_slot_active, the rest get a
 // clean ErrReservationConflict (and re-resolve elsewhere). Run under -race; the slot
 // reservation index is the single-winner guarantee (ClaimSlotTx then confirms it).
@@ -119,8 +114,8 @@ func TestRace_AcquireSlot_SingleWinner(t *testing.T) {
 
 // ── the slot seatbelt (ClaimSlotTx + db.ConfirmSlotClaim) ─────────────────────
 // ClaimSlotTx carries EXISTS(pending slot reservation) on the owner-idempotent CAS +
-// NOT EXISTS bins; ConfirmSlotClaim = claim+confirm in one tx. This is the sole
-// slot-claim path (the un-seatbelted nodes.ClaimSlot was deleted).
+// NOT EXISTS bins; ConfirmSlotClaim = claim+confirm in one tx. It is the
+// slot-claim path.
 
 // TestConfirmSlotClaim_RefusesWithoutReservation: the demoted-CAS seatbelt refuses
 // a slot claim with no pending slot reservation — the slot dual of the bin seatbelt.
@@ -143,7 +138,7 @@ func TestConfirmSlotClaim_RefusesWithoutReservation(t *testing.T) {
 // wedge-heal: a slot already claimed_by the order with its reservation still
 // PENDING (claim committed, confirm didn't) heals on the next ConfirmSlotClaim —
 // owner-idempotent CAS (claimed_by=$order) + the seatbelt satisfied by the pending
-// row. Retains owner-idempotency the brief requires.
+// row.
 func TestConfirmSlotClaim_OwnerIdempotentHeal(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -212,8 +207,8 @@ func seatStagingWithBin(t *testing.T, db *store.DB, prefix string, holder, claim
 
 // TestConfirmSlotClaim_ClearsABinThePlanTakesFirst: the order holds the bin on
 // the node for an earlier pickup of its own, so at its dropoff the node is empty
-// — the keep-staged combined shape. Refused at bcbde0d2, where the claim read the
-// node as it stood.
+// — the keep-staged combined shape. A claim that read the node as it stands
+// would refuse it.
 func TestConfirmSlotClaim_ClearsABinThePlanTakesFirst(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
