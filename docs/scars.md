@@ -230,3 +230,10 @@ At Hopkinsville a scoped need that widened to the plant-wide scan pulled from th
 that names a strict kanban it is not supported at parks under finder-group-fenced and does not fall through to the
 plant-wide scan; CauseFinderSourceMissing follows the same rule for a named source that does not exist.
 Owes a test: a need naming a fenced group with carriers elsewhere in the plant parks fenced and binds nothing.
+
+### dispatch-digs-park-into-each-other
+On the lane-stress rig two digs parked into each other's lanes and stood 2 h 15 min, two loaded robots each refused
+lane-dig-active, 28 orders confirmed against a baseline of 113. Under famine refusing is not free: three digs froze
+with the group's only free space the mouth slots they had emptied, so affordability is asked at plan time
+(plan.DigFits) and a blocker never returns to a dug lane. The pin's doc tells another incident, so this one is here.
+PIN: TestDig_NeverParksIntoALaneAnotherDigIsHolding

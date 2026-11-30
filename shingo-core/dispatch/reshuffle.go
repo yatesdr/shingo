@@ -303,6 +303,7 @@ var ErrNothingInTheWay = errors.New("nothing is in front of the target slot")
 // a dig parks its blockers".
 // PIN: TestDig_NeverParksIntoALaneAnotherDigIsHolding
 // PIN: TestCrossFlow_TwoDigsOneLane_ANeverStarts
+// Scar: dispatch-digs-park-into-each-other
 func findShuffleSlots(db *store.DB, laneID, groupID int64, count int, asker reservations.DigAsker, claimant int64, exclude map[int64]bool) ([]*nodes.Node, error) {
 	return findShuffleSlotsFor(db, laneID, groupID, count, asker, asker.OrderID, claimant, exclude, nil)
 }
