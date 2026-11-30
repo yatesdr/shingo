@@ -1,16 +1,28 @@
 # shellcheck shell=bash
 #
-# gate-lock.sh — one gate per machine at a time. Sourced by scripts/gate.sh
-# (and by scripts/check-gate-lock.sh, which pins it); not run on its own.
+# gate-lock.sh — the machine gate lock, taken only when a run asks for it
+# (GATE_LOCK=1). Sourced by scripts/gate.sh, by the rigs that can hold it
+# (scripts/sim-4x2.sh, scripts/kanban-rig.sh) and by scripts/check-gate-lock.sh,
+# which pins it; not run on its own.
 #
-# WHY. It began (2026-10-06) because several lanes running `gate.sh` at once on
-# a 16 GB laptop exhausted its memory. The laptop now has 63.5 GB, so memory is
-# no longer the reason (owner, 2026-11-21): the lock guards the runs whose verdict
-# or timing must be clean (`full`, `full --unscoped`, `race`, proofs, sims, rigs,
-# gate timings), because load-sensitive docker tests and timing studies fail or
-# mislead under a concurrent gate. A parallel lane may skip it (GATE_NO_LOCK=1)
-# for the dev tier and for docker tests of only its own packages, and says so.
-# The heavy steps queue on the lock and the queue says who is in front.
+# WHY IT IS OPT-IN. It began (2026-10-06) as one gate per machine, because
+# several lanes running `gate.sh` at once on a 16 GB laptop exhausted its
+# memory. On 2026-11-21, the laptop at 63.5 GB, the owner kept it for the runs
+# whose verdict or timing had to be clean (`full`, `full --unscoped`, `race`,
+# proofs, sims, rigs, gate timings), and a parallel lane skipped it with
+# GATE_NO_LOCK=1 for its dev tier and own-package docker runs. On 2026-11-29
+# the owner took it off by default ("release the lock", "we can always
+# reinstitute if we need it"): memory, its reason, is gone, and a timed run is
+# kept clean without it by the timing flag, which refuses every heavy gate mode
+# beside a `gatetime run`, lock or no lock (scripts/gate-timing.sh).
+#
+# So gate_lock_acquire takes the lock only with GATE_LOCK=1; without it, it
+# returns at once, says nothing and touches nothing (check-gate-lock.sh case 8).
+# GATE_NO_LOCK=1 skips the lock even beside GATE_LOCK=1. Opt in for a timing
+# study or a run you want alone. It is alone only among the runs that opted in
+# too: they queue on it, and the queue says who is in front, but a run without
+# GATE_LOCK=1 neither waits for it nor is waited for. Everything below is the
+# mechanism as it was, kept whole, so GATE_LOCK=1 on every run reinstates it.
 #
 # WHERE. A directory in the clone's git COMMON dir —
 # `$(git rev-parse --git-common-dir)/gate.lock` — so every worktree of a clone
@@ -35,8 +47,11 @@
 #
 # NESTED RUNS. The holder exports GATE_LOCK_HELD=<token>. A gate started with
 # that token in its environment, while the lock's owner carries the same token,
-# is part of the holder's run and does not wait on itself. A token that does not
-# match (a stale export in some shell) is ignored and the run queues normally.
+# is part of the holder's run and does not wait on itself; it joins whether or
+# not it carries GATE_LOCK=1 itself, since the holder opted in for its whole
+# run. A token that does not match (a stale export in some shell) is ignored,
+# and the run goes on as any other: it queues with GATE_LOCK=1, and starts at
+# once without it.
 #
 # A NESTED RUN KEEPS THE HEARTBEAT TOO, FOR AS LONG AS IT LIVES: a live gate
 # under the holder's token counts as the holder (R47, brief A2 step 3). The run
@@ -60,14 +75,14 @@
 # lock-status prints, removed when the run releases (_gate_lock_join).
 #
 # Knobs (seconds unless noted), mostly for the pin's short windows:
+#   GATE_LOCK=1          take the lock (unset, or any other value: not taken)
+#   GATE_NO_LOCK=1       never take it, even with GATE_LOCK=1
 #   GATE_LOCK_DIR        lock directory (default: <git common dir>/gate.lock)
 #   GATE_LOCK_HEARTBEAT  heartbeat interval              (20)
 #   GATE_LOCK_STALE      heartbeat age that frees a lock (120)
 #   GATE_LOCK_POLL       how often a waiter retries      (2)
 #   GATE_LOCK_REPORT     how often a waiter says who it waits for (60)
 #   GATE_LOCK_TIMEOUT    give up after this long; 0 = wait forever (0)
-#   GATE_NO_LOCK=1       skip the lock, loudly (lanes: dev tier and own-package
-#                        docker runs only; never a run that must be clean)
 
 gate_lock_dir() {
   if [ -n "${GATE_LOCK_DIR:-}" ]; then
@@ -135,7 +150,7 @@ gate_lock_status() {
   local d age
   d="$(gate_lock_dir)"
   if [ ! -d "$d" ]; then
-    echo "gate lock: free ($d)"
+    echo "gate lock: free ($d); a gate takes it only with GATE_LOCK=1"
     return 0
   fi
   age="$(_gate_lock_age "$d")"
@@ -223,20 +238,19 @@ _gate_lock_join() {
                           </dev/null >/dev/null 2>&1 & echo $!)"
 }
 
-# gate_lock_acquire STEPS — block until this run holds the lock (or is nested
-# inside a run that does). Returns 1 only on GATE_LOCK_TIMEOUT.
+# gate_lock_acquire STEPS — with GATE_LOCK=1, block until this run holds the
+# lock (or is nested inside a run that does); without it, return at once,
+# touching nothing, unless nested in a run that holds it (WHY IT IS OPT-IN,
+# NESTED RUNS, above). Returns 1 only on GATE_LOCK_TIMEOUT.
 gate_lock_acquire() {
   local steps="$1" d
   if [ "${GATE_NO_LOCK:-}" = 1 ]; then
-    {
-      echo "################################################################"
-      echo "# GATE_NO_LOCK=1 — RUNNING WITHOUT THE MACHINE GATE LOCK."
-      echo "# For a lane's dev tier or own-package docker run only; a run whose"
-      echo "# verdict or timing must be clean keeps the lock. Say so in your report."
-      echo "################################################################"
-    } >&2
+    [ "${GATE_LOCK:-}" = 1 ] && echo "gate lock: not taken (GATE_NO_LOCK=1 overrides GATE_LOCK=1)" >&2
     return 0
   fi
+  # Not asked for and no holder's token to join: nothing to do, not even a
+  # git call to find the lock (each process is dear on the Windows host).
+  [ "${GATE_LOCK:-}" = 1 ] || [ -n "${GATE_LOCK_HELD:-}" ] || return 0
   d="$(gate_lock_dir)"
 
   if [ -n "${GATE_LOCK_HELD:-}" ] && [ -d "$d" ] \
@@ -245,6 +259,8 @@ gate_lock_acquire() {
     _gate_lock_join "$d" "$steps"
     return 0
   fi
+  # A stale token, and this run did not ask for the lock: it runs without it.
+  [ "${GATE_LOCK:-}" = 1 ] || return 0
 
   local stale="${GATE_LOCK_STALE:-120}" poll="${GATE_LOCK_POLL:-2}"
   local report="${GATE_LOCK_REPORT:-60}" timeout="${GATE_LOCK_TIMEOUT:-0}"

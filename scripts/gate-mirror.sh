@@ -8,8 +8,8 @@
 # editing the Windows worktree; the mirror is a copy the gate owns.
 #
 # TWO HALVES IN ONE FILE. scripts/gate.sh sources it for the caller's half
-# (mirror_route, after the gate lock is taken). The Linux side runs it as a
-# script with the worktree as its working directory,
+# (mirror_route, after the gate lock, when the run takes it). The Linux side
+# runs it as a script with the worktree as its working directory,
 #     bash scripts/gate-mirror.sh linux-run .gate/mirror/spec
 # reading the worktree's own copy through /mnt/c: one wsl.exe crossing a gate.
 #
@@ -20,8 +20,9 @@
 #   GATE_SIDE=windows   the Windows side, as before this file existed
 #   GATE_SIDE=linux     the Linux side, or FAILED (no fallback)
 # The light modes stay on the caller's side: fmt is the pre-push hook's and
-# must never wait, and a sync needs the gate lock; scope, order, cachescope and
-# lock-status only read, and describe the side they run on.
+# must never wait, on a sync or on the gate lock a run may take (GATE_LOCK=1);
+# scope, order, cachescope and lock-status only read, and describe the side
+# they run on.
 # Off Windows (CI, the houseserver, a shell inside WSL) nothing here applies.
 #
 # THE MIRROR IS THE WORKING TREE. Its content is the tree `git add -A` would
@@ -65,15 +66,19 @@
 # mirror whose worktree is gone is removed by the next sync from any other
 # worktree (mirror_orphans).
 #
-# ONE GATE LOCK ACROSS BOTH SIDES. The caller takes the lock in the Windows
-# clone's git common dir as before; the mirror's gate is its nested run
-# (GATE_LOCK_HELD, GATE_LOCK_DIR through /mnt/c), and keeps the lock's heartbeat
-# too while it runs: a SIGKILLed caller (no EXIT trap) leaves the lock held by
-# the gate still running, never free beside it (R47: scripts/gate-lock.sh,
-# NESTED RUNS; check-gate-mirror.sh case 13). An interrupted caller (INT, TERM)
-# stops the mirror's gate and releases (mirror_on_exit). The mirror records the
-# lock and timing flag paths in its config, so a gate started by hand inside it
-# takes the same lock, never a private one (gate.sh reads them at its top).
+# ONE GATE LOCK ACROSS BOTH SIDES, WHEN A RUN TAKES ONE. The lock is opt-in
+# (GATE_LOCK=1, owner 2026-11-29: scripts/gate-lock.sh). A caller that takes it
+# takes it in the Windows clone's git common dir; the mirror's gate is its
+# nested run (GATE_LOCK_HELD and GATE_LOCK, in the spec with the caller's other
+# GATE_* exports, mirror_write_spec; GATE_LOCK_DIR through /mnt/c), and keeps
+# the lock's heartbeat too while it runs: a SIGKILLed caller (no EXIT trap)
+# leaves the lock held by the gate still running, never free beside it (R47:
+# scripts/gate-lock.sh, NESTED RUNS; check-gate-mirror.sh case 13). An
+# interrupted caller (INT, TERM) stops the mirror's gate and releases
+# (mirror_on_exit). The mirror records the lock and timing flag paths in its
+# config, so a gate started by hand inside it with GATE_LOCK=1 takes the same
+# lock, never a private one, and every gate there reads the caller's timing
+# flag (gate.sh reads them at its top).
 #
 # THE TOOLS. The Linux side's gate sources ~/gate-tools/env.sh (lane wsl's
 # setup writes it: the pinned go, golangci-lint and node, GOTOOLCHAIN=local).
@@ -181,7 +186,8 @@ _mirror_linux() {
 }
 
 # mirror_on_exit — from gate.sh's EXIT trap: an interrupted caller stops the
-# mirror's gate too, rather than leaving it running without the lock.
+# mirror's gate too, rather than leaving it running with no caller (and, when
+# the run took the gate lock, without it).
 mirror_on_exit() {
   [ -n "$MIRROR_INNER_PID" ] || return 0
   local pid=""
@@ -194,9 +200,10 @@ mirror_on_exit() {
   MIRROR_INNER_PID=""
 }
 
-# mirror_route ARGS — where this gate runs, called by gate.sh once the gate lock
-# is held. Sets gate_side_note, and MIRROR_RC when the gate was decided here
-# (the Linux side ran it, or it failed before any step).
+# mirror_route ARGS — where this gate runs, called by gate.sh after the gate
+# lock (held, when the run takes it). Sets gate_side_note, and MIRROR_RC when
+# the gate was decided here (the Linux side ran it, or it failed before any
+# step).
 mirror_route() {
   MIRROR_RC="" gate_side_note=""
   if [ -n "${GATE_IN_MIRROR:-}" ]; then mirror_inner; return; fi
@@ -330,9 +337,9 @@ mirror_tree() {
 # A2), so this should almost never prune. The tips the mirror was last
 # sent stay so the next incremental bundle still cuts: a refused sync has moved
 # the refs (mirror_carry) without them. mirror_bundle's full fallback stays for
-# any other loss. The hour is for a gate run beside this one (GATE_NO_LOCK=1)
-# whose sync is writing objects nothing reaches yet. Pinned by
-# scripts/check-gate-mirror.sh case 14.
+# any other loss. The hour is for a gate run beside this one (the gate lock is
+# opt-in, GATE_LOCK=1) whose sync is writing objects nothing reaches yet.
+# Pinned by scripts/check-gate-mirror.sh case 14.
 #
 # THE SIZE IS READ AT MOST ONCE AN HOUR. git count-objects is one process more,
 # and on the loaded Windows host each costs 0.1-0.7 s against about twelve in a
@@ -458,7 +465,8 @@ mirror_bundle() {
 # and gate_timing_dir put them: GATE_LOCK_DIR / GATE_TIMING_DIR, else the
 # clone's common dir), the gate's arguments, and the caller's exported GATE_*
 # and SHINGO_* settings (paths that name a file on this side in C:/ form, for
-# wslpath there).
+# wslpath there). GATE_LOCK and GATE_LOCK_HELD among them, so a run that took
+# the gate lock is one lock on both sides (check-gate-mirror.sh case 1).
 mirror_write_spec() {
   # Under set -u, ${ref@a} of a GATE_* or SHINGO_* name that is an empty array
   # fails as unset. None is one today (GATE_EXEC_ARGS was, until the record-only

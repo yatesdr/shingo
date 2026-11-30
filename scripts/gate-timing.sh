@@ -8,9 +8,10 @@
 # `<git common dir>/gate.timing` (GATE_TIMING_DIR names another), whose `owner`
 # file names the holder and whose `heartbeat` it touches every few seconds. A
 # gate that started beside a timed run would be load in the timing, and the
-# gate lock cannot stop it: GATE_NO_LOCK=1 skips the lock. So every heavy mode
-# refuses to start while the flag is held, GATE_NO_LOCK=1 included, and names
-# the holder. The timed run's own gate passes: gatetime hands its command the
+# gate lock cannot stop it: a gate takes the lock only with GATE_LOCK=1, and
+# GATE_NO_LOCK=1 skips it even then (scripts/gate-lock.sh). So every heavy mode
+# refuses to start while the flag is held, lock or no lock, and names the
+# holder. The timed run's own gate passes: gatetime hands its command the
 # flag's token in GATE_TIMING_TOKEN. A flag whose heartbeat is older than
 # GATE_TIMING_STALE seconds (120) belongs to a run that died, or to a machine
 # that slept; the gate says so and goes on. fmt, scope, order, cachescope and

@@ -3,7 +3,10 @@
 # inputs: scripts/gate*.sh scripts/golangci-run.sh scripts/check-gate-mirror.sh
 # side: linux
 # check-gate-mirror.sh — pins scripts/gate-mirror.sh, the gate's Linux side:
-# a worktree's gate runs in a mirror that IS its working tree, under one lock.
+# a worktree's gate runs in a mirror that IS its working tree, under one lock
+# when the run takes it. The fixture's gates take it (GATE_LOCK=1, opt-in since
+# 2026-11-29: scripts/gate-lock.sh), since the lock across both sides is what
+# several cases pin.
 #
 # A fixture clone with a worktree, and its own copy of the gate scripts, runs
 # real gates (simvet, which runs no go on a tree without sim files; test once).
@@ -16,7 +19,8 @@
 #      ignored file is copied, a tracked-but-ignored one and the exec bit are,
 #      HEAD, its branch, upstream, origin/main and tags are the worktree's;
 #      the sentence names the Linux side and the worktree's tree id; the gate
-#      ran nested under the caller's lock, with the Linux side's env sourced
+#      ran nested under the caller's lock, with the Linux side's env sourced,
+#      and the spec carried the caller's GATE_LOCK=1 and its token across
 #   2. a no-change sync and a one-file change keep the other files' mtimes
 #      and the mirror's own .gate (its steps log, each run's kept logs), and a
 #      deletion propagates
@@ -80,6 +84,9 @@ export GATE_STEPS_LOG=
 # Case 17: where the fixture's tier_test.go writes the tier its binary read.
 export GATE_FIXTURE_TIER="$TMP/tier"
 export GATE_LOCK_HEARTBEAT=1 GATE_LOCK_STALE=4 GATE_LOCK_POLL=0.3 GATE_LOCK_REPORT=1 GATE_LOCK_TIMEOUT=20
+# The fixture's gates take the lock (opt-in): one lock across both sides is
+# what cases 1, 9 and 13 pin.
+export GATE_LOCK=1
 export GIT_AUTHOR_NAME=pin GIT_AUTHOR_EMAIL=pin@example.invalid GIT_COMMITTER_NAME=pin GIT_COMMITTER_EMAIL=pin@example.invalid
 printf 'touch %q\n' "$TMP/env-sourced" >"$GATE_LINUX_ENV"
 
@@ -166,6 +173,12 @@ echo "$out" | grep -q "^Gate: sim compile\. Ran on the Linux side (the WSL mirro
   || fail "first sync: the sentence does not name the Linux side and the tree ${want:0:12}: $out"
 [ -e "$TMP/env-sourced" ] || fail "the mirror's gate did not source the Linux side's env (GATE_LINUX_ENV)"
 [ -e "$GATE_LOCK_DIR" ] && fail "the caller's lock was left behind"
+# The opt-in and the token travel in the spec (mirror_write_spec), so a run that
+# took the lock is one lock on both sides, whatever the Linux side inherits.
+grep -qx 'export GATE_LOCK=1' "$W/.gate/mirror/spec" 2>/dev/null \
+  || fail "the spec did not carry the caller's GATE_LOCK=1 to the Linux side: $(grep GATE_LOCK "$W/.gate/mirror/spec" 2>&1)"
+grep -q '^export GATE_LOCK_HELD=.' "$W/.gate/mirror/spec" 2>/dev/null \
+  || fail "the spec did not carry the caller's lock token (GATE_LOCK_HELD) to the Linux side: $(grep GATE_LOCK "$W/.gate/mirror/spec" 2>&1)"
 [ "$(git -C "$M" rev-parse HEAD 2>/dev/null)" = "$(w rev-parse HEAD)" ] || fail "the mirror's HEAD is not the worktree's"
 [ "$(git -C "$M" symbolic-ref -q --short HEAD 2>/dev/null)" = topic ] || fail "the mirror is not on the worktree's branch"
 [ "$(git -C "$M" rev-parse -q --verify '@{upstream}' 2>/dev/null)" = "$(w rev-parse '@{upstream}')" ] \

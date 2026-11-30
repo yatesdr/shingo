@@ -85,10 +85,11 @@
 # readiness gate's answer, the gate) before it exits.
 #
 # A run owns the stack: it refuses while shingo-dev has containers running, because its first
-# act is `down -v`. SIM_4X2_REPLACE=1 says the running stack is yours to drop. It takes the gate
-# lock (scripts/gate-lock.sh), so a gate and a run never overlap. INT, TERM or HUP stops the run:
-# it kills what it started (its docker compose included), releases the lock and leaves the stack
-# up.
+# act is `down -v`. SIM_4X2_REPLACE=1 says the running stack is yours to drop. With GATE_LOCK=1
+# it takes the gate lock (scripts/gate-lock.sh), so it and a gate that takes the lock too never
+# overlap; without it (the default since 2026-11-29) it takes none. INT, TERM or HUP stops the
+# run: it kills what it started (its docker compose included), releases the lock if it took it,
+# and leaves the stack up.
 #
 # Env: SIM_4X2_REPLACE, SIM_4X2_NO_BUILD=1 (reuse the images), SIM_4X2_OUT (default
 #      ../sim-4x2-runs/<shape>-<stamp>), SIM_4X2_TICKS (one S1 window, default 40), SHINGO_BIND.
@@ -1398,7 +1399,7 @@ cleanup() {
 # the line's loading back on); the stack stays up. A Windows TerminateProcess runs no trap.
 on_signal() {
   trap '' INT TERM HUP
-  say "SIG$1: the run stops; its children are killed and the gate lock released"
+  say "SIG$1: the run stops; its children are killed and the gate lock, if it took it, released"
   stop_children
   exit "$2"
 }

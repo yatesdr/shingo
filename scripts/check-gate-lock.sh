@@ -2,12 +2,14 @@
 # tier: dev
 # inputs: scripts/gate.sh scripts/gate-lock.sh scripts/gate-timing.sh scripts/check-gate-lock.sh shared/scripts/gatetime/*
 # side: linux
-# check-gate-lock.sh — pins scripts/gate-lock.sh, the one-gate-per-machine
-# lock, and its wiring into scripts/gate.sh.
+# check-gate-lock.sh — pins scripts/gate-lock.sh, the machine gate lock a run
+# takes only when it asks (GATE_LOCK=1), and its wiring into scripts/gate.sh.
 #
 # Every case runs against a PRIVATE lock directory (GATE_LOCK_DIR in a temp
 # dir) with second-scale windows, so this guard neither waits on nor disturbs
-# the real lock — which the gate running it (`gate.sh scripts` / `full`) holds.
+# the real lock — which the gate running it (`gate.sh scripts` / `full`) holds
+# when that gate asked for it. Cases 1-7 pin the mechanism a run opts into, so
+# they run with GATE_LOCK=1; case 8 runs without it, as a gate does by default.
 #
 #   1. acquire writes the owner record; release removes the lock
 #   1b. a bare `wait` in the holder returns (the heartbeat is no job of it)
@@ -19,13 +21,17 @@
 #      lock-status names it, and its release removes its record (R47)
 #   5. `gate.sh fmt` and `gate.sh lock-status` never take the lock
 #   6. while a timed run holds the timing flag (scripts/gate-timing.sh) a heavy
-#      mode refuses and names the holder, GATE_NO_LOCK=1 included; the timed
-#      run's own gate (its token) runs; fmt, scope, order, cachescope and
-#      lock-status never refuse; a stale heartbeat does not refuse; and the
-#      real writer, `gatetime run`, holds the flag gate.sh reads
+#      mode refuses and names the holder, lock or no lock (GATE_LOCK unset,
+#      GATE_LOCK=1, GATE_NO_LOCK=1); the timed run's own gate (its token) runs;
+#      fmt, scope, order, cachescope and lock-status never refuse; a stale
+#      heartbeat does not refuse; and the real writer, `gatetime run`, holds
+#      the flag gate.sh reads
 #   7. a heavy run writes its selection line and stamps its total line, with
 #      the timed run's load under `gatetime run`, and `gatetime compare`
 #      reads four such runs by their selection lines
+#   8. with no GATE_LOCK a run beside a holder neither waits nor touches the
+#      lock, through the library and through gate.sh; GATE_NO_LOCK=1 skips it
+#      even beside GATE_LOCK=1 (owner, 2026-11-29: the lock is opt-in)
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export ROOT
@@ -35,6 +41,9 @@ TMP="$(mktemp -d 2>/dev/null || mktemp -d -t gatelock)"
 trap 'rm -f "$TMP/stop"; touch "$TMP/stop"; sleep 0.5; rm -rf "$TMP"' EXIT
 unset GATE_LOCK_HELD GATE_NO_LOCK GATE_LOCK_TIMEOUT
 export GATE_LOCK_DIR="$TMP/gate.lock"
+# The mechanism's cases ask for the lock, as a run that opts in does; case 8
+# takes GATE_LOCK out of its runs' environment.
+export GATE_LOCK=1
 # The nested gates read a PRIVATE timing flag directory that does not exist
 # (free), never the clone's: this pin runs inside timed gates, whose outer run
 # holds the clone's flag, and every nested gate here was then refused ("gate:
@@ -200,11 +209,14 @@ plant_flag() { # TOKEN HEARTBEAT-AGE-SECONDS
   touch -d "@$(( $(date +%s) - $2 ))" "$GATE_TIMING_DIR/heartbeat"
 }
 plant_flag pin-token 0
-for nolock in "" 1; do
-  out="$(GATE_NO_LOCK=$nolock GATE_MODULES=protocol bash scripts/gate.sh simvet 2>&1)"; rc=$?
+# Lock or no lock: the default (no GATE_LOCK), a run that takes it, and one
+# that skips it beside GATE_LOCK=1.
+for knobs in "GATE_LOCK=" "GATE_LOCK=1" "GATE_LOCK=1 GATE_NO_LOCK=1"; do
+  # shellcheck disable=SC2086 # knobs is a list of assignments
+  out="$(env $knobs GATE_MODULES=protocol bash scripts/gate.sh simvet 2>&1)"; rc=$?
   { [ "$rc" -ne 0 ] && echo "$out" | grep -q 'REFUSED' && echo "$out" | grep -q 'cmd=gatetime run -- the pin'; } \
-    || fail "gate.sh simvet${nolock:+ with GATE_NO_LOCK=1} started beside a timed run (exit $rc): $out"
-  echo "$out" | grep -q '^ok   sim compile' && fail "gate.sh simvet ran its step under the timing flag: $out"
+    || fail "gate.sh simvet with $knobs started beside a timed run (exit $rc): $out"
+  echo "$out" | grep -q '^ok   sim compile' && fail "gate.sh simvet ($knobs) ran its step under the timing flag: $out"
 done
 out="$(GATE_TIMING_TOKEN=pin-token GATE_MODULES=protocol bash scripts/gate.sh simvet 2>&1)"
 echo "$out" | grep -q '^ok   sim compile' || fail "the timed run's own gate (its token) was refused: $out"
@@ -265,8 +277,32 @@ if [ -x "$GT" ]; then
   export GATE_TIMING_DIR="$TMP/gate.timing-free"
 fi
 
+# ── 8. no GATE_LOCK: a run beside a holder neither waits nor touches it ────
+# The lock is opt-in (owner, 2026-11-29). A run that did not ask for it starts
+# at once beside a holder that did, through the library and through gate.sh,
+# says nothing of the lock, and leaves it as it found it: the same owner, no
+# record of its own (joined.*), nothing taken over. GATE_NO_LOCK=1 skips the
+# lock even beside GATE_LOCK=1, as it always has.
+start_holder "opted-in"
+lock_state() { cat "$GATE_LOCK_DIR/owner" 2>/dev/null; ls -A "$GATE_LOCK_DIR" 2>/dev/null; }
+before="$(lock_state)"
+out="$(env -u GATE_LOCK GATE_LOCK_TIMEOUT=2 bash -c '. "$1"; gate_lock_acquire bystander && echo ACQUIRED; gate_lock_release' _ "$LIB" 2>&1)"
+echo "$out" | grep -q '^ACQUIRED$' || fail "with no GATE_LOCK, acquire beside a holder waited for it: $out"
+echo "$out" | grep -q 'gate lock' && fail "with no GATE_LOCK, acquire beside a holder spoke of the lock: $out"
+out="$(env -u GATE_LOCK GATE_MODULES=protocol GATE_LOCK_TIMEOUT=2 bash scripts/gate.sh vet 2>&1)"; rc=$?
+{ [ "$rc" -eq 0 ] && echo "$out" | grep -q '^ok   vet'; } \
+  || fail "with no GATE_LOCK, gate.sh vet beside a holder did not run at once (exit $rc): $out"
+echo "$out" | grep -q 'gate lock' && fail "with no GATE_LOCK, gate.sh vet beside a holder spoke of the lock: $out"
+out="$(GATE_NO_LOCK=1 GATE_LOCK_TIMEOUT=2 bash -c '. "$1"; gate_lock_acquire skipper && echo ACQUIRED; gate_lock_release' _ "$LIB" 2>&1)"
+echo "$out" | grep -q '^ACQUIRED$' || fail "GATE_NO_LOCK=1 beside GATE_LOCK=1 waited for the holder: $out"
+after="$(lock_state)"
+[ "$after" = "$before" ] || fail "a run that did not take the lock changed the holder's: before [$before] after [$after]"
+touch "$TMP/stop"
+wait "$HOLDER_PID"
+[ ! -e "$GATE_LOCK_DIR" ] || fail "lock left behind after case 8"
+
 if [ "$fails" -eq 0 ]; then
-  echo "ok   gate-lock (acquire, wait, SIGKILL takeover, nested, fmt exempt, timing flag, selection and stamps)"
+  echo "ok   gate-lock (acquire, wait, SIGKILL takeover, nested, fmt exempt, timing flag, selection and stamps, opt-in)"
   exit 0
 fi
 exit 1

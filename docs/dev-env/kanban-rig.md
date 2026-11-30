@@ -54,7 +54,7 @@ Both rig stations ship as `lit`. To see the `empty` case (a cart parks against K
 bash scripts/kanban-rig.sh R1      # R1..R6, W, W5, W6, P1..P6
 ```
 
-It refuses while `shingo-dev` is running, because it starts with `down -v`. `KANBAN_RIG_REPLACE=1` says that stack is yours to drop. `KANBAN_RIG_NO_BUILD=1` reuses the images. It takes the gate lock, so a gate and a run never overlap. It seeds with Core stopped, applies the slots' types, runs the injections, collects, prints the verdict and leaves the stack up. The exit code is the verdict's.
+It refuses while `shingo-dev` is running, because it starts with `down -v`. `KANBAN_RIG_REPLACE=1` says that stack is yours to drop. `KANBAN_RIG_NO_BUILD=1` reuses the images. With `GATE_LOCK=1` it takes the gate lock, so it and a gate that takes the lock too never overlap; without it (the default since 2026-11-29) it takes none. It seeds with Core stopped, applies the slots' types, runs the injections, collects, prints the verdict and leaves the stack up. The exit code is the verdict's.
 
 Each run writes under `../kanban-rig-runs/<run>-<stamp>/` (or `KANBAN_RIG_OUT`): the verdict, one PASS or FAIL per criterion; every order over 10 sim-min by id, payload and cause; `cmd/soakstat`'s stranded table and full read; the carts on a window with no door; samples every 30 s of the kanban cards, the windows and the unloader's board; found by place and every cart every 3 s; and the orders and their history, kept past the next run. The header of `scripts/kanban-rig.sh` names each file and what it holds. Sim-minutes here are at the rig's 10x, so one is 6 wall-seconds.
 

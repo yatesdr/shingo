@@ -104,6 +104,9 @@
 #                                         as a whole-repo one
 #
 #   bash scripts/gate.sh lock-status      who holds the machine gate lock, or "free"
+#   GATE_LOCK=1 bash scripts/gate.sh ...  take that lock: wait for, and be waited
+#                                         on by, the runs that take it too (THE
+#                                         GATE LOCK, below)
 #
 #   GATE_SIDE=windows bash scripts/gate.sh ...   from Windows, run on the Windows
 #                                         side, as before the Linux side existed
@@ -111,25 +114,29 @@
 #                                         the Linux side when it is set up, else
 #                                         the Windows side, saying why (below)
 #
-# THE GATE LOCK. Every mode except fmt, scope, order, cachescope and
-# lock-status takes a lock shared by all worktrees of this clone, and a second
-# gate waits for it, printing who holds it. fmt is exempt because the pre-push
-# hook runs it and must never wait. The lock frees itself if the holding gate
-# dies (its heartbeat stops). See scripts/gate-lock.sh. A gate in a worktree's
-# mirror on the Linux side takes the same lock, and keeps its heartbeat while
-# it runs, so a caller killed under it leaves the lock held, not free
-# (scripts/gate-mirror.sh).
+# THE GATE LOCK IS OPT-IN (owner, 2026-11-29). With GATE_LOCK=1, every mode
+# except fmt, scope, order, cachescope and lock-status takes a lock shared by
+# all worktrees of this clone, and a second gate that asked for it too waits,
+# printing who holds it. Without GATE_LOCK=1 a gate neither waits nor touches
+# the lock; GATE_NO_LOCK=1 skips it even beside GATE_LOCK=1. fmt never takes
+# it because the pre-push hook runs it and must never wait. A held lock frees
+# itself if the holding gate dies (its heartbeat stops). See
+# scripts/gate-lock.sh. A gate in a worktree's mirror on the Linux side joins
+# its caller's lock, and keeps its heartbeat while it runs, so a caller killed
+# under it leaves the lock held, not free (scripts/gate-mirror.sh).
 #
-# WHAT KEEPS IT (owner, 2026-11-21): the runs whose verdict or timing must be
-# clean. `full`, `full --unscoped` and `race`; proofs, sims and rigs (they hold
-# it through scripts/gate-lock.sh); any gate-timing measurement; anything that
-# certifies a tip. It began as one gate per machine when a 16 GB laptop ran out
-# of memory under concurrent gates; memory is no longer the reason, load-
-# sensitive docker tests and timing studies are. A parallel lane MAY skip it
-# (GATE_NO_LOCK=1, said in its report) for the dev tier and for docker tests of
-# only the packages it changed (-p 1). A red from an unlocked run that could be
-# load (a timeout, a slow-path assertion, a container start) is re-run alone
-# under the lock before anyone debugs it.
+# WHY IT IS OFF BY DEFAULT. It began (2026-10-06) as one gate per machine, when
+# concurrent gates ran a 16 GB laptop out of memory. On 2026-11-21, the laptop
+# at 63.5 GB, the owner kept it for the runs whose verdict or timing had to be
+# clean (`full`, `full --unscoped`, `race`, proofs, sims, rigs, gate timings),
+# a parallel lane skipping it with GATE_NO_LOCK=1. On 2026-11-29 he took it
+# off by default ("we can always reinstitute if we need it"): its reason,
+# memory, is gone, and a timed run is kept clean without it by the timing flag,
+# which refuses every heavy mode beside a `gatetime run`, lock or no lock
+# (scripts/gate-timing.sh). Opt in with GATE_LOCK=1 for a timing study or a run
+# you want alone; it is alone only among the runs that opted in too. A red that
+# could be load (a timeout, a slow-path assertion, a container start) is worth
+# a re-run with nothing beside it before anyone debugs it.
 #
 
 set -uo pipefail
@@ -1797,8 +1804,8 @@ mkdir -p "$ROOT/.gate" 2>/dev/null || true
 # ── The machine gate lock ─────────────────────────────────────────────────
 # One trap for everything the script must undo on the way out, however it
 # leaves: the two throwaway Postgres servers (step_docker's, step_race's) and
-# the gate lock. INT and TERM exit explicitly so the EXIT trap runs for them
-# too.
+# the gate lock, when the run took it. INT and TERM exit explicitly so the EXIT
+# trap runs for them too.
 . "$ROOT/scripts/gate-lock.sh"
 # golangci_run: golangci-lint with a bounded retry on its lock handoff (step_lint).
 . "$ROOT/scripts/golangci-run.sh"
@@ -1971,13 +1978,15 @@ case "${1:-all}" in
   lock-status) gate_lock_status; gate_timing_status; exit 0 ;;
   vet|modbuild|lint|scripts|test|race|sim|simvet|docker|full|all)
     mirror_prelock || exit 1
-    # The timing flag first, GATE_NO_LOCK=1 or not: a gate beside a timed run
-    # is load in the timing (scripts/gate-timing.sh).
+    # The timing flag first, lock or no lock: a gate beside a timed run is
+    # load in the timing (scripts/gate-timing.sh).
     gate_timing_check || { echo "gate: FAILED (a timed run holds the timing flag)"; exit 1; }
+    # Taken only with GATE_LOCK=1 (THE GATE LOCK IS OPT-IN, above).
     gate_lock_acquire "${*:-all}" || { echo "gate: FAILED (gate lock not acquired)"; exit 1; }
-    # Under the lock: from Windows, sync the mirror and run this gate there
-    # (its exit code is this one's); in a mirror, check its tree is the one
-    # the caller named before any step runs (scripts/gate-mirror.sh).
+    # Then, under the lock when it was taken: from Windows, sync the mirror and
+    # run this gate there (its exit code is this one's); in a mirror, check its
+    # tree is the one the caller named before any step runs
+    # (scripts/gate-mirror.sh).
     mirror_route "$@"
     [ -n "$MIRROR_RC" ] && exit "$MIRROR_RC"
     # The steps run here: this run's logs are kept (gate_keep_run).
