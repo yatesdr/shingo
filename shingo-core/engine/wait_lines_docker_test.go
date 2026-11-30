@@ -21,6 +21,7 @@ var waitLineShapes = []string{
 	"defers this pass to pair leader",
 	"pair parked on order",
 	"incomplete reserve",
+	"reserve miss",
 	"fulfillment: coordinated order",
 }
 

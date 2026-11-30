@@ -181,6 +181,9 @@ func NewDispatcher(db *store.DB, backend fleet.Backend, emitter Emitter, station
 	d.allocator = newAllocator(db, binManifest, d.finder, d.dbg)
 	d.allocator.slotReleased = d.wakeLanesOfSlots
 	d.allocator.takeGroupRoom = d.takeGroupRoomByRank
+	d.allocator.waitSay = func(orderID int64, wait QueueWait, format string, args ...any) {
+		d.waitLines.Say(d.DebugLog, orderID, wait, format, args...)
+	}
 	return d
 }
 

@@ -363,7 +363,8 @@ func (d *Dispatcher) parkPairAwaitingPartner(order, partner *orders.Order) error
 	d.releaseLegHoldings(order, "awaiting-partner park")
 	d.setQueueReason(order, protocol.QueueWaitingForPartner, CauseSwapHold,
 		QueueParams{Sibling: order.SiblingOrderUUID, SiblingStatus: partnerStatus})
-	d.dbg("complex: order %d holding — coordinated partner %s is not ready to go with it", order.ID, order.SiblingOrderUUID)
+	d.waitLines.Say(d.DebugLog, order.ID, WaitOf(order),
+		"complex: order %d holding — coordinated partner %s is not ready to go with it", order.ID, order.SiblingOrderUUID)
 	return fmt.Errorf("complex order %d: waiting for coordinated partner %s", order.ID, order.SiblingOrderUUID)
 }
 

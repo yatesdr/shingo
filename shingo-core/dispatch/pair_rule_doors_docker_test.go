@@ -21,6 +21,7 @@ import (
 // ingested, does not go alone, holds nothing while it waits and goes the moment the
 // partner lands. Its row's sentence is true of a partner with no row
 // (partnerSentence): nothing can be "securing a bin" for an order not yet there.
+// Three passes on that one wait say its park line once (WaitLines).
 //
 // MUTATION: remove the partnerPending arm from DispatchPreparedComplex: the
 // first-leg assertion fails.
@@ -37,7 +38,13 @@ func TestPairRule_AwaitingPartnerParksThenGoesWhenThePartnerLands(t *testing.T) 
 	prSubmitLeg(d, "pr14-supply", "pr14-evac", sd.Payload.Code, sd.LineNode.Name,
 		prPick(sd.StorageNode.Name), prDropExcl(stage.Name), prWait(stage.Name), prPick(stage.Name),
 		prDrop(sd.LineNode.Name))
-	prScanPass(t, d, db, "pr14-supply")
+	said := prCaptureDebug(t, d)
+	for range 3 {
+		prScanPass(t, d, db, "pr14-supply")
+	}
+	if n := said("is not ready to go with it"); n != 1 {
+		t.Errorf("the supply's park line was said %d times over three passes on one wait, want once", n)
+	}
 
 	supply := prReloadUUID(t, db, "pr14-supply")
 	if supply.VendorOrderID != "" {

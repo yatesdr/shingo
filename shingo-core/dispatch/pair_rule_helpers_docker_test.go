@@ -4,7 +4,10 @@ package dispatch
 
 import (
 	"encoding/json"
+	"fmt"
 	"shingocore/internal/testdb"
+	"strings"
+	"sync"
 	"testing"
 
 	"shingo/protocol"
@@ -132,6 +135,32 @@ func prScanPass(t *testing.T, d *Dispatcher, db *store.DB, uuids ...string) {
 		if o := prReloadUUID(t, db, u); protocol.IsAcquiring(o.Status) {
 			_ = d.DispatchPreparedComplex(o)
 		}
+	}
+}
+
+// prCaptureDebug sets the dispatcher's debug log to a capture and returns how
+// many captured lines so far contain s. A waiting order's per-pass lines are
+// said once per wait (WaitLines), so a count over several passes is 1.
+func prCaptureDebug(t *testing.T, d *Dispatcher) (said func(s string) int) {
+	t.Helper()
+	var mu sync.Mutex
+	var lines []string
+	d.DebugLog = func(format string, args ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		lines = append(lines, fmt.Sprintf(format, args...))
+	}
+	t.Cleanup(func() { d.DebugLog = nil })
+	return func(s string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		n := 0
+		for _, l := range lines {
+			if strings.Contains(l, s) {
+				n++
+			}
+		}
+		return n
 	}
 }
 

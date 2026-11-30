@@ -51,7 +51,28 @@ type Allocator struct {
 	// whether this order may take the holder's paper by rank
 	// (Dispatcher.takeGroupRoomByRank). It reports whether the slot is now held.
 	takeGroupRoom func(order *orders.Order, slot *nodes.Node) bool
+	// waitSay writes a waiting order's per-pass line once per wait (the
+	// dispatcher's WaitLines); nil writes it through dbg on every pass.
+	waitSay func(orderID int64, wait QueueWait, format string, args ...any)
 }
+
+// say writes a line a waiting order's pass repeats, once per wait (waitSay).
+// wait is the one the outcome parks the order on: the caller writes it after
+// the line, so the order's own row still carries the pass before's.
+func (a *Allocator) say(orderID int64, wait QueueWait, format string, args ...any) {
+	if a.waitSay != nil {
+		a.waitSay(orderID, wait, format, args...)
+		return
+	}
+	a.dbg(format, args...)
+}
+
+// holdingWait and outsideWait are the waits handleComplexOrder's reserveHolding
+// and reserveHoldingForOutside arms write.
+var (
+	holdingWait = QueueWait{Code: string(protocol.QueueWaitingForMaterial), Cause: string(CauseReserveHolding)}
+	outsideWait = QueueWait{Code: string(protocol.QueueWaitingForOutside), Cause: string(CauseHoldingForOutside)}
+)
 
 func newAllocator(db *store.DB, binManifest *service.BinManifestService, finder *SourceFinder, dbg func(string, ...any)) *Allocator {
 	return &Allocator{db: db, binManifest: binManifest, finder: finder, dbg: dbg}
@@ -159,13 +180,13 @@ func (a *Allocator) heldReservations(orderID int64) ([]*heldReservation, error) 
 // logReserveMiss names a reserve miss, which the caller's "holding N
 // partial(s)" does not: an empty node needs material, a node with bins needs
 // whoever holds them to finish.
-func (a *Allocator) logReserveMiss(orderID int64, stepIndex int, node string, nodeHadBins bool) {
+func (a *Allocator) logReserveMiss(order *orders.Order, stepIndex int, node string, nodeHadBins bool) {
 	if nodeHadBins {
-		a.dbg("reserve miss: order %d step %d at %s — bins present but none available (claimed/reserved/locked elsewhere)",
-			orderID, stepIndex, node)
+		a.say(order.ID, holdingWait, "reserve miss: order %d step %d at %s — bins present but none available (claimed/reserved/locked elsewhere)",
+			order.ID, stepIndex, node)
 		return
 	}
-	a.dbg("reserve miss: order %d step %d at %s — no bins at node", orderID, stepIndex, node)
+	a.say(order.ID, holdingWait, "reserve miss: order %d step %d at %s — no bins at node", order.ID, stepIndex, node)
 }
 
 // reserveComplexPlan reconciles the order's held reservations against its
@@ -391,12 +412,12 @@ func (a *Allocator) missPickup(order *orders.Order, plan *ComplexPlan, pk pickup
 		}
 		if lifting {
 			if src, _ := a.dependentSource(order, pk.step); src != "" {
-				a.dbg("reserve: order %d pickup at %s holds: the carrier there is being taken away", order.ID, pk.step.Node)
+				a.say(order.ID, outsideWait, "reserve: order %d pickup at %s holds: the carrier there is being taken away", order.ID, pk.step.Node)
 				return nil, reserveHoldingForOutside, nil
 			}
 		}
 	}
-	a.logReserveMiss(order.ID, pk.stepIndex, pk.step.Node, nodeHadBins)
+	a.logReserveMiss(order, pk.stepIndex, pk.step.Node, nodeHadBins)
 	return nil, reserveHolding, nil
 }
 

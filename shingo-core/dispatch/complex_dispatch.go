@@ -535,7 +535,8 @@ func (d *Dispatcher) reserveComplexSources(order *orders.Order, resolvedSteps []
 		// wait to the partner whole, so both legs read waiting_for_outside.
 		d.setQueueReason(order, protocol.QueueWaitingForOutside, CauseHoldingForOutside,
 			QueueParams{Payload: order.PayloadCode})
-		d.dbg("complex: order %d holds for outside material, retrying next tick", order.ID)
+		d.waitLines.Say(d.DebugLog, order.ID, WaitOf(order),
+			"complex: order %d holds for outside material, retrying next tick", order.ID)
 		return nil, nil, dispatchStep{done: true, err: fmt.Errorf("complex order %d holds for outside material", order.ID)}
 	}
 
@@ -860,7 +861,8 @@ func (d *Dispatcher) reserveComplexDestination(order *orders.Order, resolvedStep
 			}
 			// cap.Cause, not the coarse tag — see CauseDropoffCapacity's own note.
 			d.setQueueReason(order, protocol.QueueWaitingForSlot, cap.Cause, cap.Params)
-			d.dbg("complex: order %d queued — declared-exclusive dropoff %s blocked: %s", order.ID, s.Node, cap.Cause)
+			d.waitLines.Say(d.DebugLog, order.ID, WaitOf(order),
+				"complex: order %d queued — declared-exclusive dropoff %s blocked: %s", order.ID, s.Node, cap.Cause)
 			return dispatchStep{done: true, err: fmt.Errorf("dropoff capacity: %s", cap.Cause)}
 		}
 	}
@@ -883,7 +885,8 @@ func (d *Dispatcher) reserveComplexDestination(order *orders.Order, resolvedStep
 		return dispatchStep{done: true, err: serr}
 	} else if slotOutcome != reserveComplete {
 		d.setQueueReason(order, protocol.QueueWaitingForSlot, CauseComplexSlotReserve, QueueParams{Destination: order.DeliveryNode})
-		d.dbg("complex: order %d held — incomplete slot reserve, retrying next tick", order.ID)
+		d.waitLines.Say(d.DebugLog, order.ID, WaitOf(order),
+			"complex: order %d held — incomplete slot reserve, retrying next tick", order.ID)
 		return dispatchStep{done: true, err: fmt.Errorf("complex order %d slot reserve incomplete", order.ID)}
 	}
 

@@ -282,7 +282,8 @@ func TestVacantPickup_ALegThatOnlyLiftsThereIsNotComing(t *testing.T) {
 // taking it to the outbound, issued through the wire door, which holds it from
 // the issue, so the index leg's find passes over it and the pair holds on
 // waiting_for_outside. The move lifts and a carrier is coming: still
-// waiting_for_outside. It lands: the pair takes it.
+// waiting_for_outside. It lands: the pair takes it. The first two passes on
+// that one wait say the pair's line once (WaitLines).
 func TestVacantPickup_ANamedMoveOffTheOutsideHoldsThePair(t *testing.T) {
 	t.Parallel()
 	c := newVPCell(t, "VP4", protocol.ClaimRoleProduce)
@@ -296,6 +297,7 @@ func TestVacantPickup_ANamedMoveOffTheOutsideHoldsThePair(t *testing.T) {
 	}
 
 	r1, r2 := c.submitPair("VP4", false, "VP4-r2", "VP4-r1")
+	said := prCaptureDebug(t, c.d)
 	c.scan(r1, r2)
 	c.requireHolds(protocol.QueueWaitingForOutside, r1, r2)
 	if b := c.reread(outside); b.ClaimedBy != nil {
@@ -309,6 +311,9 @@ func TestVacantPickup_ANamedMoveOffTheOutsideHoldsThePair(t *testing.T) {
 	testdb.SeedDispatched(t, c.db, move.ID, "sg-send-back-move") // the move is sent: the fleet has its job
 	c.scan(r1, r2)
 	c.requireHolds(protocol.QueueWaitingForOutside, r1, r2)
+	if n := said("holds for outside material"); n != 1 {
+		t.Errorf("the pair's outside-material line was said %d times over two passes on one wait, want once", n)
+	}
 
 	// The move lifts it; the pull bringing tops & bottoms is coming.
 	_, err = c.db.Exec(`UPDATE bins SET node_id = $1, claimed_by = NULL WHERE id = $2`, c.out.ID, outside.ID)

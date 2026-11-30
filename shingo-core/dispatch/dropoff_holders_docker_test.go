@@ -3,6 +3,7 @@
 package dispatch
 
 import (
+	"fmt"
 	"testing"
 
 	"shingo/protocol"
@@ -21,7 +22,8 @@ import (
 // each able to source, both finishing at the same declared-exclusive staging
 // node. The gate lets exactly one go at a time, never neither:
 // InFlightForDropoffSQL counts orders that physically hold a claimed bin bound
-// for the node, not orders in a status.
+// for the node, not orders in a status. The one held says its gate line once
+// over three passes (WaitLines).
 //
 // Scar: when it counted every non-terminal order but `queued`, two orders born
 // `sourcing` each counted the other and both parked on dropoff-inflight with
@@ -43,6 +45,7 @@ func TestDropoffGate_TwoShoppersForOneExclusiveDropoffOneGoes(t *testing.T) {
 			Steps: []protocol.ComplexOrderStep{prPick(s.src), prDropExcl(stage.Name)},
 		})
 	}
+	said := prCaptureDebug(t, d)
 	prScanPass(t, d, db, "pr17-x", "pr17-y")
 
 	x, y := prReloadUUID(t, db, "pr17-x"), prReloadUUID(t, db, "pr17-y")
@@ -64,6 +67,13 @@ func TestDropoffGate_TwoShoppersForOneExclusiveDropoffOneGoes(t *testing.T) {
 			waited.Status, waited.QueueCode, waited.QueueCause)
 	}
 	prAssertHoldsNothing(t, db, waited, "the order refused at the dropoff gate")
+
+	for range 2 {
+		prScanPass(t, d, db, waited.EdgeUUID)
+	}
+	if n := said(fmt.Sprintf("order %d queued — declared-exclusive dropoff", waited.ID)); n != 1 {
+		t.Errorf("the held order's gate line was said %d times over three passes on one wait, want once", n)
+	}
 }
 
 // TestDropoffGate_APlanIsNotAHolder: a reservation is a plan, and an order that
