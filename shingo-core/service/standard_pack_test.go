@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"shingocore/store/payloads"
@@ -30,6 +31,29 @@ func TestStandardPackUOP(t *testing.T) {
 	}
 	if got, err := standardPackUOP(800, n(-5)); !errors.Is(err, ErrNegativeCount) {
 		t.Errorf("a declared -5 = %d, %v; want ErrNegativeCount", got, err)
+	}
+}
+
+// TestValidateManifestLines pins that a manifest line with no part number, or
+// a per-cycle ratio below 1, is refused with every offender named, and that a
+// line with both passes. Pure (no Postgres).
+//
+// Scar: four manifest lines reached Springfield with a ratio of 0, each a
+// field left blank (an omitted JSON key, an empty box, an empty cell), and
+// were corrected by hand at the plant.
+func TestValidateManifestLines(t *testing.T) {
+	t.Parallel()
+	err := ValidateManifestLines([]payloads.Line{
+		{PartNumber: "P-OK", PartsPerCycle: 1},
+		{PartNumber: "P-ZERO", PartsPerCycle: 0},
+		{PartNumber: " ", PartsPerCycle: 2},
+	})
+	if !errors.Is(err, ErrManifestLine) || err == nil ||
+		!strings.Contains(err.Error(), "P-ZERO (0)") || !strings.Contains(err.Error(), "line 3 names no part") {
+		t.Fatalf("ValidateManifestLines = %v; want ErrManifestLine naming P-ZERO (0) and line 3", err)
+	}
+	if err := ValidateManifestLines([]payloads.Line{{PartNumber: "P-OK", PartsPerCycle: 3}}); err != nil {
+		t.Errorf("a line with a part and a ratio of 3 = %v; want nil", err)
 	}
 }
 
