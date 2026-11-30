@@ -425,13 +425,13 @@ type NodeClaim struct {
 	// toolChangeHoldAt), only on a type with a second position
 	// (WorksSecondPosition). Edge-only: no Core column, no wire field.
 	ChangeoverPairedStaging string `json:"changeover_paired_staging,omitempty"`
-	// RefillBy is which robot of a press-index pair fetches the back position's
-	// replacement carrier. Robot 1 (clearing_robot, the default) evacuates the
-	// full tote and brings the replacement from InboundSource to the back
-	// position, while robot 2 only indexes the on-deck carrier onto the press.
-	// Robot 2 (index_robot): robot 1 evacuates and stops, robot 2 indexes and
-	// then fetches the replacement. It is the style's: two styles on one press
-	// may differ, and nothing warns. Read it through IndexRobotFetches.
+	// RefillBy is which robot brings a press-index claim's back position its
+	// replacement carrier (protocol.RefillBy says each): Robot 1
+	// (clearing_robot, the default) on its way back from the evacuation,
+	// Robot 2 (index_robot) after it indexes the on-deck carrier, or Robot 3
+	// (own_robot), a third trip of the cell's own. It is the style's: two
+	// styles on one press may differ, and nothing warns. IndexRobotFetches
+	// asks it for Robot 2.
 	RefillBy protocol.RefillBy `json:"refill_by"`
 	// KeyRoute names map points a leg from this claim should pass, in order:
 	// SEER's keyRoute, a robot-selection assist, not a route constraint (see

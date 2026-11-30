@@ -9,20 +9,10 @@ import (
 	"shingo/protocol"
 )
 
-// cell_staging_test.go — a staging slot is drawn, and it is not a position.
-//
-// WHY THEIR OWN LIST AND NOT A Kind ON Positions. The plan's shape was
-// `Kind: "staging"` inside Positions, and the tree closes it: nine sites treat
-// a member of that list as a position an operator may claim — the model's init
-// mints a tappable cell per position, "+ Add a position" offers the free ones,
-// the desktop's table gives each one a row, partner pickers list them,
-// placeEvenly puts them in the front row, rowKinds captions them. Every one of
-// those needs a guard, and ONE miss saves a supermarket lane as a cell
-// position — a write the store refuses (ErrRoutingNodeIsPosition) only if it
-// is a routing row, and accepts silently if it is not.
-//
-// A separate list makes "a staging node is not a position" true by
-// construction instead of by nine guards.
+// cell_staging_test.go — a staging slot is drawn, and it is not a position:
+// it rides its own list (CellPicture.Staging), so no reader of Positions has
+// to guard against claiming a supermarket lane as a cell position, a write
+// the store refuses (ErrRoutingNodeIsPosition) only for a routing row.
 
 func stagingNodes(names ...string) []Node {
 	out := make([]Node, 0, len(names))
@@ -35,8 +25,9 @@ func stagingNodes(names ...string) []Node {
 	return out
 }
 
-// THE RUNNING FLOW'S STAGING, on the board's own picture: the names the active
-// claims park at, and nothing else.
+// TestBuildCellPicture_StagingTheRunningFlowNames: on the board's own picture
+// the staging list is the names the active claims park at, and none of them
+// is a position.
 func TestBuildCellPicture_StagingTheRunningFlowNames(t *testing.T) {
 	pic := BuildCellPicture(CellPictureInput{
 		StationID: 5,
@@ -70,10 +61,10 @@ func TestBuildCellPicture_StagingTheRunningFlowNames(t *testing.T) {
 	}
 }
 
-// A STAGING NODE THAT IS A POSITION STAYS A POSITION. Hopkinsville's P400
-// parks on its own back slots — PLN_02 and PLN_05 are process_nodes rows of the
-// cell AND the staging fields of its claims — and those cards must not move,
-// duplicate, or change what they are.
+// TestBuildCellPicture_AStagingNodeThatIsAPositionStaysOne: a press that parks
+// on its own back slots (PLN_02 and PLN_05 are process_nodes rows of the cell
+// and the staging fields of its claims) keeps those cards as positions, not
+// moved, duplicated or turned into staging cards.
 func TestBuildCellPicture_AStagingNodeThatIsAPositionStaysOne(t *testing.T) {
 	pic := BuildCellPicture(CellPictureInput{
 		StationID: 5,
@@ -92,10 +83,10 @@ func TestBuildCellPicture_AStagingNodeThatIsAPositionStaysOne(t *testing.T) {
 	}
 }
 
-// THE COMPOSER'S PICTURE OFFERS WHAT THE CELL COULD PARK AT (R4): the
-// process's enabled staging-role routing nodes, whether or not the running
-// flow names them. An offered card carries no partner, because nothing is
-// using it yet.
+// TestBuildCellPicture_OfferedStagingHasNoPartner: the composer's picture
+// offers what the cell could park at, the process's enabled staging-role
+// routing nodes, whether or not the running flow names them. An offered card
+// carries no partner: nothing uses it yet.
 func TestBuildCellPicture_OfferedStagingHasNoPartner(t *testing.T) {
 	pic := BuildCellPicture(CellPictureInput{
 		StationID: 5,
@@ -119,10 +110,8 @@ func TestBuildCellPicture_OfferedStagingHasNoPartner(t *testing.T) {
 	if s, ok := by["SLN_08"]; !ok || s.PartnerOf != "" || s.Field != "" {
 		t.Errorf("SLN_08 = %+v, want an offered card with no partner", s)
 	}
-	// AN OFFER THAT IS A POSITION IS NOT AN OFFER either — same rule, same
-	// reason: the engineer switched a name on in Settings › Routing, and the
-	// store would have refused it as a routing row if it were a position.
-	// Belt and braces, because the two lists are written at different times.
+	// An offer that is a position is not an offer either: the routing set and
+	// the nodes are written at different times.
 	for _, s := range pic.Staging {
 		if cellPositionNamed(pic, s.CoreNodeName) != nil {
 			t.Errorf("%s is both a position and a staging card", s.CoreNodeName)
@@ -130,10 +119,10 @@ func TestBuildCellPicture_OfferedStagingHasNoPartner(t *testing.T) {
 	}
 }
 
-// PLACED WHERE THE MAP PUTS THEM, by the same join rule as a position: the
-// GeneralLocation point of that name. A staging lane the map does not carry is
-// drawn in the band without coordinates, and — this is the part that matters —
-// it must NOT drag the cell into the schematic.
+// TestBuildCellPicture_UnplacedStagingDoesNotFlipTheCellToSchematic: staging
+// is placed by the position join rule (the GeneralLocation point of that
+// name); a lane the map does not carry is drawn in the band without
+// coordinates and does not drag the cell into the schematic.
 func TestBuildCellPicture_UnplacedStagingDoesNotFlipTheCellToSchematic(t *testing.T) {
 	geom := twoPointScene(t)
 	pic := BuildCellPicture(CellPictureInput{
@@ -180,18 +169,10 @@ func twoPointScene(t *testing.T) *SceneGeometry {
 	return g
 }
 
-// ── the claim's key route travels; its coordinates do not ───────────────────
-//
-// THE PICTURE USED TO CARRY THE VENDOR MAP'S LM POINTS for the region around
-// the cell, so the HMI could draw each one where the map puts it. Owner ruling,
-// 2026-09-17: "the point of the LMs isn't to represent them to scale, it's to
-// direct flow." The drawing is a route STRIP now — order and direction, from
-// the names on the claim — so the picture needs no geography and this read is
-// smaller by exactly one scan of the point set.
-//
-// WHAT STILL HAS TO TRAVEL is the claim's own key_route, because the strip is
-// drawn from it. That is asserted here rather than only in the JS, because the
-// JS can only draw what this hands it.
+// TestBuildCellPicture_CarriesTheKeyRouteAndNoCoordinates: the route strip is
+// drawn from the claim's own key_route, by name, in order and direction, so
+// the picture carries the route and no map coordinate. Asserted here because
+// the JS can only draw what this hands it.
 func TestBuildCellPicture_CarriesTheKeyRouteAndNoCoordinates(t *testing.T) {
 	at := func(v float64) *float64 { return &v }
 	g, err := NewSceneGeometry("no-lm-scene", []protocol.ScenePointInfo{
@@ -234,16 +215,10 @@ func TestBuildCellPicture_CarriesTheKeyRouteAndNoCoordinates(t *testing.T) {
 }
 
 // ── a lane two flows share ───────────────────────────────────────────────────
-//
-// (This header used to read "the LM points that ride the picture", over a note
-// that the station has no plant map. No LM rides the picture, pinned just
-// above; and the station's robot panel draws the plant map from its own door,
-// GET /api/operator-stations/{id}/scene, never from the picture.)
 
-// TWO FLOWS PARKING AT ONE LANE ARE CAPTIONED FOR THE FIRST POSITION IN THE
-// PICTURE, every time. The cards were built off a map range over the claims,
-// so which position a shared lane was captioned for changed from one read to
-// the next (pick-a-part U6).
+// TestBuildCellPicture_ASharedLaneIsCaptionedInPictureOrder: two flows parking
+// at one lane are captioned for the first position in the picture on every
+// read; the claims arrive from a map, whose order changes between reads.
 func TestBuildCellPicture_ASharedLaneIsCaptionedInPictureOrder(t *testing.T) {
 	for i := 0; i < 50; i++ {
 		pic := BuildCellPicture(CellPictureInput{
@@ -262,9 +237,9 @@ func TestBuildCellPicture_ASharedLaneIsCaptionedInPictureOrder(t *testing.T) {
 	}
 }
 
-// A LANE NAMES EVERY SPOT IT SERVES (SYNTH-round2 row 20): the relation
-// picture centres a lane under the spots whose running claims stage at it,
-// in or out, all of them, in picture order. PartnerOf keeps its first claim.
+// TestBuildCellPicture_ALaneNamesEverySpotItServes: the relation picture
+// centres a lane under the spots whose running claims stage at it, in or
+// out, all of them, in picture order; PartnerOf keeps its first claim.
 // Asserted on the wire, where the picture lane reads it.
 func TestBuildCellPicture_ALaneNamesEverySpotItServes(t *testing.T) {
 	pic := BuildCellPicture(CellPictureInput{

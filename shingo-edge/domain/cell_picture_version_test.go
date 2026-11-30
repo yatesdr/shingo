@@ -7,19 +7,10 @@ import (
 )
 
 // cell_picture_version_test.go — the token the poll carries instead of the
-// picture, and the doors it has to move on.
-//
-// WHAT THIS IS FOR. The station view used to carry the whole cell picture,
-// rebuilt on every poll of every board — two queries and a deep copy of the
-// plant's NGRP map at 500 ms a board on a Pi with one SQLite connection. It
-// carries this string instead, and the page fetches the picture only when the
-// string it holds stops matching. That is only safe if the string moves
-// whenever the picture would, so each door below is a test rather than a
-// paragraph.
-//
-// THE OTHER HALF OF THE SAFETY IS SOMEWHERE ELSE. The node generation is
-// published by every writer of process_nodes and held honest by
-// store/processes/node_generation_drift_test.go; here it is an input.
+// picture, and the doors it has to move on: the page fetches the picture only
+// when the token it holds stops matching, which is safe only if the token
+// moves whenever the picture would. The node generation is an input here;
+// store/processes/node_generation_drift_test.go holds its writers.
 
 func versionInput() CellPictureVersionInput {
 	return CellPictureVersionInput{
@@ -41,7 +32,7 @@ func versionInput() CellPictureVersionInput {
 	}
 }
 
-// A VERSION IS NOT A TIMESTAMP. Two builds over the same facts have to agree,
+// TestCellPictureVersion_IsStableOverTheSameFacts: two builds over the same facts have to agree,
 // or every poll would send every board to fetch a picture nothing changed.
 func TestCellPictureVersion_IsStableOverTheSameFacts(t *testing.T) {
 	in := versionInput()
@@ -53,11 +44,10 @@ func TestCellPictureVersion_IsStableOverTheSameFacts(t *testing.T) {
 	}
 }
 
-// THE CLAIMS ARRIVE IN MAP ORDER. liveClaimsByStyle groups them into a Go map
-// and Go randomises map iteration, so a version that hashed them in sequence
-// would be a different string on every poll of the same unchanged cell — and
-// every board would refetch its picture twice a second, which is worse than
-// what this replaced.
+// TestCellPictureVersion_DoesNotDependOnClaimOrder: the claims arrive in Go
+// map order (liveClaimsByStyle), so a version that hashed them in sequence
+// would differ on every poll of an unchanged cell and every board would
+// refetch its picture each poll.
 func TestCellPictureVersion_DoesNotDependOnClaimOrder(t *testing.T) {
 	in := versionInput()
 	shuffled := versionInput()
@@ -67,10 +57,14 @@ func TestCellPictureVersion_DoesNotDependOnClaimOrder(t *testing.T) {
 	}
 }
 
-// THE DOORS. Each one is a thing that changes the picture, and each has to
-// change the string. They are named for the event an engineer would recognise,
-// not for the field, because the field is what a reader checks and the event is
-// what a reader remembers.
+// TestCellPictureVersion_MovesOnEveryDoor: each door is a thing that changes
+// the picture, and each has to change the string. They are named for the
+// event an engineer would recognise, not for the field.
+//
+// Scar: the version is derived from the facts rather than announced on an
+// event because the event stream has stalled in production: an SSE stall at
+// Springfield killed its own refresh loop, and a board that waits for an
+// announcement would have gone on drawing a stale cell.
 func TestCellPictureVersion_MovesOnEveryDoor(t *testing.T) {
 	base := CellPictureVersion(versionInput())
 
@@ -131,10 +125,10 @@ func TestCellPictureVersion_MovesOnEveryDoor(t *testing.T) {
 	}
 }
 
-// A CLAIM THAT MOVED FROM ONE STYLE TO ANOTHER is a different picture the
-// moment either style is the running one, and the claims are keyed by style on
-// the poll. The style id is part of each claim's contribution, so two claims
-// that differ only by style cannot cancel out.
+// TestCellPictureVersion_TellsTwoStylesApart: a claim moved to another style
+// is a different picture the moment either style runs, so the style id is part
+// of each claim's contribution and two claims that differ only by style do
+// not cancel out.
 func TestCellPictureVersion_TellsTwoStylesApart(t *testing.T) {
 	a := versionInput()
 	b := versionInput()
@@ -144,10 +138,9 @@ func TestCellPictureVersion_TellsTwoStylesApart(t *testing.T) {
 	}
 }
 
-// BackPositionNames replaces a query. The rule is the one the
-// removed store.ListBackPositionNames had: every position any LIVE claim of the
-// process names as a partner slot — paired, inbound or outbound staging —
-// whichever style is running.
+// TestBackPositionNames_IsEveryPartnerSlotOfEveryLiveClaim: every position any
+// live claim of the process names as a partner slot (paired, inbound or
+// outbound staging), whichever style is running, and nothing else.
 func TestBackPositionNames_IsEveryPartnerSlotOfEveryLiveClaim(t *testing.T) {
 	got := BackPositionNames(versionInput().Claims)
 	for _, want := range []string{"PLN_02", "PLN_05"} {
@@ -167,12 +160,10 @@ func TestBackPositionNames_IsEveryPartnerSlotOfEveryLiveClaim(t *testing.T) {
 	}
 }
 
-// THE GROUPS TRAVEL WITH THE PICTURE, AND ONLY THE ONES IT NAMES.
-//
-// The whole plant's NGRP map used to be deep-copied under the core-node lock
-// and serialised into every poll of every board, and its one reader — the dock
-// strip's member line — indexes at most two entries of it: the inbound source
-// and the outbound destination the picture's claims carry.
+// TestBuildCellPicture_CarriesOnlyTheGroupsItsClaimsName: the picture carries
+// the NGRP entries its claims name and no other: the dock strip's member line
+// indexes the inbound source and the outbound destination only. The input
+// holds two groups no claim names, so carrying the whole map shows.
 func TestBuildCellPicture_CarriesOnlyTheGroupsItsClaimsName(t *testing.T) {
 	claims := map[string]NodeClaim{
 		"PLN_01": {CoreNodeName: "PLN_01", SwapMode: protocol.SwapModeTwoRobot,
@@ -204,10 +195,9 @@ func TestBuildCellPicture_CarriesOnlyTheGroupsItsClaimsName(t *testing.T) {
 
 func ptrInt64(v int64) *int64 { return &v }
 
-// THE KEY ROUTE IS DRAWN, SO IT IS VERSIONED. It arrived on the picture with
-// the LM marks (CellClaim.KeyRoute), and a column the picture draws that the
-// version cannot see is the one failure this whole mechanism has: the drawing
-// changes and every board goes on showing the old one.
+// TestCellPictureVersion_MovesWhenTheKeyRouteDoes: the picture draws the key
+// route (CellClaim.KeyRoute), so a waypoint added, dropped, reversed or
+// cleared moves the version.
 func TestCellPictureVersion_MovesWhenTheKeyRouteDoes(t *testing.T) {
 	base := versionInput()
 	base.Claims[0].KeyRoute = []string{"LM11", "LM13"}

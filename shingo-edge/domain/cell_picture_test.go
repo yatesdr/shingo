@@ -240,11 +240,8 @@ func TestCellPicture_PlantAStyle11IsTwoStagingMoves(t *testing.T) {
 		}
 	}
 	// PLN_02 and PLN_05 are the press's back slots under every style: with
-	// the process-wide partner set handed in, they read as back positions
-	// even in a style that does not use them.
-	// The store's query: partners named by the LIVE styles of THIS process.
-	// An orphaned claim (its style row gone) or another process's claim does
-	// not shape this press.
+	// the partners the live styles of this process name handed in, they read
+	// as back positions even in a style that does not use them.
 	live := map[int64]bool{}
 	for _, s := range fx.Styles {
 		if s.ProcessID == 1 && s.DeletedAt == nil {
@@ -309,20 +306,13 @@ func TestCellPicture_NoGeometryIsTheSchematicNeverBlank(t *testing.T) {
 	}
 }
 
-// THE BIN WORD IS GONE, AND SO IS THE TEST THAT PINNED IT. Owner ruling R2
-// (2026-09-12) removed "totes"/"bins" from every surface, and with its one
-// reader gone CellPicture.BinWord, CellClaim.BinTypeCode and
-// CellPictureInput.BinTypeFor were removed too. The test was
-// TestCellPicture_BinWordComesFromTheBinType, and what it asserted — a
-// press-index claim on a KD bin says bins, a two-robot claim on a tote says
-// totes, "" is unknown and not tote — was right about a question nothing asks
-// any more.
-
 // TestCellPicture_EveryPositionSaysItsStation: a position bound to a station
 // carries that station's id, a stationless one carries none. It is what lets
 // the desktop, which draws every station of the process, offer a row only its
-// own station's positions (composer-model positionChoices): Springfield Press
-// 6's desktop offered its Unloader station's ULN_002/ULN_005.
+// own station's positions (composer-model positionChoices).
+//
+// Scar: Springfield Press 6's desktop offered its unloader station's windows
+// as positions a press row could move to.
 func TestCellPicture_EveryPositionSaysItsStation(t *testing.T) {
 	t.Parallel()
 	fx := scenefixtures.A()
@@ -353,10 +343,9 @@ func TestCellPicture_EveryPositionSaysItsStation(t *testing.T) {
 
 // TestCellPicture_TheDesktopDrawsAPositionOnNoScreen: the desktop's picture
 // (station 0) is every live position of the process, a position no screen
-// has taken yet included. A process's positions come before its screen
-// (setup order, 2026-11-14), so a new process's first style is drawn over
-// positions on no screen; leaving them out drew an empty press. A screen's
-// own picture still leaves them out: nobody at that screen works them.
+// has taken yet included: a process's positions come before its screens, so
+// a new process's first style is drawn over positions on no screen. A
+// screen's own picture leaves them out: nobody at that screen works them.
 func TestCellPicture_TheDesktopDrawsAPositionOnNoScreen(t *testing.T) {
 	t.Parallel()
 	screen := int64(4)

@@ -27,75 +27,35 @@ import (
 type CellPicture struct {
 	Positions []CellPosition `json:"positions"`
 	Geometry  bool           `json:"geometry"`
-	// Version is the token the station POLL carries in place of this whole
-	// structure, stamped on the picture so the page can compare the two
-	// directly: the picture it holds is current exactly while its Version
-	// equals the one on the last view. See cell_picture_version.go.
-	//
-	// STAMPED ON THE PICTURE AND NOT ONLY ON THE VIEW, because the fetch and
-	// the poll are separate reads and the picture may be built from facts
-	// NEWER than the version that sent the page to fetch it. Storing the
-	// picture's own version rather than the one asked for makes that
-	// self-correcting: the next poll already matches, and nothing refetches.
+	// Version is the token the station poll carries in place of this whole
+	// structure (CellPictureVersion): the picture a page holds is current
+	// while its Version equals the one on the last view. It is stamped on the
+	// picture, not only the view, because the fetch and the poll are separate
+	// reads and the picture may be built from newer facts than the version
+	// that sent the page to fetch it: the next poll then already matches.
 	Version string `json:"version,omitempty"`
-	// NO SceneRevision. It shipped on every picture — the station's, on every
-	// poll, and the desktop's — so a screen could say "is this the map Core
-	// has now", and no screen ever did. The reads that carry the geometry
-	// carry its revision: ComposerMap.Revision on the desktop's (whose map
-	// caption showed it until that map's drawing went, 2026-11-14), and the
-	// robot panel's GET /api/operator-stations/{id}/scene, ETag'd on it.
-	//
-	// Groups is NGRP name → member node names, for the dock strip's member
-	// line under each group. Empty when the node list has not arrived.
-	//
-	// FILTERED TO THE GROUPS THIS PICTURE NAMES, and that is the whole of P3.
-	// The input is the plant's entire NGRP map, deep-copied out of the engine
-	// under the core-node lock; the one reader of this field is the dock
-	// strip's member line (composer-model.js's membersOf), which indexes at
-	// most TWO entries — the inbound source and the outbound destination the
-	// picture's claims carry. The rest was the whole plant's group membership
-	// serialised into every poll of every board for nobody.
+	// Groups is NGRP name to member node names, for the dock strip's member
+	// line, kept to the groups this picture's claims name (groupsNamedBy): its
+	// one reader (composer-model.js's membersOf) indexes the inbound source
+	// and the outbound destination only. Empty when the node list has not
+	// arrived. The picture carries no scene revision and no map points: the
+	// reads that carry the geometry carry its revision (ComposerMap, the
+	// station's scene door).
 	Groups map[string][]string `json:"groups,omitempty"`
-	// Staging is where a bin RESTS during this cell's swap: the lanes the
-	// running flow parks at, and — on the composer's picture — the ones the
-	// process's routing set offers it.
-	//
-	// THEIR OWN LIST, NOT A Kind IN Positions (SYNTH §3 B1). A member of
-	// Positions is a position an operator may claim, and nine sites act on
-	// that: the model mints a tappable cell per position, "+ Add a position"
-	// offers the free ones, the desktop's table gives each a row, partner
-	// pickers list them, placeEvenly puts them in the front row, rowKinds
-	// captions them. Each would need a guard, and one miss saves a supermarket
-	// lane as a cell position. A separate list makes "a staging node is not a
-	// position" true by construction.
-	//
-	// A STAGING NODE THAT IS A POSITION IS NOT IN HERE. Hopkinsville's P400
-	// parks on its own back slots, and PLN_02/PLN_05 stay exactly the
-	// positions they have always been, captioned by the PartnerKind they
-	// already carried.
+	// Staging is where a bin rests during this cell's swap: the lanes the
+	// running flow parks at and, on the composer's picture, the ones the
+	// routing set offers. Its own list, not a kind of Position: a member of
+	// Positions is one an operator may claim, and every reader of Positions
+	// would need a guard against a supermarket lane. A staging node that is a
+	// position of the cell stays a position, captioned by its PartnerKind.
 	Staging []CellStaging `json:"staging,omitempty"`
-	// NO LM COORDINATES (owner, 2026-09-17: "the point of the LMs isn't to
-	// represent them to scale, it's to direct flow"). This carried the vendor
-	// map's waypoints for the region around the cell so the HMI could draw each
-	// one at its true place. It drew nothing on a real cell — the picture frames
-	// the cell at 120 px/m and the aisle an engineer routes through is metres
-	// outside that frame — and the route strip that replaced it needs no
-	// coordinates at all: it says ORDER and DIRECTION, from the names
-	// CellClaim.KeyRoute already carries.
-	//
-	// Geography lives in the Edge's geometry cache: the desktop's ComposerMap
-	// carries the whole plant for its key-route walk, and the station's robot
-	// panel draws it from GET /api/operator-stations/{id}/scene. The picture is
-	// given none.
 }
 
-// CellStaging is one staging slot beside the cell.
-//
-// THE CLAIM'S OWN FIELD NAMES (owner ruling F3). Field is `inbound_staging` or
-// `outbound_staging` — the column that named this lane — so the caption on the
-// card, the row in the position panel and a server refusal about it are one
-// word. A card nothing is using yet carries neither Field nor PartnerOf, which
-// is what "offered" means and needs no flag of its own.
+// CellStaging is one staging slot beside the cell. Field is the claim's own
+// column that named this lane, `inbound_staging` or `outbound_staging`, so the
+// card's caption, the position panel's row and a server refusal about it are
+// one word. A card nothing uses yet carries neither Field nor PartnerOf, which
+// is what "offered" means.
 type CellStaging struct {
 	CoreNodeName string   `json:"core_node_name"`
 	X            *float64 `json:"x,omitempty"`
@@ -106,27 +66,22 @@ type CellStaging struct {
 	PartnerOf   string `json:"partner_of,omitempty"`
 	PartnerKind string `json:"partner_kind,omitempty"`
 	Field       string `json:"field,omitempty"`
-	// Serves is EVERY position whose running claim stages here, inbound or
-	// outbound, in picture order (SYNTH-round2 row 20): the relation picture
-	// centres the lane under all of them. PartnerOf names the first only, and
-	// Hopkinsville's SLN_010 serves ALN_011 and ALN_012. Empty on an offered
+	// Serves is every position whose running claim stages here, inbound or
+	// outbound, in picture order: the relation picture centres the lane under
+	// all of them, where PartnerOf names the first only. Empty on an offered
 	// lane.
 	Serves []string `json:"serves,omitempty"`
 }
 
 // CellPosition is one press position. X/Y are the bin location's scene
-// coordinates — the GeneralLocation row — and nil when the map has no such
-// row, which the picture renders as the schematic.
-//
-// Two different questions are answered by Role and Kind. Role is about the
-// RUNNING style: "front" for a position it claims, "back" for one a claim
-// uses as its on-deck (PartnerKind "deck") or staging (PartnerKind
-// "staging") position, "" when the running style does not use it. Kind is
-// about the PRESS: "back" for a position any of the process's styles ever
-// uses as a partner slot — Hopkinsville's PLN_02 and PLN_05 under every
-// style — and "front" otherwise. An unused card is captioned by its Kind
-// ("front position" / "back position"), because the press does not change
-// shape when the style does.
+// coordinates (the GeneralLocation row), nil when the map has no such row,
+// which the picture renders as the schematic. Role is about the running
+// style: "front" for a position it claims, "back" for one a claim uses as its
+// on-deck (PartnerKind "deck") or staging (PartnerKind "staging") position,
+// "" when it does not use it. Kind is about the press: "back" for a position
+// any of the process's styles uses as a partner slot, "front" otherwise. An
+// unused card is captioned by its Kind, since the press does not change shape
+// when the style does.
 type CellPosition struct {
 	CoreNodeName string     `json:"core_node_name"`
 	Sequence     int        `json:"sequence"`
@@ -151,10 +106,6 @@ type CellPosition struct {
 
 // CellClaim is the slice of a NodeClaim the picture reads: the choreography,
 // the part, the partner positions and the dock.
-//
-// NO BIN TYPE. It carried one, and the picture's only use for it was to pick
-// between the words "totes" and "bins" — which owner ruling R2 (2026-09-12)
-// removed from every surface. A field whose one reader is gone is not a field.
 type CellClaim struct {
 	SwapMode            string `json:"swap_mode"`
 	PayloadCode         string `json:"payload_code"`
@@ -164,17 +115,11 @@ type CellClaim struct {
 	InboundSource       string `json:"inbound_source,omitempty"`
 	OutboundDestination string `json:"outbound_destination,omitempty"`
 	// KeyRoute is the ordered waypoints SEER is told to drive for this claim's
-	// supply trip, and the picture marks them on the leg (CellPicture.LMs).
-	//
-	// IT ARRIVED WITH THE DRAWING. The picture carried every other field it
-	// draws and not this one, so the board could place a robot's waypoints and
-	// had no way to know which of them anybody had CHOSEN — the half of the LM
-	// drawing that carries a name. It costs the poll nothing, because the poll
-	// no longer carries the picture.
+	// supply trip: the route strip says their order and direction by name.
 	KeyRoute []string `json:"key_route,omitempty"`
 	// RefillBy is who brings an index press's back its next carrier, blank for
-	// Robot 1 (the default). The board's lines and robots read it: without it a
-	// press set to Robot 2 or Robot 3 read "Robot 1 supplies" on the board.
+	// Robot 1 (the default). The board's lines and robots read it.
+	// PIN: TestCellPicture_AnIndexPressSaysWhoRefillsIt.
 	RefillBy protocol.RefillBy `json:"refill_by,omitempty"`
 }
 
@@ -184,24 +129,13 @@ type CellPictureInput struct {
 	// this cell when it is bound to this station, or when the running style
 	// names it as a partner (see cellPositionNames).
 	StationID int64
-	// Nodes is EVERY process node of the process, not only this station's:
+	// Nodes is every live node of the process, not only this station's:
 	// partner and staging positions are usually stationless rows, so a list
 	// scoped to the station would leave the picture with the front cards and
-	// none of the cards they trade bins with.
-	//
-	// THE LIVE ROWS, as both callers supply it. This said "deleted ones
-	// included; the builder filters", which is false about the input: the
-	// station read and the composer read both fill it from
-	// ListProcessNodesByProcess, whose SQL is `WHERE n.process_id=? AND
-	// n.deleted_at IS NULL` (store/processes.ListNodesByProcess), so no deleted
-	// row has ever reached this field in production.
-	//
-	// cellPositionNames drops deleted and disabled rows anyway, and that guard
-	// stays: this is a pure function with exported input, its unit tests hand
-	// it rows the query would not (cell_picture_test.go marks one deleted by
-	// hand and pins that it draws no card), and a caller that one day reads the
-	// nodes some other way should not silently gain a deleted position. What
-	// the guard is NOT is the reason the field can be filled carelessly.
+	// none of the cards they trade bins with. Both callers fill it from
+	// store/processes.ListNodesByProcess, which leaves deleted rows out;
+	// cellPositionNames drops deleted and disabled rows all the same, since
+	// the input is exported.
 	Nodes []Node
 	// Claims is the running style's claims by core node name. Nil when no
 	// style is running.
@@ -220,8 +154,8 @@ type CellPictureInput struct {
 	// Version is the token the poll compares against, stamped onto the
 	// picture. Built by CellPictureVersion from the same facts.
 	Version string
-	// StagingOffers is the process's ENABLED staging-role routing nodes — what
-	// this cell may park at, whether or not the running flow does (R4). Set on
+	// StagingOffers is the process's enabled staging-role routing nodes: what
+	// this cell may park at, whether or not the running flow does. Set on
 	// the composer's read and empty on the board's, which draws the staging the
 	// running flow names and nothing it merely could name.
 	StagingOffers []string
@@ -229,12 +163,8 @@ type CellPictureInput struct {
 
 // groupsNamedBy keeps the NGRP entries the picture's own claims reach for: the
 // dock strip draws a member line under the inbound source and the outbound
-// destination, and under nothing else.
-//
-// Nil rather than an empty map when nothing is named, so `omitempty` takes the
-// field off the wire entirely: a picture with no claims has no dock groups to
-// draw, and `"groups":{}` is two bytes saying so on a payload that exists to be
-// small.
+// destination, and under nothing else. Nil rather than an empty map when
+// nothing is named, so `omitempty` takes the field off the wire.
 func groupsNamedBy(all map[string][]string, positions []CellPosition) map[string][]string {
 	if len(all) == 0 {
 		return nil
@@ -265,9 +195,9 @@ func groupsNamedBy(all map[string][]string, positions []CellPosition) map[string
 // LocateCellPosition is THE JOIN RULE: a core node name is placed at the
 // scene point with the same instance_name whose class is GeneralLocation —
 // the bin location. Not the ActionPoint that row's point_name names (the
-// robot's approach pose, half a metre off), and never the label, which
-// Hopkinsville happens to populate and Springfield does not. ok is false when
-// the map has no such row, and false is "unplaced", never (0,0).
+// robot's approach pose, half a metre off), and not the label, which a map
+// may leave blank. ok is false when the map has no such row, and false is
+// "unplaced", not (0,0).
 func LocateCellPosition(g *SceneGeometry, coreNodeName string) (x, y float64, ok bool) {
 	if g == nil || coreNodeName == "" {
 		return 0, 0, false
@@ -279,34 +209,15 @@ func LocateCellPosition(g *SceneGeometry, coreNodeName string) (x, y float64, ok
 	return p.X, p.Y, true
 }
 
-// cellPositionNames is the position set of one station's cell: its own
-// nodes, plus every position the process's styles lean on — the on-deck
-// position of a press-index claim, the staging positions of a swap — which
-// are ordinarily stationless rows and would otherwise be invisible exactly
-// when the flow needs them drawn. The press-wide set (BackPositions) counts
-// as well as the running claims' partners, so the back slots are drawn
-// between styles too: the press does not lose two positions because nothing
-// is running on them. A supermarket node that is a process node of the same
-// process but bound to no station and named by no claim is not a press
-// position and is not drawn.
-// stationID 0 means EVERY STATION OF THIS PROCESS, and it is the desktop's scope.
-//
-// Not "every process node": a process's node list also carries the routing nodes
-// it draws from — Hopkinsville P400 owns SMN_01, SMN_03 and SMN_04 — and those
-// are supermarket slots, not press positions. Taking the node list whole put
-// them in the picture as cards and offered them under "+ Add a position", which
-// is an invitation to claim a supermarket slot as part of a press.
-//
-// A press position is one an operator screen works. Bound to ANY of the
-// process's screens is the union of the station-scoped pictures, which is what
-// "the whole press" means.
-//
-// A station's picture is the positions bound to that station plus whatever the
-// running style pairs with — right for an HMI, which is one screen of one cell.
-// The engineer editing the same press is not standing at any of its screens:
-// their table has a row per position and offers the free ones, so their picture
-// is every live position of the process. One builder answers both rather than
-// the desktop growing a second drawing of the same press.
+// cellPositionNames is the position set of one station's cell: the live,
+// enabled nodes bound to the station, plus every position the process's
+// styles lean on (an index claim's back position, a swap's stagings, and the
+// press-wide BackPositions, so the back slots are drawn between styles too),
+// which are ordinarily stationless rows. On a station's picture a node bound
+// to no station and named by no claim is not drawn. stationID 0 is the
+// desktop's scope: every live, enabled node of the process, one on no screen
+// included, since a process's positions come before its screens.
+// PIN: TestCellPicture_TheDesktopDrawsAPositionOnNoScreen.
 func cellPositionNames(stationID int64, nodes []Node, claims map[string]NodeClaim, backPositions map[string]bool) map[string]bool {
 	partners := map[string]bool{}
 	for name := range backPositions {
@@ -330,10 +241,8 @@ func cellPositionNames(stationID int64, nodes []Node, claims map[string]NodeClai
 		if n.DeletedAt != nil || !n.Enabled {
 			continue
 		}
-		// The desktop (station 0) draws every live position, one on no screen
-		// included: a process's positions come before its screen, and its
-		// first style is drawn over them. It left out a position with no
-		// screen, so a new process drew an empty press.
+		// The desktop (station 0) draws every live position, one on no
+		// screen included.
 		bound := stationID == 0 ||
 			(n.OperatorStationID != nil && *n.OperatorStationID == stationID)
 		if bound || partners[n.CoreNodeName] {

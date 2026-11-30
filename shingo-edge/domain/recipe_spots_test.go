@@ -9,7 +9,7 @@ import (
 
 // recipe_spots_test.go — what Press 6 cannot show: two moves each legal alone
 // that together pair a press with an on-deck spot no recipe set up. Press 6's
-// own shape is pinned through the router and the HMI
+// own shape is held through the router and the HMI
 // (www/handlers_flow_spots_test.go, composer-modal.test.js).
 
 func deckCell(head, deck string) FlowCell {
@@ -48,7 +48,7 @@ func TestRecipeSpots_TwoLegalMovesThatMakeAnUnknownPairingAreRefused(t *testing.
 	}{
 		{map[string]string{"D1": "P3"}, "P3 is not an on-deck spot your recipes set up for P1 — an engineer adds one on the desktop"},
 		// Each alone is a target; together they pair P2 with D2, which no
-		// recipe does (D2 of DECISIONS-spots-v0).
+		// recipe does.
 		{map[string]string{"P1": "P2", "D1": "D2"}, "P2 and D2 are not a pairing your recipes set up — an engineer adds one on the desktop"},
 	} {
 		err := RefuseSpotMoves(recipe, nil, nil, rules, tc.moves)
@@ -68,15 +68,13 @@ func TestRecipeSpots_TwoLegalMovesThatMakeAnUnknownPairingAreRefused(t *testing.
 	}
 }
 
-// TestRecipeSpots_ALaneNothingReadsIsNoPlace pins the owner's seventh answers,
-// A1, on the HMI composer's Spots step: a staging shows only where the type's
-// own swap reads it. So a 1-Robot Swap's two and a 2-Robot Swap's inbound
-// staging are lane places on the card; an Index Swap's and a Sequential A/B's
-// inbound staging (read by a tool change alone, picked in the Advanced
-// sheet's Tool change block) and every outbound staging but a 1-Robot Swap's
-// (read by the carry-over alone, which no minted style has) are not. Hidden,
-// never cleared: the server still knows the place and takes a move of it, as
-// a group's spot carries it along.
+// TestRecipeSpots_ALaneNothingReadsIsNoPlace pins, on the HMI composer's
+// Spots step, that a staging shows only where the type's own swap reads it: a
+// 1-Robot Swap's two and a 2-Robot Swap's inbound staging are lane places on
+// the card; an Index Swap's and a Sequential A/B's inbound staging (read by
+// a tool change alone) and every outbound staging but a 1-Robot Swap's (read
+// by the carry-over alone, which no minted style has) are not. Hidden, never
+// cleared: the server still knows the place and takes a move of it.
 func TestRecipeSpots_ALaneNothingReadsIsNoPlace(t *testing.T) {
 	t.Parallel()
 	station := int64(1)

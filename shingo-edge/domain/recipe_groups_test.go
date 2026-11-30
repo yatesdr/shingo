@@ -8,10 +8,8 @@ import (
 	"testing"
 )
 
-// recipe_groups_test.go — a recipe's groups are checked at save, by name
-// (recipe groups, 2026-10-24; SYNTH-round2 rows 1-6 and §2).
-//
-// THE TWO COPIES CANNOT DRIFT. The cells stay the recipe (the ★ defaults, the
+// recipe_groups_test.go — a recipe's groups are checked at save, by name.
+// The two copies cannot drift: the cells stay the recipe (the ★ defaults, the
 // mint's layout, the pre-fill's lay-on, drift), and the groups sit beside them,
 // one per slot: so the save refuses every way the two could say different
 // things, and every node a group names is checked like a cell's.
@@ -141,8 +139,7 @@ func TestValidateFlowPreset_AGroupedRecipeIsCheckedByName(t *testing.T) {
 			says: `Left Hand: paired_core_node "PLN_098"`, is: ErrFlowPresetUnknownNode},
 		"a keep-staged node the process does not have": {flow: twoSpotWith(leftHand, strings.Replace(rightHand, `"reorder_point":1`, `"keep_staged_node":"SMN_GONE"`, 1)),
 			says: `Right Hand: keep_staged_node "SMN_GONE"`, is: ErrFlowPresetUnknownNode},
-		// D8 of DECISIONS-recipe-groups: a spot the floor is offered and can
-		// never take.
+		// A spot the floor is offered and can never take.
 		"a spot with no deck": {flow: twoSpotWith(`{"of":"PLN_006","name":"Left Hand","spots":[
 			{"core_node_name":"PLN_006","paired_core_node":["PLN_005"]},
 			{"core_node_name":"PLN_010"}]}`, rightHand),
@@ -173,10 +170,9 @@ func TestRecipeAdvanced_IsFlowAdvancedLessWhatARecipeMayNotSay(t *testing.T) {
 		return out
 	}
 	want := keys(FlowAdvanced{})
-	// refill_by is NOT on this list (2026-11-05): a recipe that
-	// cannot say which robot fetches the empty mints every floor-built style
-	// as Robot 1, whatever the press is. The carry-over IS: it is a Tool
-	// change position's, and a group marks none.
+	// refill_by is not on this list: a recipe that cannot say which robot
+	// fetches the empty mints every floor-built style as Robot 1. The
+	// carry-over is: it is a Tool change position's, and a group marks none.
 	for _, k := range []string{"allowed_payload_codes", "sequence", "changeover_carryover_disposition"} {
 		delete(want, k)
 	}

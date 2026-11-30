@@ -3,34 +3,15 @@ package domain
 import "time"
 
 // RecipeLastUsedMoves is the pick step's pre-fill for a recipe on a cell: the
-// moves (recipe node → node) that put the recipe's spots where the LAST STYLE
-// THAT USED THIS RECIPE ON THIS CELL has them. Nil when no style of the cell
-// used it, or when the two cannot be laid onto each other cleanly; the step
-// then suggests the recipe's own stored nodes, as it always did.
-//
-// WHY. A recipe stores concrete nodes, and a press that has since moved (SPR
-// Press 6, 2026-10-21: PLN_006/007 to PLN_010/012) keeps being offered the old
-// ones. The step is always shown and the operator always picks; this only
-// changes what it suggests.
-//
-// "USED THIS RECIPE" IS PROVENANCE: a live claim whose source_preset_id is one
-// of the recipe's versions (ids). "LAST" is the style whose newest such claim
-// was written most recently (updated_at, the style id breaking a tie), and
-// then that style's WHOLE claim set is read: a claim a hand edit rewrote
-// without provenance is still where the recipe now runs. (A moved head may
-// keep its provenance too; Press 6's PLN_010/012 did, 2026-10-21, so neither
-// is assumed.)
-//
-// FROM THE CLAIMS ALREADY READ: claims is every live claim of the process by
-// style, which the composer read has in hand. No statement.
-//
-// LAID ON BY SHAPE. Each recipe cell takes the unused claim of the same
-// choreography (and role, when both say one) that shares the most nodes with
-// it, at least one, the claims' order breaking a tie; its head, pairs and
-// staging map onto that claim's. A move that would put two of the recipe's
-// nodes on one node drops the whole pre-fill: a suggestion that collides is
-// worse than the recipe's own. The composer then keeps only what the Spots
-// step would accept (LegalSpotMoves) before the card ships it.
+// moves (recipe node → node) that put the recipe's spots where the last style
+// that used it on this cell has them, so a press that has moved is not
+// offered the recipe's old nodes; nil when none did or the two do not lay
+// onto each other cleanly. "Used" is provenance (a live claim whose
+// source_preset_id is in ids); "last" is the style whose newest such claim
+// was written last, read whole, since a hand edit may drop provenance. Each
+// recipe cell lays onto the unused claim of its choreography sharing the most
+// nodes; a move that would put two recipe nodes on one node drops the whole
+// pre-fill. The composer keeps what the Spots step accepts (LegalSpotMoves).
 func RecipeLastUsedMoves(recipe []FlowCell, ids map[int64]bool, claims map[int64][]NodeClaim) map[string]string {
 	style, ok := lastStyleUsing(ids, claims)
 	if !ok {

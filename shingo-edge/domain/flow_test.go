@@ -9,18 +9,13 @@ import (
 	"shingo/protocol"
 )
 
-// flow_test.go — the composer's cell shape and the round-trip law.
-//
-// A FlowCell is what the HMI composer authors; a NodeClaim is what the store
-// holds. Collapse and Expand translate between them, and the law that makes
-// the composer safe to point at a real plant row is that the translation
-// loses nothing: Expand(Collapse(c), &c) writes c back, and Collapse reads an
-// unlocked cell out of what Expand wrote. A cell the composer cannot express
-// in full is LOCKED, and a locked cell expands to its prior claim untouched.
+// flow_test.go — the composer's cell shape and the round-trip law: Collapse
+// and Expand translate between a FlowCell and a NodeClaim and lose nothing,
+// and a column a cell does not carry survives a save.
 
 // fullClaim is a claim carrying a value in every column the composer authors
-// and nothing in any column it does not — the shape an unlocked cell
-// round-trips through.
+// and nothing in any column it does not: the shape a cell round-trips
+// through.
 func fullClaim(mode protocol.SwapMode, role protocol.ClaimRole) NodeClaim {
 	c := NodeClaim{
 		ID: 41, StyleID: 7, CoreNodeName: "PLN_01", Role: role, SwapMode: mode,
@@ -107,7 +102,7 @@ func TestFlowRoundTrip_ExpandCollapseWritesTheClaimBack(t *testing.T) {
 }
 
 // TestFlowRoundTrip_CollapseReadsTheCellOutOfAnInsert:
-// Collapse(MaterializeClaim(Expand(cell, nil, ...), nil)) == cell for an unlocked cell — a
+// Collapse(MaterializeClaim(Expand(cell, nil, ...), nil)) == cell: a
 // brand-new claim written from a cell reads back as that cell.
 func TestFlowRoundTrip_CollapseReadsTheCellOutOfAnInsert(t *testing.T) {
 	t.Parallel()
@@ -130,11 +125,11 @@ func TestFlowRoundTrip_CollapseReadsTheCellOutOfAnInsert(t *testing.T) {
 	}
 }
 
-// TestFlowExpand_HonoursTheUpdateBoundary: the eighteen unconditional columns
-// come from the cell where it has a field and from the prior where it does
-// not (INSERT defaults with no prior); the pointer-gated columns the composer
-// does not author stay nil, so an update leaves them alone. The three it does
-// author (evac nodes, evac destination, key route) are spoken.
+// TestFlowExpand_HonoursTheUpdateBoundary: the unconditional columns come
+// from the cell where it has a field and from the prior where it does not
+// (INSERT defaults with no prior); the pointer-gated columns the composer
+// does not author stay nil, so an update leaves them alone. The ones it does
+// author (evac nodes, paired staging, key route) are spoken.
 func TestFlowExpand_HonoursTheUpdateBoundary(t *testing.T) {
 	t.Parallel()
 	prior := fullClaim(protocol.SwapModeTwoRobot, protocol.ClaimRoleConsume)
@@ -156,7 +151,7 @@ func TestFlowExpand_HonoursTheUpdateBoundary(t *testing.T) {
 		!in.AutoConfirm || !in.ReuseCompatibleBins || !in.AutoPush || !in.StrictPack || in.PackTolerancePct != 10 {
 		t.Errorf("unconditional columns not carried from the prior: %+v", in)
 	}
-	// Spoken: the two pointer-gated fields the cell carries.
+	// Spoken: the pointer-gated fields the cell carries.
 	if in.KeyRoute == nil || !reflect.DeepEqual(*in.KeyRoute, []string{"LM1"}) {
 		t.Errorf("key_route not spoken: %v", in.KeyRoute)
 	}
@@ -178,15 +173,10 @@ func TestFlowExpand_HonoursTheUpdateBoundary(t *testing.T) {
 	}
 }
 
-// TestFlowExpand_EditsLandAndTheEngineersColumnsSurvive replaces
-// TestFlowExpand_LockedCellIsThePriorRestamped.
-//
-// That test pinned the old refusal: a claim carrying keep_staged /
-// index_robot_supplies / key_task / a reorder point collapsed LOCKED, and
-// Expand threw the cell away and re-stamped the prior — so an operator editing
-// such a cell changed nothing at all. Both halves of that are now wrong, and
-// what replaces them is the guarantee the refusal was standing in front of: the
-// edit lands, and every column the cell does not carry comes back untouched.
+// TestFlowExpand_EditsLandAndTheEngineersColumnsSurvive pins that an
+// operator's edit of a cell lands and every column the cell does not carry
+// (a kept spot, the refill robot, key_task, the reorder policy) comes back
+// untouched. The prior carries all four, so a save that dropped any shows.
 func TestFlowExpand_EditsLandAndTheEngineersColumnsSurvive(t *testing.T) {
 	t.Parallel()
 	prior := fullClaim(protocol.SwapModeTwoRobotPressIndex, protocol.ClaimRoleProduce)
@@ -200,14 +190,10 @@ func TestFlowExpand_EditsLandAndTheEngineersColumnsSurvive(t *testing.T) {
 	if in.PayloadCode != "PART-NEW" || in.InboundSource != "ELSEWHERE" {
 		t.Errorf("the operator's edit did not land: payload %q, inbound source %q", in.PayloadCode, in.InboundSource)
 	}
-	// Everything the cell does not carry, exactly as the engineer left it.
-	//
-	// Read off the ROW, not the input: the two mechanisms are different and
-	// only one of them puts a value on the input. Expand copies the
-	// unconditional columns from the prior (reorder_point below), and leaves
-	// the pointer-gated ones nil so updateClaim does not name them at all
-	// (keep_staged_node, refill_by, key_task, auto_reorder). MaterializeClaim
-	// models both.
+	// Read off the modelled row, not the input: Expand copies an
+	// unconditional column onto the input (reorder_point) but leaves a
+	// pointer-gated one nil (keep_staged_node, refill_by, key_task,
+	// auto_reorder), and MaterializeClaim models both.
 	got := MaterializeClaim(in, &prior)
 	if got.KeepStagedNode != "SPOT-1" || !got.IndexRobotFetches() || got.KeyTask != "load" {
 		t.Errorf("a changeover special did not survive the edit: keep_staged_node %q, refill_by %v, key_task %q",
@@ -225,9 +211,9 @@ func TestFlowExpand_EditsLandAndTheEngineersColumnsSurvive(t *testing.T) {
 	}
 }
 
-// TestFlowExpand_DegenerateAllowedListFollowsThePayload: a prior whose
-// allowed list is exactly its one payload is not locked, and when the cell
-// changes the part the list follows it rather than pinning the old one.
+// TestFlowExpand_DegenerateAllowedListFollowsThePayload: when the cell
+// changes the part, a prior allowed list that is exactly its one payload
+// follows the new part rather than pinning the old one.
 func TestFlowExpand_DegenerateAllowedListFollowsThePayload(t *testing.T) {
 	t.Parallel()
 	prior := fullClaim(protocol.SwapModeTwoRobot, protocol.ClaimRoleConsume)
@@ -263,12 +249,16 @@ func TestFlowInputFromClaim_IsTotal(t *testing.T) {
 	}
 }
 
-// TestExpand_CarriesContainmentAndCurtainFromThePrior (pick-a-part U5): no
-// FlowCell field names the containment route or the curtain tie, and both are
-// columns the store writes unconditionally — so a save must carry them from
-// the prior claim, or every flow save takes a produce claim out of the quality
-// hold and switches off a node's curtain. The Advanced sheet, when applied,
-// decides the curtain.
+// TestExpand_CarriesContainmentAndCurtainFromThePrior: no FlowCell field
+// names the containment route or the curtain tie, and the store writes both
+// columns on every update, so a save must carry them from the prior claim, or
+// every flow save takes a produce claim out of the quality hold and switches
+// off a node's curtain. The Advanced sheet, when applied, decides the curtain.
+//
+// Scar: a flow save once wrote both columns blank, and the store's
+// carry-through census listed them as composer-authored, so it called the wipe
+// expected; a desktop save took a produce claim out of the process's quality
+// hold and switched off a node's curtain tie.
 func TestExpand_CarriesContainmentAndCurtainFromThePrior(t *testing.T) {
 	prior := &NodeClaim{CoreNodeName: "PLN_01", ContainmentDestination: "QA_HOLD", CurtainRequired: true}
 	in := Expand(FlowCell{CoreNodeName: "PLN_01"}, prior, ClaimSourceHMI, "Screen")

@@ -10,35 +10,20 @@ import (
 	"shingoedge/domain/flowspec"
 )
 
-// recipe_groups.go — a recipe's groups: for each part, the spots it may run on
-// and the places that may serve it on each (recipe groups, 2026-10-24).
-//
-// THE OWNER'S WORDS (SYNTH-round1 §11): an engineer sets groups on a recipe —
-// Left Hand and Right Hand on a two-off, the press spots each part may run on,
-// the on-deck spots allowed per press spot, Advanced per group — and the
-// floor's Spots step offers exactly that and nothing else. "Never
-// auto-generate them": a recipe with no groups is spots v0's, lending and all
-// (SYNTH-round2 row 5), until an engineer presses Set up groups and saves.
-//
-// BESIDE THE CELLS, NEVER INSTEAD OF THEM (row 1). flow_json keeps `cells`
-// exactly as it was — the ★ defaults the mint lays out, the pre-fill's lay-on,
-// drift — and gains `groups`, one per slot. ParsePresetShape reads the cells
-// alone and refuses a recipe that has none, so a binary rolled back past this
-// file runs a grouped recipe as its cells and takes none off the floor
-// (TestFlowMint_ARecipeCarryingGroupsMintsItsCells).
-//
-// TWO COPIES, SO THE SAVE KEEPS THEM ONE (row 2). A group's first spot is its
-// slot's ★ cell's head and its lists hold that cell's own attached nodes; a
-// node serves one group only, which is the owner's "an on-deck spot never
-// feeds the other side" stored as a fact instead of inferred.
-// ValidateRecipeGroups refuses every way the two could disagree, by name.
-//
-// A GROUP'S ROUTING IS ITS ★ CELL'S (row 3). A group is one slot is one cell,
-// so the cell stores the routing and the mint reads it where it always has.
+// recipe_groups.go — a recipe's groups: for each part (Left Hand, Right Hand),
+// the spots it may run on and the places that may serve it on each. The
+// floor's Spots step offers exactly that and nothing else; a recipe with no
+// groups is read by the ungrouped rule (recipe_spots.go), and nothing makes
+// groups but an engineer's save. The groups sit beside the cells, not instead
+// of them: flow_json keeps `cells` and gains `groups`, one per slot, so a
+// binary that reads the cells alone runs a grouped recipe as its cells. A
+// group's first spot is its slot's ★ cell's head, its lists hold that cell's
+// attached nodes, a node serves one group only, and the routing is the ★
+// cell's: the save keeps the two copies one (ValidateRecipeGroups).
+// PIN: TestFlowMint_ARecipeCarryingGroupsMintsItsCells.
 
 // GroupSpot is one spot a group's part may run on, and the places that may
-// serve it there. The list keys are the claim's own field names (owner ruling
-// F3), each a LIST: a press spot may take any of its on-deck spots. A
+// serve it there. The list keys are the claim's own field names, each a list: a press spot may take any of its on-deck spots. A
 // sequential slot's spot is its pair, {core_node_name: A, paired_core_node:
 // [B]}: the floor picks a pair, never half of one.
 type GroupSpot struct {
@@ -59,31 +44,15 @@ type RecipeGroup struct {
 }
 
 // RecipeAdvanced is a group's Advanced: FlowAdvanced less what a recipe may
-// not say (SYNTH-round2 row 4). The part fields go, because a recipe carries
-// no part (ValidateRecipeGroups refuses them off the raw JSON, since this type
-// cannot hold them); so does the loader board's order, which the mint writes.
-// The keys are FlowAdvanced's, so the desktop's Advanced sheet reads and
-// writes one shape in either scope.
-//
-// THE PRESS HARDWARE IS HERE NOW (refill_by, added as index_robot_supplies on
-// 2026-11-05). It was left out as "the cell's, the same for every part" — but a
-// recipe IS one cell's choreography, and leaving it out left the setting nowhere a minted
-// style could get it from: every style the floor built minted Robot 1 fetches
-// the empty. SPR Press 6 minted two that way on one day, against every
-// admin-built style on the press saying Robot 2, and the first swap of one ran
-// the wrong robot to the supermarket. The engineer says it once, on the recipe,
-// and the mint lays it on every claim the group makes.
-//
-// NO CARRY-OVER. The carry-over disposition is a Tool change position's
-// second value: it is read only for a position the claim marks
-// (ClearanceTreatmentAtNode), and a group's Advanced marks none. A group that
-// said it laid it on every claim of its slot, marked or not, and the claim
-// validator refuses a carry-over on a claim that marks nothing, so the
-// station's Go was refused for a recipe the desktop had saved. A stored group
-// that still says it is read without it.
-//
-// EVERY FIELD IS OMITTED AT ITS ZERO: zero is the minted default for each of
-// them, and a group that says nothing about a field says nothing on the wire.
+// not say, in FlowAdvanced's keys so the desktop's sheet reads and writes one
+// shape in either scope. No part fields: a recipe carries no part
+// (ValidateRecipeGroups refuses them off the raw JSON). No board order: the
+// mint writes it. No carry-over: it is read only for a position a claim
+// marks, a group marks none, and the claim validator would refuse the minted
+// claims. refill_by is here, since a recipe is one cell's choreography and a
+// minted style has nowhere else to get it. Every field is omitted at its
+// zero, the minted default.
+// PIN: TestRecipeAdvanced_IsFlowAdvancedLessWhatARecipeMayNotSay, TestFlowMint_ARecipeGroupSaysWhichRobotFetchesTheEmpty, TestFlowMint_ARecipeGroupCarriesNoCarryOver.
 type RecipeAdvanced struct {
 	ReorderPoint          int               `json:"reorder_point,omitempty"`
 	AutoReorder           bool              `json:"auto_reorder,omitempty"`
@@ -150,12 +119,10 @@ func ParseRecipe(flowJSON string) ([]FlowCell, []RecipeGroup, error) {
 }
 
 // RecipeShapeJSON is PresetShapeJSON with the recipe's groups beside its
-// cells, WRITTEN AS GIVEN: the cells lose their parts and their Advanced as
-// they always have, and the groups are not touched — a group's Advanced is the
-// one Advanced a recipe keeps, because the mint lays it on (SYNTH-round2 row 4:
-// a draft's Advanced was dropped silently, and must not be here). Absent, null
-// or an empty list writes no key, so an ungrouped recipe is stored byte for
-// byte as before.
+// cells, written as given: the cells lose their parts and their Advanced, and
+// the groups are not touched, since a group's Advanced is the one Advanced a
+// recipe keeps (the mint lays it on). Absent, null or an empty list writes no
+// key, so an ungrouped recipe is stored as PresetShapeJSON stores it.
 func RecipeShapeJSON(cells []FlowCell, groups json.RawMessage) (string, error) {
 	env := struct {
 		Cells  []FlowCell      `json:"cells"`
@@ -240,16 +207,16 @@ type groupCheck struct {
 	star   map[string]FlowCell
 }
 
-// ValidateRecipeGroups is the save's check of a recipe's groups (SYNTH-round2
-// row 2; D8 of DECISIONS-recipe-groups), refusing by name: a group per slot
+// ValidateRecipeGroups is the save's check of a recipe's groups, refusing by
+// name: a group per slot
 // and none over; each named, once; each of a slot's ★ head, with that head its
 // first spot; the ★ cell's own attached nodes in that spot's lists; a node in
 // one group only, with one job in it; no list in a field the mode forbids or
 // the ★ cell leaves blank; no part in Advanced (read off the raw JSON, which
 // RecipeAdvanced cannot hold) and no Advanced field the mode forbids; every
-// node in allowed; and no spot without a
-// place for a field the ★ cell fills, which would be a target the floor is
-// offered and can never take. Pure; a recipe with no groups passes.
+// node in allowed; and no spot without a place for a field the ★ cell fills,
+// which would be a target the floor is offered and can never take. Pure; a
+// recipe with no groups passes.
 func ValidateRecipeGroups(flowJSON string, allowed map[string]bool) error {
 	cells, groups, err := ParseRecipe(flowJSON)
 	if err != nil || len(groups) == 0 {
@@ -454,7 +421,7 @@ var advancedFields = []struct {
 // mode and role forbid (flowspec.Steady): the mint lays the group's Advanced on
 // every claim it makes, and the claim validator would then refuse every style
 // made from the recipe — a save that cannot be used, found at the floor's Go
-// instead of at the desktop's Save (D26 of DECISIONS-recipe-groups). A pack
+// instead of at the desktop's Save. A pack
 // tolerance or a hold limit out of range is refused here for the same reason
 // (PackToleranceRefusal, HoldLimitRefusal: the claim validator's sentences).
 func (c *groupCheck) advancedTheModeTakes() error {
@@ -486,7 +453,7 @@ func (c *groupCheck) advancedTheModeTakes() error {
 	return nil
 }
 
-// noEmptyPlace is D8: a spot whose list is empty for a field its ★ cell fills.
+// noEmptyPlace refuses a spot whose list is empty for a field its ★ cell fills.
 func (c *groupCheck) noEmptyPlace() error {
 	for _, g := range c.groups {
 		star := c.star[g.Of]
