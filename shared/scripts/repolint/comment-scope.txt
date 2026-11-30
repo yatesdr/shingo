@@ -12,3 +12,4 @@ shingo-edge/store/...
 shingo-core/store/reservations
 shingo-core/store/plantclaims
 shingo-core/store/telemetry
+shingo-core/store/bins
