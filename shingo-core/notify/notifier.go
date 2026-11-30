@@ -1,3 +1,8 @@
+// Package notify sends Core's email alerts: the fault, fail, grace-expired,
+// fault-cleared and table-turn notes (template.go), by plain SMTP or TLS
+// (smtp.go), to the recipients the notifications config names. A Notifier
+// sends nothing until that config is enabled and names a host, a sender and a
+// recipient.
 package notify
 
 import (
