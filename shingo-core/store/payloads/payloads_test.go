@@ -269,7 +269,7 @@ func TestSetBinTypes_ReplacesAssociations(t *testing.T) {
 }
 
 // TestSetBinTypes_RollbackOnBadFK verifies the transaction reverts on an
-// invalid bin_type_id so the prior associations survive.
+// invalid bin_type_id, so the prior associations survive.
 func TestSetBinTypes_RollbackOnBadFK(t *testing.T) {
 	t.Parallel()
 	sdb := testdb.Open(t)
@@ -290,9 +290,7 @@ func TestSetBinTypes_RollbackOnBadFK(t *testing.T) {
 
 	var count int
 	testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM payload_bin_types WHERE payload_id=$1`, p.ID).Scan(&count), "count")
-	// Either the transaction rolled back (count=1, desired) OR the DELETE
-	// committed before the failure (count=0). payloads.SetBinTypes uses tx.Rollback
-	// via defer after an errored INSERT, so count should remain 1.
+	// A rollback keeps the seed (count 1); a committed DELETE would leave 0.
 	if count != 1 {
 		t.Errorf("count after failed payloads.SetBinTypes = %d, want 1 (rollback expected)", count)
 	}
@@ -339,11 +337,9 @@ func TestCreateItem_AssignsID(t *testing.T) {
 
 // TestManifestLine_NoStatedRatioIsOnePerCycle: a template line inserted
 // without naming parts_per_cycle reads one part per cycle, the column's
-// DEFAULT. The old default was 0, which counts nothing while looking
-// configured. The one writer (insertManifestLine) names the column, so this
-// pins the default for any INSERT that does not, read back through
-// ListManifest. It replaces store's deleted TestV99_DefaultBecomesOne, which reached
-// the same default by rewinding v99.
+// DEFAULT (a 0 would count nothing while looking configured). The writer
+// (insertManifestLine) names the column, so this holds the default for any
+// INSERT that does not, read back through ListManifest.
 func TestManifestLine_NoStatedRatioIsOnePerCycle(t *testing.T) {
 	t.Parallel()
 	sdb := testdb.Open(t)
@@ -422,7 +418,7 @@ func TestListManifest_EmptyPayload(t *testing.T) {
 	}
 }
 
-// TestUpdateItem_PersistsChanges updates a manifest line and re-reads via payloads.List.
+// TestUpdateItem_PersistsChanges updates a manifest line and re-reads it via payloads.ListManifest.
 func TestUpdateItem_PersistsChanges(t *testing.T) {
 	t.Parallel()
 	sdb := testdb.Open(t)
@@ -454,7 +450,7 @@ func TestUpdateItem_PersistsChanges(t *testing.T) {
 	}
 }
 
-// TestDeleteItem_RemovesRow deletes a manifest line and confirms payloads.List no longer returns it.
+// TestDeleteItem_RemovesRow deletes a manifest line and confirms payloads.ListManifest no longer returns it.
 func TestDeleteItem_RemovesRow(t *testing.T) {
 	t.Parallel()
 	sdb := testdb.Open(t)
@@ -480,7 +476,7 @@ func TestDeleteItem_RemovesRow(t *testing.T) {
 		t.Errorf("remaining ID = %d, want %d (the KEEP row)", list[0].ID, keep.ID)
 	}
 
-	// payloads.Delete of missing id should not error (0 rows affected).
+	// payloads.DeleteItem of a missing id should not error (0 rows affected).
 	if err := payloads.DeleteItem(db, 999999); err != nil {
 		t.Errorf("payloads.DeleteItem on missing id returned error: %v", err)
 	}
@@ -525,9 +521,7 @@ func TestReplaceManifest_OverwritesAllAndSetsIDs(t *testing.T) {
 		if list[i].Description != r.Description {
 			t.Errorf("list[%d].Description = %q, want %q", i, list[i].Description, r.Description)
 		}
-		// Every line points at a parts row. That is the structural half of the
-		// identity fix: what a line NAMES is now constrained by a foreign key
-		// rather than by whichever door happened to validate it.
+		// Every line ReplaceManifest writes points at a parts row (part_id).
 		if list[i].PartID == 0 {
 			t.Errorf("list[%d] (%s) has no part_id — a manifest line that points at no part is "+
 				"the state the parts table exists to make unwritable", i, list[i].PartNumber)
@@ -595,9 +589,10 @@ func TestReplaceManifest_ScopedByPayload(t *testing.T) {
 	}
 }
 
-// TestReplaceManifest_RollbackOnError confirms a failed INSERT reverts the DELETE.
-// NOTE: payloads.ReplaceManifest uses `defer tx.Rollback()` and returns on INSERT error without Commit.
-// If the schema enforces a NOT NULL constraint on part_number or quantity, we can exercise the path.
+// TestReplaceManifest_RollbackOnError calls ReplaceManifest for a payload that
+// does not exist, so the line's INSERT fails on payload_manifest's foreign key,
+// and checks another payload's manifest is untouched. It cannot see a rollback:
+// the DELETE a rollback would revert matched no rows.
 func TestReplaceManifest_RollbackOnError(t *testing.T) {
 	t.Parallel()
 	sdb := testdb.Open(t)
@@ -608,25 +603,18 @@ func TestReplaceManifest_RollbackOnError(t *testing.T) {
 	seed := &payloads.ManifestItem{PayloadID: p.ID, PartNumber: "SEED", PartsPerCycle: 1}
 	testutil.MustNoErr(t, payloads.CreateItem(db, seed, ""), "payloads.CreateItem seed")
 
-	// Force an error by using a bogus payload_id inside the items slice
-	// (payloads.ReplaceManifest overrides PayloadID from the argument, so we need
-	// a different failure mode). Use a huge negative quantity that may or
-	// may not violate a CHECK constraint; more reliably, pass a nonexistent
-	// payload_id as the parameter so the DELETE succeeds on nothing and
-	// the INSERT's FK fails.
+	// A payload id nothing holds: the DELETE matches nothing and the INSERT's
+	// foreign key fails.
 	badPayloadID := int64(999999)
 	err := payloads.ReplaceManifest(db, badPayloadID, []payloads.Line{
 		{PartNumber: "X", PartsPerCycle: 1},
 	})
 	if err == nil {
-		// TODO(coverage): If FK isn't enforced on payload_manifest.payload_id,
-		// this branch won't fail. Leaving as non-fatal so the suite doesn't
-		// flake on schema variance.
+		// payload_manifest_payload_id_fkey should refuse it; logged, not failed.
 		t.Logf("payloads.ReplaceManifest with bogus payload_id did not error — FK may not be enforced")
 	}
 
-	// Regardless of above, the original payload's seed must be intact
-	// since payloads.ReplaceManifest was called against a different payload_id.
+	// The original payload's seed is intact: the call named a different payload.
 	list, err := payloads.ListManifest(db, p.ID)
 	if err != nil {
 		t.Fatalf("payloads.ListManifest: %v", err)

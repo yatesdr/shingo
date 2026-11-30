@@ -7,21 +7,15 @@ import (
 	"shingocore/domain"
 )
 
-// ManifestItem is the payload-template manifest line-item domain
-// type. The struct lives in shingocore/domain as PayloadManifestItem
-// (Stage 2A); this alias keeps the payloads.ManifestItem name used by
-// CreateItem/ListManifest and the outer store/ payload_manifest.go
-// re-export (store.PayloadManifestItem).
+// ManifestItem is one line of a payload template's manifest:
+// domain.PayloadManifestItem under this package's name.
 type ManifestItem = domain.PayloadManifestItem
 
-// Line is what a caller STATES about one manifest line: which part, what that
-// part's controls identity is, and how many of it one assembly cycle uses.
-//
-// CATID IS NOT A COLUMN ON THIS TABLE and never becomes one. It travels here
-// because the payloads page is where a part is originated — the person typing
-// the part number is the person who knows its cat id — and it is written to the
-// PART. That is the whole correction: the manifest names parts, and a part
-// carries its own controls name.
+// Line is what a caller states about one manifest line: which part, that
+// part's controls identity, and how many of it one assembly cycle uses. CATID
+// is not a payload_manifest column: it travels here because the payloads page
+// is where a part is first typed, by the person who knows its cat id, and it is
+// written to the part (UpsertPart).
 type Line struct {
 	PartNumber    string
 	CATID         string
@@ -30,7 +24,7 @@ type Line struct {
 }
 
 // CreateItem inserts a manifest line and sets item.ID on success. It resolves
-// the line's part first, so a line always points at a parts row.
+// the line's part first (UpsertPart), so the line points at a parts row.
 func CreateItem(db *sql.DB, item *ManifestItem, catid string) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -131,14 +125,10 @@ func ManifestLinesByPayload(db *sql.DB) (map[int64][]*ManifestItem, error) {
 }
 
 // ReplaceManifest wipes the payload's manifest and re-inserts the given lines,
-// minting or matching each line's part on the way through.
-//
-// ONE TRANSACTION FOR BOTH HALVES. A part that exists with no line pointing at
-// it is harmless; a LINE with no part is the state this whole correction
-// removes, so the two writes cannot be allowed to come apart. A cat-id conflict
-// (ErrCATIDConflict) aborts the whole replace rather than saving some lines —
-// the operator is being asked a question, and a half-saved manifest is a bad
-// way to ask it.
+// minting or matching each line's part on the way through, in one transaction:
+// a part no line points at is harmless, a line with no part is not. A cat-id
+// conflict (ErrCATIDConflict) aborts the whole replace rather than saving some
+// lines, since the operator is being asked a question.
 func ReplaceManifest(db *sql.DB, payloadID int64, lines []Line) error {
 	tx, err := db.Begin()
 	if err != nil {

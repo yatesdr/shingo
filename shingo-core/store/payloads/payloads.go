@@ -1,10 +1,7 @@
-// Package payloads holds payload-aggregate persistence for shingo-core.
-//
-// Stage 2D of the architecture plan moved payload CRUD + manifest
-// templates out of the flat store/ package and into this sub-package.
-// The outer store/ keeps one-line delegate methods on *store.DB; callers
-// name payloads.Payload and its siblings directly. Cross-aggregate methods (those that span payloads
-// and bins/nodes) stay at the outer store/ level.
+// Package payloads holds the payload aggregate's persistence: payload
+// templates, their manifests and carrier types (payload_bin_types), the parts
+// table and the load-sequence registry. The root store keeps one-line delegate
+// methods on *store.DB; reads that span payloads and bins or nodes stay there.
 package payloads
 
 import (
@@ -18,14 +15,11 @@ import (
 	"shingocore/store/internal/helpers"
 )
 
-// Payload is the payload-template domain entity. The struct lives in
-// shingocore/domain (Stage 2A); this alias keeps the payloads.Payload
-// name used by ScanPayload, Create/Update, and the outer store/
-// payloads.go re-export (store.Payload).
+// Payload is the payload template: domain.Payload under this package's name.
 type Payload = domain.Payload
 
-// SelectCols is exported so cross-aggregate readers (e.g. GetEffectivePayloads
-// at the outer store/ level) can reuse the column list.
+// SelectCols is the payloads column list ScanPayload reads, exported for the
+// root store's cross-aggregate reads (store.DB.GetEffectivePayloads).
 const SelectCols = `id, code, description, uop_capacity, robot_group, advanced_load_sequence, near_empty_enabled, near_empty_robot_group, near_empty_threshold_pct, tote_layers, uop_per_tote, created_at, updated_at`
 
 // ScanPayload reads a single payloads row. Exported for cross-aggregate
@@ -55,36 +49,22 @@ func ScanPayloads(rows *sql.Rows) ([]*Payload, error) {
 	return payloads, rows.Err()
 }
 
-// PayloadCATIDs returns payload id → the DISTINCT cat ids its manifest lines
-// resolve to, comma-joined in order. A single-part payload yields that one
-// value; a kit yields the full list, which the edge splits back into the
-// style's part-identity SET (membership semantics, so multi-part is
-// unambiguous by design: the guard accepts any of them). Payloads whose lines
-// resolve to no cat id are omitted, so the edge derives nothing from them.
-//
-// IT READS THE PART'S CAT ID, NOT THE MANIFEST LINE (v107/v108). A cat id is a
-// property of the PART — a consume cell combining four parts mints a new one
-// for what it outputs, and the four inputs each carry their own — so it lives
-// on the parts row beside the part number. This used to read the manifest
-// line's own value, which held a cat id because the entry form asked for one.
-//
-// THE PART NUMBER ARM IS THE CORRECTION WINDOW, AND ONLY FOR AN UNLINKED LINE.
-// v108 re-points every single-line payload; a KIT's lines are typed in by hand
-// afterwards, and until they are, the line (part_id NULL) still carries the cat
-// id it always did, so its part_number is read as the cat id. The arm retires
-// itself: when the last kit line has a part, nothing reaches it.
-//
-// A LINKED part with a blank cat id contributes NOTHING. It used to fall
-// through to its part number, which is a part number, not a cat id: the Edge
-// took it as the style's identity, and the process's numeric cat id could never
-// match it, so the wrong-part guard refused every request on that process and
-// the post-cutover check flagged a mismatch on every changeover (SPR SNF3,
-// 2026-10-14). An empty set leaves the guard inert, which is
-// what "no cat id configured" means.
-// lineCATID is one manifest line's cat id: the linked part's, or for an
-// unlinked line (the v108 window) the line's own part_number.
+// lineCATID is one manifest line's cat id: its linked part's (a cat id belongs
+// to the part, on the parts row), or, for a line with no part linked, which
+// still carries its cat id in part_number, that part_number. A linked part
+// with a blank cat id gives "", which PayloadCATIDs leaves out: its part
+// number is not a cat id.
+// PIN: TestPayloadCATIDs_ReadsAnUnrepointedLine
+// PIN: TestPayloadCATIDs_LinkedPartWithNoCATIDContributesNothing
 const lineCATID = `CASE WHEN pm.part_id IS NULL THEN pm.part_number ELSE COALESCE(pt.catid, '') END`
 
+// PayloadCATIDs returns payload id to the distinct cat ids its manifest lines
+// resolve to (lineCATID), comma-joined in order. A single-part payload yields
+// one value; a kit yields its list, which the Edge splits into the style's
+// part-identity set (the wrong-part guard accepts any member). A payload whose
+// lines resolve to no cat id is left out, so the Edge derives nothing from it
+// and the guard stands down.
+// PIN: TestPayloadCATIDs
 func PayloadCATIDs(db *sql.DB) (map[int64]string, error) {
 	rows, err := db.Query(`SELECT pm.payload_id,
 			string_agg(DISTINCT ` + lineCATID + `, ',' ORDER BY ` + lineCATID + `)
@@ -143,8 +123,8 @@ func createRow(db helpers.QueryRower, p *Payload) error {
 
 // Update writes all payload columns by primary key, the tote numbers among
 // them: every caller reads the row (Get) and lays its edit over it, so a door
-// that does not edit a column writes back what it read. Pin:
-// TestPayloadDoors_UpdateRoundTrip.
+// that does not edit a column writes back what it read.
+// PIN: TestPayloadDoors_UpdateRoundTrip
 func Update(db *sql.DB, p *Payload) error {
 	return updateRow(db, p)
 }
@@ -176,8 +156,8 @@ type Sets struct {
 // CreateWithSets inserts a payload and the sets the save states, in one
 // transaction: a refusal from any part of it (a cat-id conflict in the
 // manifest, which only the manifest write can see) leaves no payload behind.
-// p.ID is set only when the whole save committed. Pin:
-// TestPayloadSave_CreateCommitsTogetherOrNotAtAll.
+// p.ID is set when the whole save commits, and left alone otherwise.
+// PIN: TestPayloadSave_CreateCommitsTogetherOrNotAtAll
 func CreateWithSets(db *sql.DB, p *Payload, sets Sets) error {
 	return CreateWithSetsAlso(db, p, sets, func(*sql.Tx, int64) error { return nil })
 }
@@ -213,7 +193,8 @@ func CreateWithSetsAlso(db *sql.DB, p *Payload, sets Sets, also func(tx *sql.Tx,
 
 // UpdateWithSets writes a payload's row and the sets the save states, in one
 // transaction: the row, its carrier types and its manifest change together or
-// not at all. Pin: TestPayloadSave_UpdateCommitsTogetherOrNotAtAll.
+// not at all.
+// PIN: TestPayloadSave_UpdateCommitsTogetherOrNotAtAll
 func UpdateWithSets(db *sql.DB, p *Payload, sets Sets) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -272,27 +253,15 @@ func List(db *sql.DB) ([]*Payload, error) {
 	return ScanPayloads(rows)
 }
 
-// SetBinTypes replaces all bin type associations for a payload template.
-// Runs as a single transaction. The INSERT is ON CONFLICT DO NOTHING: two
-// concurrent SetBinTypes calls for the same payload can interleave their
-// DELETE/INSERT phases, and without it one transaction's INSERT trips over
-// the other's committed rows on payload_bin_types_pkey and the loser returns
-// an error for a write whose end state is exactly what it asked for.
-//
-// ── THE FINDINGS ARE RECOMPUTED IN THIS TRANSACTION ─────────────────────────
-//
-// bins.undeclared_carrier_at records "the payload this carrier holds is not
-// declared to travel in it" — a statement about THIS TABLE, so editing this
-// table is the moment it can stop being true in either direction. A bin that
-// now passes loses its flag in the same transaction that made it pass, and a
-// bin that no longer passes gains one, so the flag never disagrees with the
-// rule it is derived from. Without this, widening a rule would leave carriers
-// on an operator's list with nothing left to fix, which is the fastest way to
-// teach people to ignore a list.
-//
-// ONE UPDATE, over the bins carrying this payload only. This is an admin
-// action — somebody editing a payload template — not a tick, and the statement
-// costs nothing on a payload no bin carries.
+// SetBinTypes replaces a payload template's carrier types in one transaction.
+// The INSERT is ON CONFLICT DO NOTHING: two concurrent calls for one payload
+// can interleave their DELETE and INSERT, and one would otherwise trip over
+// the other's committed rows (payload_bin_types_pkey) and fail a write whose
+// end state is the one it asked for. The same transaction recomputes
+// bins.undeclared_carrier_at for the bins carrying the payload
+// (recomputeUndeclaredCarriersTx): that flag is a statement about this table,
+// so a bin the edit lets pass loses it and one it no longer lets pass gains
+// it, and the operator's list holds nothing already fixed.
 func SetBinTypes(db *sql.DB, payloadID int64, binTypeIDs []int64) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -319,21 +288,13 @@ func setBinTypesTx(tx *sql.Tx, payloadID int64, binTypeIDs []int64) error {
 	return recomputeUndeclaredCarriersTx(tx, payloadID)
 }
 
-// recomputeUndeclaredCarriersTx re-derives bins.undeclared_carrier_at for every
-// bin carrying the payload whose rule just changed.
-//
-// It runs AFTER the DELETE/INSERT so it judges the new rule, and it is scoped
-// by payload_code rather than sweeping the table: a rule edit can only change
-// the answer for bins carrying that payload.
-//
-// COALESCE preserves an existing stamp so a carrier that was already wrong is
-// not re-dated by an unrelated edit to the same payload's rule — the timestamp
-// answers "how long has this been wrong", and a bin whose rule was edited twice
-// has been wrong since the first time.
-//
-// A payload left with NO rows takes the ELSE arm for every one of its bins,
-// which is the sparse-table ruling arriving from the clearing side: coverage is
-// a gap in the data, so removing the last rule un-flags rather than flags.
+// recomputeUndeclaredCarriersTx re-derives bins.undeclared_carrier_at for the
+// bins carrying the payload whose rule just changed, after the DELETE and
+// INSERT so it judges the new rule. COALESCE keeps an existing stamp, so the
+// flag says how long a carrier has been wrong, not when its rule was last
+// edited. A payload left with no rows constrains nothing (the sparse table,
+// helpers.UndeclaredCarrierRuleSQL), so removing its last rule un-flags its
+// bins.
 func recomputeUndeclaredCarriersTx(tx *sql.Tx, payloadID int64) error {
 	_, err := tx.Exec(`
 		UPDATE bins b SET undeclared_carrier_at = CASE

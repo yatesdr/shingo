@@ -13,14 +13,9 @@ import (
 	"shingocore/store/payloads"
 )
 
-// These tests OWN the v50 migration (authored elsewhere, verified here against
-// the F4c C1 spec): the advanced_load_sequence column defaults to empty, the
-// load_sequences registry exists, and it is seeded with the child-cart sequence
-// in the evidence-doc order.
-
 // TestPayload_AdvancedLoadSequenceDefaultsEmpty pins the "empty = normal load"
 // contract at the storage layer: a payload created without the field round-trips
-// as an empty string (never NULL — the column is NOT NULL DEFAULT ”).
+// as an empty string, not NULL (the column is NOT NULL with an empty default).
 func TestPayload_AdvancedLoadSequenceDefaultsEmpty(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t).DB
@@ -58,8 +53,8 @@ func TestPayload_AdvancedLoadSequenceRoundTrips(t *testing.T) {
 	}
 }
 
-// TestLoadSequences_Seeded pins the v50 seed: the registry has "Child cart
-// interlock" mapped to the four evidence-doc task names, in order.
+// TestLoadSequences_Seeded pins the baseline's seed: the registry maps "Child
+// cart interlock" to its four task names, in order.
 func TestLoadSequences_Seeded(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t).DB
@@ -92,9 +87,7 @@ func TestLoadSequences_Seeded(t *testing.T) {
 // it, and load_sequences_lift_at_in_task_names refuses an index outside
 // task_names (4 on a four-name sequence, and -1) while a legal one lands. No Go
 // code writes this table; an engineer edits it by hand, so the CHECK is the
-// guard. It is the runtime half of store's
-// deleted TestBlockRecordMigration_V179_OldOrdersStayNullAndTheSeedLiftsAtItsLoad,
-// whose backfill of lift_at by the name rule went with the chain.
+// guard.
 func TestLoadSequences_TheSeedLiftsAtItsLoadAndTheCheckHoldsTheIndex(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t).DB
