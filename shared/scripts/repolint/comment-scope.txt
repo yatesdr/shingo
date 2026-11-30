@@ -25,3 +25,4 @@ shingo-core/store/footprint
 shingo-core/store/heartbeat
 shingo-core/store/internal/nodetree
 shingo-core/store/inventory
+shingo-core/store/messaging
