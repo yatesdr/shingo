@@ -108,8 +108,6 @@ func startFeedCore(t *testing.T, verified bool) *feedCore {
 	cfg := coreconfig.Defaults()
 	cfg.Messaging.StationID = "core"
 	eng := coreengine.New(coreengine.Config{AppConfig: cfg, DB: db, Fleet: fl, LogFunc: t.Logf})
-	eng.Start()
-	t.Cleanup(eng.Stop)
 
 	var area fleet.SceneArea
 	area.Name = "AREA-FEED"
@@ -122,6 +120,9 @@ func startFeedCore(t *testing.T, verified bool) *feedCore {
 		}
 	}
 	eng.SyncScenePoints([]fleet.SceneArea{area})
+	// Synced before Start, so the first robot poll already resolves every path.
+	eng.Start()
+	t.Cleanup(eng.Stop)
 
 	c := &feedCore{db: db, eng: eng, topic: harness.NewEphemeralTopic(feedKey), uuids: map[string]string{}}
 	// Full-length uuids (synthetic), so the bytes measured are a real watch's.
