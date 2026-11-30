@@ -320,6 +320,10 @@ func u1Order(source string) *orders.Order {
 
 // The U1 with a blank inbound source: plant-wide FIFO, whose only candidate is
 // a partial. It parks for a full.
+//
+// Scar: the drain-window rule was once keyed on the order's origin, and an
+// automatic unloader pull is stamped no_demand as a person's spot order is, so
+// every pull was exempted and unloaders were sent partials again.
 func TestD1_U1FromPlantWide_PartialWaitsForAFull(t *testing.T) {
 	t.Parallel()
 	db := newFakeFinderDB()

@@ -267,6 +267,11 @@ func TestC2bPin_AWaitingDigLegCarriesACause(t *testing.T) {
 // each needing one. Both start, each holding its own slot on paper; an
 // ordinary store then finds no slot to take; each leg lifts and places into
 // its own parking, and neither ends under no-shuffle-slot.
+//
+// Scar: two digs planned 90 ms apart counted the same free slots, a store took
+// one, and each lifted leg needed a slot only inside the other's locked lane;
+// the verdict then counted owed legs and held nothing. Each dig now holds a
+// slot per blocker on paper from its issue.
 func TestC2bPin_TheJamOf959And963(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
