@@ -1,17 +1,9 @@
-// Package reconciliation holds reconciliation/health queries for
-// shingo-edge. It surfaces anomalies (stuck orders, unconfirmed
-// deliveries) and a summary aggregating outbox + anomaly counts.
-//
-// Phase 5b of the architecture plan moved this CRUD out of the flat
-// store/ package and into this sub-package. The outer store/ keeps
-// one-line delegate methods on *store.DB; callers name
-// reconciliation.Anomaly and reconciliation.Summary directly.
-//
-// Note: this package imports shingoedge/store/messaging to share the
-// MaxRetries const used to compute pending vs. dead-letter counts.
-// Phase 6.0c renamed the package from outbox to messaging; the table
-// name on disk is still `outbox`. The depguard cross-aggregate
-// allow-list permits this single import.
+// Package reconciliation holds the Edge's health queries: anomalies (stuck
+// orders, unconfirmed deliveries) and a summary of outbox and anomaly counts.
+// The root store keeps one-line delegate methods on *store.DB. It imports
+// shingoedge/store/messaging for MaxRetries (pending against dead-letter):
+// store-sub-pkg-isolation in .golangci.yml leaves messaging off its deny list
+// for this import.
 package reconciliation
 
 import (
@@ -58,46 +50,11 @@ type Summary struct {
 func ListAnomalies(db *sql.DB) ([]*Anomaly, error) {
 	var anomalies []*Anomaly
 
-	// Edge mirrors Core's full status vocabulary: dispatched/faulted are stored on
-	// the Edge row, so the IN list matches what edge data actually carries. Safe
-	// to splice the shared predicate.
-	//
-	// ── TWO THRESHOLDS, PICKED PER ROW BY QUEUE CODE ─────────────────────
-	//
-	// Mirroring Core's split (shingo-core/store/reconciliation: stuckOrderAge vs
-	// materialWaitAge). An order waiting on MATERIAL is waiting by definition —
-	// flagging it on the same half-hour bound as a dispatched leg that has stopped
-	// moving turns the anomaly board into noise, and a board people ignore is
-	// worse than the silence that preceded it.
-	//
-	// It was keyed on `status = 'queued'`, with `sourcing` deliberately kept on the
-	// short bound "because it is meant to be transient, so resting there IS the
-	// anomaly". That stopped being true when complex orders rested in `sourcing`
-	// while they re-shopped (before C1 moved every wait to `queued`). Keyed on the
-	// rung, this board would have called every ordinary complex material wait an
-	// anomaly at thirty minutes.
-	//
-	// ── AND IT KEYS ON THE CODE, NOT THE CAUSE, BECAUSE THE CAUSE DOES NOT
-	//    CROSS THE WIRE ─────────────────────────────────────────────────────
-	//
-	// queue_cause is engineer-facing and Core-only; queue_code is the coarse
-	// category Core pushes (v28). So this is a COARSER instrument than Core's by
-	// construction, and knowingly: `waiting_for_material` covers both the real
-	// shortages and the fail-closed family (read-failed, claim-failed), which Core
-	// separates by cause and the Edge cannot. The consequence is stated rather
-	// than hidden — an outage on an Edge order gets two hours of quiet here where
-	// Core would raise it at thirty minutes, and Core's board is the one to read
-	// for that distinction.
-	//
-	// ── WHERE THIS AGREES WITH CORE'S RULE ───────────────────────────────────
-	//
-	// Core's long bound is: a cause in its material-wait list, OR one of the
-	// node-group resolver's two causes (intake-resolve, ngrp-resolve) written under
-	// waiting_for_material. The same two causes under waiting_for_slot keep thirty
-	// minutes there — a slot wait is a throughput wait. Keyed on the code alone this
-	// board lands on the same answer for both halves of the resolver causes, which
-	// is why the CASE below needs nothing more than the code; the outage family
-	// above is still the one place the two boards differ.
+	// Edge mirrors Core's full status vocabulary (dispatched and faulted are on
+	// the Edge row), so the shared predicate splices as is. The bound is picked
+	// per row by queue_code: docs/sweeps-and-monitors.md, "Edge — the anomaly
+	// board's staleness bounds".
+	// PIN: TestListAnomalies_MaterialWaitGetsTheLongerBound
 	rows, err := db.Query(fmt.Sprintf(`SELECT id, uuid, status, updated_at
 		FROM orders
 		WHERE status IN (%s)
