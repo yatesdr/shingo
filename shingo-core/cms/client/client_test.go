@@ -136,19 +136,16 @@ func TestPost_ClassMatrix(t *testing.T) {
 }
 
 // TestPost_UnresolvableHostIsBeforeSend: DNS fails before a request line is
-// written, so nothing arrived and re-sending cannot duplicate. Getting this
-// wrong in the safe direction costs one reconciler query; getting it wrong the
-// other way books a transfer twice.
+// written, so nothing arrived and re-sending cannot duplicate. The lookup is
+// failed by the test, not by the machine's DNS: the client's dialer resolves
+// through a Go resolver with no server to ask, so the failure comes back at
+// once as the *net.DNSError a real one is, through the real net.Dialer,
+// http.Transport and classifyTransportErr.
 //
-// The lookup is failed by the test, not by the machine's DNS: the client's
-// dialer resolves through a Go resolver with no server to ask, so the failure
-// comes back at once as the *net.DNSError a real one is, through the real
-// net.Dialer, http.Transport and classifyTransportErr. Asking the machine made
-// the answer depend on its resolver: under WSL (whose DNS is a tunnel to the
-// host's) failing a .invalid name took about 1.3 s idle and passed the 2 s
-// client timeout under gate load, and the timeout is after-send by design
-// (work/loc-census-2026-11-20 REPORT-gate-fast.md, R31: red in 3 of 3 WSL gate
-// runs, green in every Windows one).
+// Scar: asking the machine made the answer its resolver's. Under WSL, whose
+// DNS is a tunnel to the host's, failing a .invalid name took about 1.3 s idle
+// and passed the 2 s client timeout under gate load, which is after-send by
+// design: red in 3 of 3 WSL gate runs, green in every Windows one.
 func TestPost_UnresolvableHostIsBeforeSend(t *testing.T) {
 	t.Parallel()
 	c := newTestClient(t, "http://this-host-does-not-resolve.invalid/api")
@@ -194,16 +191,11 @@ func TestPost_RefusedConnectionIsBeforeSend(t *testing.T) {
 // tests are the real thing, not a mock of it.
 
 // TestPost_UnverifiableCertificateIsRefusedByDefault is the guard on the
-// DEFAULT, and it is the one worth keeping.
-//
-// InsecureSkipVerify is opt-in per site and no site in this repository sets it.
-// The failure this test exists to catch is somebody deciding the opt-in is a
-// nuisance and moving it into the client as a constant — at which point every
-// deployment silently stops verifying, including ones whose certificates
-// verified perfectly well.
-//
-// The class also matters on its own terms: a handshake that fails means nothing
-// was written, so the posting is safe to retry rather than stranded inflight.
+// DEFAULT. InsecureSkipVerify is opt-in per site, and what this catches is the
+// opt-in moved into the client as a constant, after which every deployment
+// silently stops verifying, those whose certificates verify included. The
+// class matters too: a handshake that fails wrote nothing, so the posting is
+// safe to retry rather than stranded inflight.
 func TestPost_UnverifiableCertificateIsRefusedByDefault(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewTLSServer(reply(200, `{"TransactionId":"MW-1"}`))
@@ -230,9 +222,7 @@ func TestPost_UnverifiableCertificateIsRefusedByDefault(t *testing.T) {
 
 // TestPost_InsecureSkipVerifyReachesAnUnverifiableEndpoint is the opt-in half:
 // the same server, the same untrusted certificate, and the request now lands.
-//
-// Hopkinsville runs with this set (2026-09-08) at the endpoint owner's
-// instruction. What it gives up is stated on CMSConfig.InsecureSkipVerify.
+// What the opt-in gives up is stated on config.CMSConfig.InsecureSkipVerify.
 func TestPost_InsecureSkipVerifyReachesAnUnverifiableEndpoint(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewTLSServer(reply(200, `{"TransactionId":"MW-1"}`))
@@ -261,7 +251,7 @@ func TestPost_InsecureSkipVerifyReachesAnUnverifiableEndpoint(t *testing.T) {
 func TestPost_ResponseTimeoutIsAfterSend(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Read the request fully, then stall past the client's timeout.
+		// The handler has the request; stall past the client's timeout.
 		time.Sleep(600 * time.Millisecond)
 		w.WriteHeader(200)
 	}))
@@ -316,8 +306,7 @@ func TestPost_SendsCredentialsAsHeaders(t *testing.T) {
 
 // TestKeysNeverAppearInAnyReturnedError is the leak guard. last_error is stored
 // per posting and read on a diagnostics page, so anything reaching it is
-// effectively published. rds/client.go dumps its whole request at debug level;
-// this client must not, and must not leak through its error strings either.
+// effectively published: no error this client returns may carry a key.
 func TestKeysNeverAppearInAnyReturnedError(t *testing.T) {
 	t.Parallel()
 
@@ -438,12 +427,11 @@ func TestPostResult_ZeroValueClassifiesConservatively(t *testing.T) {
 }
 
 // TestPost_UnbuildableRequestDoesNotTerminateRows: a base_url that will not
-// parse is a CONFIG fault, and the rows are innocent.
+// parse is a CONFIG fault, and the rows are innocent. AuthFault mutes the
+// sender and leaves the rows pending, so the yaml fix and a restart send them.
 //
-// Classified rejected — as it was — the first drain marked every posting
-// terminally rejected for a typo, and rejected is terminal by design. AuthFault
-// mutes the sender and leaves the rows pending, so the yaml fix and a restart
-// send them.
+// Scar: it was classified rejected, so the first drain marked every posting
+// terminally rejected for a typo, and rejected is terminal by design.
 func TestPost_UnbuildableRequestDoesNotTerminateRows(t *testing.T) {
 	t.Parallel()
 	// A control character is rejected by url parsing inside NewRequest.
@@ -492,7 +480,6 @@ func TestGetByTxID_BaseURLWithAQueryStringStillAsksForTheID(t *testing.T) {
 	}
 }
 
-// ── body hash ───────────────────────────────────────────────────────────
 // ── body hash ───────────────────────────────────────────────────────────
 
 func TestBodySHA_IsStableAndDistinguishing(t *testing.T) {
@@ -653,13 +640,12 @@ func TestClassifyTransportErr_UnknownFailsSafe(t *testing.T) {
 }
 
 // TestPost_HopkinsvilleResponseShapeIsNamed uses the middleware's ACTUAL reply,
-// copied from the first posting that CMS ever accepted (2026-09-08 15:09).
+// copied from the first posting CMS accepted: the id nested in results[].
 //
-// The vendor's sample showed a top-level TransactionId and the parser was
-// written against it. The endpoint answers with the id nested in results[], so
-// every accepted posting read as "accepted, unnamed" and stayed inflight — and
-// there is no way out of inflight at this site, because the status GET 404s.
-// The id in this body is the only success signal that exists.
+// Scar: the parser was written against the vendor's sample, a top-level
+// TransactionId, so every accepted posting read as accepted and unnamed and
+// stayed inflight; at that site the status GET 404s, so the id in this body is
+// the only success signal there is.
 func TestPost_HopkinsvilleResponseShapeIsNamed(t *testing.T) {
 	t.Parallel()
 	body := `{"ok":true,"method":"POST","route":"/api/transactions/v1/inventory_transactions",` +

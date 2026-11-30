@@ -39,19 +39,16 @@ const (
 	// waiting for a response to a request the server already has. It MAY have
 	// been booked. The row stays inflight and the reconciler asks.
 	//
-	// FIRST, SO THAT IT IS THE ZERO VALUE, and the placement is the point
-	// rather than an ordering preference. A bare PostResult{} has to mean
-	// something, and the safe thing for it to mean is "this may have landed":
-	// a row left inflight costs one reconciler query. With ClassPosted at iota
-	// 0, a future caller who forgot to set Class would settle a posting that
-	// was never sent — and a settled posting is never looked at again. Every
-	// return in this file sets Class explicitly, so nothing changes today.
+	// It is first so that it is the zero value: a PostResult{} whose Class
+	// was never set then means "this may have landed", which costs one
+	// reconciler query, not a settled posting that was never sent and that
+	// nothing looks at again. PIN: TestPostResult_ZeroValueClassifiesConservatively
 	ClassRetryableAfterSend Class = iota
 	// ClassPosted — 2xx with a transaction id. Done.
 	ClassPosted
 	// ClassInflight — 2xx whose body we could not read an id out of. The
-	// middleware accepted something; we do not know what it called it. Never
-	// re-POST: ask.
+	// middleware accepted something; we do not know what it called it. It is
+	// not re-POSTed: the reconciler asks.
 	ClassInflight
 	// ClassRejected — 4xx validation. The body is wrong and will be wrong
 	// again. Terminal.
@@ -114,13 +111,10 @@ type Client struct {
 	http    *http.Client
 }
 
-// DefaultTimeout is the shipped HTTP timeout, and the ONLY place the number
-// lives. config's CMSDefaults and Validate both read it from here rather than
-// spelling it again — three copies of one number is three places to retune and
-// two of them to forget.
-//
-// It is not "wait forever", which is the http.Client default and is how a
-// poster goroutine disappears.
+// DefaultTimeout is the shipped HTTP timeout; config's CMSDefaults and
+// Validate read it from here rather than spelling the number again. It is
+// not "wait forever", the http.Client default, which is how a poster
+// goroutine disappears.
 const DefaultTimeout = 30 * time.Second
 
 // New builds a client. A zero timeout gets DefaultTimeout.
@@ -167,13 +161,10 @@ func BodySHA(body []byte) string {
 func (c *Client) Post(ctx context.Context, body []byte, bodySHA string) PostResult {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL, bytes.NewReader(body))
 	if err != nil {
-		// A CONFIG FAULT, NOT A REFUSAL, and the difference decides whether a
-		// yaml edit can repair it. This fires when base_url will not parse,
-		// which is identical for every posting in the queue. Classified
-		// rejected — as it was — the first drain marked every posting
-		// terminally rejected, forever, for a typo, and rejected rows are
-		// never retried. AuthFault mutes the sender and leaves the rows
-		// pending, which is the same shape of fault and the same right answer.
+		// A config fault (base_url will not parse), the same for every posting
+		// in the queue: AuthFault mutes the sender and leaves the rows pending
+		// for the yaml fix, where rejected would end them all.
+		// PIN: TestPost_UnbuildableRequestDoesNotTerminateRows
 		return PostResult{Class: ClassAuthFault, Err: fmt.Errorf("build request: %w", redactErr(err, c.access, c.secret))}
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -231,11 +222,11 @@ func (c *Client) Post(ctx context.Context, body []byte, bodySHA string) PostResu
 	}
 }
 
-// GetByTxID asks whether the middleware holds a transaction.
-//
-// This is the only safe way out of `inflight`. Its answer is three-valued and
-// the caller must treat it that way: found, not-found, and "could not ask".
-// Collapsing the third into not-found would re-send a transaction that landed.
+// GetByTxID asks whether the middleware holds a transaction: the reconciler's
+// way out of `inflight` (poster.Poster.ReconcileOnce). Its answer is
+// three-valued, found, not-found and "could not ask" (an error), and the
+// caller should treat it so: collapsing the third into not-found would re-send
+// a transaction that landed. PIN: TestGetByTxID_ThreeValuedAnswer
 func (c *Client) GetByTxID(ctx context.Context, transactionID string) (found bool, err error) {
 	if transactionID == "" {
 		return false, errors.New("cannot query the middleware for an empty transaction id")
@@ -282,12 +273,10 @@ const maxResponseBytes = 64 << 10
 // maxExcerptBytes bounds what reaches last_error, which is stored per posting.
 const maxExcerptBytes = 500
 
-// authenticate sets the credential headers.
-//
-// PER-REQUEST, AND NEVER LOGGED. rds/client.go dumps its full request body at
-// debug level, which is a leak the moment a credential moves into a body; this
-// client has no such path and no debug dump at all. If one is ever added, it
-// must not be given these headers.
+// authenticate sets the credential headers, per request. This client has no
+// debug dump (rds.Client logs its request bodies at debug level, a leak the
+// moment a credential is in one); one added here should not be given these
+// headers.
 func (c *Client) authenticate(req *http.Request) {
 	req.Header.Set("x-access-key", c.access)
 	req.Header.Set("x-secret-key", c.secret)
@@ -340,12 +329,10 @@ func classifyTransportErr(err error) Class {
 // the several shapes a JSON API might use for it. Empty means "not found",
 // which the caller treats as inflight rather than as success.
 func transactionID(raw []byte) string {
-	// UseNumber, NOT the default. encoding/json decodes every JSON number into
-	// a float64 when the destination is `any`, and a float64 carries 53 bits
-	// of mantissa — so an id above 9007199254740992 comes back ROUNDED, and
-	// the value the reconciler would later ask the middleware about is not the
-	// value the middleware gave us. json.Number keeps the literal text, which
-	// is all this function ever wanted: the id is an opaque token to us.
+	// UseNumber: into `any`, encoding/json makes every number a float64,
+	// which rounds an id above 2^53, and the reconciler would then ask about
+	// an id the middleware never gave. json.Number keeps the literal text.
+	// PIN: TestTransactionIDSurvivesLargeIntegers
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var obj map[string]any
@@ -374,27 +361,18 @@ func idFrom(v any) string {
 	return ""
 }
 
-// nestedTransactionID reads the id out of a results array.
-//
-// HOPKINSVILLE'S MIDDLEWARE PUTS IT THERE, and the vendor's sample did not --
-// the sample showed a top-level TransactionId, so that is what the loop above
-// was written against. What the endpoint actually answers is
+// nestedTransactionID reads the id out of a results array, where the
+// middleware puts it (the vendor's sample showed a top-level TransactionId):
 //
 //	{"ok":true,"groups":1,"rows":1,
 //	 "results":[{"transaction_id":15,"ticket_number":1,
 //	             "entries":{"from":1,"to":1},"rows_inserted":1}]}
 //
-// Without this, an accepted posting reads as "accepted, unnamed" and stays
-// INFLIGHT FOREVER: the status GET 404s at this middleware, so there is no
-// reconciler path out of it and a person is asked to check by hand every five
-// minutes. The id in the POST response is the only success signal there is.
-//
-// MORE THAN ONE DISTINCT ID RETURNS EMPTY, deliberately. A posting stores one
-// transaction id, so a split response is a thing this schema cannot name --
-// and inflight is what "it landed and we cannot name it" means. Reporting the
-// first of several would record an id that identifies part of the posting and
-// silently drop the rest. shingo posts a single group today, so this is a
-// guard on a shape that has not happened rather than a case being handled.
+// Without it an accepted posting reads as accepted and unnamed, and stays
+// inflight (PIN: TestPost_HopkinsvilleResponseShapeIsNamed). More than one
+// distinct id returns empty: a posting stores one id, so a split answer stays
+// inflight rather than naming part of the posting
+// (PIN: TestPost_SplitResultsStayInflight).
 func nestedTransactionID(obj map[string]any) string {
 	for _, key := range []string{"results", "data", "transactions"} {
 		entries, ok := obj[key].([]any)
@@ -445,14 +423,10 @@ func emptyResult(raw []byte) bool {
 }
 
 // excerpt renders a bounded, redacted slice of a response body for last_error.
-//
-// THE CUT IS ON A RUNE BOUNDARY, NOT A BYTE ONE. last_error is a Postgres
-// `text` column and Postgres rejects invalid UTF-8 outright, so a response body
-// with a multi-byte rune straddling byte 500 produced a value the database
-// refused — a write failure in the one path built to record failures, taking
-// the reason for the original failure down with it. The middleware's body is
-// not ours and there is nothing stopping it carrying a name with an accent in
-// it.
+// The cut is on a rune boundary, not a byte one: last_error is a Postgres
+// `text` column, which refuses invalid UTF-8, so a cut through a multi-byte
+// rune would fail the one write built to record failures.
+// PIN: TestErrorExcerptsCutOnARuneBoundary
 func excerpt(raw []byte, secrets ...string) string {
 	s := strings.TrimSpace(string(raw))
 	for _, secret := range secrets {
