@@ -425,6 +425,11 @@ func TestGroupMembers_FromTheGroupRow(t *testing.T) {
 // TestContainmentNodeMatches_FromTheContainmentCopy: a group containment
 // destination's members are the containment copy's children; no copy held is
 // no match.
+//
+// Scar: the first containment release matched a claim's destination to the
+// tile's node by equality. A claim names the hold group and the tile its child,
+// so no claim ever covered the node and every release was refused. A group
+// destination matches its members.
 func TestContainmentNodeMatches_FromTheContainmentCopy(t *testing.T) {
 	t.Parallel()
 	eng, _ := binsEngine(t, testEngineDB(t))

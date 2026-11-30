@@ -62,6 +62,11 @@ func verdict(s protocol.SourcingState) func(eng *Engine) {
 //   - no verdict for the style, and a verdict from a copy past CurrentAt, start
 //     with "stock not checked";
 //   - a green verdict from a current copy starts with neither.
+//
+// Scar: at Springfield a changeover start refused for want of stock and dead-
+// ended the operator with idle robots. The start never refuses on stock: it
+// logs the advisory, and the supply legs queue as Awaiting Stock until the bins
+// are loaded.
 func TestStartChangeover_TheStockGateReadsTheFeed(t *testing.T) {
 	t.Parallel()
 	const missing, unchecked = "not yet in stock", "stock not checked"

@@ -40,6 +40,12 @@ func driveTo(t *testing.T, eng *Engine, orderID, nodeID int64, status protocol.S
 // start only the parked side has a leg; the pulling side has none. When the
 // parked side's leg delivers, the pulling side's leg is created, one order
 // bringing its carrier.
+//
+// Scar: the pulling side's leg was created at START beside its partner's.
+// Parked at its station wait, it hard-claimed the incoming part's mouth bin for
+// a pickup it could not reach until the partner delivered; the partner's own
+// bin of that part sat behind that mouth bin, so the partner queued on a dig
+// Core would not plan, and neither moved.
 func TestSequentialChangeover_ThePullingLegWaitsForThePartnersDelivery(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

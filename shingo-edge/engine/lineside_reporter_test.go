@@ -67,6 +67,12 @@ func TestReportLinesideLevels_ShipsTheCarriersPart(t *testing.T) {
 
 // A CARRIER NOBODY IDENTIFIED SHIPS NOTHING. Absence is the designed
 // degradation: there is no safe guess at what the carrier is.
+//
+// Scar: the reporter once fell back to the claim for a carrier nobody had
+// identified, and shipped a part of which none existed plant-wide against a
+// carrier holding 7032 of another; the payload being Core's join key, the
+// report took the real part's correction down with it. An unidentified carrier
+// ships no row.
 func TestReportLinesideLevels_WithholdsAnUnidentifiedCarrier(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

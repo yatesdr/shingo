@@ -104,6 +104,15 @@ func (w *binDoneWorld) pressed(t *testing.T) bool {
 	return w.attempts > before
 }
 
+// TestSimOperator_ReleasesASamePartSwapWhenTheBinIsDone pins binNotDone's
+// release rule per carrier: consume at or under the pull, produce at its pack,
+// and a produce seat with no bin.
+//
+// Scar: a sim release gate that read each carrier's own count deadlocked the
+// rig twice: a weld cell stopped at a cached 0 while Core's ledger still showed
+// 2, staging 14 orders for three hours, and a produce position holding no
+// carrier could never reach full pack while the held swap was the one bringing
+// it. A seat with no bin is nothing to wait for (the "no bin on the seat" case).
 func TestSimOperator_ReleasesASamePartSwapWhenTheBinIsDone(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {

@@ -15,6 +15,10 @@ import (
 // noticed delivery is quiet and one with no order.delivered behind it is
 // still said. Never does either move the seat. A delivered with nothing to
 // check against is said only for that same origin ("matched no bind path").
+//
+// Scar: at Hopkinsville two move orders were delivered matching no bind path,
+// and the Edge said nothing about either. A delivered with no order.delivered
+// behind it and nothing to check against is said ("matched no bind path").
 func TestDeliveredNotBound_TheCheckCoversEveryOrigin(t *testing.T) {
 	t.Parallel()
 	const bin, other = int64(9301), int64(9302)

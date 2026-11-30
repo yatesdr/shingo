@@ -179,6 +179,12 @@ func startKSChangeover(t *testing.T, fx *coFixture) int64 {
 // is the outgoing part: it goes back to the outgoing claim's source carrying
 // its own part, the supply leg fetches from the market, and the start orders
 // no refill.
+//
+// Scar: a changeover's start once ordered the spot's refill itself, behind a
+// lift it assumed; at Springfield's ALN_011 the leg lifted the spare the start
+// had just judged wrong and sent back, leaving a return with nothing to carry
+// and two refills bound for a one-bin spot. The start orders no refill; the
+// keeper orders it at the lift.
 func TestKeepStagedChangeover_PartChangeSendsTheSpareBack(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []protocol.SwapMode{protocol.SwapModeTwoRobot, protocol.SwapModeSingleRobot,

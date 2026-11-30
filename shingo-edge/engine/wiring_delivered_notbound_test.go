@@ -29,6 +29,11 @@ func captureDeliveredNotBound(eng *Engine) *[]DeliveredNotBoundEvent {
 // (see TestF1b_MultiToteDelivered_Binds). This case must still raise a named
 // EventDeliveredNotBound and bind nothing: the alarm names the node and carries
 // the operator's front-door instruction.
+//
+// Scar: on the SNF3 line a two-robot consume swap's delivered named no bin, so
+// the supply carrier never bound: the line's ticks piled up unapplied and the
+// tile drained while Core held the delivered count, and the Edge said nothing.
+// A delivery a seat does not hold is said by name (raiseDeliveredNotBound).
 func TestDeliveredNotBound_MultiBinRaisesAlarm(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

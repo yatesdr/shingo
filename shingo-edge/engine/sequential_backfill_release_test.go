@@ -39,6 +39,11 @@ func backfills(h *relHarness) []int64 { return ordersDroppingAt(h.t, h.db, fxPre
 // A's robot (its waybill, which made B before this change) nor when A parks at
 // the line; the station's RELEASE there makes exactly one, attributed to A's
 // demand and linked to A as the handler always made it.
+//
+// Scar: Order B was once made when Core named A's robot; it reached the line
+// with a full bin and stood behind A until A left, and a pair parked at an idle
+// line was never sent back. B is made at the station's RELEASE of A at the
+// line.
 func TestSequentialBackfill_WhenTheSecondRobotIsCalled(t *testing.T) {
 	t.Parallel()
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {

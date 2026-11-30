@@ -934,6 +934,9 @@ func TestPinOutbound_SameNodeFilesNothing_AtTheTwoGuardedSites(t *testing.T) {
 
 // TestLoadFallback_RefusesASameNodeL2: LOAD with no L1 to confirm refuses an
 // outbound that resolves to the window's own name, like every other move.
+//
+// Scar: LOAD's own L2 door skipped the same-node check the other movers made,
+// and filed a move from the window to itself.
 func TestLoadFallback_RefusesASameNodeL2(t *testing.T) {
 	t.Parallel()
 	eng, db, nodeID, core := scLoaderWithOutbound(t, "OBSF", protocol.ClaimRoleProduce, "OBSF-MSWAP-NODE")

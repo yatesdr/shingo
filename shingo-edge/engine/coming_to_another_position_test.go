@@ -14,6 +14,10 @@ import (
 // the line no bin, so it neither refuses the line's REQUEST nor silences the
 // level sweep; both read worksTheCell. Everything that lifts from the line,
 // sets down on it or is a multi-step leg still does.
+//
+// Scar: read as working the cell, a prime to an index press's back position
+// refused the line's REQUEST with "a bin is already on its way" and silenced
+// its level sweep for the whole trip, while no bin was on its way to the line.
 func TestWorksTheCell_APrimeToAPositionBehindTheFrontDoesNot(t *testing.T) {
 	t.Parallel()
 	press := &processes.NodeClaim{CoreNodeName: "CP-FRONT", SwapMode: protocol.SwapModeTwoRobotPressIndex,

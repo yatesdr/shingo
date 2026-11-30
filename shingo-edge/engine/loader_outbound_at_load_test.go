@@ -104,6 +104,12 @@ func TestLoaderOutbound_IsFiledAtTheLoad_EdgeBorn(t *testing.T) {
 // double L2 as a regression case: Core's auto-confirm and the operator's LOAD
 // land together, and the window still owes exactly one move. Before, each was a
 // door, both could read "owes nothing", and both filed.
+//
+// Scar: two doors filed the L2, the empty's completion and LOAD, and both could
+// read the slot as owing nothing. On the lane-stress rig PLK_X2 took in 5
+// empties and produced 10 outbound moves, pairs 68 ms apart; the loser asked an
+// empty node for material and reported finder-node-empty, a false supply
+// problem. One door logged only on error, so the log showed half the orders.
 func TestLoaderOutbound_ConfirmAndLoadTogetherFileOne(t *testing.T) {
 	t.Parallel()
 	for i := 0; i < 10; i++ {

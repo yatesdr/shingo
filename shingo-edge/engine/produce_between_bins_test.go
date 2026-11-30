@@ -849,6 +849,10 @@ func TestRecount_APersonsCountBindsOverAPile(t *testing.T) {
 // nothing coming open a no-cart stretch, which lives in memory until a write
 // ends it. Stop writes it: exactly one no_bin row of the stretch's 7 strokes,
 // by edge:shutdown; a second Stop writes nothing more.
+//
+// Scar: a no-cart stretch lived only in memory, so a restart lost it whole: two
+// deploys at a plant lost 1,262 and 970 strokes that way. Stop writes each open
+// stretch as its one no_bin row.
 func TestShutdown_AnOpenNoCartStretchIsWritten(t *testing.T) {
 	t.Parallel()
 	eng, _, processID, _, styleID, _ := p2Seat(t, 0, "")

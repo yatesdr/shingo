@@ -55,6 +55,10 @@ func mirrorNode(t *testing.T, eng *Engine, pid, a, b int64, name, partA, partB s
 // held there, the wrong-part item offers the changeover to B, and the monitor
 // says so once however often it decides again. Before, auto switched the
 // process to B and wrote an auto-catid-flip row.
+//
+// Scar: at Hopkinsville the monitor started a changeover on a stable CATID with
+// none open, and four robots went to the floor for a style with zero stock.
+// With no changeover open the monitor moves nothing.
 func TestAutoSwitch_NeverSwitchesWithoutAChangeover(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"auto", "prompt", "off"} {

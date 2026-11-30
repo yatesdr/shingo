@@ -471,6 +471,12 @@ func newOrdersSince(t *testing.T, db *store.DB, n int) []string {
 // (landing), its order's part (delivery) or the claim's part assumed, and each
 // is a landing this second; without the settle read the request mints a move
 // SYN_MARKET → ALN_004.
+//
+// Scar: on the sim plant (WELD-1) a request read in the second between this
+// Edge's landing and Core's feed row moving saw the cell empty and downgraded
+// the swap to a plain delivery onto the carrier that had just landed: a move
+// that could never drop, with no evac leg, which every later ask read as
+// already pointing there.
 func TestConsumeDowngrade_ACartLandedThisSecondKeepsTheSwap(t *testing.T) {
 	t.Parallel()
 	for _, src := range []string{string(domain.CarrierFromLanding), string(domain.CarrierFromDelivery), "assumed"} {
