@@ -248,6 +248,55 @@ deliberately does **not** own the mouth acquire — `admitMouth` stays in
 `store/reservations`, because its correctness is a property of running inside the
 acquire transaction under the advisory lock, not a property of the function.
 
+### Who asks admission, and who must not
+
+`dispatch.admit` is the one place the physical questions are asked: a foreign dig
+holding the lane, another order inside it, a pickup slot with bins in front of
+it. Every path that can put a robot in a lane either asks it or cannot reach a
+lane. Each asker declares the questions it does not ask (`admissionSkips`), and a
+skip names where its path answers that question.
+
+| Asker | The move | Skips |
+|---|---|---|
+| `AdmitLanesForOrder` (`lane_gate.go`) | a plain order: the scanner's fresh-bin arm (`Scanner.admitLanes`) and the held-bin hand (`HandHeld`), which the scanner's held-bin arm, carried-bin recovery and the operator bin move reach; `AcquireLanesForOrder` asks it before the mouth, and `HandleOrderRedirect` asks that for the new destination | `skipsForEntry` |
+| `admitComplexLanesVerdict` (`complex_dispatch.go`) | a coordinated order's plan, step by step (`admitPlan`) | `skipsForComplexEntry` |
+| `gateEntryVerdict` (`lane_gate_release.go`) | a gate-staged store, at the valve and on every evaluator pass | nothing |
+| `laneGateRetrieveCause` (`lane_gate_release.go`) | a gate-staged retrieve | nothing |
+| `advanceCompound` (`compound.go`) | a reshuffle leg, against its source and destination | nothing |
+| `dwellDestination` (`dig_dwell.go`) | a dig's dwell leg, against its destination | nothing |
+| `tradeLegSendable` (`clear_home.go`) | an unsent clear-home trade leg, asked what its turn will ask | nothing |
+
+The plain and coordinated askers declare `entryWhenGated`: their create stops at
+the lane's wait point, outside the corridor, so admission admits them on every
+lane and `gateEntryVerdict` or `laneGateRetrieveCause` asks every question at the
+tail append.
+
+**Cannot reach a lane.** The manual robot move (`apiRobotMoveTo`,
+`www/handlers_robots.go`) refuses a lane destination, and a cleaning mission
+refuses a point that is a lane slot when it is saved and before each send
+(`CleaningPointProblems`, `engine/cleaning.go`). Neither creates an order, so
+neither has a refusal to park. Pinned by `TestManualRobotMove_RefusesLaneDestinations`
+and `TestFleetCreate_HasExactlyThreeDoors`.
+
+**Must not ask, because they ask a different question:**
+
+- The reshuffle planners (`planBuriedReshuffle` in `planning_service.go`;
+  `handleComplexBurial` and `handleComplexBuriedOnReplay` in
+  `complex_reshuffle.go`) ask whether they may claim the lane for a dig.
+  Admission would refuse every plan: a buried retrieve is buried by
+  construction, and the reachability question refuses exactly what a reshuffle
+  exists to fix.
+- `laneEntryCause` and `classifyLaneEntry` ask ordering: whose turn, not whether.
+- The finder's post-find burial check asks find-time reachability, with its own
+  `finder-*` causes and retry.
+- `ListChildNodesUnlocked` drops dig-held lanes from a plan-time candidate query.
+- `LaneAcceptsInbound` is a ranking hint read without the lane's lock; the mouth
+  still arbitrates.
+
+**Not decisions.** `admitMouth` is the acquisition itself; `causeForLaneHolds`
+names a refusal already made; `IsSlotAccessible` and `BlockersInFrontOf` are
+primitives (admission reads `BlockersInFrontOf` through `findBuriedBlockers`).
+
 ### The entry tiers
 
 `classifyLaneEntry` walks the other orders on the lane:
