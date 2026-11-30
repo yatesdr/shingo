@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestTestset_TextAndRecord: the text is every output event's Output in order
@@ -28,9 +30,7 @@ func TestTestset_TextAndRecord(t *testing.T) {
 		`not json at all {`,
 	}, "\n") + "\n"
 	var out, rec bytes.Buffer
-	if err := testset(strings.NewReader(in), &out, &rec, "docker,lockcheck"); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, testset(strings.NewReader(in), &out, &rec, "docker,lockcheck"), "")
 	wantOut := "=== RUN   TestA\n--- PASS: TestA (0.00s)\n    b_test.go:9: skipped\n    c_test.go:3: want 1\n" +
 		"FAIL\tshingo/x\t0.01s\ny.go:1:1: expected package\ngo: a line from go's own stderr\nnot json at all {\n"
 	if out.String() != wantOut {
@@ -71,9 +71,7 @@ func TestTestset_EachPackageWhole(t *testing.T) {
 		`{"Action":"pass","Package":"shingo/a","Elapsed":0.02}`,
 	}, "\n") + "\n"
 	var out, rec bytes.Buffer
-	if err := testset(strings.NewReader(in), &out, &rec, "lockcheck"); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, testset(strings.NewReader(in), &out, &rec, "lockcheck"), "")
 	wantOut := "=== RUN   TestB\n    b_test.go:4: no node\n--- SKIP: TestB (0.00s)\nok  \tshingo/b\t0.01s\n" +
 		"go: a line from go's own stderr\n" +
 		"=== RUN   TestA\n--- PASS: TestA (0.00s)\nok  \tshingo/a\t0.02s\n" +
@@ -93,9 +91,7 @@ func TestTestset_EachPackageWhole(t *testing.T) {
 // TestTestset_LastLineWithoutNewline: a stream cut short still prints its tail.
 func TestTestset_LastLineWithoutNewline(t *testing.T) {
 	var out, rec bytes.Buffer
-	if err := testset(strings.NewReader("partial line"), &out, &rec, "lockcheck"); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, testset(strings.NewReader("partial line"), &out, &rec, "lockcheck"), "")
 	if out.String() != "partial line" || rec.Len() != 0 {
 		t.Errorf("text %q, record %q", out.String(), rec.String())
 	}

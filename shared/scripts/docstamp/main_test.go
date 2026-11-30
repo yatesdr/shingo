@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared/scripts/internal/docindex"
 )
 
@@ -133,17 +134,11 @@ func TestWrite(t *testing.T) {
 	r, _, _, head := history(t)
 	r.write(map[string]string{"docs/b.md": stamp("# B", head, "See `engine/lane.go`.\n")})
 	failing := filepath.Join(t.TempDir(), "failing")
-	if err := os.WriteFile(failing, []byte("docs/c.md\n\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(failing, []byte("docs/c.md\n\n"), 0o644), "")
 	list, err := readList(failing)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	var out bytes.Buffer
-	if err := Write(r.dir, r.index(), list, head, &out); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, Write(r.dir, r.index(), list, head, &out), "")
 	wantOut := "stamped 2 doc(s) Verified against: " + head + " (1 already were); skipped 2\n" +
 		"  skipped docs/c.md: a reader found fault with it\n" +
 		"  skipped docs/d.md: no title to stamp under\n"
@@ -170,9 +165,7 @@ func TestWrite(t *testing.T) {
 func TestTouched(t *testing.T) {
 	r, base, _, _ := history(t)
 	got, err := Touched(r.dir, r.index(), base)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	want := []string{
 		"docs/a.md:3: TryLockFor (declared on a changed line of shingo-core/engine/lane.go)",
 		"docs/b.md:3: engine/lane.go (shingo-core/engine/lane.go changed)",

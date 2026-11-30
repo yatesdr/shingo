@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // identity_hue_drift_test.go — the robot identity hues, and the style guide's
@@ -85,9 +87,7 @@ func TestStyleGuideQuotesTheIdentityHues(t *testing.T) {
 func readStyleGuide(t *testing.T) string {
 	t.Helper()
 	parts, err := filepath.Glob(filepath.Join("..", "docs", "ui-style-guide", "*.md"))
-	if err != nil {
-		t.Fatalf("glob docs/ui-style-guide: %v", err)
-	}
+	testutil.MustNoErr(t, err, "glob docs/ui-style-guide")
 	if len(parts) == 0 {
 		t.Fatal("docs/ui-style-guide/ holds no parts — the guide is split, not gone")
 	}

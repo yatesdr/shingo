@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // The tests below run the changelog check and the release against throwaway
@@ -33,21 +35,15 @@ func write(t *testing.T, root string, files map[string]string) {
 	t.Helper()
 	for name, body := range files {
 		p := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll(filepath.Dir(p), 0o755), "")
+		testutil.MustNoErr(t, os.WriteFile(p, []byte(body), 0o644), "")
 	}
 }
 
 func read(t *testing.T, root, name string) string {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	return string(b)
 }
 
@@ -182,9 +178,7 @@ func template(t *testing.T) string {
 			templateErr = errors.New(string(out))
 		}
 	})
-	if templateErr != nil {
-		t.Fatalf("template repo: %v", templateErr)
-	}
+	testutil.MustNoErr(t, templateErr, "template repo")
 	return filepath.Join(templateDir, "template.git")
 }
 
@@ -229,9 +223,7 @@ func withUnreleased(body string) string {
 func check(t *testing.T, root string) *CheckResult {
 	t.Helper()
 	r, err := CheckChangelog(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	return r
 }
 
@@ -371,9 +363,7 @@ func TestCheckChangelog_ARetiredChainAddsNoMigration(t *testing.T) {
 func TestCheckChangelog_AMovedRegistryIsAnError(t *testing.T) {
 	t.Parallel()
 	work, _ := clone(t)
-	if err := os.Remove(filepath.Join(work, "shingo-edge", "store", "migrations.go")); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.Remove(filepath.Join(work, "shingo-edge", "store", "migrations.go")), "")
 	if _, err := CheckChangelog(work); err == nil || !strings.Contains(err.Error(), "the registry moved") {
 		t.Errorf("CheckChangelog with the Edge registry gone: %v, want an error naming the move", err)
 	}
@@ -646,9 +636,7 @@ func plan(t *testing.T, work, origin string) *Plan {
 	t.Helper()
 	before := snapshot(t, work, origin)
 	p, err := PlanRelease(work)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if after := snapshot(t, work, origin); after != before {
 		t.Errorf("PlanRelease changed the repo:\nbefore %+v\nafter  %+v", before, after)
 	}
@@ -730,9 +718,7 @@ func TestRelease_CISkipsTheGateAndNothingElse(t *testing.T) {
 	r, calls, _ := newRelease(work, "")
 	r.CI = true
 	refused(t, r, calls, 0, origin, "the worktree is not clean")
-	if err := os.Remove(filepath.Join(work, "stray.txt")); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.Remove(filepath.Join(work, "stray.txt")), "")
 	r, calls, _ = newRelease(work, "v0.1.0")
 	r.CI = true
 	refused(t, r, calls, 0, origin, "tag v0.1.0 already exists")

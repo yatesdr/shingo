@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 func rdsepFixture(t *testing.T, files map[string]string) string {
@@ -12,12 +14,8 @@ func rdsepFixture(t *testing.T, files map[string]string) string {
 	root := t.TempDir()
 	for name, body := range files {
 		p := filepath.Join(root, "shingo-core", filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll(filepath.Dir(p), 0o755), "")
+		testutil.MustNoErr(t, os.WriteFile(p, []byte(body), 0o644), "")
 	}
 	return root
 }
@@ -73,9 +71,7 @@ func (a *Adapter) Lidar() error { return a.client.Laser() }
 // client func.
 func TestRdsep_IndexFromFixture(t *testing.T) {
 	got, err := rdsepEmit(rdsepFixture(t, rdsepFixtureFiles))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, w := range []string{
 		"5 endpoints through 5 `rds` client funcs; the fleet adapter reaches 3 of the funcs (3 endpoints).",
 		"| `/binDetails` | GET | `Client.Bins` | no |",
@@ -111,9 +107,7 @@ func TestRdsep_RefusesAnEndpointWithNoMethod(t *testing.T) {
 // how a `no` row is drawn.
 func TestRdsep_RealTree(t *testing.T) {
 	got, err := rdsepEmit(repoRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, w := range []string{
 		"| `/setOrder` | POST | `Client.CreateOrder` | yes |",
 		"| `/orderDetails` | GET | `Client.GetOrderDetails` | yes |",

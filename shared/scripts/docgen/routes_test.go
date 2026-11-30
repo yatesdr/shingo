@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // routesFixture writes a www package (Go files plus templates) under a temp
@@ -14,12 +16,8 @@ func routesFixture(t *testing.T, files map[string]string) string {
 	root := t.TempDir()
 	for name, body := range files {
 		p := filepath.Join(root, "mod", "www", filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll(filepath.Dir(p), 0o755), "")
+		testutil.MustNoErr(t, os.WriteFile(p, []byte(body), 0o644), "")
 	}
 	return root
 }
@@ -85,9 +83,7 @@ func (h *Handlers) handleAdmin(w http.ResponseWriter, r *http.Request) { h.rende
 func TestRoutes_TableFromFixture(t *testing.T) {
 	m := routesModule{dir: "mod/www", auth: "requireAuth"}
 	got, err := routesEmitTable(routesFixture(t, routesFixtureFiles), m)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, w := range []string{
 		"10 routes (2 behind `requireAuth`, 1 registered only in a `sim` build)",
 		"| `GET` | `/events` | `SSEHandler` | public |",
@@ -118,9 +114,7 @@ func TestRoutes_PagesFromFixture(t *testing.T) {
 	m := routesModule{dir: "mod/www", auth: "requireAuth"}
 	root := routesFixture(t, routesFixtureFiles)
 	got, err := routesEmitPages(root, m, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	want := "| Path | Template (in `mod/www/templates/`) | Title | Auth |\n|---|---|---|---|\n" +
 		"| `/` | `home.html` | Home page | public |\n" +
 		"| `/admin` | `admin.html` | Admin desk | login |\n" +
@@ -156,9 +150,7 @@ func TestRoutes_RefusesWhatItCannotRead(t *testing.T) {
 // or a shared partial is some route's page.
 func TestRoutes_RealTree(t *testing.T) {
 	core, err := routesEmitTable(repoRoot, routesModules["shingo-core"])
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, w := range []string{
 		"| `GET` | `/api/health` | `apiHealthCheck` | public |",
 		"| `PUT` | `/api/config` | `apiConfigSave` | login |",
@@ -183,9 +175,7 @@ func TestRoutes_RealTree(t *testing.T) {
 			}
 		}
 		files, err := filepath.Glob(filepath.Join(repoRoot, filepath.FromSlash(m.dir), "templates", "*.html"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		if len(files) == 0 {
 			t.Fatalf("%s: no templates found", name)
 		}
@@ -197,9 +187,7 @@ func TestRoutes_RealTree(t *testing.T) {
 	}
 
 	edge, err := routesEmitPages(repoRoot, routesModules["shingo-edge"], nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if !strings.Contains(edge, "| `/operator/station/{id}` | `operator-display.html` |") {
 		t.Errorf("edge roster misses the operator station display:\n%s", edge)
 	}

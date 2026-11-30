@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // sliceWorkflow is a two-job integration workflow shaped like the real one:
@@ -166,9 +168,7 @@ func TestSplitTestPattern_AsTestingSplitsIt(t *testing.T) {
 		}
 	}
 	p, err := splitTestPattern("^TestA$|^TestB$/^x$")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if !p.matchesTop("TestA") || !p.matchesTop("TestB") || p.matchesTop("TestAB") {
 		t.Errorf("^TestA$|^TestB$/^x$ must match TestA and TestB at the top level and not TestAB")
 	}

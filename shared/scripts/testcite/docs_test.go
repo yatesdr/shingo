@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // gitTree is writeTree with every file staged in a fresh repo: -docs lists
@@ -67,9 +69,7 @@ func docsTree(t *testing.T) string {
 
 func TestScanDocs_Fixture(t *testing.T) {
 	hits, graves, err := ScanDocs(docsTree(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	var got []string
 	for _, h := range hits {
 		got = append(got, h.String())

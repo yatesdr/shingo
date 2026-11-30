@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 const docsFixtureGo = `package demo
@@ -68,9 +70,7 @@ func TestScanDocs_Fixture(t *testing.T) {
 		}
 	}
 	got, err := ScanDocs(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	want := []Hit{
 		{"docs/demo.md", 3, "staleHelperName"},
 		{"docs/demo.md", 4, "staleWrappedName"},
@@ -112,9 +112,7 @@ func TestExternalName_IsThePackageName(t *testing.T) {
 		"\tpg \"github.com/jackc/pgx/v5\"\n" +
 		"\t\"shingo/protocol\"\n)\n"
 	f, err := parser.ParseFile(token.NewFileSet(), "x.go", src, parser.ImportsOnly)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	var got []string
 	for _, spec := range f.Imports {
 		got = append(got, externalName(spec))

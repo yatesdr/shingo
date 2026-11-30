@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"shingo/protocol/testutil"
 )
 
 // What scanImports reads out of a module, and what it must not read: an
@@ -117,9 +119,7 @@ func importTree() (fstest.MapFS, fstest.MapFS) {
 func TestImportMapCoversEveryReachableModule(t *testing.T) {
 	static, shared := importTree()
 	h, err := New(Mount{"/static/", static}, Mount{"/static/shared/", shared})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	want := []string{
 		"/static/lazy/l.js",
 		"/static/lib/c.js",
@@ -162,9 +162,7 @@ func TestImportMapTag(t *testing.T) {
 	static["pages/x<y>.js"] = &fstest.MapFile{Data: []byte("export {};\n")}
 	static["pages/entry.js"] = &fstest.MapFile{Data: []byte("import './x<y>.js';\n")}
 	h, err := New(Mount{"/static/", static}, Mount{"/static/shared/", shared})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	tag := string(h.ImportMapTag("/static/pages/entry.js"))
 	const open, end = `<script type="importmap">`, `</script>`
 	if !strings.HasPrefix(tag, open) || !strings.HasSuffix(tag, end) || strings.Count(tag, "<") != 2 {
@@ -174,9 +172,7 @@ func TestImportMapTag(t *testing.T) {
 		Imports map[string]string `json:"imports"`
 	}
 	body := strings.TrimSuffix(strings.TrimPrefix(tag, open), end)
-	if err := json.Unmarshal([]byte(body), &doc); err != nil {
-		t.Fatalf("not JSON: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(body), &doc), "not JSON")
 	if !reflect.DeepEqual(doc.Imports, h.ImportMap("/static/pages/entry.js")) {
 		t.Errorf("tag %v, map %v", doc.Imports, h.ImportMap("/static/pages/entry.js"))
 	}

@@ -13,6 +13,8 @@ import (
 	"testing"
 	"testing/fstest"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // A stylesheet with comments, long enough that gzip shrinks it.
@@ -43,9 +45,7 @@ func testShared() fstest.MapFS {
 func newTestHandler(t *testing.T) *Handler {
 	t.Helper()
 	h, err := New(Mount{"/static/", testTree()}, Mount{"/static/shared/", testShared()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	return h
 }
 
@@ -62,9 +62,7 @@ func get(h http.Handler, method, url string, hdr ...string) *http.Response {
 func readBody(t *testing.T, resp *http.Response) []byte {
 	t.Helper()
 	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	resp.Body.Close()
 	return b
 }
@@ -72,13 +70,9 @@ func readBody(t *testing.T, resp *http.Response) []byte {
 func gunzip(t *testing.T, b []byte) []byte {
 	t.Helper()
 	zr, err := gzip.NewReader(bytes.NewReader(b))
-	if err != nil {
-		t.Fatalf("not gzip: %v", err)
-	}
+	testutil.MustNoErr(t, err, "not gzip")
 	out, err := io.ReadAll(zr)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	return out
 }
 

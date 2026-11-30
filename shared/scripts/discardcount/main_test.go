@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 func TestCount(t *testing.T) {
@@ -11,12 +13,8 @@ func TestCount(t *testing.T) {
 	write := func(name, body string) {
 		t.Helper()
 		p := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll(filepath.Dir(p), 0o755), "")
+		testutil.MustNoErr(t, os.WriteFile(p, []byte(body), 0o644), "")
 	}
 	write("modA/pkg/a_test.go", "package pkg\n\nfunc T() {\n\tv, _ := f()\n\t_ = g()\n\ta, _, _ = h()\n\tx, _ = y()\n\tdefer c.Close()\n\tq,_:=z()\n}\n")
 	write("modB/b_test.go", "package pkg\r\nfunc U() {\r\n\tv, _ := f()\r\n}\r\n")
@@ -35,9 +33,7 @@ modA/pkg/missing_test.go:1:1: no such file
 not a finding line
 `)
 	n, err := count(root, filepath.Join(root, "findings.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	// a_test.go lines 4 (once), 6, 7 and 9, and b_test.go line 3.
 	if n != 5 {
 		t.Errorf("count = %d, want 5", n)

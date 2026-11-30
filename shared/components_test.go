@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 var updateComponentsGolden = flag.Bool("update-components-golden", false,
@@ -130,9 +132,7 @@ func TestSharedComponentPins(t *testing.T) {
 func TestSegmentChoicesDrawDisabled(t *testing.T) {
 	t.Parallel()
 	css, err := os.ReadFile("components.css")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	rule := regexp.MustCompile(`(?m)^([^{}\n]*)\{([^}]*)\}`)
 	for _, sel := range []string{".pd-seg button:disabled", ".set-ui .set-seg button:disabled"} {
 		var decls string

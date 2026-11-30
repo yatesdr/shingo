@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // Every probe below that a rule must fire on is ASSEMBLED at run time, so this
@@ -534,12 +536,8 @@ func jsTree(pairs ...string) func(*testing.T) *tree {
 		tr.root = t.TempDir()
 		for _, f := range tr.files {
 			p := filepath.Join(tr.root, filepath.FromSlash(f.path))
-			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(p, f.data, 0o644); err != nil {
-				t.Fatal(err)
-			}
+			testutil.MustNoErr(t, os.MkdirAll(filepath.Dir(p), 0o755), "")
+			testutil.MustNoErr(t, os.WriteFile(p, f.data, 0o644), "")
 		}
 		return tr
 	}
@@ -693,12 +691,8 @@ func gitRepo(t *testing.T, pairs ...string) string {
 	dir := t.TempDir()
 	for i := 0; i+1 < len(pairs); i += 2 {
 		p := filepath.Join(dir, filepath.FromSlash(pairs[i]))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(pairs[i+1]), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll(filepath.Dir(p), 0o755), "")
+		testutil.MustNoErr(t, os.WriteFile(p, []byte(pairs[i+1]), 0o644), "")
 	}
 	for _, args := range [][]string{{"init", "-q"}, {"add", "."}} {
 		cmd := exec.Command("git", append([]string{"-c", "core.autocrlf=false", "-C", dir}, args...)...)
@@ -724,13 +718,9 @@ func TestLoad_ReadsTheIndexAsGitDoes(t *testing.T) {
 		"blob.dat", "\x00\n"+marker("=")+"\n",
 		"notes.md", marker("=")+"\n",
 		"sub dir/odd name.md", marker("=")+"\n")
-	if err := os.WriteFile(filepath.Join(dir, "untracked.md"), []byte(marker("=")+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(filepath.Join(dir, "untracked.md"), []byte(marker("=")+"\n"), 0o644), "")
 	tr, err := load(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if got := len(tr.files); got != 7 {
 		t.Errorf("loaded %d tracked files, want 7", got)
 	}

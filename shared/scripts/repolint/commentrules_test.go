@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // src builds a file a line at a time, so a case names the lines it wants.
@@ -235,16 +237,10 @@ func TestWriteBacklog_HoldsWhatTheFilesHoldNow(t *testing.T) {
 		"shingo-core/x/c.go", "package x\n")
 	tr.root = t.TempDir()
 	out := filepath.Join(tr.root, filepath.FromSlash(backlogFile))
-	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeBacklog(tr, func(string, ...any) {}); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.MkdirAll(filepath.Dir(out), 0o755), "")
+	testutil.MustNoErr(t, writeBacklog(tr, func(string, ...any) {}), "")
 	data, err := os.ReadFile(out)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	var got []string
 	for _, l := range strings.Split(string(data), "\n") {
 		if l != "" && !strings.HasPrefix(l, "#") {

@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // regenerate is what to run when the file is not whole: each side's columns.
@@ -18,13 +20,9 @@ const regenerate = "  cd shingo-core && go test ./plantspec/ -run TestSaveRules_
 func TestGolden_IsWhole(t *testing.T) {
 	t.Parallel()
 	g, err := Load()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	b, err := g.Marshal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if !bytes.Equal(b, Raw()) {
 		t.Errorf("golden.json is not in its one form (Golden.Marshal). Regenerate it with either side:\n%s", regenerate)
 	}

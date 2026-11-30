@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // writeTree writes files (slash paths → contents) under a temp root.
@@ -15,12 +17,8 @@ func writeTree(t *testing.T, files map[string]string) string {
 	root := t.TempDir()
 	for p, body := range files {
 		full := filepath.Join(root, filepath.FromSlash(p))
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll(filepath.Dir(full), 0o755), "")
+		testutil.MustNoErr(t, os.WriteFile(full, []byte(body), 0o644), "")
 	}
 	return root
 }
@@ -49,13 +47,9 @@ func githubSlug(heading string) string {
 // struct no message reaches.
 func TestWireProtocolDocHasEveryWireStruct(t *testing.T) {
 	want, err := wireStructs(repoRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	raw, err := os.ReadFile(filepath.Join(repoRoot, "docs", "wire-protocol.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	doc := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	blocks := map[string]int{}
 	for _, m := range regexp.MustCompile(`(?m)^<!-- generated: protocol struct (\w+) -->$`).FindAllStringSubmatch(doc, -1) {
@@ -193,13 +187,9 @@ func (h *EdgeHandler) HandlePong(env *protocol.Envelope, p *protocol.Pong) {}
 func TestReadRegistrations_ResolvesEachHandlerShape(t *testing.T) {
 	root := writeTree(t, wireFixture)
 	core, err := readRegistrations(root, coreRoutersFile, "shingo-core")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	edge, err := readRegistrations(root, edgeMainFile, "shingo-edge")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	cases := []struct {
 		side     map[string]registration
 		key      string
@@ -249,13 +239,9 @@ func TestReadRegistrations_Refuses(t *testing.T) {
 func TestStructFields_ReadsTheJSONShape(t *testing.T) {
 	root := writeTree(t, wireFixture)
 	p, err := loadProto(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	fields, refs, err := p.structFields("Ping")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	want := []wireField{
 		{key: "id", typ: "integer", desc: "ID is the id."},
 		{key: "name", typ: "string", desc: "Name and Alias name it."},
@@ -278,9 +264,7 @@ func TestStructFields_ReadsTheJSONShape(t *testing.T) {
 		t.Errorf("refs = %v, want [Item]", refs)
 	}
 	body, err := emitStruct(root, []string{"Ping"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if !strings.Contains(body, `| a count \| maybe &lt;none> |`) {
 		t.Errorf("a description's pipe and angle bracket are not escaped:\n%s", body)
 	}
@@ -295,9 +279,7 @@ func TestStructFields_ReadsTheJSONShape(t *testing.T) {
 func TestMessages_DirectionAndPayload(t *testing.T) {
 	root := writeTree(t, wireFixture)
 	r, err := loadRoots(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	dir := func(core, edge registration) string {
 		switch {
 		case core.acts && edge.acts:
@@ -324,9 +306,7 @@ func TestMessages_DirectionAndPayload(t *testing.T) {
 // unknown struct type fails here before it reaches a doc.
 func TestWireStructs_RealTree(t *testing.T) {
 	ss, err := wireStructs(repoRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if !sort.StringsAreSorted(ss) {
 		t.Error("wireStructs is not sorted")
 	}
@@ -344,9 +324,7 @@ func TestWireStructs_RealTree(t *testing.T) {
 // that side's handler decodes.
 func TestEphemeralMessages_RealTree(t *testing.T) {
 	ms, err := ephemeralMessages(repoRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	got := map[string]message{}
 	for _, m := range ms {
 		got[m.constName] = m

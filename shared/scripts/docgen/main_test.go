@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // repoRoot is the repo root as seen from this package's directory.
@@ -16,9 +18,7 @@ const repoRoot = "../../.."
 // without `make docs-gen` fails here, naming the doc and the block.
 func TestGeneratedBlocksAreCurrent(t *testing.T) {
 	stale, unused, err := Run(repoRoot, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, s := range stale {
 		t.Errorf("%s:%d: the block generated from %q is stale; run make docs-gen", s.File, s.Line, s.Source)
 	}
@@ -40,17 +40,13 @@ func TestRun_RewritesOnlyTheBlock(t *testing.T) {
 
 	root := t.TempDir()
 	doc := "# Title\n\nHand prose.\n\n<!-- generated: src/a.go Thing x y -->\nold row\n<!-- /generated -->\n\nMore prose.\n"
-	if err := os.WriteFile(filepath.Join(root, "d.md"), []byte(doc), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(filepath.Join(root, "d.md"), []byte(doc), 0o644), "")
 	stale, unused, err := Run(root, true)
 	if err != nil || len(unused) != 0 || len(stale) != 1 {
 		t.Fatalf("first run: stale=%v unused=%v err=%v", stale, unused, err)
 	}
 	got, err := os.ReadFile(filepath.Join(root, "d.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	want := "# Title\n\nHand prose.\n\n<!-- generated: src/a.go Thing x y -->\n\n| col |\n|---|\n| x,y |\n\n<!-- /generated -->\n\nMore prose.\n"
 	if string(got) != want {
 		t.Fatalf("rewritten doc:\n%s\nwant:\n%s", got, want)

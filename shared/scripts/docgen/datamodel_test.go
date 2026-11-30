@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // A pg_dump fragment in the shapes Core's baseline carries: a column list
@@ -54,9 +56,7 @@ CREATE UNIQUE INDEX bins_label_key ON public.bins USING btree (label) WHERE (lab
 
 func TestParsePgDump_ReadsEachShape(t *testing.T) {
 	tables, err := parsePgDump(pgFixture)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	by := map[string]*sqlTable{}
 	for _, tb := range tables {
 		by[tb.name] = tb
@@ -112,18 +112,14 @@ func TestParsePgDump_ReadsEachShape(t *testing.T) {
 // does not know fails here.
 func TestEmitSchema_TheRealBaseline(t *testing.T) {
 	tables, err := loadSchema(repoRoot, coreBaseline)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, tb := range tables {
 		if len(tb.cols) == 0 {
 			t.Errorf("%s: %s has no columns", coreBaseline, tb.name)
 		}
 	}
 	one, err := emitSchema(repoRoot, coreBaseline, []string{"edge_registry"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if !strings.Contains(one, "| `station_uid` |") || strings.Contains(one, "####") {
 		t.Errorf("%s edge_registry alone:\n%s", coreBaseline, one)
 	}
@@ -140,18 +136,14 @@ func TestEmitSchema_TheRealBaseline(t *testing.T) {
 // into configurable rows and the rest.
 func TestEmitVocabularies_RealTree(t *testing.T) {
 	types, err := emitOrderTypes(repoRoot, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, want := range []string{"| `retrieve` | `OrderTypeRetrieve` |", "| `complex` | `OrderTypeComplex` |"} {
 		if !strings.Contains(types, want) {
 			t.Errorf("order types miss %q:\n%s", want, types)
 		}
 	}
 	modes, err := emitSwapModes(repoRoot, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if !strings.Contains(modes, "| `two_robot` | `SwapModeTwoRobot` | yes |") || !strings.Contains(modes, "`manual_swap` (`SwapModeManualSwap`)") {
 		t.Errorf("swap modes:\n%s", modes)
 	}

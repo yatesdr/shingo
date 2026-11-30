@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 func TestParseVersion(t *testing.T) {
@@ -155,9 +157,7 @@ func TestConfigKeys(t *testing.T) {
 		"type Base struct{ Zone string `yaml:\"timezone\"` }\n" +
 		"type Unreached struct{ X int `yaml:\"x\"` }\n"
 	got, err := ConfigKeys(map[string][]byte{"config.go": []byte(src)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	want := []string{"labels", "labels.*.color", "plcs", "plcs[].name", "timeout", "timezone", "web", "web.next", "web.port"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("keys %v,\nwant %v", got, want)

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"shingo/protocol/clock"
+	"shingo/protocol/testutil"
 	"shingo/shared/planttime"
 )
 
@@ -78,9 +79,7 @@ func TestServerClock_SimReportsSimulatedNowAndLabelsItself(t *testing.T) {
 func TestServerClockJS_IsParseableJSON(t *testing.T) {
 	clock.SetDefault(clock.Real())
 	var sc planttime.ServerClock
-	if err := json.Unmarshal([]byte(planttime.ServerClockJS()), &sc); err != nil {
-		t.Fatalf("ServerClockJS is not JSON: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(planttime.ServerClockJS()), &sc), "ServerClockJS is not JSON")
 	if sc.Now == "" || sc.Speed == 0 {
 		t.Errorf("round-tripped %+v, want a populated clock", sc)
 	}

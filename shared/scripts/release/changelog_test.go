@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 func TestParseDeploy(t *testing.T) {
@@ -67,9 +69,7 @@ func TestCompareDeploy(t *testing.T) {
 	}
 	for _, c := range cases {
 		d, err := ParseDeploy(c.line)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		got := compareDeploy(d, added, "v0.1.0")
 		if len(got) != len(c.want) {
 			t.Errorf("%q: problems %q, want %d", c.line, got, len(c.want))
@@ -109,9 +109,7 @@ const changelogText = "# Changelog\n\nIntro.\n\n## Unreleased\n\nDeploy: no migr
 
 func TestNotes(t *testing.T) {
 	got, err := Notes(changelogText, "v0.2.0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	want := "Deploy: Core v9.\n\n- Two's change\n\n```\n## v0.1.5 inside a fence is not a heading\n```\n"
 	if got != want {
 		t.Errorf("notes:\n%s\nwant:\n%s", got, want)
@@ -128,9 +126,7 @@ func TestNotes(t *testing.T) {
 
 func TestCut(t *testing.T) {
 	got, err := Cut(changelogText, ReleaseHeading("v0.3.0", "2026-03-01", "Three"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	want := strings.Replace(changelogText, "## Unreleased\n", "## Unreleased\n\n## v0.3.0 — 2026-03-01 — Three\n", 1)
 	if got != want {
 		t.Errorf("cut:\n%s\nwant:\n%s", got, want)

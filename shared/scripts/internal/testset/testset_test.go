@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -22,12 +24,8 @@ func write(t *testing.T, root string, files map[string]string) {
 	t.Helper()
 	for name, body := range files {
 		p := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll(filepath.Dir(p), 0o755), "")
+		testutil.MustNoErr(t, os.WriteFile(p, []byte(body), 0o644), "")
 	}
 }
 
@@ -74,9 +72,7 @@ func TestAdded_WhatTheTipDeclaresAndTheBaseDoesNot(t *testing.T) {
 		"shingo-edge/fresh/testdata/f_test.go": tests("fresh", "TestInTestdata"),
 	})
 	got, err := Added(root, base)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	var names []string
 	for _, a := range got {
 		names = append(names, a.Dir+" "+a.Name+" "+a.File)
@@ -122,9 +118,7 @@ func TestCostLines_OnlyATopLevelTestsDocCommentCarriesAReason(t *testing.T) {
 		"func (s) TestMethod(t *testing.T) {}",
 	}, "\n") + "\n"
 	got, err := CostLines("a_test.go", []byte(src))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	want := []CostLine{{6, "TestA", "it walks a plant"}, {9, "TestEmpty", ""}, {12, "", "a helper's"},
 		{16, "", "inside"}, {21, "", "a method's"}}
 	if !reflect.DeepEqual(got, want) {

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingo/shared/scripts/internal/testset"
 )
 
@@ -45,9 +46,7 @@ func TestParseRun_TheLargerOfTheWallAndTheLeavesSummed(t *testing.T) {
 		"--- PASS: TestA (5.00s)",
 		"PASS")
 	got, err := parseRun(out, "TestA")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	want := run{cost: secs(7), wall: secs(5), leaves: secs(7), nLeaves: 2}
 	if got != want {
 		t.Errorf("parseRun = %+v, want %+v (leaves x/y and z/w, summed over the wall)", got, want)
@@ -98,12 +97,8 @@ func TestTagsFor_TheFirstTagSetTheFileBuildsUnder(t *testing.T) {
 	}
 	for name, body := range files {
 		p := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll(filepath.Dir(p), 0o755), "")
+		testutil.MustNoErr(t, os.WriteFile(p, []byte(body), 0o644), "")
 	}
 	linux := []string(nil)
 	if runtime.GOOS == "linux" {
@@ -381,17 +376,11 @@ func pickedPort(p string) (int, bool) {
 // warm-up, fails at once: what is pinned is the docker conversation before it.
 func TestServerStart_PublishesOnAPortOfItsOwn(t *testing.T) {
 	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	exe, err := os.ReadFile(self)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "docker"+exeSuffix()), exe, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(filepath.Join(bin, "docker"+exeSuffix()), exe, 0o755), "")
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	root := t.TempDir()
 
@@ -410,13 +399,9 @@ func TestServerStart_PublishesOnAPortOfItsOwn(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			state := t.TempDir()
-			if err := os.WriteFile(filepath.Join(state, "taken"), []byte(strconv.Itoa(c.taken)), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			testutil.MustNoErr(t, os.WriteFile(filepath.Join(state, "taken"), []byte(strconv.Itoa(c.taken)), 0o644), "")
 			if c.nocreate {
-				if err := os.WriteFile(filepath.Join(state, "nocreate"), nil, 0o644); err != nil {
-					t.Fatal(err)
-				}
+				testutil.MustNoErr(t, os.WriteFile(filepath.Join(state, "nocreate"), nil, 0o644), "")
 			}
 			t.Setenv(fakeDockerEnv, state)
 			s := &server{}

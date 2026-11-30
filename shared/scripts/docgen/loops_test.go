@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // gosrcWriteTree writes files (slash path → content) under a fresh root.
@@ -13,12 +15,8 @@ func gosrcWriteTree(t *testing.T, files map[string]string) string {
 	root := t.TempDir()
 	for p, body := range files {
 		abs := filepath.Join(root, filepath.FromSlash(p))
-		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(abs, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll(filepath.Dir(abs), 0o755), "")
+		testutil.MustNoErr(t, os.WriteFile(abs, []byte(body), 0o644), "")
 	}
 	return root
 }
@@ -198,9 +196,7 @@ func (k *Keeper) Run(ctx context.Context) {
 // what cadence, and what must not be one.
 func TestLoops_ReadsEveryLaunchShape(t *testing.T) {
 	rows, err := loopsInventory(gosrcWriteTree(t, loopsFixture), "m/engine")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	got := map[string]loopsRow{}
 	var order []string
 	for _, r := range rows {

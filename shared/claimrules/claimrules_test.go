@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // The import paths a row could be written through: this package, and the
@@ -80,9 +82,7 @@ func TestRowsAreBoundOnlyHere(t *testing.T) {
 		found = append(found, rowsBound(fset, rel, file, bare)...)
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	// A walk that read no file outside the home asked nothing: the Edge's
 	// alias alone imports this package.
 	if scanned == 0 {
@@ -175,9 +175,7 @@ func f(row map[flowspec.Field]flowspec.Need) bool {
 `
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "x.go", src, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	got := rowsBound(fset, "x.go", file, false)
 	if len(got) != 4 {
 		t.Errorf("found %d row binding(s), want 4 (one index assignment, two in a multiple assignment, one map "+
@@ -189,9 +187,7 @@ func f(row map[flowspec.Field]flowspec.Need) bool {
 func repoRoot(t *testing.T) string {
 	t.Helper()
 	dir, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for {
 		if _, err := os.Stat(filepath.Join(dir, "go.work")); err == nil {
 			return dir
