@@ -153,6 +153,13 @@ func (r *abStrandRun) assertNotSwapped(t *testing.T, cause QueueCause) {
 // holds the bin behind it, its pickup step and junction row re-pointed there;
 // both orders' histories and both bins' audit rows name the exchange. At the
 // base the digger queues under dig-blocker-claimed.
+//
+// Scar: a holder dispatched with a hard claim on a lane's mouth bin, for a
+// pickup after its station wait, sat at the wait while a digger after the same
+// part's bin behind it was refused as "a robot is carrying the blocker out".
+// Nothing was moving: the wait's releaser was a station act, and on a
+// sequential pair the Edge would not make it until the other order delivered,
+// so neither moved. The exchange gives the digger the mouth bin.
 func TestABStrand_ADiggerWithNoStationWaitTakesTheMouth(t *testing.T) {
 	t.Parallel()
 	r := abStrandFixture(t, "ABS1", abStrand{})

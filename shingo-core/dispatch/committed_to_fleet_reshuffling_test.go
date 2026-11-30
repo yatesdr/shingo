@@ -34,6 +34,11 @@ func TestSwapLegCommittedToFleet_ReshufflingIsNotCommitted(t *testing.T) {
 // reaches. Reading `default: return false` as a decision is the mistake this
 // whole entry is about — it is a fallback, and a fallback that happens to be
 // right is indistinguishable from one that is not.
+//
+// Scar: the predicate was once written to test a live claim, and it deadlocked
+// the rig the moment a supply staged its replacement and the store unclaimed
+// the bin: the sibling read as not committed while it was doing its part. It
+// reads dispatch state, so a dropped claim cannot change the answer.
 func TestSwapLegCommittedToFleet_CoversEveryStatusDeliberately(t *testing.T) {
 	t.Parallel()
 

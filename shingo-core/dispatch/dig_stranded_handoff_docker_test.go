@@ -98,6 +98,11 @@ func TestStrandedHandoff_AReshufflingOwnerKeepsIt(t *testing.T) {
 // lifted and drove off releases the row: nothing at the mouth is left to protect,
 // its route may never return here, and otherwise the row lives to terminalization
 // and excludes every inbound comer from an empty corridor.
+//
+// Scar: on a sim an order held a lane as dighandoff while its own route had re-
+// resolved to other nodes, and the evac that needed a slot in that lane queued
+// behind it until three cells had stopped. A converted row leaves the dig walk,
+// so nothing looked at it again until this releaser.
 func TestStrandedHandoff_ACollectedOwnerReleases(t *testing.T) {
 	t.Parallel()
 
