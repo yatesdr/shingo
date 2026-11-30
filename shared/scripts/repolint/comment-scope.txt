@@ -19,3 +19,4 @@ shingo-core/store/cleaning
 shingo-core/store/cms
 shingo-core/store/dashboards
 shingo-core/store/demands
+shingo-core/store/deviceconfig
