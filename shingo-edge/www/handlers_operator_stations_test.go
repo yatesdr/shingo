@@ -1019,6 +1019,31 @@ func TestOperatorStations_CreateProcessNode_InvalidJSON(t *testing.T) {
 	assertStatus(t, resp, http.StatusBadRequest)
 }
 
+// TestProcessNodeWrite_ACoreNodeMappedTwiceIsAConflict pins writeNodeWriteError's
+// 409: a Core node is one process node per process (the unique index
+// idx_process_nodes_process_core_name), so a second mapping is the caller's
+// mistake, answered with a sentence an admin can act on, not a 500 with raw
+// SQLite.
+// Scar: at Hopkinsville one Core node collected three process_nodes rows on
+// one process, and every press stroke was counted three times.
+func TestProcessNodeWrite_ACoreNodeMappedTwiceIsAConflict(t *testing.T) {
+	t.Parallel()
+	h, router := newOperatorStationsRouter(t)
+	cookie := authCookie(t, h)
+	pid := seedProcess(t, dbOf(h), "DUP-NODE-PROC")
+	body := func(code string) map[string]any {
+		return map[string]any{"process_id": pid, "core_node_name": "DUP-NODE", "code": code, "name": code, "enabled": true}
+	}
+
+	assertStatus(t, doRequest(t, router, "POST", "/api/process-nodes", body("dup-a"), cookie), http.StatusOK)
+
+	resp := doRequest(t, router, "POST", "/api/process-nodes", body("dup-b"), cookie)
+	assertStatus(t, resp, http.StatusConflict)
+	if msg, _ := decodeBody(t, resp)["error"].(string); !strings.Contains(msg, "already mapped") {
+		t.Errorf("the second mapping's refusal reads %q; want the sentence naming the node as already mapped", msg)
+	}
+}
+
 func TestOperatorStations_UpdateProcessNode_Success(t *testing.T) {
 	t.Parallel()
 	h, router := newOperatorStationsRouter(t)
