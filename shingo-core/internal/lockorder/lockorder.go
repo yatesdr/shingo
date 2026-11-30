@@ -1,10 +1,8 @@
-// Package lockorder is Core's lock order, written once.
-//
-// Every lock in Core is declared lockcheck.Mutex[R] or lockcheck.RWMutex[R]
-// with one of these as R. A goroutine may take a lock only while every lock it
-// already holds has a lower rank; a test or sim build fails loudly on a take
-// that breaks this, and on a lock taken twice (protocol/lockcheck). Production
-// builds read none of it.
+// Package lockorder is Core's lock order, written once. Every lock in Core is
+// declared lockcheck.Mutex[R] or lockcheck.RWMutex[R] with one of these as R. A
+// goroutine may take a lock only while every lock it already holds has a lower
+// rank; a test or sim build fails on a take that breaks this, and on a lock
+// taken twice (protocol/lockcheck). Production builds read none of it.
 //
 // The outer locks, in order (each may be held while taking any below it):
 //
@@ -16,18 +14,16 @@
 //	Scan         the scanner: passes, acquires, doors   fulfillment/scanner.go
 //	LaneGate     one node group's lane gate        dispatch/lane_gate_release.go
 //	Summon, GateFail, Futility   taken under a lane gate
-//
-// Everything from rank 100 down is a leaf: it guards a map or a few fields and
-// calls nothing that locks while held. The database sits below all of them: a
-// transaction body takes no Go lock (LOCKS.md §3), and a lane's advisory lock
-// and the row locks are taken inside one transaction, lanes ascending.
-//
-// The statement counter (QueryCount) runs inside the database driver, so it is
-// taken under whatever lock is held across a query: it ranks below every other
-// app lock. The locks protocol packages declare (the event bus, the clocks, the
-// debug log) rank below every app lock (protocol/lockcheck/ranks.go).
 package lockorder
 
+// The ranks. Everything from rank 100 down is a leaf: it guards a map or a few
+// fields and calls nothing that locks while held. The database sits below all of
+// them: a transaction body should take no Go lock, and a lane's advisory lock and
+// the row locks are taken inside one transaction, lanes ascending. The statement
+// counter (QueryCount) runs inside the database driver, under whatever lock is
+// held across a query, so it ranks below every other app lock. The locks protocol
+// packages declare (the event bus, the clocks, the debug log) rank below every
+// app lock (protocol/lockcheck/ranks.go).
 type (
 	ConfigSave   struct{}
 	OnDeck       struct{}
