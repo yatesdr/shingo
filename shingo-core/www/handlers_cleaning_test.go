@@ -179,7 +179,7 @@ func TestRobotHours_Endpoint(t *testing.T) {
 	}
 }
 
-// TestRobotsPage_TabsAndTheirDoors pins the Robots page's §22 tabs and the
+// TestRobotsPage_TabsAndTheirDoors pins the Robots page's tabs and the
 // doors its tabs call: every tab button has its panel; every URL the Fleet and
 // Cleaning modules and the pop-up fetch is a route on the real router; and the
 // Diagnostics page no longer carries the E-Maint tab it moved from.

@@ -1,3 +1,6 @@
+// Package www is shingo-core's web layer: the HTTP router, the page and API
+// handlers, the server-sent event hub, and the door bodies an Edge's asks are
+// answered through (Doors).
 package www
 
 import (
@@ -20,33 +23,19 @@ import (
 	"shingocore/internal/lockorder"
 )
 
-// Handlers holds dependencies for HTTP handlers.
+// Handlers holds dependencies for HTTP handlers. The engine is split into two
+// fields of different interface types, so the compiler decides where an
+// orchestration verb can be reached:
 //
-// Phase 6.5 (2026-04-25) split the engine dependency into two fields
-// of different interface types so that compile-time enforcement
-// constrains where orchestration verbs can be reached:
+//   - h.engine (ServiceAccess): the narrow surface CRUD-only handlers and
+//     read-only state queries use; an orchestration verb through it fails to
+//     compile.
+//   - h.orchestration (EngineOrchestration): the wide surface, adding the
+//     orchestration verbs and embedding ServiceAccess.
 //
-//   - h.engine (ServiceAccess) — narrow surface, 46 methods. CRUD-only
-//     handlers and read-only state queries use this. Calling
-//     orchestration verbs through h.engine fails to compile because
-//     those methods are not on ServiceAccess.
-//   - h.orchestration (EngineOrchestration) — wide surface adding 16
-//     verbs (direct orders, scene sync, cross-edge messaging, live
-//     reconfig, cms feed health). Embeds ServiceAccess so it can also
-//     reach service accessors and state queries.
-//
-// Both counts measured 2026-08-19 and again 2026-10-25, when SaveLoader
-// joined (they had drifted to 50 and 13 meanwhile); they read "~25" and "12"
-// from the 6.5 split onwards and were never re-measured. engine_iface_width_test.go
-// asserts them now — and it is the reason this prose is right: the 12
-// above was correct until CMSFeedHealth joined the wide surface, and the
-// test failed on the count while the sentence beside it went on saying
-// 12. A number in a comment is only as good as the thing that checks it,
-// so when the test moves, this moves with it.
-//
-// In production both fields point to the same *engine.Engine. In tests
-// they may differ (a service-only test fixture can leave orchestration
-// nil so any accidental orchestration call panics with a clear stack).
+// Their widths are TestServiceAccessWidth's and TestEngineOrchestrationWidth's.
+// In production both point to the same *engine.Engine; a service-only test
+// fixture can leave orchestration nil, so a stray orchestration call panics.
 type Handlers struct {
 	engine        ServiceAccess
 	orchestration EngineOrchestration
@@ -71,24 +60,17 @@ type Handlers struct {
 //
 // To find a handler: grep for the URL path → handler func name → handlers_*.go.
 //
-// Route layout:
-//
 //	/events                — SSE stream (outside compression middleware)
 //	/                      — Public pages (dashboard, login, nodes, orders, robots, etc.)
 //	/api/* (public)        — JSON reads (nodes, orders, bins, payloads, telemetry)
 //	/api/* (protected)     — Write API (test orders, payloads, bins, nodegroups, fleet, recovery)
 //	/* (protected)         — Admin pages (test-orders, config, diagnostics, CRUD forms)
 //
-// Auth boundary: h.requireAuth middleware. The public /api group is reads.
-// An Edge's acts (the LOAD, the CLEAR, the count, the hold, the home clear,
-// the reads that compute an answer) are asks over the broker, answered through
-// www.Doors (AskDoors); none is routed here. Everything after requireAuth
-// needs a login.
-// Handlers live in handlers_*.go files grouped by domain (bins, nodes, payloads, etc.).
-//
-// doors is the door bodies the ask server answers through (NewDoors over the
-// same engine): its event hub is the router's, so a write that came by an ask
-// redraws Core's own pages.
+// Everything after h.requireAuth needs a login. An Edge's acts (the LOAD, the
+// CLEAR, the count, the hold, the home clear, the reads that compute an answer)
+// are asks over the broker, answered through www.Doors (AskDoors); none is
+// routed here. doors' event hub is the router's, so a write that came by an
+// ask redraws Core's own pages.
 func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Handler, func(), error) {
 	hub := doors.hub
 	hub.Start()
@@ -157,13 +139,11 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 		r.Use(middleware.Compress(5))
 
 		// ── Public pages ───────────────────────────────────────
-		// Wave 2 (Q-035): "/" is now the Operations Overview (the snapshot page).
-		// SB's call (2026-06-10): the original Dashboard (active-orders /
-		// system-health) landing stays the home page; Overview lives in the
-		// Dashboards dropdown at /overview.
+		// "/" is the Dashboard (active orders, system health); the Operations
+		// Overview is at /overview, in the Dashboards dropdown.
 		r.Get("/", h.handleDashboard)
 		// The Dashboard's Active Orders card alone, for the page's live swap
-		// on order-update (W4). Public like the page: same data, same audience.
+		// on order-update. Public like the page: same data, same audience.
 		r.Get("/dashboard-active-orders", h.handleDashboardActiveOrders)
 		r.Get("/overview", h.handleOverview)
 		r.Get("/login", h.handleLoginPage)
@@ -177,64 +157,44 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 		r.Get("/orders/detail", h.handleOrderDetail)
 		r.Get("/robots", h.handleRobots)
 		r.Get("/inventory", h.handleInventory)
-		// The count ledger lists that left /inventory, as they were (2026-10-29).
+		// The count ledger lists, on their own page beside /inventory.
 		r.Get("/inventory/count-history", h.handleInventoryCountHistory)
-		// The demand GRAIN. There used to be a /demand quota page beside it
-		// under a near-identical name; it went with its table at v106.
+		// The demand grain.
 		r.Get("/demand-episodes", h.handleDemandEpisodes)
-		// 5.12 — origin-indexed forensics: one demand and every order it
-		// spawned, each linking to its /missions/{orderID} detail below.
+		// Origin-indexed forensics: one demand and every order it spawned, each
+		// linking to its /missions/{orderID} detail below.
 		r.Get("/demand-episodes/{originID}", h.handleDemandEpisodeDetail)
-		// Phase 6 (5.7): orders that should have carried an origin and did not.
-		// A different GRAIN from the page above — an orphan has no episode by
-		// definition, so it has no row there. See handlers_orphans.go.
+		// Orders that should have carried an origin and did not: a different
+		// grain from the page above, with no episode row (handlers_orphans.go).
 		r.Get("/orphans", h.handleOrphans)
-		// Phase 6 (5.10): cycle time from the applied-BinUOPDelta audit trail.
+		// Cycle time from the applied-BinUOPDelta audit trail.
 		r.Get("/cycle-time", h.handleCycleTime)
-		// Phase 6 (5.11): the two readings a starved cell can produce, kept
-		// apart — an open demand episode past its worry line, and a carrier
-		// whose binding ShinGo has held long enough for the count to have
-		// drifted. NOT "material downtime": nothing here records whether a line
-		// stopped, and a negative ledger is a cycle count. See
-		// handlers_material_flags.go.
+		// The two readings a starved cell can produce, kept apart: an open
+		// demand episode past its worry line, and a carrier binding held long
+		// enough for its count to drift. Not "material downtime": nothing here
+		// records whether a line stopped (handlers_material_flags.go).
 		r.Get("/material-flags", h.handleMaterialFlags)
 		r.Get("/missions", h.handleMissions)
 		r.Get("/missions/{orderID}", h.handleMissionDetail)
-		// Wall displays: the per-instance display for a floor monitor
-		// (public, no nav). Framed by default so a person clicking from the
-		// hub keeps Core's chrome; ?kiosk=1 is the chromeless page a monitor
-		// actually loads.
-		//
-		// THE NAME BOUNDARY IS DELIBERATE AND IT IS ONLY HERE. Owner decision
-		// 11 renamed what a passer-by reads off a screen, so the PAGE routes
-		// moved. The stored entity is still a `dashboard`: the table, the API
-		// namespace under /api, DashboardService and domain.Dashboard all keep
-		// that name. Renaming those serves nothing a passer-by can see and
-		// would break every kiosk and script holding an API URL — and unlike a
-		// page rename, an API rename is not undoable with a redirect.
+		// Wall displays: the per-instance display for a floor monitor (public,
+		// no nav), framed by default; ?kiosk=1 is the chromeless page a monitor
+		// loads. Only the page routes say "wall display": the stored entity, the
+		// /api namespace, DashboardService and domain.Dashboard stay `dashboard`,
+		// since an API rename cannot be undone with a redirect.
 		r.Get("/wall-display/{id}", h.handleWallDisplay)
-		// The old path, 301 and CARRYING THE QUERY STRING. See
-		// handleWallDisplayMoved: dropping it silently reframes every monitor.
+		// The old path: a 301 that carries the query string
+		// (handleWallDisplayMoved).
 		r.Get("/dashboard/{id}", h.handleWallDisplayMoved)
-		// Production-heartbeat kiosk (Phase F): chromeless wall display of cell
-		// rhythm. Public, no nav — open full-screen on a floor monitor.
+		// The production-heartbeat kiosk: a chromeless wall display of cell
+		// rhythm. Public, no nav, for a floor monitor.
 		r.Get("/heartbeat", h.handleHeartbeatKiosk)
 		r.Get("/board", func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/dashboards", http.StatusMovedPermanently)
 		})
-		// Both land on the hub at "/", which is where wall displays are made
-		// and edited. /wall-displays exists so the URL owner decision 11 names
-		// resolves to something; /dashboards is the old one.
-		//
-		// PUBLIC, and /dashboards MOVED HERE to be. It sat in the auth group,
-		// which meant a route whose entire body is `Redirect(w, r, "/")` —
-		// to handleDashboard, registered public in this same group — demanded
-		// a login first.
-		// The visible effect is on /board, the old public board URL: its 301
-		// lands on /dashboards, so a shop-floor bookmark walked into a login
-		// wall on the way to a page it was always allowed to see. Nothing is
-		// exposed by this; the destination was already public and the handler
-		// reads nothing.
+		// Both land on the hub at "/", where wall displays are made and
+		// edited; /dashboards is the old path. Public: the destination is
+		// public and the handler reads nothing, and /board's 301 lands here,
+		// so a login wall would stop a shop-floor bookmark.
 		r.Get("/wall-displays", h.handleWallDisplaysMoved)
 		r.Get("/dashboards", h.handleWallDisplaysMoved)
 		// First enabled wall display of a kind, for a typed or bookmarked URL.
@@ -321,49 +281,40 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 			// Operations Overview (plant footprint)
 			r.Get("/footprint", h.apiFootprint)
 
-			// Cells — production heartbeat (slice 5, §12) + cell config (Phase E)
+			// Cells: production heartbeat and cell config
 			r.Get("/cells", h.apiCellsList)
-			r.Get("/cells/catalog", h.apiCellsCatalog) // Q-034 auto-derived catalog
+			r.Get("/cells/catalog", h.apiCellsCatalog) // auto-derived catalog
 
 			r.Get("/cells/{id}/heartbeat", h.apiCellHeartbeat)
 			r.Get("/cells/{id}/stops", h.apiCellStops)
 			r.Get("/cells/{id}/state", h.apiCellState)
 
 			// The /parts/produced, /parts/mission-duration and /parts/consumption
-			// reads were removed 2026-10-05: nothing in any module fetched them
-			// (census in the core-ui-cleanup report, round 2). The rename that
-			// TestCycleNamesOneMeasurement guards still holds for any new route.
+			// reads were removed: nothing in any module fetched them.
 
 			// Board
 			r.Get("/board/orders", h.handleBoardOrders)
 
-			// Dashboards (read) — public so a wall display (or a future
-			// standalone display host) can fetch definitions without auth.
-			//
-			// STILL `dashboards`, on purpose, after the page routes became
-			// /wall-display. This is the stored entity's name and it matches
-			// the table; a URL a monitor or a script holds is not a thing a
-			// passer-by reads, which is all decision 11 was about.
+			// Dashboards (read): public so a wall display can fetch definitions
+			// without auth. Still `dashboards`: the stored entity's name, matching
+			// the table, and a URL a monitor or script holds.
 			r.Get("/dashboards", h.apiListDashboards)
 			r.Get("/dashboards/{id}", h.apiGetDashboard)
-			r.Get("/dashboards/{id}/cells", h.apiDashboardCells) // refactor #4: per-dashboard heartbeat cells
+			r.Get("/dashboards/{id}/cells", h.apiDashboardCells) // per-dashboard heartbeat cells
 			r.Get("/dashboards/{id}/node-report", h.apiDashboardNodeReport)
 
 			// Payloads & manifest
 			r.Get("/payloads/templates", h.apiListPayloads)
 			r.Get("/payloads/templates/manifest", h.apiGetPayloadManifestTemplate)
-			// The parts TABLE (a part number and its cat id), not the dashboard's
-			// per-part metrics under /parts/* above. Read-only and public for the
-			// same reason the manifest read is: the payloads form asks whether a
-			// typed part number is already known before the operator has done
-			// anything worth authorising.
+			// The parts table (a part number and its cat id). Read-only and public
+			// for the reason the manifest read is: the payloads form asks whether
+			// a typed part number is known before the operator has done anything
+			// worth authorising.
 			r.Get("/parts", h.apiListParts)
 			r.Get("/parts/lookup", h.apiGetPart)
 			r.Get("/payloads/templates/bin-types", h.apiGetPayloadBinTypes)
 			r.Get("/payloads", h.apiListPayloads)
-			// Quality containment: the flag rows + held bins (public read —
-			// the Edge's containment screens render state, they do not hold
-			// Core credentials). The write is session-gated below.
+			// A payload's detail, its manifest, and the payloads at a node.
 			r.Get("/payloads/detail", h.apiGetPayload)
 			r.Get("/payloads/manifest", h.apiListManifest)
 			r.Get("/payloads/by-node", h.apiPayloadsByNode)
@@ -375,13 +326,6 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 			r.Get("/bins/rows", h.apiBinRows)
 
 			// Telemetry
-			// What releasing an order would let its robot do next, per act
-			// (handlers_release_points.go).
-			// A dedicated loader home's clear: the Edge's one request, Core authors
-			// the orders (engine/clear_home.go).
-			// Quality containment: the per-bin hold marker, set by the Edge's
-			// station action when its operator sends a bin to containment.
-			// Machine path (telemetry group), like bin-load/bin-clear.
 			r.Get("/telemetry/e-maint", h.apiEMaintRobotTelemetry)
 			r.Get("/telemetry/e-maint/download", h.apiEMaintRobotTelemetryDownload)
 
@@ -418,7 +362,7 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 				r.Put("/config", h.apiConfigSave)
 				r.Post("/config/test-database", h.apiConfigTestDatabase)
 
-				// Edges — ask edge(s) to re-send their registration + catalog (Q-034)
+				// Edges: ask Edges to re-send their registration and catalog
 				r.Post("/edges/reregister", h.apiEdgeReregister)
 
 				// Edge identity (v66). See handlers_edges.go for why there is

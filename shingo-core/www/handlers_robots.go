@@ -101,7 +101,7 @@ func (h *Handlers) apiRobotForceComplete(w http.ResponseWriter, r *http.Request)
 // apiRobotControl takes or releases the fleet manager's control lock on a
 // robot. A robot whose lock someone else holds (a handheld, RoboShop) stays
 // undispatchable however often it is set dispatchable; releasing control is
-// what put Hopkinsville's AMR-13 back to work (2026-10-15).
+// what returns such a robot to work.
 func (h *Handlers) apiRobotControl(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		VehicleID string `json:"vehicle_id"`
@@ -130,27 +130,11 @@ func (h *Handlers) apiRobotControl(w http.ResponseWriter, r *http.Request) {
 	h.jsonSuccess(w)
 }
 
-// apiRobotMoveTo sends a robot to a location. That is the whole feature: no bin
-// is picked up, nothing is delivered, and no order is created.
-//
-// This used to be an order type. It wrote a row in the orders table, stamped it
-// dispatched, and handed the fleet a one-block request with Complete=false
-// under a comment saying the robot "dwells (staged) at the destination until
-// released". None of that was true.
-//
-// The documented way to hold a robot is Complete=false WITH a Wait block (see
-// fleet.Backend). There was no Wait block — just a location — so nothing ever
-// told the robot to hold. It finished its one block, went idle, and the fleet
-// parked it, which is what the floor always saw. All Complete=false achieved
-// was keeping the VENDOR order open forever, matching the shingo row that also
-// could never close: releasing one needs an owning station, and no edge owns
-// Core's own. What actually ended these orders was the stuck-order sweep,
-// which auto-cancelled each one and filed a recovery action for it.
-//
-// So the row recorded nothing anyone read, could not be closed by the feature
-// that claimed to close it, and put a fake entry in the recovery audit every
-// time. Telling a robot where to go is a fleet command, and it now lives with
-// the other fleet commands.
+// apiRobotMoveTo sends a robot to a location: no bin is picked up, nothing is
+// delivered, and no order is created. It is a fleet command, closed by the
+// fleet on arrival (Complete: true).
+// PIN: TestRobotMove_MakesNoOrder
+// PIN: TestRobotMove_AnOccupiedDestinationIsNotAnObstacle
 func (h *Handlers) apiRobotMoveTo(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		DeliveryNode string `json:"delivery_node"`
@@ -168,25 +152,11 @@ func (h *Handlers) apiRobotMoveTo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// LANES ARE OFF-LIMITS TO THIS DOOR, and the refusal is STATIC — never, not
-	// not-right-now.
-	//
-	// Every other way a robot enters a lane goes through admission, which can
-	// answer "not yet" because there is an order to park and something to wake it
-	// when the lane clears. This command has neither: no order row, no queue, no
-	// releaser. An admission ask here could only refuse-and-forget, which asks an
-	// operator to guess when to retry, and an admission PASS would put an
-	// unrecorded robot in a corridor that the next order's occupancy read cannot
-	// see — the collision the unification exists to prevent, arriving through the
-	// one door that keeps no record.
-	//
-	// So the rule is geometry, not state: if the destination resolves into a lane,
-	// this door says no. It costs nothing to maintain — no hold, no cause, no
-	// event to wire — and it does not remove a capability, because the two things
-	// an operator actually wants a robot in a lane FOR are both still there. Move
-	// a bin: use a bin move, which is an order and goes through the gate. Drive a
-	// robot for maintenance: use the vendor's own console, which is outside Core,
-	// which is honestly where an ungoverned move belongs.
+	// Lanes are off-limits to this door, statically. Every other lane entry goes
+	// through admission, which can say "not yet" because an order parks and a
+	// releaser wakes it; this command has neither, and an unrecorded robot in a
+	// corridor is invisible to the next order's occupancy read. A bin move, or
+	// the vendor's console for maintenance, is the way into a lane.
 	lane, err := h.engine.Dispatcher().LaneForNode(destNode.ID)
 	if err != nil {
 		h.jsonError(w, "could not tell whether "+destNode.Name+" is in a lane: "+err.Error(),
@@ -200,34 +170,13 @@ func (h *Handlers) apiRobotMoveTo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// NO OCCUPANCY GATE, AND THAT IS THE POINT OF THIS ENDPOINT.
-	//
-	// This used to call rejectIfOccupied and refuse the move with 409 and
-	// "Waiting for a slot at ALN_003 — 1 bin there now". That gate asks whether
-	// a BIN CAN BE DROPPED at the destination, and this command drops nothing:
-	// no bin is picked up, no bin is placed, no order row is written. The robot
-	// drives there and parks. A bin already sitting at the node is not an
-	// obstacle to that, it is scenery.
-	//
-	// The old comment argued the gate "was written for the order door and its
-	// reason survives the door", because a robot sent to an occupied spot
-	// arrives and stops. It does arrive and stop — that is what being sent
-	// somewhere means. Nothing is left half-done, no slot is consumed, and
-	// nothing downstream is waiting on it.
-	//
-	// Worse, it refused the case the endpoint is most useful for: sending a
-	// robot to a node precisely BECAUSE something is there and someone wants
-	// eyes on it. The gate turned a positioning command into one that only
-	// works where nothing is happening.
-	//
-	// PreviewDropoffCapacity still guards the real order doors, and
-	// /api/dispatch/preview-capacity still serves the manual-order form for the
-	// two tabs that create orders.
+	// No occupancy gate: this command places no bin, so a bin at the node is
+	// scenery, and sending a robot to look at something there is the use.
+	// PreviewDropoffCapacity guards the real order doors.
+	// PIN: TestApiRobotMoveTo_DoesNotConsultDropoffCapacity
 
-	// No order row means no order id to build a vendor id from, and nothing for
-	// an ExternalID to correlate back to — so it is left empty rather than
-	// pointed at itself. The vendor id is the only handle this command has,
-	// which is why it carries a whole uuid instead of eight characters of one.
+	// No order row, so no ExternalID: the vendor id is this command's only
+	// handle, which is why it carries a whole uuid.
 	vendorOrderID := dispatch.VendorIDPrefix + "move-" + uuid.New().String()
 	if _, err := h.engine.Fleet().CreateOrder(fleet.CreateOrderRequest{
 		OrderID: vendorOrderID,
@@ -235,8 +184,8 @@ func (h *Handlers) apiRobotMoveTo(w http.ResponseWriter, r *http.Request) {
 			{BlockID: vendorOrderID + "-b1", Location: destNode.Name},
 		},
 		Priority: req.Priority,
-		// The fleet closes this order when the robot arrives. The old false
-		// left one open at the vendor for every send-to ever issued.
+		// The fleet closes this order when the robot arrives; false would leave
+		// one open at the vendor for every send-to.
 		Complete: true,
 	}); err != nil {
 		h.jsonError(w, "fleet did not accept the move: "+err.Error(), http.StatusInternalServerError)
@@ -251,49 +200,28 @@ func (h *Handlers) apiRobotMoveTo(w http.ResponseWriter, r *http.Request) {
 
 // ── The localization board ─────────────────────────────────────────────────
 
-// boardWindows are the preset windows the page may ask for.
-//
-// AN ALLOW-LIST, NOT A FREE PARAMETER, and the reason is the one the whole
-// design keeps returning to: a window is only offerable if the record can
-// answer it. These two can, because the daily histograms sum.
-//
-// "24h" IS DELIBERATELY ABSENT, and its absence is a fix rather than a
-// limitation. The roll-up only ever closes COMPLETE days — today's rows are
-// written tomorrow — so a one-day window ending now asks for exactly the one
-// day that never exists yet, and returned data_days: 0 with a straight face
-// every single day. A "yesterday" preset would work but answers nobody's
-// actual question; the date-range params below are how a short span is asked
-// for now.
+// boardWindows are the preset windows the page may ask for: an allow-list,
+// because a window is offerable only if the record can answer it, and these
+// sum from daily histograms. There is no "24h": the roll-up closes complete
+// days only, so a one-day window ending now asks for the day that does not
+// exist yet; the date-range params ask for a short span.
 var boardWindows = map[string]int{
 	"7d":  7,
 	"30d": 30,
 }
 
-// boardMaxSpanDays bounds a from/to range. The windowed read is a grouped
-// query over lanes x days — ~6,400 rows at Springfield's 212 lanes, ~31,800
-// at the 5x map — so a year is a real answer and an unbounded one is a
-// page load wearing a scan's clothes.
+// boardMaxSpanDays bounds a from/to range: the windowed read is a grouped query
+// over lanes x days, so a year is a real answer and an unbounded one is a scan.
 const boardMaxSpanDays = 366
 
-// apiLocalizationBoard serves the robots page's map overlay.
+// apiLocalizationBoard serves the robots page's map overlay: state only, since
+// the page draws geometry from /api/map/edges.
 //
-// STATE ONLY — the page draws geometry from /api/map/edges, which already
-// exists. Two copies of the network under two URLs is the objection that keeps
-// the .smap's curves unparsed, and it does not stop applying because the second
-// copy would be convenient.
-//
-// TWO WAYS TO NAME A WINDOW. ?window= is a preset (7d, 30d) ending today;
-// ?from=&to= names an explicit day range, INCLUSIVE on the wire — the
-// roll-up's exclusive day-grain boundary is this handler's business, not the
-// caller's. A range is the answer to "compare before and after the 13th",
-// which a trailing preset cannot ask. Giving both is a 400 rather than a
-// precedence rule: which one the server picked would be invisible to the
-// reader who sent both.
-//
-// ?robot= is the per-AMR filter. Absent or empty is the fleet view. A value that
-// is not a known vehicle is a 400 rather than a silent fall-through to fleet: a
-// page that asked for AMR-99 and got the whole fleet would show the user the
-// answer to a question they did not ask, exactly the window-label failure.
+// ?window= is a preset (7d, 30d) ending today; ?from=&to= names a day range,
+// inclusive on the wire (the roll-up's exclusive day boundary is this
+// handler's business). Both is a 400, not a precedence rule the caller cannot
+// see. ?robot= filters to one vehicle; empty is the fleet; an unknown vehicle
+// is a 400, not a silent fall-through to the fleet's answer.
 func (h *Handlers) apiLocalizationBoard(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	label := q.Get("window")
@@ -401,8 +329,8 @@ func (h *Handlers) apiLocalizationBoard(w http.ResponseWriter, r *http.Request) 
 // apiLaneChange serves the change annotation for one lane's most recent edit.
 //
 // Its own endpoint rather than a field on the board payload: most lanes have
-// never been edited, so folding it in would compute a before/after for 212
-// lanes to answer a question about the one the reader clicked.
+// never been edited, so folding it in would compute a before/after for every
+// lane to answer a question about the one the reader clicked.
 func (h *Handlers) apiLaneChange(w http.ResponseWriter, r *http.Request) {
 	area := r.URL.Query().Get("area")
 	lane := r.URL.Query().Get("lane")

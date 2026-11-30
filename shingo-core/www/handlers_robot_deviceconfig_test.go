@@ -208,7 +208,7 @@ func TestDeviceConfigPull_SingleFlight(t *testing.T) {
 }
 
 // TestDeviceConfigPull_ServerGap: two sequential pulls start ≥200 ms apart
-// — the pacing is a server property, not client goodwill (SYNTH-round1 §d).
+// — the pacing is a server property, not client goodwill.
 func TestDeviceConfigPull_ServerGap(t *testing.T) {
 	h, _, sim := testHandlersWithDeviceConfigFleet(t)
 	sim.raw = liveShapedFixture(t)

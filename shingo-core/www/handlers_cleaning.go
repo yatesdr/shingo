@@ -24,7 +24,7 @@ import (
 const hoursPriorDays = 7
 
 // apiRobotHours is the Fleet tab's history: per robot, today and the prior
-// days, summed from the hourly record in the plant's zone (Q-004).
+// days, summed from the hourly record in the plant's zone.
 // GET /api/robots/hours?days=7
 func (h *Handlers) apiRobotHours(w http.ResponseWriter, r *http.Request) {
 	days := hoursPriorDays

@@ -25,10 +25,8 @@ import (
 	"shingocore/store/plantclaims"
 )
 
-// Characterization tests for handlers_nodegroup.go — pinned before the Stage 1
-// refactor that replaces h.engine.DB() with named query methods. These tests
-// exercise the HTTP surface only (postJSON + rec.Code + DB/event observables),
-// so they remain green after the refactor without modification.
+// Characterization tests for handlers_nodegroup.go over the HTTP surface only
+// (postJSON, rec.Code, and DB and event observables).
 
 // --- fixture helpers ---
 
@@ -288,10 +286,9 @@ func TestApiCreateNodeGroup_MissingName(t *testing.T) {
 	}
 }
 
-// TestNodeGroupDoors_ANameOfSpaces (docket B19): the group and lane doors
-// refuse a name that is only spaces as they refuse "" (400), by the one rule
-// the store holds (nodes.NameIsBlank), and save nothing. Before it both were
-// saved.
+// TestNodeGroupDoors_ANameOfSpaces: the group and lane doors refuse a name that
+// is only spaces as they refuse "" (400), by the one rule the store holds
+// (nodes.NameIsBlank), and save nothing.
 func TestNodeGroupDoors_ANameOfSpaces(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
@@ -554,22 +551,11 @@ func TestApiReparentNode_ForceFailsBlockedOrdersEmitsEvents(t *testing.T) {
 		t.Errorf("child parent: got %v, want %d", child.ParentID, fx.DstGrpID)
 	}
 
-	// EventOrderFailed emitted per blocked order, with EdgeUUID/StationID
-	// populated. Missing fields here silently skip the Edge notification —
-	// this is the TC-38/TC-39-adjacent hardening contract the refactor must
-	// preserve.
-	//
-	// ONE ANNOUNCEMENT PER ENDING, by the door that ended the order. The
-	// force-fail announces only an order its own write ended: one another door
-	// ended first (the scanner, woken by the first order's failure, can end
-	// the fixture's payload-less second order as structural) was announced by
-	// that door, and announcing it again told the station a second failure.
-	//
-	// THE COUNT WAITS FOR THAT DOOR. The scanner announces inside its pass,
-	// after its write, so the handler can find the order already failed, skip
-	// it and answer before the announcement is out. A pass of the test's own
-	// waits on the scanner's lock behind that pass, so every ending has been
-	// announced when the count is read.
+	// EventOrderFailed per blocked order, EdgeUUID and StationID populated (a
+	// missing field silently skips the Edge's notification). One announcement
+	// per ending, by the door that ended it: the scanner can end the payload-less
+	// second order first and announces inside its pass, so the count waits for
+	// a pass of the test's own, which queues on the scanner's lock behind it.
 	waitForScannerPass(t, h)
 	seen := map[int64][]engine.OrderFailedEvent{}
 	for _, e := range failedSnap() {
@@ -690,20 +676,9 @@ func TestApiDeleteNodeGroup_ForceFailsBlockedOrdersThenDeletes(t *testing.T) {
 		t.Errorf("group %d still exists after force delete", src.Grp.ID)
 	}
 
-	// One EventOrderFailed(group_deleted) per blocked order with
-	// EdgeUUID+StationID populated.
-	//
-	// ONE ANNOUNCEMENT PER ENDING, by the door that ended the order. The
-	// force-fail announces only an order its own write ended: one another door
-	// ended first (the scanner, woken by the first order's failure, can end
-	// the fixture's payload-less second order as structural) was announced by
-	// that door, and announcing it again told the station a second failure.
-	//
-	// THE COUNT WAITS FOR THAT DOOR. The scanner announces inside its pass,
-	// after its write, so the handler can find the order already failed, skip
-	// it and answer before the announcement is out. A pass of the test's own
-	// waits on the scanner's lock behind that pass, so every ending has been
-	// announced when the count is read.
+	// One EventOrderFailed(group_deleted) per blocked order, EdgeUUID and
+	// StationID populated, announced by the door that ended it (see the
+	// reparent force-fail test above): the count waits for a scanner pass.
 	waitForScannerPass(t, h)
 	seen := map[int64][]engine.OrderFailedEvent{}
 	for _, e := range failedSnap() {
@@ -730,19 +705,16 @@ func TestApiDeleteNodeGroup_ForceFailsBlockedOrdersThenDeletes(t *testing.T) {
 	requireOutboxSubject(t, db, protocol.SubjectNodeStructureChanged)
 }
 
-// TestDeleteNodeGroup_AGroupAClaimOrALoaderNamesIsKept (brief M eighth answers,
-// orphans; census F-24): neither group delete door deletes a group that a
-// station's claim or a live loader's leg names, and each names who to change
-// first: the Nodes page's delete (/nodes/delete, handleNodeDelete) and the
-// group API's (/api/nodegroup/delete), force or not. They used to check only
-// the active orders naming the group as a source (the API's force failed
-// those and deleted), so the claim or the loader was left naming a node that
-// is gone. The names read is store.DB.ReferencesToNodeName, the rename
-// warning's: a claim's position, paired position, inbound source, outbound,
-// containment or partial destination, and a live loader's inbound or
-// outbound. An archived loader's leg names nothing anyone runs; a group only
-// it names still deletes, through both doors. The groups are empty, as SPR's
-// SNF2 Loader is: the page's door deletes only a group with no children.
+// TestDeleteNodeGroup_AGroupAClaimOrALoaderNamesIsKept: neither group delete
+// door (/nodes/delete, handleNodeDelete; /api/nodegroup/delete, force or not)
+// deletes a group a station's claim or a live loader's leg names, and each
+// names who to change first. The names come from store.DB.ReferencesToNodeName
+// (the rename warning's read); an archived loader's leg names nothing anyone
+// runs, so a group only it names still deletes. The groups are empty, because
+// the page's door deletes only a group with no children.
+//
+// Scar: the doors once checked only active orders naming the group as a
+// source, so a claim or a loader was left naming a node that was gone.
 func TestDeleteNodeGroup_AGroupAClaimOrALoaderNamesIsKept(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
@@ -819,14 +791,12 @@ func TestDeleteNodeGroup_AGroupAClaimOrALoaderNamesIsKept(t *testing.T) {
 	}
 }
 
-// TestDeleteNodeGroup_ChildrenAndHistoryAreAnsweredNotA500 (census F-80 and
-// the deploy rig's wider class, 2026-11-29): the Nodes page's delete of a
-// group with a child gives the child back to the grid and drops the group, as
-// the group door does, where it answered a raw 500 on the parent key. A group
-// the bin ledger names (cms_transactions, as SPR's SNF2 Loader and AMR
-// Supermarket are) is refused at both doors with 409 saying why, and nothing
-// is written: the group stands with its child. A slot the ledger names is
-// refused the same way at the Nodes page.
+// TestDeleteNodeGroup_ChildrenAndHistoryAreAnsweredNotA500: the Nodes page's
+// delete of a group with a child gives the child back to the grid and drops the
+// group, as the group door does, where it answered a raw 500 on the parent key.
+// A group the bin ledger names (cms_transactions) is refused at both doors with
+// 409 saying why, and nothing is written; a slot the ledger names is refused the
+// same way at the Nodes page.
 func TestDeleteNodeGroup_ChildrenAndHistoryAreAnsweredNotA500(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)

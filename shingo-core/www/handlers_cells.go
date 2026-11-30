@@ -12,7 +12,7 @@ import (
 	"shingo/protocol/clock"
 )
 
-// Production-heartbeat read endpoints (plan §12 slice 5). A cell id is a catalog
+// Production-heartbeat read endpoints. A cell id is a catalog
 // cell's label (the PLC an Edge reported); a bare station id reads the station
 // grain.
 // since/until accept RFC3339 or a bare date; default window is the last 8h
@@ -75,8 +75,8 @@ func (h *Handlers) apiCellStops(w http.ResponseWriter, r *http.Request) {
 
 // GET /api/cells/{id}/state — live cell state resolved through the catalog
 // cell of that label: the primary Process's rhythm plus each sub-Process
-// (Phase E, Q-025). When {id} is no live catalog cell it falls back to the
-// station-grain whole-stream state (Phase B behavior). Called on SSE updates.
+// When {id} is no live catalog cell it falls back to the
+// station-grain whole-stream state. Called on SSE updates.
 func (h *Handlers) apiCellState(w http.ResponseWriter, r *http.Request) {
 	cellID := chi.URLParam(r, "id")
 	state, err := h.engine.HeartbeatService().ResolveCellState(cellID, clock.Now().UTC())
@@ -97,31 +97,16 @@ func (h *Handlers) handleCellsAdmin(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
-// handleHeartbeatKiosk renders the chromeless /heartbeat wall display (Phase F)
+// handleHeartbeatKiosk renders the chromeless /heartbeat wall display
 // — a grid of cell tiles plus a live rhythm strip, fed by cell-heartbeat SSE.
 // Public (no nav); meant to run full-screen on a floor monitor.
 func (h *Handlers) handleHeartbeatKiosk(w http.ResponseWriter, r *http.Request) {
-	// Wave 2 (Q-035): prefer a configured heartbeat display so wall monitors
-	// land on the scoped view; fall back to the unscoped kiosk so existing
-	// displays don't break. First enabled heartbeat display by sort order wins.
-	//
-	// ?kiosk=1 IS REQUIRED ON THIS HOP AND WAS MISSING. /heartbeat is a
-	// chromeless route — the fallback below is renderBare — but the redirect
-	// landed on the FRAMED page, so a monitor pointed here grew Core's nav bar
-	// and an iframe border. Same dropped-query failure the /dashboard/{id}
-	// redirect is written to prevent, reached from the other direction: there
-	// the query is lost in transit, here it was never attached.
-	//
-	// AND IT WAS NEVER CONDITIONAL, which is the part worth carrying.
-	// engine.Start() calls SeedDefaultDashboards, which creates an enabled
-	// full-plant "Plant Heartbeat" whenever no heartbeat display exists — so
-	// every Core has had one since refactor #5, this branch has always been
-	// taken, and the renderBare below has been unreachable on a started engine
-	// for just as long. Both plants carry a row named exactly "Plant
-	// Heartbeat": the seed, unrenamed. The fallback is left standing rather
-	// than deleted — whether /heartbeat should still be able to render
-	// unscoped is a design question, not a redirect fix — but nothing reaches
-	// it today. TestHeartbeatKiosk_RedirectStaysChromeless pins both facts.
+	// Prefer a configured heartbeat display, with ?kiosk=1 on the hop: /heartbeat
+	// is chromeless, and a redirect without it lands a monitor on the framed
+	// page. engine.Start seeds an enabled "Plant Heartbeat" when none exists
+	// (SeedDefaultDashboards), so on a started engine this branch is always
+	// taken and the unscoped renderBare below is unreachable.
+	// PIN: TestHeartbeatKiosk_RedirectStaysChromeless
 	if boards, err := h.engine.DashboardService().List(); err == nil {
 		best := -1
 		for i := range boards {
@@ -138,7 +123,7 @@ func (h *Handlers) handleHeartbeatKiosk(w http.ResponseWriter, r *http.Request) 
 	h.renderBare(w, "heartbeat.html", map[string]any{})
 }
 
-// GET /api/cells — every live catalog cell (Phase E, Q-034): a cell per PLC an
+// GET /api/cells — every live catalog cell: a cell per PLC an
 // Edge reported. Public read: the /missions Cells D section and the /heartbeat
 // kiosk consume it.
 func (h *Handlers) apiCellsList(w http.ResponseWriter, r *http.Request) {
@@ -150,7 +135,7 @@ func (h *Handlers) apiCellsList(w http.ResponseWriter, r *http.Request) {
 	h.jsonOK(w, cells)
 }
 
-// GET /api/cells/catalog?station= — the auto-derived cell catalog (Q-034): the
+// GET /api/cells/catalog?station= — the auto-derived cell catalog: the
 // PLC-grouped cells an edge reported at registration. station="" returns every
 // station's. This is the universe a heartbeat dashboard's setup picks from; no
 // manual config needed for it to exist.

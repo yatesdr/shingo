@@ -193,7 +193,7 @@ func TestApiBulkBinAction_BinNotFoundAppearsInResults(t *testing.T) {
 // un-claimed bin with a known source + destination node returns 200 naming the
 // order filed and where it goes.
 //
-// CONVERTED (D1 certification §4 item 1): it pinned {bin_id, from, to, message
+// CONVERTED: it pinned {bin_id, from, to, message
 // "Transport requested: SRC → DST"} from a handler that filed no order. The
 // handler now files the move through the manual-move door, whose answer is the
 // order (order_id, status, to); the order row itself is pinned by
@@ -301,7 +301,7 @@ func TestApiRequestBinTransport_SameLocationReturns400(t *testing.T) {
 // TestApiRequestBinTransport_UnknownDestinationReturns400 pins the
 // destination-not-found branch.
 //
-// CONVERTED (D1 certification §4 item 1): 404 → 400. The move now goes through
+// CONVERTED: 404 → 400. The move now goes through
 // the manual-move door, which calls naming a node that does not exist the
 // caller's mistake (BinMoveBadRequest), as the Orders page answers it
 // (TestBinMove_BothDoorsCallAMistypedNodeABadRequest).

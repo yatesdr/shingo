@@ -462,7 +462,7 @@ func (h *Handlers) apiListLoaders(w http.ResponseWriter, _ *http.Request) {
 			"loader": l, "payloads": payloads, "homes": homes,
 			"quota": quota, "window_bin_types": windowBinTypes,
 			// The positions the loader's group leaves out, each standing in
-			// another group, with what to do next (R289, R290): the page says
+			// another group, with what to do next: the page says
 			// each under the station's name until the plant has moved it.
 			"left_out": leftOutRows(svc.LeftOut(l)),
 			// Whether a drain box may be ticked here, as the save would answer
@@ -546,7 +546,7 @@ func (h *Handlers) apiCalculateThreshold(w http.ResponseWriter, r *http.Request)
 }
 
 // thresholdRefusal is the refill threshold's own refusal at both doors that
-// set one (set-payload, set-home): a count, 0 or more (owner, 2026-11-19: a
+// set one (set-payload, set-home): a count, 0 or more (a
 // person can never type a negative). "" when n is 0 or more. Inventory's box
 // refuses a negative before it posts; this is the door's own check, which had
 // none. Pinned by TestThresholdRefusal.

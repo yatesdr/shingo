@@ -5,26 +5,12 @@ import (
 	"testing"
 )
 
-// Interface-width tripwires for the Phase 6.5 split.
-//
-// WIDTH CHANGES REQUIRE AN OWNER CONVERSATION. The split exists so a CRUD
-// handler cannot reach an orchestration verb: h.engine is ServiceAccess,
-// h.orchestration is EngineOrchestration, and the compiler enforces the
-// boundary. Adding a method to ServiceAccess widens what every handler in this
-// package can reach, which is the drift these tests exist to make visible.
-//
-// This REPLACES the tripwire that used to be cited from implementation-plan.md.
-// That document is not in this repo and never was — it lives at
-// docs/plans/implementation-plan.md in the GitHub root — so the ratchet it
-// described could not run, and did not: core's ServiceAccess doc comment said
-// 25 methods while the interface carried 49, and router.go said the wide one
-// added 12 verbs where it adds 14.
-//
-// Adding a method here is not the same as approving it. If a genuine addition
-// lands, update the want-list AND the count in the interface's own doc comment,
-// which these tests keep honest. Per SYNTH-round1 D5 the shape of this split is
-// itself reopened as a design question, so treat a growing want-list as evidence
-// for that study rather than as routine maintenance.
+// Interface-width tripwires for the ServiceAccess / EngineOrchestration split.
+// A CRUD handler reaches h.engine (ServiceAccess) and cannot reach an
+// orchestration verb on h.orchestration (EngineOrchestration); the compiler
+// holds the boundary and these tests make a widening visible. A genuine
+// addition updates the want-list and the count in the interface's own doc
+// comment; adding a method here is not approving it.
 //
 // Pattern copied from shingo-core/messaging/dispatcher_test.go.
 
@@ -54,7 +40,7 @@ func assertInterfaceWidth(t *testing.T, name string, rt reflect.Type, want []str
 	}
 }
 
-// TestServiceAccessWidth pins Core's narrow surface at 47 methods. The
+// TestServiceAccessWidth pins Core's narrow surface at 48 methods. The
 // interface's own doc comment states the same number; keep them together.
 func TestServiceAccessWidth(t *testing.T) {
 	t.Parallel()
@@ -112,48 +98,10 @@ func TestServiceAccessWidth(t *testing.T) {
 	assertInterfaceWidth(t, "ServiceAccess", reflect.TypeOf(&iface).Elem(), want)
 }
 
-// TestEngineOrchestrationWidth pins Core's wide surface at 63 methods —
-// ServiceAccess's 47 embedded, plus 16 orchestration verbs of its own.
-// (CleanNow and SaveCleaningSetup joined at v158: one sends a pinned vendor
-// order, the other checks the cleaning points against the scene and the lanes
-// before saving. The cleaning opt-out did not: it is a one-row write and went
-// on NodeService, so ServiceAccess stayed at 50. ClearLoaderHome joined with
-// the loader home's clear as a parent order.)
-// (ReplenishmentHealth and DeltaIntegrityDaily left both on 2026-10-29: the
-// /inventory page that read them became one table on InventoryService.Loop,
-// and the daily drop chart went with it.)
-// (PrepareDatabase left it in R27: Core's database settings apply after a
-// restart, so the save door only pings the draft, through HealthService.)
-//
-// CMSFeedHealth is on the wide surface rather than reached through a service
-// accessor because two of its three inputs are PROCESS state — whether a cms:
-// block was configured, and whether the poster has muted itself. A service
-// reading only the database would report a muted poster with a quiet queue as
-// healthy and idle, which is the exact failure the health endpoint exists to
-// make impossible.
-//
-// ClearForReuseStampAndBookDeparture is here for the other reason a verb
-// belongs on the wide surface: it spans two aggregates in one transaction — the
-// bin's manifest and the CMS ledger rows whose quantities the clear destroys.
-// Reached through BinManifest() it could only be one or the other. (Renamed
-// from ClearForReuseAndBookDeparture when it took the two-stage stamp; the
-// width is unchanged.)
-//
-// ReplaceAndBookDeparture is there for the same reason: the LOAD that replaces
-// a tote clears the carrier, books what it held leaving the spot, and loads
-// the new count in one transaction.
-//
-// ClearLoaderHome is the home clear (engine/clear_home.go): it births the
-// clear's orders and zeroes the home's carrier in one transaction, under the
-// scanner's lock — no service owns all three.
-//
-// SaveLoader is the loader update and its drain at the save (owner,
-// 2026-10-25): a save that leaves a drain box on drains at once, and the drain
-// is the dispatcher's, under the loader's lock, so the update door used to
-// reach the dispatcher itself. Through the verb the loader doors reach it
-// nowhere (TestLoaderDoors_ReachNoDispatcher). The create door saves through
-// the service and drains nothing: a new loader has no windows until its homes
-// are added.
+// TestEngineOrchestrationWidth pins Core's wide surface at 65 methods:
+// ServiceAccess's 48 embedded, plus 17 orchestration verbs of its own. Each
+// verb's reason for being on the wide surface (process state, or a transaction
+// across aggregates no one service owns) is its comment in engine_iface.go.
 func TestEngineOrchestrationWidth(t *testing.T) {
 	t.Parallel()
 	want := []string{

@@ -1,33 +1,15 @@
-// handlers_payload_import.go — bulk payload import on the Payloads page.
-//
-// The operator picks a .xlsx or .csv file whose columns are, in order:
+// Bulk payload import on the Payloads page. The operator picks a .xlsx or .csv
+// file whose columns are, in order:
 //
 //	Payload Code | UoP Capacity | Part Number | CATID | Parts Per Cycle
 //
-// One row per manifest part, with the Payload Code repeated — a payload
-// with two manifest parts is two rows with the same code (that is the
-// whole point of the format: every cell holds one simple value a human
-// can author and verify in Excel). A code may also appear on a single
-// row with no part, creating the payload with an empty manifest.
-//
-// THE THIRD COLUMN WAS "Manifest Part (CATID)" AND IT ASKED FOR THE WRONG
-// THING. It is a manifest line, so it names a PART; the parenthesis told every
-// author to type a cat id instead, and at both plants every one of them did.
-// The cat id now has its own column and goes where it belongs — onto the PART,
-// beside its number, which is the row the wrong-part guard reads. A sheet
-// authored against the old four-column layout still imports: its third column
-// is read as the part number AND its cat id (what every author typed there), and
-// its fourth as the ratio.
-//
-// Per-row results, never abort-on-first-error: the response reports
-// created / skipped / failed / warning rows so a 200-row file with one
-// bad ratio still imports the 199 good ones and NAMES the bad one.
-//
-// THE FOURTH COLUMN IS RENAMED, NOT REDEFINED. It was labelled Qty and it has
-// always been the per-cycle ratio — measured at both plants, ~1 on essentially
-// every row; it is how many of the part one assembly cycle uses. What changed
-// is that the name now says so, and that the Payloads page shows a readout
-// beside it (payloads.js renderFullBin). An existing sheet imports unchanged.
+// One row per manifest part, the Payload Code repeated; a code alone on a row
+// creates the payload with an empty manifest. A sheet in the old four-column
+// layout still imports: its third column is the part number and its cat id, its
+// fourth the ratio. Results are per row (created, skipped, failed, warning), so
+// one bad row in two hundred is named and the rest import. Parts Per Cycle is
+// how many of the part one assembly cycle uses (payloads.js renderFullBin).
+
 package www
 
 import (
@@ -198,16 +180,10 @@ func groupImportRows(rows [][]string, report *importReport) []*importGroup {
 			groups[code] = g
 			order = append(order, g)
 		}
-		// FOUR COLUMNS OR FIVE. A five-column sheet is the current layout
-		// (part, cat id, ratio). A four-column one is the old layout, whose
-		// last cell is the ratio — reading it as a cat id would silently drop
-		// every ratio in the file and replace it with a validation failure.
-		//
-		// The old layout's third column asked for a cat id, and every author
-		// typed one, so it is the part AND its cat id. Leaving the cat id blank
-		// made a linked part whose only identity was a part number, which the
-		// catalog no longer reads as a cat id, and the wrong-part guard went
-		// inert for a style that had one.
+		// Four columns or five: five is the current layout (part, cat id,
+		// ratio); four is the old one, whose last cell is the ratio and whose
+		// third asked for a cat id and got one, so it is the part and its cat
+		// id. PIN: TestGroupImportRows_OldLayoutCarriesTheCATID
 		catid, qty := cell(3), cell(4)
 		if qty == "" {
 			catid, qty = cell(2), cell(3)
@@ -248,21 +224,10 @@ func resolveGroupUoP(g *importGroup, report *importReport) (int64, bool) {
 }
 
 // validateGroupQuantities reports whether every part row's parts-per-cycle is
-// usable: a whole number, and at least 1.
-//
-// A BLANK CELL FAILS THE PAYLOAD NOW; it used to parse to 0, import, and earn a
-// warning nobody had to act on. That is how four rows reached Springfield
-// declaring that a bin of their payload contains none of the part — the value a
-// spreadsheet produces for "I skipped this cell" is the same value that means
-// "there are none of these", and the ledger reads the second one.
-//
-// It fails the WHOLE payload rather than dropping the offending line, because a
-// manifest is a set: importing it minus one part is not a partial success, it
-// is a different manifest that will under-count every bin of that payload until
-// somebody notices.
-//
-// FAILS FAST on the first bad quantity, reporting ITS row — one failed row per
-// bad payload, pointing at the line that needs fixing rather than one per bad
+// usable: a whole number, at least 1. A blank cell fails the whole payload, not
+// just its line: a manifest is a set, and one minus a part under-counts every
+// bin of that payload. It fails fast on the first bad quantity, naming its row.
+// PIN: TestImportPayloadGroups_BlankAndZeroRatioFailThePayload
 // cell.
 func validateGroupQuantities(g *importGroup, report *importReport) bool {
 	for _, e := range g.entries {

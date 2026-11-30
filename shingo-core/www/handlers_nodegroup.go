@@ -21,7 +21,7 @@ func (h *Handlers) apiCreateNodeGroup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// A name with nothing in it, spaces included, is the store's refusal
-	// (nodes.NameIsBlank, docket B19), answered here.
+	// (nodes.NameIsBlank), answered here.
 	id, err := h.engine.NodeService().CreateNodeGroup(req.Name)
 	if service.IsNodeNameBlank(err) {
 		h.jsonError(w, "name is required", http.StatusBadRequest)

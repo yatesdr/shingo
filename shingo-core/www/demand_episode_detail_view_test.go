@@ -12,8 +12,7 @@ import (
 	"shingocore/domain"
 )
 
-// demand_episode_detail_view_test.go — the guards on origin-indexed forensics
-// (5.12).
+// demand_episode_detail_view_test.go — the guards on origin-indexed forensics.
 //
 // No build tag, same reason as demand_episodes_view_test.go: these are pure
 // functions and the rules they carry must be checked on every push without
@@ -53,7 +52,7 @@ func childOrder(id int64, status protocol.Status) *domain.Order {
 
 // ── THE RULE THIS PAGE EXISTS FOR ────────────────────────────────────────────
 
-// TestChildReadFailureIsNotZeroOrders is the 5.12 guard, and it is the reason
+// TestChildReadFailureIsNotZeroOrders is the detail page's guard, and it is the reason
 // the builder takes the read error as a parameter.
 //
 // An episode with zero orders against a real demand is the worst thing the
@@ -278,7 +277,7 @@ func TestOpenEpisodeDetailUsesTheInjectedClock(t *testing.T) {
 // vocabulary.
 //
 // origin_class has three values today and is the subject of an open plan item
-// (5.7, the orphan lane), so it is a vocabulary actively expected to move. Same
+// (the orphan lane), so it is a vocabulary actively expected to move. Same
 // argument as close_reason, which grew twice: a default of "Unknown" turns the
 // next addition into silent data loss on the one page built to notice it.
 func TestOriginClassDefaultRendersUnknownAsItself(t *testing.T) {

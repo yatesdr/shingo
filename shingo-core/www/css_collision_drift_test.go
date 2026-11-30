@@ -12,46 +12,14 @@ import (
 	"shingo/shared"
 )
 
-// The U5 collision, generalised.
+// Bare-class collisions across co-loaded stylesheets: two sheets declaring one
+// bare class at equal specificity, where the later silently wins. The sets come
+// from the templates' own <link> tags plus their inline <style> blocks (which
+// render inside layout.html, later in the document, and so win), not from all
+// file pairs: a collision no page loads is one no browser sees.
 //
-// `.chip` was not a contrast bug. shared/components.css and Core's style.css
-// both declared a bare `.chip`, both at (0,1,0), and layout.html loads
-// style.css AFTER components.css — so the picker's navy fill silently won on
-// every health chip in the app, and `.chip-err`'s near-black ink landed on that
-// navy at 1.2:1. Nobody wrote a bug; two files that never mention each other
-// agreed on a name.
-//
-// d01156b1 fixed the pixel by scoping one side to `.chip-container .chip`. That
-// is a specificity fix for a naming problem: the names still collide, and the
-// next bare `.chip` rule in a sheet loading after components.css re-breaks it.
-// This test is what makes the `.chip` -> `.tag` rename durable — and on its
-// first run it found six more instances of the same shape, two of them live
-// overrides of a documented rule. See knownCSSCollisions.
-//
-// WHY CO-LOADED SETS AND NOT ALL PAIRS. dashboard.css and style.css both
-// declared `.board-table`, but the only page using `.board-table` loads
-// dashboard.css and not style.css. A test over all file pairs reports
-// collisions no browser can ever see, and a test that reports unreachable
-// problems gets an allowlist and then gets ignored. The sets come from the
-// templates' own <link> tags, so a new page with a new sheet combination is
-// covered without anyone remembering to add it here.
-//
-// INLINE <style> COUNTS, AND IT IS WHERE THE WORST ONES WERE. Every Phase 6
-// page carries page-local CSS in an inline <style>, and a content template
-// renders inside layout.html — so its inline block sits in the same document as
-// layout's four linked sheets, LATER in the document, which means at equal
-// specificity the inline block wins. demand.html was overriding bare `.col-num`
-// and bare `.btn-danger` that way, and both were found here. That page is
-// deleted (v106), which is what resolved them — the pins came out with it,
-// which is the rule this file states: a pin cannot outlive its finding.
-//
-// KNOWN HOLE: a stylesheet built by JS at runtime. sim-speed-strip.js creates a
-// <style> element and is injected by layout.html, so its rules land in the same
-// document and are invisible to this scan. Not hypothetical — it is where the
-// `.chip` -> `.tag` rename nearly landed a second collision, because that
-// script already styles a `.tag` (as `#sim-strip .tag`, so only the properties
-// it does not itself set would have leaked in). Renamed to `.sim-tag` by hand.
-// Prefer a real stylesheet over an injected one so this test can see it.
+// Known hole: a stylesheet built by JS at runtime (sim-speed-strip.js injects
+// one) is invisible to this scan; prefer a real stylesheet.
 
 // knownCSSCollisions is every bare-class collision that survives, with the
 // measured divergence and what resolving it would cost. It is a PIN, not a
@@ -61,7 +29,7 @@ import (
 // Each is the `.chip` shape — same bare name, two layers, the later one wins —
 // and each is live. None is free to resolve, which is why they are recorded
 // with their cost rather than quietly changed: picking a winner moves pixels on
-// a shipped page, and that is the owner's call, not a drift test's.
+// a shipped page, a decision a drift test does not make.
 var knownCSSCollisions = map[string]string{
 	"mb-2": "components.css 0.5rem vs style.css 1rem. 73 use sites in Core markup, 4 in Edge. " +
 		"Core's value wins on Core, so the SAME class means a different amount of space on the two surfaces. " +
@@ -80,6 +48,15 @@ type sheet struct {
 	src  string
 }
 
+// TestNoBareClassDeclaredInTwoCoLoadedStylesheets fails on a bare class two
+// co-loaded stylesheets declare outside knownCSSCollisions, and on an entry
+// there that no longer collides.
+//
+// Scar: shared/components.css and Core's style.css both declared a bare
+// `.chip`, and style.css loads later, so the picker's navy fill won on every
+// health chip and `.chip-err`'s ink landed on it at 1.2:1. Scoping one side was
+// a specificity fix for a naming problem; the rename to `.tag` and this test
+// make it durable.
 func TestNoBareClassDeclaredInTwoCoLoadedStylesheets(t *testing.T) {
 	pages := coLoadedStylesheetSets(t)
 	if len(pages) == 0 {

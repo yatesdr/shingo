@@ -9,7 +9,7 @@ import (
 )
 
 // TestNoInlineEventHandlersInTemplates pins the "no inline event
-// handlers" convention from the style guide (§ Event handling).
+// handlers" convention from the style guide ("Event handling").
 // Mirrors the equivalent test in shingo-edge/www; see that file's
 // comment for the rationale.
 func TestNoInlineEventHandlersInTemplates(t *testing.T) {

@@ -307,19 +307,11 @@ func TestImportPayloadGroups_UoPFromLaterRow(t *testing.T) {
 	}
 }
 
-// TestImportPayloadGroups_FailureNamesItsRow: a bad quantity on a
-// group's SECOND row must report that row's line, and one payload yields
-// ONE failed row — not one per bad cell, all pointing at the first line.
-//
-// ONE PAYLOAD, THREE ROWS. The fixture used to carry two codes (MULTI-BAD
-// then MULTI), which grouped into two payloads — a healthy one and a
-// single-row one whose offending cell was its FIRST row. That is not the
-// shape the sentence above describes and it could not fail the way this
-// test is meant to fail. The three rows are one code now.
-//
-// LINE 3 IS THE DISCRIMINATOR. The group's home line — what the report
-// would name if it regressed to reporting g.line for every failure — is
-// line 2. Asserting the offender's own line 3 is what separates the two.
+// TestImportPayloadGroups_FailureNamesItsRow: a bad quantity on a group's
+// second row reports that row's line, and one payload yields one failed row,
+// not one per bad cell. The fixture is one code on three rows; line 3 is the
+// discriminator, because the group's home line (what a regression to g.line
+// would name) is line 2.
 func TestImportPayloadGroups_FailureNamesItsRow(t *testing.T) {
 	t.Parallel()
 	h, _ := testHandlers(t)
@@ -377,17 +369,13 @@ func TestImportPayloadGroups_OverflowGuards(t *testing.T) {
 	}
 }
 
-// TestImportPayloadGroups_BlankAndZeroRatioFailThePayload pins the door the
-// form fix does not close.
+// TestImportPayloadGroups_BlankAndZeroRatioFailThePayload pins that a blank or
+// zero parts-per-cycle fails the whole payload: 0 says a bin holds none of the
+// part, the value the ledger multiplies uop_remaining by, and a manifest minus
+// a part is a different manifest that under-counts every bin.
 //
-// A blank spreadsheet cell parses to 0, and 0 in this column says "a bin of
-// this payload contains none of that part" — the value the inventory ledger
-// multiplies uop_remaining by. Four rows reached Springfield that way. It used
-// to import with a warning; it fails the payload now.
-//
-// The payload fails WHOLE rather than importing without the offending line: a
-// manifest minus a part is not a partial success, it is a different manifest
-// that under-counts every bin until somebody notices.
+// Scar: a blank cell once parsed to 0 and imported with a warning, and four
+// rows reached Springfield declaring that a bin of their payload holds none.
 func TestImportPayloadGroups_BlankAndZeroRatioFailThePayload(t *testing.T) {
 	t.Parallel()
 	h, _ := testHandlers(t)

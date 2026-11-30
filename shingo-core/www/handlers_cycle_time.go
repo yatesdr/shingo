@@ -7,7 +7,7 @@ import (
 	"shingocore/domain"
 )
 
-// handlers_cycle_time.go — cycle time from the BinUOPDelta truth path (5.10).
+// handlers_cycle_time.go — cycle time from the BinUOPDelta truth path.
 
 // cycleWindow is how far back the distributions are computed over.
 //

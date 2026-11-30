@@ -29,7 +29,7 @@ import (
 // stage-2 pull: a partial standing in the stage-2 wait group beside a bare
 // cart. Each row carries today (the tree before produce partials) and after
 // (under it); the test asserts after, and a row whose after differs names its
-// ruling.
+// rule.
 
 func TestProducePartialsPin_ClearTakesThePartial(t *testing.T) {
 	t.Parallel()

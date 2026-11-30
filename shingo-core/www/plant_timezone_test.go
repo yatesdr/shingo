@@ -10,7 +10,7 @@ import (
 )
 
 // TestParseMissionFilterPlantTimezone pins the plant-local-at-server date
-// resolution (Q-004): a bare YYYY-MM-DD filter resolves to midnight in the
+// resolution: a bare YYYY-MM-DD filter resolves to midnight in the
 // plant timezone, normalized to UTC for the timestamptz comparison.
 func TestParseMissionFilterPlantTimezone(t *testing.T) {
 	chicago, err := time.LoadLocation("America/Chicago")

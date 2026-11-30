@@ -35,15 +35,12 @@ func submitStaged(t *testing.T, h *Handlers, source, staging, delivery, payloadC
 }
 
 // TestStagedOrder_TakesThePayloadFromTheBinNotTheOperator pins that a staged
-// order created from a named source node carries what is actually in the bin
-// there.
+// order from a named source node carries what is in the bin there: the payload
+// picks the robot group and load sequence at dispatch.
 //
-// The screen used to ask for the payload beside the source node, which is the
-// same question twice — the source names the place, the place holds the bin,
-// and the bin knows what it is. Two answers to one question can disagree, and
-// the order used to carry the operator's. That answer is not decoration: it
-// picks the robot group and the load sequence at dispatch, so a mis-click sent
-// the wrong robot to a real bin.
+// Scar: the screen once asked for the payload beside the source node, and the
+// order carried the operator's answer, so a mis-click sent the wrong robot to
+// a real bin.
 func TestStagedOrder_TakesThePayloadFromTheBinNotTheOperator(t *testing.T) {
 	t.Parallel()
 	sim := simulator.New()
@@ -85,32 +82,16 @@ func TestStagedOrder_TakesThePayloadFromTheBinNotTheOperator(t *testing.T) {
 	}
 }
 
-// TestStagedOrder_DeclaresTheStagingDropoffExclusive covers the operator door,
-// which the first pass at this fix missed entirely.
+// TestStagedOrder_DeclaresTheStagingDropoffExclusive pins the operator door's
+// staged order: its persisted steps declare the staging dropoff exclusive and
+// leave the delivery dropoff undeclared. Core cannot recognise a staging node
+// (a station with no parent fails storageDropoffOf), so undeclared it is
+// reserved by nothing; here the request names it (staging_node, required), so
+// declaring it is reading the request.
 //
-// ── WHY IT WAS MISSED, RECORDED SO THE NEXT CENSUS IS DONE FIRST ──────────
-//
-// The defect is that Core cannot recognise a staging node — it is a station with
-// no parent, so the storage rule (storageDropoffOf) rejects it and both destination gates
-// stand down. The fix is for the author of the plan to declare it, and the fix
-// was written against the EDGE builders because that is where the investigation
-// had been reading.
-//
-// This handler is the other author, and it emits the identical five-step shape:
-// pickup source, dropoff staging, wait, pickup staging, dropoff delivery. Left
-// undeclared it kept the whole bug, on the path an operator drives by hand. The
-// tree has exactly two sites that author complex steps and only one of them had
-// been fixed.
-//
-// ── AND CORE GENUINELY KNOWS, HERE ────────────────────────────────────────
-//
-// Everywhere else Core has to be told, because the staging designation lives in
-// the Edge cell config. Not on this path: the operator typed the node into a
-// field named staging_node, and the handler refuses the request without one.
-// Declaring it here is reading the request, not inferring from the plant.
-//
-// MUTATION (verified): drop ExclusiveSlot from the staging dropoff in
-// apiManualOrderSubmit's staged branch.
+// Scar: the fix was first written against the Edge's builders only; this
+// handler, the other author of the same five-step shape, kept the bug.
+// MUTATION: drop ExclusiveSlot from apiManualOrderSubmit's staging dropoff.
 func TestStagedOrder_DeclaresTheStagingDropoffExclusive(t *testing.T) {
 	t.Parallel()
 	sim := simulator.New()

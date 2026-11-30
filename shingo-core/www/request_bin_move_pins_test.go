@@ -13,7 +13,7 @@ import (
 )
 
 // request_bin_move_pins_test.go — the bins page's "Request move" files the move
-// it reports (D1 certification §4 item 1).
+// it reports.
 //
 // The button answered "Transport requested: SRC → DEST" and created nothing: a
 // person was told a robot was coming and none was. It now files a plain move of

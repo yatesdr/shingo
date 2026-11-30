@@ -1,17 +1,8 @@
-// core_health.go — the Core Health strip's data source.
-//
-// None of this existed: there is no runtime.NumGoroutine, no ReadMemStats and
-// no sql.DBStats anywhere else in shingo-core. Core reported every EDGE's
-// health and could not state its own.
-//
-// HEALTH IS A VERDICT, NOT A STAT DUMP. One derived line answers "is Core OK";
-// the numbers are EVIDENCE for it and stay quiet until they are the reason it
-// is not green. Same principle as the exception list — silent on a good day.
-//
-// Deliberately excluded: heap MB, GC count, alloc rate. The value is not
-// actionable and only the trend is, which goroutines already carry. Process
-// CPU% via /proc/self/stat deltas is skipped too — load average answers nearly
-// the same question for one file read.
+// The Core Health strip's data source. Health is a verdict, not a stat dump:
+// one derived line answers "is Core OK", and the numbers are its evidence,
+// quiet until they are the reason it is not green. Heap MB, GC count and alloc
+// rate are excluded (only their trend is actionable, which goroutines carry),
+// and so is process CPU% (load average answers nearly the same question).
 
 package www
 
@@ -37,8 +28,8 @@ import (
 
 // buildInfo is stamped once at boot by the composition root. Version and
 // Commit come from -ldflags (see shingo-core/Makefile and install-core.sh);
-// left at their defaults a binary cannot say which commit it is, which is what
-// made the five Springfield restarts on 2026-07-24 impossible to attribute.
+// left at their defaults a binary cannot say which commit it is, and a restart
+// cannot be attributed.
 var buildInfo = struct {
 	mu      lockcheck.RWMutex[lockorder.BuildInfo]
 	version string
@@ -80,18 +71,12 @@ var goroutineRing = struct {
 
 const goroutineRingSize = 12
 
-// dbWaitGauge turns sql.DBStats.WaitCount into a gauge.
-//
-// WaitCount is a CUMULATIVE LIFETIME counter — the one counter among four
-// otherwise-true gauges (dead letters, completion anomalies, load, dependency
-// pings). Comparing it to zero meant the FIRST pool wait ever recorded pinned
-// the strip amber until Core restarted, and a verdict that latches is not a
-// verdict. Hold the previous sample; report the waits since it.
-//
-// The baseline advances at most once per window rather than on every call
-// because the strip is polled per client: advancing on every read would split
-// one wait across however many dashboards happen to be open, so two operators
-// watching the same Core would see different verdicts.
+// dbWaitGauge turns sql.DBStats.WaitCount, a cumulative lifetime counter, into
+// a gauge: compared to zero, the first pool wait ever pinned the strip amber
+// until restart. It holds the previous sample and reports the waits since,
+// advancing the baseline at most once per window, because the strip is polled
+// per client and per-read advancing would split one wait across dashboards.
+// PIN: TestDBWaitGauge_DoesNotLatch
 var dbWaitGauge = struct {
 	mu         lockcheck.Mutex[lockorder.DBWaitGauge]
 	started    bool
@@ -262,35 +247,20 @@ type CoreHealth struct {
 	CompletionAnomalyWindowHours int `json:"completion_anomaly_window_hours"`
 	SSEClients                   int `json:"sse_clients"`
 
-	// FaultedNow is every order sitting in `faulted` right now; FaultedNotice
-	// is the subset past the config threshold.
-	//
-	// Both come from the DB (ListActiveOrders), not from Poller.FaultedCount() —
-	// which has no caller, and is poller MEMORY: after a Core restart it reads
-	// zero until the next FAILED transition, because Track seeds StateCreated.
-	// A gauge that says "0 faulted" while the board shows three is worse than
-	// no gauge. Reading the DB also means the strip and the board agree by
-	// construction.
-	//
-	// ONLY FaultedNotice colours the verdict. 706 of 730 faults over 30 days
-	// recovered on their own with a median of 20 seconds; a strip that goes
-	// amber for those is amber most of the day and read by nobody.
+	// FaultedNow is every order in `faulted` now; FaultedNotice is the subset
+	// past the config threshold. Both come from the DB (ListActiveOrders), not
+	// Poller.FaultedCount, which is poller memory and reads zero after a
+	// restart until the next FAILED; reading the DB makes the strip and the
+	// board agree. Only FaultedHalfGrace colours the verdict: most faults
+	// recover on their own within seconds.
 	FaultedNow    int `json:"faulted_now"`
 	FaultedNotice int `json:"faulted_notice"`
-	// FaultedHalfGrace is the subset past HALF the grace window — the only one
-	// that colours the verdict.
-	//
-	// The notice threshold turned out to be the wrong line for a VERDICT even
-	// though it is the right one for a gauge. At 60s it fires on any order that
-	// takes a slightly long replan, so a strip driven by it reads `degraded`
-	// several times a shift for something that resolves itself, and a verdict
-	// that cries wolf is a verdict nobody reads — which is the same argument
-	// that kept replans off the gauge, one level up.
-	//
-	// Half the grace window is the point of no return: past it the order is
-	// closer to being written off than to having started, and Core giving up on
-	// it is now the likely outcome rather than a remote one. That IS a degraded
-	// core, and it is rare enough that saying so means something.
+	// FaultedHalfGrace is the subset past half the grace window, the only one
+	// that colours the verdict: the notice threshold fires on any slightly long
+	// replan, and a verdict that cries wolf is not read. Past half the grace
+	// window the order is closer to written off than to having started, which
+	// is a degraded Core, and rare enough to mean something.
+	// PIN: TestDeriveReasons_HalfGraceFaultsNameThemselves
 	FaultedHalfGrace int `json:"faulted_half_grace"`
 	// FaultHalfGraceSeconds is the threshold behind FaultedHalfGrace, carried so
 	// deriveReasons can name the duration instead of asserting a bare number.
@@ -455,12 +425,10 @@ func deriveReasons(c CoreHealth, depsDown []string) []string {
 			plural(c.CompletionAnomalies, "anomaly", "anomalies"),
 			formatWindow(c.CompletionAnomalyWindowHours)))
 	}
-	// HALF-GRACE faults only — not the notice count, which is the gauge's line
-	// and not the verdict's. A 20-second replan is the overwhelming majority of
-	// faults and is not a degraded core; neither is a 90-second one, which is
-	// all `notice` means at the default threshold. Past half the grace window
-	// the order is more likely to be written off than to recover, and that is
-	// worth the word.
+	// Half-grace faults only, not the notice count (the gauge's line): a
+	// replan, the great majority of faults, is not a degraded Core; past half
+	// the grace window the order is more likely written off than recovered.
+	// PIN: TestDeriveReasons_NoticeFaultsAloneDoNotDegradeTheCore
 	if c.FaultedHalfGrace > 0 {
 		reasons = append(reasons, fmt.Sprintf("%d %s faulted more than %s — halfway to giving up",
 			c.FaultedHalfGrace,

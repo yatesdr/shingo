@@ -59,14 +59,11 @@ func (h *Handlers) apiListMissions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// station_names is the uid→label dictionary, shipped once per response
-	// rather than decorated onto every mission row. The rows keep the key —
-	// station_uid (or requested_by) is what the filter, the CSV export and the drill-down all send
-	// back — and the page renders the label beside it. Denormalising the name
-	// onto each row would put a copy of a mutable value in a payload that gets
-	// cached, exported and compared, which is the failure this split exists to
-	// end. A station with no enrolled row is simply absent from the map and the
-	// page falls back to the raw id.
+	// station_names is the uid→label dictionary, once per response rather than
+	// on every row: the rows keep the key (station_uid or requested_by) that the
+	// filter, the CSV export and the drill-down send back, so no mutable label
+	// is copied into a cached, exported payload. An unenrolled station is absent
+	// and the page shows the raw id.
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
 		"missions":      missions,
@@ -129,29 +126,13 @@ type missionEventView struct {
 }
 
 // missionEventViews stamps each event with the Core status its vendor state
-// maps onto.
-//
-// MAPPED HERE RATHER THAN IN THE PAGE, AND THAT IS THE POINT OF THE CHANGE.
-// mission-detail.js carried its own hand-written copy of this mapping and the
-// two had drifted apart on three of seven rows: RDS CREATED read as "created"
-// where Core says dispatched, FINISHED as "completed" where Core says
-// delivered, and — the one that matters — FAILED as "failed" where Core says
-// FAULTED. faulted is the non-terminal grace state with a recovery timer
-// running; failed is terminal. The page was telling an engineer a mission was
-// dead while Core still expected it back. It also collapsed Core's delivered
-// and confirmed into one invented word, losing "the bin arrived" versus "the
-// operator signed for it".
-//
-// So the mapping now comes from the SAME seam the engine dispatches on —
-// fleet.Backend.MapState, which wiring_vendor_status.go uses to decide the
-// order's real status. Two spellings of one mapping is the failure this
-// codebase keeps paying for; there is now one, and the page renders what Core
-// actually believes rather than a second opinion about it.
-//
-// An empty state maps to empty, never through MapState. Leg rows carry no
-// old_state — nothing transitioned — and MapState's default arm answers
-// "dispatched" for anything it does not recognise AND logs it, so passing ""
-// through would both invent a transition and print a line per leg per mission.
+// maps onto, through fleet.Backend.MapState, the seam the engine decides the
+// order's real status on (wiring_vendor_status.go): the page renders what Core
+// believes, not a second copy of the mapping (RDS FAILED is Core's faulted, a
+// non-terminal grace state, not failed). An empty state maps to empty, never
+// through MapState: leg rows carry no old_state, and MapState's default arm
+// answers "dispatched" and logs for anything it does not recognise.
+// PIN: TestMissionDetailCarriesNoVendorStateMap
 func (h *Handlers) missionEventViews(events []*domain.TelemetryEvent) []missionEventView {
 	out := make([]missionEventView, 0, len(events))
 	for _, ev := range events {
@@ -203,8 +184,8 @@ func (h *Handlers) apiMissionStats(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(stats)
 }
 
-// apiMissionStatsV2 serves the corrected dashboard mission stats (plan §3.A /
-// §8 #5). A sibling endpoint, not a replacement, so the legacy
+// apiMissionStatsV2 serves the corrected dashboard mission stats. A sibling
+// endpoint, not a replacement, so the legacy
 // /api/missions/stats keeps returning the old number for current consumers.
 // The hero's delta is computed client-side by calling this twice (current +
 // previous equal-length window).
@@ -220,9 +201,9 @@ func (h *Handlers) apiMissionStatsV2(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(stats)
 }
 
-// apiMissionTimeseries serves bucketed mission metrics for the trend charts
-// (plan §3.B / §15.B). bucket is hour (default) or day. One response carries
-// every metric per bucket so the 2×2 grid and hero sparklines share a fetch.
+// apiMissionTimeseries serves bucketed mission metrics for the trend charts.
+// bucket is hour (default) or day. One response carries every metric per
+// bucket, so the 2×2 grid and the hero sparklines share a fetch.
 func (h *Handlers) apiMissionTimeseries(w http.ResponseWriter, r *http.Request) {
 	f := parseMissionFilter(r)
 	bucket := r.URL.Query().Get("bucket")
@@ -241,10 +222,10 @@ func (h *Handlers) apiMissionTimeseries(w http.ResponseWriter, r *http.Request) 
 	json.NewEncoder(w).Encode(map[string]any{"bucket": bucket, "points": points})
 }
 
-// apiMissionBreakdown serves the §3.F breakdown panels: top-10 missions
+// apiMissionBreakdown serves the breakdown panels: top-10 missions
 // grouped by robot or route. ?by=robot (default) | route.
 //
-// The by=robot response carries U3's route index — duration ÷ that route's median
+// The by=robot response carries the route index — duration ÷ that route's median
 // — alongside two things the client cannot work out for itself:
 //
 //	index_available   false when NO route had enough missions to be a denominator.
@@ -292,18 +273,12 @@ func (h *Handlers) apiMissionBreakdown(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(resp)
 }
 
-// apiMissionDwell serves per-state dwell: p50/p95/count for each leg of an
-// order's life — time-to-dispatch, transit, staged dwell, operator fill.
-//
-// Answers "where did the time go", which no surface answered before: every
-// existing mission stat is a single created→terminal duration, so a mission
-// that spent eight of its nine minutes queued behind material looks identical
-// to one that spent them driving.
-//
-// Window/filter args match the rest of the missions API (?since=&until=
-// as plant-local dates, ?payload_code=, ?order_type=, ?station_id=,
-// ?robot_id=). Defaults to the last 30 days. Each row carries its sample
-// count — read the percentiles with it, not without it.
+// apiMissionDwell serves per-state dwell, p50/p95/count for each leg of an
+// order's life (time-to-dispatch, transit, staged dwell, operator fill): where
+// the time went, which a single created→terminal duration cannot say. Window
+// and filter args match the rest of the missions API (?since=&until= as
+// plant-local dates, ?payload_code=, ?order_type=, ?station_id=, ?robot_id=);
+// the default is the last 30 days. Read each row's percentiles with its count.
 func (h *Handlers) apiMissionDwell(w http.ResponseWriter, r *http.Request) {
 	f := parseMissionFilter(r)
 	end := clock.Now().UTC()
@@ -366,7 +341,7 @@ func (h *Handlers) apiMissionFaults(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// apiMissionFailures serves the §3.G failure Pareto: classified failure
+// apiMissionFailures serves the failure Pareto: classified failure
 // reasons with counts and sample order IDs, sorted desc.
 func (h *Handlers) apiMissionFailures(w http.ResponseWriter, r *http.Request) {
 	f := parseMissionFilter(r)
@@ -382,15 +357,11 @@ func (h *Handlers) apiMissionFailures(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]any{"reasons": reasons})
 }
 
-// apiMissionsActive returns the live count of non-terminal orders — the
-// hero "in flight" KPI (plan §3.A / §15.A). Cheap count; the page also
-// refreshes it on SSE order-update.
-// apiMissionsActive returns the in-flight order count for the Overview tile
-// (item 10). ?station_id=/?robot_id= make it respect the global filter (the
-// station matched against the order's requester); without
-// them it stays on the fast unfiltered count. The active set is small
-// (currently-executing orders), so listing + filtering in-process is cheap —
-// no bespoke filtered-count query needed.
+// apiMissionsActive returns the in-flight (non-terminal) order count for the
+// hero KPI and the Overview tile; the page also refreshes it on SSE
+// order-update. ?station_id= and ?robot_id= apply the global filter (the
+// station matched against the order's requester); without them it is the
+// unfiltered count. The active set is small, so it is filtered in-process.
 func (h *Handlers) apiMissionsActive(w http.ResponseWriter, r *http.Request) {
 	station := r.URL.Query().Get("station_id")
 	robot := r.URL.Query().Get("robot_id")
@@ -425,19 +396,14 @@ func (h *Handlers) apiMissionsActive(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]int{"count": n})
 }
 
-// apiMissionsAlerts powers the conditional hero alerts banner (plan §3.A /
-// §15.A): robots blocked/emergency/error from the fleet cache, plus active
-// orders stuck where they are. Quiet days return total:0 and the banner stays
-// hidden.
-//
-// STUCK IS TIME IN THE CURRENT STATUS, NOT AGE. An order is stuck when it has
-// sat in its current status with no transition for more than twice that
-// status's usual dwell — the p95 the Missions page's dwell card already
-// computes (orders.DwellStats over the last 7 days). Measuring from creation
-// instead flagged an order legitimately queued for ten minutes and cleared one
-// that had been moving all morning and then stopped. stuck_items lists every
-// stuck order (the alert line links to exactly that set), each with when it
-// entered its status and the threshold it passed.
+// apiMissionsAlerts powers the conditional hero alerts banner: robots
+// blocked, in emergency or in error from the fleet cache, plus active orders
+// stuck where they are. Quiet days return total:0 and the banner stays hidden.
+// Stuck is time in the current status, not age: more than twice that status's
+// usual dwell (the p95 orders.DwellStats computes over the last 7 days), so an
+// order queued ten legitimate minutes is not flagged and one that moved all
+// morning and stopped is. stuck_items lists every stuck order (the alert line
+// links to that set), with when it entered its status and the threshold passed.
 func (h *Handlers) apiMissionsAlerts(w http.ResponseWriter, r *http.Request) {
 	var blocked, emergency, errored int
 	for _, rb := range h.engine.GetAllCachedRobots() {
@@ -508,7 +474,7 @@ func (h *Handlers) apiMissionsAlerts(w http.ResponseWriter, r *http.Request) {
 
 // stuckFallback is the stuck threshold for a status with no dwell measurement:
 // one no dwell pair starts from (dispatched, faulted, …), or one with no
-// samples in the window (a cold plant, §8 #19). It is the threshold the alert
+// samples in the window (a cold plant). It is the threshold the alert
 // used before any window had data.
 const stuckFallback = 30 * time.Minute
 
@@ -569,7 +535,7 @@ func parseMissionFilter(r *http.Request) domain.TelemetryFilter {
 			f.Offset = n
 		}
 	}
-	// Bare dates resolve in the plant timezone (plant-local-at-server, Q-004),
+	// Bare dates resolve in the plant timezone (plant-local at the server),
 	// then normalize to UTC for the timestamptz comparison. Without the
 	// location, a UTC server read "Today" as starting at the plant's previous
 	// evening.

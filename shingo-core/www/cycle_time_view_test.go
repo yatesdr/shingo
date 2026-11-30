@@ -40,18 +40,13 @@ func steady(n int) []time.Duration {
 
 // ── Rule 4: no data, zero and not applicable must look different ─────────────
 
-// TestThreeAbsenceStatesRenderDifferentlyOnACycleRow is the load-bearing test on
-// this file — the style guide calls rule 4 the load-bearing rule in its section
-// and this surface has all three states live.
-//
-// It fails if any TWO of them collapse, which is the actual failure mode: a
-// no-data rendered as "0" is the reassuring reading on the row where nothing is
-// known, and a real zero rendered as an em dash hides the good news.
-//
-// VERIFIED RED BY: (a) making the single-tick median NoData instead of NA — the
-// kind-distinctness assertion fired, because n/a and no-data then rendered
-// identically; (b) rendering the not-computable tail as Value(FormatCount(0)) —
-// the text-distinctness assertion fired against the real measured zero.
+// TestThreeAbsenceStatesRenderDifferentlyOnACycleRow fails if any two of no
+// data, zero and not applicable collapse on a cycle row: a no-data rendered "0"
+// is the reassuring reading where nothing is known, and a real zero rendered
+// as an em dash hides the good news.
+// MUTATION: make the single-tick median NoData instead of NA (kind
+// distinctness fires), or render the not-computable tail as
+// Value(FormatCount(0)) (text distinctness fires against the real zero).
 func TestThreeAbsenceStatesRenderDifferentlyOnACycleRow(t *testing.T) {
 	c := cycleConfig()
 
@@ -110,7 +105,7 @@ func TestThreeAbsenceStatesRenderDifferentlyOnACycleRow(t *testing.T) {
 // onto: "no cycles past the cut" and "there is no cut" are different claims, and
 // zero is the reassuring one.
 //
-// VERIFIED RED BY: replacing the !HaveTail branch with Value(FormatCount(0)) —
+// MUTATION: replacing the !HaveTail branch with Value(FormatCount(0)) —
 // a key with no measurable spread reported a confident 0 / 0%.
 func TestNotComputableTailIsNotZero(t *testing.T) {
 	c := cycleConfig()
@@ -139,17 +134,12 @@ func TestNotComputableTailIsNotZero(t *testing.T) {
 
 // ── The picture ──────────────────────────────────────────────────────────────
 
-// TestBandWithOneCycleIsVisiblyNonEmpty is the absence-as-zero bug IN THE
-// HISTOGRAM.
-//
-// On a distribution with 30% of its mass in one band — which is Springfield's
-// actual shape — a band holding a single cycle scales to well under half a
-// percent and rounds to zero. It then draws at exactly the height of an empty
-// band, and the page tells the reader the tail is empty on the row where one
-// forty-minute stop is the entire finding.
-//
-// VERIFIED RED BY: removing the barMinPct floor from barPercent — the
-// single-cycle band came back "0%", identical to the empty ones.
+// TestBandWithOneCycleIsVisiblyNonEmpty pins the histogram's floor: on a
+// distribution with 30% of its mass in one band, a band holding one cycle scales
+// under half a percent and would draw at the height of an empty band, telling
+// the reader the tail is empty where one forty-minute stop is the finding.
+// MUTATION: remove the barMinPct floor from barPercent; the single-cycle band
+// comes back "0%", like the empty ones.
 func TestBandWithOneCycleIsVisiblyNonEmpty(t *testing.T) {
 	if got := barPercent(1, 3000); got == "0%" {
 		t.Errorf("a band holding one cycle out of 3,000 renders at %q — the same height as a "+
@@ -167,10 +157,10 @@ func TestBandWithOneCycleIsVisiblyNonEmpty(t *testing.T) {
 	}
 }
 
-// TestMedianIsAnnotatedOnTheDistribution — the style guide's words for 5.10 are
+// TestMedianIsAnnotatedOnTheDistribution — the style guide's words for this surface are
 // "median annotated ON it, never alone".
 //
-// VERIFIED RED BY: dropping HoldsMedian from the CycleBandCell construction —
+// MUTATION: dropping HoldsMedian from the CycleBandCell construction —
 // the histogram rendered as an unmarked strip and the median existed only in the
 // neighbouring column, which is exactly "alone".
 func TestMedianIsAnnotatedOnTheDistribution(t *testing.T) {
@@ -195,18 +185,12 @@ func TestMedianIsAnnotatedOnTheDistribution(t *testing.T) {
 
 // ── Sorting ──────────────────────────────────────────────────────────────────
 
-// TestUnrankableCycleRowsFloatAboveTheRanked.
-//
-// A descending sort on tail share puts every row the tail cannot rank at the
-// bottom, below every healthy cell — and the unrankable rows here are the two
-// most interesting states the page has: a key whose median is the flush cadence
-// (the feed, not the cell) and a key with too few cycles to say anything about.
-// Sorting them last asserts they are calmer than everything above them.
-//
-// VERIFIED RED BY: removing the SortGroup comparison and sorting on
-// TailShareSort alone — the order came back [tail13 tail4 sparse flush], with
-// both findings under the ranked body (and NaN comparisons making the ordering
-// of those two arbitrary as well).
+// TestUnrankableCycleRowsFloatAboveTheRanked pins SortCycleRows' floated
+// groups: a key whose median is the flush cadence (the feed, not the cell) and
+// a key with too few cycles are the most interesting states, and a descending
+// tail-share sort would put them under every healthy cell.
+// MUTATION: drop the SortGroup comparison and sort on TailShareSort alone; the
+// order comes back [tail13 tail4 sparse flush], both findings at the bottom.
 func TestUnrankableCycleRowsFloatAboveTheRanked(t *testing.T) {
 	c := cycleConfig()
 
@@ -269,7 +253,7 @@ func describeRows(rows []CycleRow) []string {
 // reads as a different mode from the 25 s one beside it — a discrimination the
 // data does not support, invented by the formatter.
 //
-// VERIFIED RED BY: dropping the .Round(time.Second) — the first case returned
+// MUTATION: dropping the .Round(time.Second) — the first case returned
 // "24 s".
 func TestFormatCycleDurationRoundsRatherThanTruncates(t *testing.T) {
 	for _, tc := range []struct {
@@ -291,7 +275,7 @@ func TestFormatCycleDurationRoundsRatherThanTruncates(t *testing.T) {
 // TestFormatPercentRoundsRatherThanTruncates. A page whose whole subject is a
 // small number climbing must not print 0.6% as 0%.
 //
-// VERIFIED RED BY: int(pct) instead of math.Round — 0.6 printed as "0%".
+// MUTATION: int(pct) instead of math.Round — 0.6 printed as "0%".
 func TestFormatPercentRoundsRatherThanTruncates(t *testing.T) {
 	for _, tc := range []struct {
 		in   float64
@@ -307,7 +291,7 @@ func TestFormatPercentRoundsRatherThanTruncates(t *testing.T) {
 // doctrine: BinUOPDeltaReason has grown three times, and a default returning a
 // constant turns the next addition into silent data loss.
 //
-// VERIFIED RED BY: `default: return "Other"` — both unknown cases failed, and
+// MUTATION: `default: return "Other"` — both unknown cases failed, and
 // the word-survival assertion fired independently of the exact formatting.
 func TestDirectionLabelDefaultRendersUnknownAsItself(t *testing.T) {
 	for _, unknown := range []string{"capture_reduction", "ab_fallthrough", "some_future_reason"} {
@@ -335,7 +319,7 @@ func TestDirectionLabelDefaultRendersUnknownAsItself(t *testing.T) {
 // output, which is what "no display constant is a literal at a use site"
 // actually means.
 //
-// VERIFIED RED BY: comparing against literal 10 / 5s inside BuildCycleRow rather
+// MUTATION: comparing against literal 10 / 5s inside BuildCycleRow rather
 // than c.CycleMinSamples / c.CycleFlushInterval — both assertions fired.
 func TestCycleRowIsDrivenByConfig(t *testing.T) {
 	base := cycleConfig()
@@ -361,21 +345,13 @@ func TestCycleRowIsDrivenByConfig(t *testing.T) {
 
 // ── The markup ───────────────────────────────────────────────────────────────
 
-// TestCycleTimeTemplateKeepsTheThreeStatesDistinct closes the gap between "the
-// view model distinguishes them" and "the page shows them differently".
-//
-// The Cell type can hold three states perfectly and a template can still render
-// all three as the same span. This renders the real template against real rows
-// and checks the markup.
-//
-// VERIFIED RED BY: pointing the shared cell partial's nodata and na arms at the
-// same class — the distinctness assertion fired. Also verified by deleting the
-// title attribute from the nodata arm, which fired the title assertion.
-//
-// The partial is templates/partials/cells.html. This lane wrote it as
-// num-cell.html; two other Phase 6 lanes wrote the same renderer as
-// cells.html and demand-cell.html, and the merge kept one — see that file's
-// header for which arm of which copy survived and why.
+// TestCycleTimeTemplateKeepsTheThreeStatesDistinct renders the real template
+// (its partial is templates/partials/cells.html, the one shared cell renderer)
+// against real rows and checks the markup: the Cell type can hold three states
+// and a template can still render all three as one span.
+// MUTATION: point the partial's nodata and na arms at one class (the
+// distinctness assertion fires), or drop the nodata arm's title (the title
+// assertion fires).
 func TestCycleTimeTemplateKeepsTheThreeStatesDistinct(t *testing.T) {
 	base := template.Must(template.New("").Funcs(templateFuncs(nil)).
 		ParseFS(templateFS, "templates/layout.html", "templates/partials/*.html"))
@@ -434,7 +410,7 @@ func TestCycleTimeTemplateKeepsTheThreeStatesDistinct(t *testing.T) {
 			"for this surface is the median annotated ON the distribution")
 	}
 
-	// No chips. Stage 4 has 15 of 28 chip combinations below AA and this surface
+	// No chips: the .chip-* family cannot pass both contrast floors, and this surface
 	// would consume the broken tokens at scale.
 	if strings.Contains(html, "chip-") {
 		t.Error("the page uses a .chip-* class")

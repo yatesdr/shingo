@@ -10,7 +10,7 @@ import (
 	"shingo/protocol"
 )
 
-// handlers_demand_episode_detail.go — origin-indexed forensics (Stage 5.12, N2).
+// handlers_demand_episode_detail.go — origin-indexed forensics.
 //
 // /demand-episodes/{originID}. The list page ranks demands by what they cost;
 // this one opens a single demand and shows every order it spawned, each linked

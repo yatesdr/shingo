@@ -15,8 +15,8 @@ import (
 // Each is a nullable count: NULL is unknown, and a value is a real count. A
 // door must tell three things apart, because a save that does not carry the
 // field has to leave the stored value standing: the field absent (leave it),
-// the field blank or null (unknown), and a number. Pin:
-// TestPayloadDoors_UpdateRoundTrip.
+// the field blank or null (unknown), and a number.
+// PIN: TestPayloadDoors_UpdateRoundTrip
 
 // optionalCount is a JSON count that knows whether its key was sent. Set is
 // false when the key was absent; Value is nil when it was null.

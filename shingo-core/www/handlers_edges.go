@@ -14,36 +14,19 @@ import (
 	"shingocore/service"
 )
 
-// The edge-station identity surface.
-//
-// THE INTERESTING ENDPOINT IS THE MISSING ONE. There is no
-// "re-issue a uid to replacement hardware" call, because re-issuing is not an
-// operation Core performs — it is the operator READING the existing uid off
-// the list and typing it into the new Pi's shingoedge.yaml. That is the entire
-// answer to the owner's constraint, and its whole content is that Core still
-// holds the value. A self-minted first-boot UUID has no equivalent, not
-// because the API is missing but because nobody but the dead SD card ever knew
-// the number.
-//
-// All are auth-gated: enrolling, rebinding and removing a station are fleet
-// operations, and renaming one shows up on every board in the plant.
+// The edge-station identity surface. There is no "re-issue a uid to
+// replacement hardware" call: re-issuing is the operator reading the existing
+// uid off the list and typing it into the new Pi's shingoedge.yaml, which works
+// because Core holds the value. All endpoints are auth-gated: enrolling,
+// rebinding and removing a station are fleet operations, and renaming one shows
+// on every board in the plant.
 
-// handleEdgesAdmin renders the /edges Stations page — the operator's way to
-// rename a station without curl.
-//
-// THE UI IS ON CORE BECAUSE THE DATA IS. display_name lives in exactly one
-// place, edge_registry, which Core owns; the rename API already exists here and
-// is already auth-gated; and Core runs at the plant. Putting the field on the
-// Edge instead would mean the Edge reading its own name back from Core to
-// prefill and writing through to Core to save — a new cross-service read path,
-// a new failure mode when Core is unreachable, and a screen that cannot show
-// the name at all during a partition. None of that buys anything, because the
-// one thing an Edge-side field would be good for — storing the name locally —
-// is precisely what must not happen.
-//
-// A REGISTRY READ FAILURE IS SHOWN, NOT SWALLOWED. An empty station list is a
-// legitimate state (nothing enrolled yet) and it is indistinguishable from a
-// failed read unless the failure says so.
+// handleEdgesAdmin renders the /edges Stations page, the operator's way to
+// rename a station. The UI is on Core because the data is: display_name lives
+// only in edge_registry, which Core owns, and an Edge-side field would mean a
+// new cross-service read path, a screen blank during a partition, and a name
+// stored locally, which must not happen. A registry read failure is shown: an
+// empty list (nothing enrolled yet) is otherwise indistinguishable from it.
 func (h *Handlers) handleEdgesAdmin(w http.ResponseWriter, r *http.Request) {
 	data := map[string]any{"Page": "edges", "CoreSchemaVersion": h.engine.NodeService().CoreSchemaVersion()}
 	edges, err := h.engine.NodeService().ListEdges()
@@ -198,23 +181,15 @@ func (h *Handlers) apiEdgeRename(w http.ResponseWriter, r *http.Request) {
 	h.jsonSuccess(w)
 }
 
-// apiEdgeClaim answers "what is this station?" for an edge that introduced
-// itself.
+// apiEdgeClaim answers "what is this station?" for an Edge that introduced
+// itself: POST /api/edges/claim?uid=stn-…  {"display_name": "…"}. A box can
+// say it exists (it mints a uid and registers); which station it is, is a fact
+// about the plant, supplied here by a person.
 //
-// POST /api/edges/claim?uid=stn-…  {"display_name": "…"}
-//
-// THE ONE THING AN EDGE CANNOT DO FOR ITSELF. A box can say "I exist" — it
-// mints a uid and registers, which is what makes it deployable by whoever is
-// holding the SD card. It cannot say WHICH station it is, because that is a
-// fact about the plant and not about the hardware. This endpoint is a human
-// supplying that fact.
-//
-// It does NOT cover the replacement case, and must not be reached for it.
-// Claiming an unclaimed row as a replacement would leave the dead station's
-// history under the OLD uid and everything since the swap under the new one —
-// the split the whole identity model exists to prevent. Replacement hardware
-// takes the existing uid onto the box; the provisional row is then removed once
-// it is stale (apiEdgeRemove), not claimed.
+// It is not for replacement hardware: claiming the new row would split the
+// station's history across two uids. Replacement hardware takes the existing
+// uid onto the box, and the provisional row is removed once stale
+// (apiEdgeRemove), not claimed.
 func (h *Handlers) apiEdgeClaim(w http.ResponseWriter, r *http.Request) {
 	uid := strings.TrimSpace(r.URL.Query().Get("uid"))
 	if uid == "" {
@@ -239,16 +214,14 @@ func (h *Handlers) apiEdgeClaim(w http.ResponseWriter, r *http.Request) {
 }
 
 // apiEdgeRemove removes a stale station: its claims, its feeds state, its
-// derived loader rows and its registry row, audited to the signed-in user
-// (owner ruling 2026-11-22).
-//
+// derived loader rows and its registry row, audited to the signed-in user.
 // POST /api/edges/remove?uid=stn-…
 //
-// STALE ONLY, AND THE SERVER DECIDES. The check is in the DELETE
-// (registry.RemoveStale), so a page drawn while the station was stale cannot
-// remove one that has heartbeated since: that answers 409. A station removed
-// by mistake registers fresh on its next heartbeat and reports its claims
-// again, with no name (TestScenario_RemovedStationComesBack, integration).
+// Stale only, decided in the DELETE (registry.RemoveStale), so a page drawn
+// while the station was stale cannot remove one that has heartbeated since:
+// 409. A station removed by mistake registers fresh on its next heartbeat and
+// reports its claims again, with no name.
+// PIN: TestScenario_RemovedStationComesBack
 func (h *Handlers) apiEdgeRemove(w http.ResponseWriter, r *http.Request) {
 	uid := strings.TrimSpace(r.URL.Query().Get("uid"))
 	if uid == "" {
@@ -268,20 +241,13 @@ func (h *Handlers) apiEdgeRemove(w http.ResponseWriter, r *http.Request) {
 }
 
 // apiEdgeRebind moves a station's binding to a new machine and clears its
-// conflict record.
+// conflict record: POST /api/edges/rebind?uid=stn-…  {"hostname": "shingo-pi-2"}.
 //
-// POST /api/edges/rebind?uid=stn-…  {"hostname": "shingo-pi-2"}
-//
-// THIS EXISTS SO THE ALARM CAN BE TURNED OFF, which is not a convenience.
-// bound_hostname is never reassigned by a register, so after a legitimate box
-// replacement every subsequent register mismatches and conflict_at stays
-// permanently fresh — and a signal that cannot be cleared is a signal people
-// learn to ignore. Deliberately a separate, explicit act rather than something
-// a register can do to itself.
-//
-// Omitting hostname takes the station's current last-seen hostname, which is
-// the replacement box that has already registered. That is the common case and
-// it saves the operator retyping a name Core is already displaying.
+// It exists so the alarm can be turned off: a register never reassigns
+// bound_hostname, so after a legitimate box replacement every register
+// mismatches and conflict_at stays fresh, a signal people learn to ignore. It
+// is an explicit act, not something a register does to itself. Omitting
+// hostname takes the station's last-seen hostname, the replacement box.
 func (h *Handlers) apiEdgeRebind(w http.ResponseWriter, r *http.Request) {
 	uid := strings.TrimSpace(r.URL.Query().Get("uid"))
 	if uid == "" {

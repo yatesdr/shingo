@@ -24,21 +24,17 @@ import (
 	"shingocore/domain"
 )
 
-// toast_shots_test.go — Core's Test Orders page with an order that failed, for
-// the toasts' move onto shared/notice.js: the failure arrives on the event
-// stream and stays up, with its ×, until it is closed (the page's own copy
-// gave it 6 s).
+// TestTestOrdersToastShots — Core's Test Orders page with an order that failed: the
+// failure arrives on the event stream and stays up, with its ×, until closed.
 //
 //	core-test-orders-failed-1360.png        light theme
 //	core-test-orders-failed-dark-1360.png   dark theme
 //
-// THE PAGE IS THE REAL ONE: its template, static files and modules, on the
-// config shots' stub engine (configShotsEngine), so it needs no database. Its
-// lists answer empty. The event stream is a stand-in (testOrdersShotStream)
-// that says connected and then sends one order-update for a failed order, as
-// Core's /events does: an open EventSource keeps headless Chrome's virtual
-// time from running out, and a closed one puts the lost-connection banner up.
-// Run:
+// The real page (template, static files, modules) on the config shots' stub
+// engine (configShotsEngine), with no database; its lists answer empty. The
+// event stream (testOrdersShotStream) says connected, then sends one
+// order-update for a failed order; it stays open, as an open EventSource keeps
+// headless Chrome's virtual time running. Run:
 //
 //	cd shingo-core && TOAST_SHOTS_OUT=<dir> go test -tags shots -count=1 \
 //	    -run '^TestTestOrdersToastShots$' -v ./www/
@@ -115,25 +111,17 @@ const testOrdersShotStream = `<script>(function () {
 })();</script>`
 
 // TestOrderControlsShots — Core's order pop-up (/orders?open=N) at 1360x900,
-// its Controls, for the final brief's word Cancel (Part 3), taken before and
-// after the change by the same command: an order the fleet is carrying, whose
-// Controls offer the cancel, and an order Core cancelled that the fleet still
-// runs, whose Controls offer the cancel's re-send and whose Notes say one was
-// re-sent.
+// its Controls: an order the fleet is carrying (the cancel), and one Core
+// cancelled that the fleet still runs (the re-send, and the Note saying so).
 //
 //	core-order-controls-<tag>-1360.png  the live order's pop-up
 //	core-order-prompt-<tag>-1360.png    its cancel pressed: the dialog
 //	core-order-resend-<tag>-1360.png    the cancelled order's pop-up
 //
-// <tag> is ORDER_SHOTS_TAG (before, after; "shot" when unset). THE PAGE IS THE
-// REAL ONE: its template, static files and modules, on the config shots' stub
-// engine (configShotsEngine), as TestTestOrdersToastShots serves the Test
-// Orders page. Its rows are the two synthetic orders. The pop-up's answer
-// (/api/orders/enriched) is the harness's, with each order's route and strip,
-// its cancel gate and its Notes as the handler computes them (domain.RouteStops,
-// domain.RouteViewOf, canCancelStatus, orderNotes); the re-send gate, which the
-// handler asks of the fleet, is set. The stream says connected and nothing
-// more. Run:
+// <tag> is ORDER_SHOTS_TAG ("shot" when unset). The real page on the config
+// shots' stub engine (configShotsEngine); /api/orders/enriched is the harness's,
+// built as the handler builds it (domain.RouteStops, canCancelStatus,
+// orderNotes), with the re-send gate set. Run:
 //
 //	cd shingo-core && ORDER_SHOTS_OUT=<dir> ORDER_SHOTS_TAG=after go test -tags shots -count=1 \
 //	    -run '^TestOrderControlsShots$' -v ./www/
@@ -231,19 +219,15 @@ func TestOrderControlsShots(t *testing.T) {
 	}
 }
 
-// TestTestOrdersFormShots — Core's Test Orders page, its two tabs' complex
-// order forms (Kafka and Direct-to-RDS) set to each swap type, at 1360x1000,
-// dark theme (brief M, M6.4: role, back position and Order B on the forms, the
-// swaps the Edge sends):
+// TestTestOrdersFormShots — Core's Test Orders page, its two tabs' complex order
+// forms (Kafka and Direct-to-RDS) set to each swap type, at 1360x1000, dark:
 //
 //	core-test-orders-<tab>-<mode>-1360.png   the tab with Cycle Mode set to <mode>
 //
-// <tab> is kafka or direct; <mode> is sequential, sequential-b (Order B
-// picked), two_robot, single_robot and two_robot_press_index. A mode the
-// tree's select does not carry leaves the select as it was. THE PAGE IS THE
-// REAL ONE, as TestTestOrdersToastShots serves it (the config shots' stub
-// engine; its lists answer empty), with a driver that opens the tab and sets
-// both forms' selects through a change event, as a person's pick does. Run:
+// <tab> is kafka or direct; <mode> is sequential, sequential-b (Order B picked),
+// two_robot, single_robot and two_robot_press_index; a mode the select lacks
+// leaves it as it was. The real page, as TestTestOrdersToastShots serves it,
+// with a driver that sets both forms' selects through a change event. Run:
 //
 //	cd shingo-core && TOAST_SHOTS_OUT=<dir> go test -tags shots -count=1 \
 //	    -run '^TestTestOrdersFormShots$' -v ./www/

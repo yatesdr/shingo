@@ -112,7 +112,7 @@ func TestApiBuckets_OrderedByCellStationNode(t *testing.T) {
 
 // TestHandleBins_ListsBucketsSection pins the page-render path: the Bins page
 // carries the "Lineside Buckets" section, the bin-level detail beside the bins
-// (owner, 2026-10-29; it sat on /inventory/count-history before), and count
+// (it sat on /inventory/count-history before), and count
 // history no longer does.
 func TestHandleBins_ListsBucketsSection(t *testing.T) {
 	t.Parallel()

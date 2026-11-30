@@ -276,8 +276,7 @@ func TestPayloadCreateRefusals_TheFloorRefusesWhatTheDesktopRefuses(t *testing.T
 // ratio of a part whose bin holds a count writes nothing and answers 409 with
 // the warning and each bin's reading before and after; the same save with
 // confirm_ratio_change writes the ratio and moves no count. A change between
-// one part and a kit is refused while the count stands, confirmed or not
-// (owner, 2026-11-19).
+// one part and a kit is refused while the count stands, confirmed or not.
 func TestPayloadRatioChangeWarnsThenSaves(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)

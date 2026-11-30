@@ -7,37 +7,14 @@ import (
 	"testing"
 )
 
-// cycle_naming_test.go — "cycle" names ONE measurement in this codebase.
+// TestCycleNamesOneMeasurement pins that "cycle" names one measurement: exactly
+// one route in router.go contains it, /cycle-time (consecutive PLC ticks out of
+// bin_uop_ledger, one part crossing one station). A regression is somebody
+// adding a route, so it is asserted on router.go's source, where a route is
+// added; chi exposes its tree only on a built router, which needs an engine.
 //
-// ── THE PROBLEM, AND WHERE IT ACTUALLY WAS ───────────────────────────────────
-//
-// Round 3 shipped /cycle-time (5.10) and flagged a risk that a second Phase 6
-// surface would land at /cycle-* and put two grains behind one word — the thing
-// Agent C refused to worsen when it declined /demand. That risk did not
-// materialise: 5.12 landed at /demand-episodes/{originID}.
-//
-// THE COLLISION WAS ALREADY THERE, with an endpoint nobody in round 3 looked at.
-// /api/parts/cycle-time averaged mission_telemetry.duration_ms — how long a
-// ROBOT took to carry a payload, attributed to every part in that payload's
-// manifest. Unit: one order's journey. /cycle-time reads consecutive PLC ticks
-// out of bin_uop_ledger. Unit: one part crossing one station. Same word, two
-// grains, two tables, no shared key — and the misnamed one was the pre-existing
-// endpoint, not the new page. So the page kept the word and the endpoint became
-// /api/parts/mission-duration. That endpoint was later removed (2026-10-05,
-// no caller in any module), and with it handlers_parts.go and the symbol-level
-// test that read it; the route rule below is what still has something to bite.
-//
-// ── WHY THIS TEST AND NOT JUST A COMMENT ─────────────────────────────────────
-//
-// Because the way this regresses is somebody adding a route. "cycle" is the
-// obvious word for anything periodic, so the next duration, the next takt
-// surface and the next per-order timing endpoint all reach for it, and each one
-// individually looks harmless. The rule is checkable, so it is checked.
-//
-// ASSERTED AGAINST router.go's SOURCE rather than a live chi router: chi exposes
-// its route tree only through Walk on a built router, and building one needs a
-// full engine. The source is where a route is added, which is where the rule
-// needs to bite.
+// Scar: /api/parts/cycle-time once averaged mission_telemetry.duration_ms, a
+// robot's journey, under the same word: two grains, two tables, no shared key.
 func TestCycleNamesOneMeasurement(t *testing.T) {
 	src, err := os.ReadFile("router.go")
 	if err != nil {

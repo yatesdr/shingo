@@ -23,7 +23,7 @@ import (
 //	min_route_samples  the floor the decision was taken against, so the panel can
 //	                   say why the column is gone. A surface that silently loses a
 //	                   column is indistinguishable from one that never had it.
-//	min_robot_samples  the greying floor for a row's own index (5.4 / 5.9).
+//	min_robot_samples  the greying floor for a row's own index.
 //
 // And per row, route_index must be JSON null and never 0 where the robot has no
 // index — 0.00x reads as a robot faster than instantaneous and sorts to the top

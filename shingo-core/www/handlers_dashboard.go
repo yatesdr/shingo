@@ -49,7 +49,7 @@ func (h *Handlers) handleDashboard(w http.ResponseWriter, r *http.Request) {
 
 	// Inventory count anomalies: the open report_divergence episodes, where the
 	// Edge's lineside report and Core's count disagree about a carrier or a
-	// seat (owner ruling, 2026-09-24). The same list the Inventory page shows.
+	// seat. The same list the Inventory page shows.
 	// A failed read leaves the tile out rather than showing a zero it did not
 	// measure.
 	anomalies, err := h.engine.InventoryService().OpenReportDivergences()
@@ -213,7 +213,7 @@ func openFor(d time.Duration) string {
 }
 
 // apiEdgeReregister asks one edge (?station=) or every edge (omitted) to
-// re-send its registration, refreshing the cell catalog on demand (Q-034) — the
+// re-send its registration, refreshing the cell catalog on demand — the
 // Dashboard "Re-sync edges" button. The round-trip is the existing
 // edge.register_request over Kafka; the edge answers in a second or two with a
 // fresh catalog that HandleEdgeRegister upserts. Auth-gated (it drives the fleet).

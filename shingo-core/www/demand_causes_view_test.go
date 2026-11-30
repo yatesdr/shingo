@@ -8,7 +8,7 @@ import (
 	"shingocore/domain"
 )
 
-// demand_causes_view_test.go — the guards on Stage 5.2's cause column.
+// demand_causes_view_test.go — the guards on the demand browser's cause column.
 //
 // No build tag: pure functions, so they run on every push without Docker. That
 // is the whole reason the classification lives in Go rather than in a SQL CASE.
@@ -317,7 +317,7 @@ func TestFoldKeepsTheVendorSplit(t *testing.T) {
 
 // TestCauseTotalsEmitEveryClassIncludingZero guards the page-level strip.
 //
-// The style guide assigns 5.2's trend to SMALL MULTIPLES, not a stack: "four
+// The style guide assigns the cause trend to SMALL MULTIPLES, not a stack: "four
 // causes on one stack hide the one that is growing". A strip that drops
 // zero-count classes reads as "not applicable here" for a class that means
 // "measured, none" — and the class that just went from 5 to 0 is exactly the

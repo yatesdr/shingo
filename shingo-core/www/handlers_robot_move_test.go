@@ -28,17 +28,14 @@ func moveRobotTo(t *testing.T, h *Handlers, node string) (*robotMoveResponse, in
 	return &resp, rec.Code
 }
 
-// TestRobotMove_MakesNoOrder is the whole point of the change: sending a robot
-// somewhere is a fleet command, so it must leave nothing behind in the orders
-// table.
+// TestRobotMove_MakesNoOrder pins that sending a robot somewhere is a fleet
+// command: it leaves nothing in the orders table, and the fleet order is
+// created complete.
 //
-// It used to write a row. That row was stamped dispatched and then never
-// closed — the release path it was documented to wait for needs an owning
-// station, and no edge owns Core's own. So every one of them sat open until
-// the stuck-order sweep auto-cancelled it and filed a recovery action, which
-// is why the plants' only historical row is a cancelled one. A row nothing
-// reads, that cannot be closed, and that fakes an entry in the recovery audit
-// is worse than no row.
+// Scar: the move once wrote an order row stamped dispatched that nothing could
+// close (its release needs an owning station, and no Edge owns Core's own), so
+// each sat open until the stuck-order sweep cancelled it and filed a recovery
+// action: a row nothing read, faking an entry in the recovery audit.
 func TestRobotMove_MakesNoOrder(t *testing.T) {
 	t.Parallel()
 	sim := simulator.New()
@@ -83,21 +80,13 @@ func TestRobotMove_MakesNoOrder(t *testing.T) {
 	}
 }
 
-// A BIN AT THE DESTINATION IS NOT AN OBSTACLE TO A MOVE.
+// TestRobotMove_AnOccupiedDestinationIsNotAnObstacle pins that a bin already at
+// the destination does not refuse a move: the command places no bin, so the
+// dropoff-capacity gate the order doors use does not apply.
 //
-// This test used to assert the opposite, and its own rationale is what gives it
-// away: it kept "the occupancy pre-flight that shipped with the old door" on the
-// grounds that otherwise "a robot would drive to a spot that already holds a
-// bin, arrive, and stop, and the operator would find out by watching."
-//
-// Arriving and stopping is what being sent somewhere MEANS. This endpoint picks
-// up nothing, places nothing and writes no order row -- the form says so in as
-// many words -- so a bin already at the node is scenery, not a conflict. The
-// gate was a dropoff-capacity check inherited from the order door, asking
-// whether a BIN COULD BE PLACED there, applied to a command that places none.
-//
-// It also refused the case the endpoint is most useful for: sending a robot to
-// a node precisely BECAUSE something is there and somebody wants eyes on it.
+// Scar: the move once ran that gate and answered 409 "Waiting for a slot at
+// ALN_003 — 1 bin there now", refusing the case the endpoint is most useful for:
+// sending a robot to a node because something is there.
 func TestRobotMove_AnOccupiedDestinationIsNotAnObstacle(t *testing.T) {
 	t.Parallel()
 	sim := simulator.New()

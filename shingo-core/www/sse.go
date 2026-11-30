@@ -30,23 +30,14 @@ type SSEEvent struct {
 	Data  string
 }
 
-// coalescingSSETopics names the events whose payload is a COMPLETE snapshot,
-// so a newer frame wholly supersedes an older one and only the newest needs
-// to reach the client.
-//
-// These arrive far more often than everything else combined (robot-update is
-// ~97% of all frames), and before the split they shared one fixed-size queue
-// with the state-change events. A client that fell behind therefore lost
-// whatever happened to arrive next — including order-update, which the orders
-// board is edge-triggered on (hx-trigger sse:order-update). A dropped
-// order-update leaves that board silently stale, with no retry and no signal:
-// telemetry nobody would miss was evicting the frames the operator acts on.
-//
-// Only add a topic here when a newer frame makes the older one worthless.
-// Per-entity events do NOT qualify even when they are frequent: coalescing
-// keys on the event name alone, so a per-entity topic would let one entity's
-// frame discard another's. That is why plc-status (keyed by plcName) and
-// system-status stay durable.
+// coalescingSSETopics names the events whose payload is a complete snapshot,
+// so a newer frame supersedes an older one and only the newest reaches the
+// client. They are most frames (robot-update above all) and queue apart from
+// state changes, so a client that falls behind cannot lose an order-update,
+// which the orders board is edge-triggered on. Add a topic only when a newer
+// frame makes the older worthless: coalescing keys on the event name alone,
+// so plc-status (keyed by plcName) and system-status stay durable.
+// PIN: TestSSE_CoalescingFloodDoesNotEvictStateChanges
 var coalescingSSETopics = map[string]bool{
 	// RobotsUpdatedEvent carries every robot's full state (position, battery,
 	// blocked, error). The next poll re-sends all of it, so a superseded frame
@@ -80,8 +71,7 @@ type EventHub struct {
 	// only the event types a tab subscribed to via /events?topics=…, so a tab
 	// receives the per-pulse cell-heartbeat stream only if it asks for it.
 	// /missions does ask (missions.js subscribes to cell-heartbeat and pulses
-	// its cell dots), contrary to plan §12's note that the pulse would not go
-	// there.
+	// its cell dots).
 	clients   map[*sseClient]struct{}
 	broadcast chan SSEEvent
 	stopChan  chan struct{}
@@ -447,17 +437,11 @@ func (h *EventHub) SetupEngineListeners(eng *engine.Engine) {
 		// that saw it, and a tab opened after a fault must still be told
 		// which alarm began with it.
 		onsets.observe(ev.Robots, clock.Now().UTC())
-		// Nothing below runs when nobody would receive the frame: not the
-		// order lines (a ListActiveOrders plus a history read), not a robotJSON
-		// per robot, not the marshal. The event fires on every fleet change,
-		// which on a running plant is most 2-second ticks, so without this a
-		// Core with no browser open anywhere paid for all of it around the
-		// clock. LC8 guarded only the order lines; the frame was still built
-		// and marshalled for nobody until 2026-11-14. "Receivers", not
-		// "clients" (LC8): a tab filtered to other topics
-		// (/events?topics=system-status) is connected but is never sent this.
-		// Pinned by TestPinSSE_RobotFeedBuilds and
-		// TestPinSSE_RobotFeedSeesOnsetsWithNoReceiver.
+		// Nothing below runs when nobody would receive the frame (a receiver,
+		// not a client: a tab filtered to other topics is connected but never
+		// sent this): not the order lines, not a robotJSON per robot, not the
+		// marshal. The event fires on most fleet ticks.
+		// PIN: TestPinSSE_RobotFeedSeesOnsetsWithNoReceiver
 		if !h.HasSubscriber("robot-update") {
 			return
 		}
@@ -496,7 +480,7 @@ func (h *EventHub) SetupEngineListeners(eng *engine.Engine) {
 		h.Broadcast("robot-update", sseJSON(out))
 	}, engine.EventRobotsUpdated)
 
-	// Production heartbeat (Phase E): each projected tick pulses the Cells D
+	// Production heartbeat: each projected tick pulses the Cells D
 	// section and the /heartbeat kiosk. station + process_id let the client
 	// match the tick to a cell row it read (/api/cells or a board's cells); ts is
 	// server time so a long-running kiosk renders "X ago" without clock drift.
@@ -531,7 +515,7 @@ func (h *EventHub) SSEHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Accel-Buffering", "no")
 
 	// Optional ?topics=a,b,c narrows this client to the listed event types
-	// (plan §6 SSE bus). Absent → unfiltered, matching legacy behavior.
+	// Absent → unfiltered.
 	var c *sseClient
 	if topicsParam := r.URL.Query().Get("topics"); topicsParam != "" {
 		c = h.AddClientFiltered(strings.Split(topicsParam, ","))
@@ -542,7 +526,7 @@ func (h *EventHub) SSEHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Send connected event with the per-process build id so reconnects
 	// after a core restart trigger a hard-reload on the client. ts is the SIM
-	// clock — the /heartbeat kiosk (§13) syncs its clock offset from it so its
+	// clock: the /heartbeat kiosk syncs its clock offset from it so its
 	// 60s strip window aligns with the (sim-stamped) fires under fast-forward,
 	// and "X ago" timers don't drift over a 72h soak. clock.Now()==time.Now() in prod.
 	if _, err := fmt.Fprintf(w, "event: connected\ndata: {\"build\":\"%s\",\"ts\":\"%s\"}\n\n", serverInstance, clock.Now().UTC().Format(time.RFC3339Nano)); err != nil {

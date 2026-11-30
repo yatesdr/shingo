@@ -16,44 +16,16 @@ import (
 	"shingo/shared/swapwords"
 )
 
-// handlers_test_orders_staging_test.go — the /test-orders page's swaps
-// against the Edge's: the shapes they are built from (shared/parkvectors), the
-// refusals of what the Edge does not build, and the Core-side mirror of the
-// Edge's TestEveryStagingDropoffIsDeclared
-// (shingo-edge/engine/material_orders_invariant_test.go).
+// TestEveryWwwStagingDropoffIsDeclared mirrors the Edge's
+// TestEveryStagingDropoffIsDeclared: both /test-orders routes send the Edge's
+// legs (buildPageSwap), so a staging dropoff is declared exactly when the Edge
+// declares it, and a cell or Index Swap back-position dropoff is not (gating a
+// line dropoff deadlocks). Undeclared, a staging node (a station with no
+// parent) fails Core's role test, so nothing reserves it.
 //
-// ── WHO AUTHORS STAGING DROPOFFS ──────────────────────────────────────────
-//
-// Three parties build complex-order plans: the Edge's step builders, the
-// operator's staged form (apiManualOrderSubmit — fixed at handlers_orders.go,
-// pinned by TestStagedOrder_DeclaresTheStagingDropoffExclusive), and THESE
-// two /test-orders handlers — the Kafka route and the direct route. Their own
-// step lists together carried SIX undeclared staging dropoffs (two_robot
-// resupply + single_robot × both handlers). Since 2026-11-28 the page has no
-// lists of its own: both routes send the Edge's legs, put onto the form by
-// buildPageSwap, so a staging dropoff is declared here exactly when the Edge
-// declares it, and this fence checks that the putting-on keeps it.
-//
-// The fix's first pass missed the operator door entirely because the
-// investigation had been reading the Edge builders; this fence exists so
-// the next author is found by enumeration rather than by an incident.
-//
-// ── WHY DECLARING IT MATTERS (the same sentence as the Edge's) ────────────
-//
-// Core gates its destination checks on node ROLE, and a staging node fails
-// that test — it is seeded as a station with no parent, so Core reads "not
-// a storage slot" and both the capacity check and the slot reservation
-// stand down. Nothing reserves the node and nothing asks whether it is
-// free, so a second order takes it while the first robot is on its way.
-//
-// AND THE LINE HALF IS ASSERTED TOO, in both directions: a dropoff at the
-// CELL (location) or an Index Swap's back position must not be declared —
-// gating a line/cell dropoff re-creates the deadlock Core's 2b05dce fixed —
-// and a staging dropoff must be.
-//
-// MUTATION (verified 2026-11-28): make pageLeg clear ExclusiveSlot on every
-// step. All six staging dropoffs report undeclared: the 2-Robot Swap's one and
-// the 1-Robot Swap's two, for each role.
+// Scar: the page's own step lists once carried six undeclared staging
+// dropoffs, missed because the fix had read only the Edge builders.
+// MUTATION: make buildPageSwap clear ExclusiveSlot: all six report undeclared.
 func TestEveryWwwStagingDropoffIsDeclared(t *testing.T) {
 	t.Parallel()
 
@@ -111,18 +83,14 @@ func TestEveryWwwStagingDropoffIsDeclared(t *testing.T) {
 	}
 }
 
-// TestTestOrdersSwapsAreTheEdgesShapes pins the page's swaps to the Edge's:
-// for every configurable mode and both roles, each order the page sends is a
-// steady leg of shared/parkvectors (written from the Edge's builders by
-// shingo-edge/engine TestParkVectors_AreTheBuildersShapes) with the vectors'
-// node names put onto the form's fields, the line's part onto the form's part,
-// the process node onto the location, and a pair's legs naming each other.
-//
-// The map is stated here, not read from the page: the routing the page reads
-// is home-fed (and produce-home-fed), whose source is HOME, staging STAGE and
-// destination OUT (the Edge's parkRoutings, park_vectors_test.go), so a page
-// that put HOME on the destination, dropped a leg, or built its own steps is
-// red here.
+// TestTestOrdersSwapsAreTheEdgesShapes pins the page's swaps to the Edge's: for
+// every configurable mode and both roles, each order the page sends is a steady
+// leg of shared/parkvectors (written from the Edge's builders,
+// TestParkVectors_AreTheBuildersShapes), its node names, part and process node
+// put onto the form, and a pair's legs naming each other. The map is stated
+// here, not read from the page: the page's routing is home-fed (source HOME,
+// staging STAGE, destination OUT), so a page that put HOME on the destination,
+// dropped a leg or built its own steps is red here.
 func TestTestOrdersSwapsAreTheEdgesShapes(t *testing.T) {
 	t.Parallel()
 	form := map[string]string{"LINE": "F-LINE", "PAIR": "F-BACK", "HOME": "F-SRC", "STAGE": "F-ISTG",
@@ -272,8 +240,8 @@ func TestTestOrdersSwapRefusesWhatTheEdgeDoesNotBuild(t *testing.T) {
 
 // TestTestOrdersPage_NamesEachSwapTypeFromTheOneTable pins that the page's two
 // swap-type pickers (the Kafka form's and the direct form's) name each type by
-// the one table's word (shared/swapwords, which the Edge's screens read too;
-// the owner's eighth answers), offer every type a recipe can take
+// the one table's word (shared/swapwords, which the Edge's screens read too),
+// offer every type a recipe can take
 // (protocol.ConfigurableSwapModes), and that the page's template and script
 // spell no swap word of their own: a hand-written word is the copy that
 // drifts.

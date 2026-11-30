@@ -9,99 +9,21 @@ import (
 	"shingocore/domain"
 )
 
-// demand_causes_view.go — Stage 5.2: WHY an episode's cost ratio reads the way
-// it does, derived from what happened to its child orders.
+// Cause classification for the demand-episodes page: why an episode's cost
+// ratio reads as it does, from what became of its child orders. Pure functions
+// of (status, vendor id, counts); the categories map as
 //
-// Pure functions of (status, vendor id, counts). No database, no template — the
-// same reason demand_episodes_view.go is pure: the rules here are the ones most
-// likely to be got wrong and least likely to be noticed.
+//   - legitimate consumption → confirmed, delivered          (OutcomeConsumed)
+//   - orders dying           → skipped; failed               (OutcomeSkipped, OutcomeFailed)
+//   - re-arm churn           → cancelled with no vendor id   (OutcomeCancelledEarly, a proxy)
+//   - corrupt denominator    → not this column: the Expected and Ratio cells say it
 //
-// ── THE PLAN ROW SAYS "CAUSE CHIPS". THERE ARE NO CHIPS HERE. ────────────────
-//
-// The .chip-* vocabulary fails both contrast floors STRUCTURALLY, not by a
-// tuning miss: a chip's fill is a color-mix of its own label colour over the
-// surface, so making the text readable makes the pill invisible and vice versa.
-// Fifteen of twenty-eight (theme × chip × surface) combinations are below AA on
-// text, worst .chip-ok at 2.89:1. So the cause takes the same treatment the
-// duration band already takes on this page — A PRINTED NAME plus a ring — which
-// satisfies "never colour alone" and consumes none of the broken tokens.
-// See the report's row-renaming recommendation.
-//
-// ── WHAT THE FOUR PLAN CATEGORIES ACTUALLY ARE ───────────────────────────────
-//
-// The plan names four: re-arm churn / orders dying / legitimate consumption /
-// corrupt denominator. THREE of them are properties of the CHILDREN and one is a
-// property of the EPISODE:
-//
-//   - legitimate consumption → confirmed, delivered           (children)
-//   - orders dying           → skipped, failed                (children)
-//   - re-arm churn           → cancelled pre-dispatch         (children, PROXY)
-//   - corrupt denominator    → expected_orders NULL or <= 0   (EPISODE)
-//
-// THE CORRUPT DENOMINATOR IS DELIBERATELY NOT REPORTED IN THIS COLUMN, and that
-// is a considered divergence from a literal reading of the plan row. It is
-// already rendered twice on every affected row — the Expected cell is NoData
-// with a reason, and the Ratio cell is NoData with a second reason — and those
-// rows are already floated to the top of the page by SortRows. Spending the one
-// cell that can carry information found nowhere else on a fact the row states
-// twice would be a net loss of information per pixel. The cause column reports
-// the child mix, which nothing else on the page reports at all.
-//
-// ── THE RE-ARM PROXY, STATED HONESTLY ────────────────────────────────────────
-//
-// "Cancelled PRE-DISPATCH" is not recordable from the ORDERS ROW. It carries no
-// dispatched_at, no cancelled_at and no cancel_reason, and a cancelled order's
-// CURRENT status is `cancelled`, so protocol.IsPreDispatch (which classifies
-// pending/queued) cannot answer it either: by the time we look, the
-// order has left every state that predicate names.
-//
-// AN EARLIER VERSION OF THIS PARAGRAPH ALSO SAID THERE IS NO STATUS-HISTORY
-// TABLE, "CONFIRMED against the schema snapshot". That was wrong, and it is the
-// first thing a reader of this file would have believed. order_history exists
-// (store/schema/baseline.sql), carries (status, detail, code, actor, ref,
-// created_at), is written by transition() on every status change, and is
-// indexed by order_id. orders.EverReachedStatus asks it this EXACT question for
-// one order — "did this order ever record `dispatched`" — and its own header
-// explains why it has to be asked of history rather than of the current status.
-//
-// So the proxy is a COST choice, not an impossibility, and saying so is the
-// difference between a reader trusting this file and a reader re-deriving the
-// schema. CountChildrenByStatus is one GROUP BY over `orders` returning at most
-// (statuses x 2) rows per episode, for every episode on the page. The history
-// answer is per-ORDER: an EXISTS per child, or a join and a second aggregate
-// over a table that holds every transition of every order ever. That is the
-// shape the aggregate exists to avoid, and the page's cardinality argument
-// above is the whole reason it is shaped this way.
-//
-// What has changed since, and what it is worth: a cancel now writes
-// order_history.code and .actor (protocol.TermOperatorCancelled and the
-// person's name on the operator doors). That does not replace the proxy — it
-// is still per-order — but it means the discriminator this column approximates
-// is now RECORDED rather than inferred, so a future version of this aggregate
-// can group on it instead of on a vendor id.
-//
-// The only discriminator on the row is whether the order ever got a vendor
-// order id. UpdateOrderVendor is called exactly once per order, immediately
-// after the fleet vendor accepts the create (dispatcher.go and
-// complex_dispatch.go), and vendor_order_id is NOT NULL DEFAULT '' — so an
-// empty value means THE VENDOR NEVER ACKNOWLEDGED THIS ORDER.
-//
-// WHAT THE PROXY ACTUALLY SEPARATES, which is narrower than what the plan asked
-// for and is the reason this is two categories rather than one:
-//
-//	cancelled + no vendor id  → the vendor never had it. Re-arm churn lives
-//	                            here, and SO DOES every order that failed to
-//	                            reach the vendor for an unrelated reason.
-//	cancelled + vendor id     → the vendor had it and it was cancelled anyway.
-//	                            This is NOT re-arm churn, and it is the half the
-//	                            proxy can exclude with certainty.
-//
-// So the proxy is SOUND IN ONE DIRECTION ONLY: every re-arm cancel is in the
-// first bucket, but not everything in the first bucket is a re-arm. The label
-// says "Cancelled early", not "Re-armed", because naming it after the
-// hypothesis rather than the measurement is how a proxy stops being read as one.
-// TestReArmProxySeparatesPreFromPostDispatchCancels holds the property that
-// matters: the two cancel classes must not collapse into each other.
+// The cause prints a name and a ring, not a .chip-* pill, whose fill mixes its
+// own label colour and so cannot pass both contrast floors. The proxy reads the
+// orders row only (order_history per child is the cost the aggregate avoids) and
+// is sound one way: every re-arm cancel has no vendor id, not every cancel
+// without one is a re-arm, so it says "Cancelled early".
+// PIN: TestReArmProxySeparatesPreFromPostDispatchCancels
 
 // OutcomeClass is what became of one child order.
 type OutcomeClass string
@@ -119,8 +41,7 @@ const (
 	OutcomeSkipped OutcomeClass = "skipped"
 
 	// OutcomeFailed — attempted and ended badly. Kept apart from skipped
-	// because "never needed" and "tried and broke" are opposite findings that
-	// the plan's single phrase "orders dying" would have merged.
+	// because "never needed" and "tried and broke" are opposite findings.
 	OutcomeFailed OutcomeClass = "failed"
 
 	// OutcomeCancelledEarly — cancelled with no vendor order id. THE PROXY.
@@ -163,7 +84,7 @@ func (o OutcomeClass) Label() string {
 	case OutcomeOther:
 		return "Unrecognised"
 	default:
-		// Rule 3 applied to this vocabulary too.
+		// An unrecognised class renders as itself.
 		return humanizeUnknown(string(o))
 	}
 }
@@ -276,15 +197,11 @@ func (m ChildOutcomes) Count(class OutcomeClass) int {
 
 // causePrecedence orders the classes for tie-breaking, most explanatory first.
 //
-// A dominant cause is a PLURALITY, and pluralities tie. The order is by how
-// much the class explains a ratio that reads wrong: churn and dead orders
-// explain a lot, "still running" explains that it is too early to say, and
-// "consumed" explains nothing at all — a row whose orders were all consumed and
-// whose ratio still looks bad has its answer somewhere other than this column.
-//
-// Consumed is LAST deliberately. Were it first, an episode split evenly between
-// consumed and cancelled-early would report "Consumed" and hide the churn,
-// which is the one thing 5.2 exists to surface.
+// A dominant cause is a plurality, and pluralities tie. Churn and dead orders
+// explain a ratio that reads wrong; "still running" says it is too early to
+// say; "consumed" explains nothing, so it is last: first, an episode split
+// evenly between consumed and cancelled-early would report "Consumed" and hide
+// the churn this column exists to surface.
 var causePrecedence = []OutcomeClass{
 	OutcomeCancelledEarly,
 	OutcomeSkipped,
@@ -340,7 +257,7 @@ func MixSummary(m ChildOutcomes) string {
 //
 //	value  → a real mix, including the zero-order case. "No orders" is a
 //	         MEASURED finding and the worst thing this page can say; rendering
-//	         it as an absence would hide the plan's own worst case behind the
+//	         it as an absence would hide that worst case behind the
 //	         styling reserved for "we did not hear".
 //	nodata → the child-outcome read FAILED. Passed as ok=false. An episode
 //	         whose mix could not be read must not render as a blank cell that
@@ -374,16 +291,11 @@ func CauseCell(m ChildOutcomes, ok bool) (Cell, OutcomeClass) {
 
 // AttachCauses fills the cause column on every row from the outcome mix.
 //
-// `byOrigin` is keyed by origin_id. A row with NO ENTRY is a row the mix query
-// did not return, which happens for exactly one reason — the episode has no
-// child orders — so a missing key is the ZERO MIX, not a failed read. `ok`
-// carries the failed read for ALL rows at once, because the query either ran or
-// it did not; there is no per-row version of that failure.
-//
-// Getting this backwards is the whole class of bug this page is about: treating
-// "absent from a GROUP BY result" as "unknown" would dash out every zero-order
-// episode, and treating a failed query as "no children" would report the
-// page's worst finding on every row of a plant that is running perfectly.
+// byOrigin is keyed by origin_id. A row with no entry is an episode with no
+// child orders, so a missing key is the zero mix, not a failed read; ok carries
+// a failed read for all rows at once, because the query either ran or it did
+// not. Swapping the two would dash out every zero-order episode, or report the
+// page's worst finding on every row of a plant running perfectly.
 func AttachCauses(rows []EpisodeRow, byOrigin map[string]ChildOutcomes, ok bool) {
 	for i := range rows {
 		mix := byOrigin[rows[i].OriginID]
@@ -420,12 +332,10 @@ func FoldChildCounts(counts []domain.ChildStatusCount) map[string]ChildOutcomes 
 	return out
 }
 
-// CauseTotals is the page-level roll-up of the same mix — the small-multiples
-// counterpart the style guide asks for instead of a stacked bar.
-//
-// "Four causes on one stack hide the one that is growing" (style guide, Applied
-// to Phase 6). So this is counts per class, rendered as separate figures, never
-// stacked and never shown as shares of one bar.
+// CauseTotals is the page-level roll-up of the same mix: counts per class,
+// rendered as separate figures, never stacked and never shown as shares of one
+// bar ("four causes on one stack hide the one that is growing",
+// docs/ui-style-guide/06-data-visualization.md).
 type CauseTotals struct {
 	Classes []CauseTotal
 	Total   int

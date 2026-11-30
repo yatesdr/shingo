@@ -1,7 +1,5 @@
-// handlers_parts_registry.go — the parts TABLE: a part number and the cat id a
-// PLC declares for it. It used to sit beside handlers_parts.go, the per-part
-// METRICS endpoints (produced, duration, consumption), which read no part row;
-// those were removed 2026-10-05 for want of a caller.
+// The parts table: a part number and the cat id a PLC declares for it.
+
 package www
 
 import (
@@ -12,18 +10,11 @@ import (
 )
 
 // apiGetPart answers "do we already know this part number, and what is its cat
-// id?" — the one piece of recall the payloads form does.
-//
-// IT IS A LOOKUP, NOT A PICKER. The form has no dropdown over parts and is not
-// getting one: a person typing a part number is stating a fact, and a list to
-// choose from turns that into a search through hundreds of codes where the
-// wrong neighbour is one keystroke away. What this buys is the opposite — the
-// operator types the number they have, and if shingo has seen it the cat id
-// fills itself in, so the common case involves no second decision.
-//
-// 404 IS A NORMAL ANSWER and means "new part". The payloads page is where a
-// part is originated, so much of what is typed here has never been seen before;
-// an unknown number is the start of a part, not a failed lookup.
+// id?", the one piece of recall the payloads form does. It is a lookup, not a
+// picker: a person typing a part number states a fact, and a list to choose
+// from puts the wrong neighbour one keystroke away; if shingo has seen the
+// number, the cat id fills itself in. 404 is a normal answer, meaning a new
+// part: the payloads page is where a part is originated.
 func (h *Handlers) apiGetPart(w http.ResponseWriter, r *http.Request) {
 	number := strings.TrimSpace(r.URL.Query().Get("part_number"))
 	if number == "" {

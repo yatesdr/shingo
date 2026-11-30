@@ -15,7 +15,7 @@ import (
 	"shingocore/store/plantclaims"
 )
 
-// The two doors that write a counted number (SYNTH-round2 S7, V6): the
+// The two doors that write a counted number: the
 // bins-page cycle count and the Edge's count-from-the-line (apiBinCount).
 // Both land in BinService.RecordCount, which enqueues the one UOPAdjustment
 // inside its transaction, fenced with the counting station's cursor.

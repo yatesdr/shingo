@@ -46,28 +46,20 @@ func (h *Handlers) handleOrders(w http.ResponseWriter, r *http.Request) {
 	h.render(w, r, "orders.html", data)
 }
 
-// handleOrdersRows renders just the table rows for the current filter.
+// handleOrdersRows renders just the table rows for the current filter, from
+// the partial the page renders, so the board refreshes without a reload and
+// without a second copy of the row markup in JS.
 //
-// It exists so the board can refresh without reloading the page. The rows come
-// from the same partial the page renders, so there is no second copy of the row
-// markup in JS — which is what a "build the row client-side from /api/orders/N"
-// refresh would have required.
-//
-// Same filter semantics as handleOrders, read from the same query params, so a
-// refresh cannot quietly widen or narrow what the page is showing. The search
-// box drives this endpoint too: a keystroke (debounced in orders.js) puts q on
-// the URL and asks for the rows again, so the search covers every order the
-// view matches rather than the rows already on screen.
+// It reads the same query params as handleOrders, so a refresh cannot widen or
+// narrow what the page shows. The search box drives it too: a keystroke
+// (debounced in orders.js) puts q on the URL and asks again, so the search
+// covers every order the view matches, not the rows on screen.
 func (h *Handlers) handleOrdersRows(w http.ResponseWriter, r *http.Request) {
 	orders, pager, err := h.listOrdersForPage(parseOrdersView(r))
 	if err != nil {
-		// 500, NOT a 200 with an empty <tbody>. This fragment REPLACES the
-		// board's rows, so answering a failed read with an empty body told the
-		// operator the plant had no orders — a DB blip rendering as "nothing is
-		// happening" on the one page whose job is to say what is. The client
-		// treats a non-2xx as "keep what you have and log it", which is the
-		// honest failure: stale rows an operator can see are worth more than
-		// fresh emptiness they cannot distinguish from the truth.
+		// 500, not a 200 with an empty <tbody>: this fragment replaces the
+		// board's rows, so an empty body would say the plant has no orders.
+		// The client keeps the rows it has on a non-2xx and logs it.
 		log.Printf("orders rows: list orders: %v", err)
 		http.Error(w, "could not list orders", http.StatusInternalServerError)
 		return
@@ -95,10 +87,8 @@ func (h *Handlers) handleOrdersRows(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// ordersPageSize is how many rows one page of a capped view holds unless
-// ?limit= asks for another number. It is the cap the board has always used, so
-// page 1 of every view is the set it showed before paging existed, and the
-// "Why waiting" chips counted over those rows read the same.
+// ordersPageSize is how many rows one page of a paged view holds unless
+// ?limit= asks for another number.
 const ordersPageSize = 100
 
 // maxPickedIDs bounds ?ids=. The Overview alert line links its stuck orders
@@ -171,10 +161,9 @@ type ordersPager struct {
 // listOrdersForPage is the order list behind both the page and the row
 // fragment. One function so the two cannot answer the same query differently.
 //
-// ONE QUERY FOR THE ROWS, and a COUNT only when the page could be holding
+// One query for the rows, and a count only when the page could be holding
 // something back: a paged view whose page came back full, or any page past the
-// first. A short first page is the whole answer and costs nothing more — the
-// rule the old truncation notice used, kept.
+// first. A short first page is the whole answer.
 func (h *Handlers) listOrdersForPage(v ordersView) ([]*domain.Order, ordersPager, error) {
 	svc := h.engine.OrderService()
 	list, err := svc.ListOrdersFiltered(v.filter)
@@ -264,13 +253,12 @@ type orderStatusFilter struct {
 // `submitted` has no writer in shingo-core at all, and `acknowledged` has one
 // caller (engine/wiring_vendor_status.go) whose arm is dead — fleet.MapState
 // never yields it; both are Edge lifecycle words. `sourcing` is history only
-// since C1 (v148 moved every live row to `queued`). Guarded by
-// TestOrderStatusFilters_CoverEveryStatusCoreWrites.
+// (migration v148 moved every live row to `queued`).
+// PIN: TestOrderStatusFilters_CoverEveryStatusCoreWrites
 var orderStatusFilters = []orderStatusFilter{
 	{protocol.StatusPending, "Pending"},
-	// THE WAITING RUNG. Since C1 `queued` is the one place an order rests short of
-	// the fleet, and the row always says why. (Sourcing had its own chip while it
-	// was a status; it left the ladder in C1 and is history only.)
+	// The waiting rung: `queued` is the one place an order rests short of the
+	// fleet, and the row says why.
 	{protocol.StatusQueued, "Queued"},
 	{protocol.StatusDispatched, "Dispatched"},
 	{protocol.StatusInTransit, "In Transit"},
@@ -292,12 +280,9 @@ var orderStatusFilters = []orderStatusFilter{
 // faultLinesFor builds the rendered fault line for each faulted order on the
 // page, keyed by order id, and counts the ones over the notice threshold.
 //
-// Only NOTICE faults are counted. A replan is not actionable and a chip that
-// fires on all 730 faults in a month teaches the floor to ignore the chip.
-//
-// One history read per faulted order. That is a handful on any real page: if a
-// board ever lists hundreds of faulted orders at once, the fault is the plant's,
-// not the query's.
+// Only notice faults are counted: a replan is not actionable, and a chip that
+// fires on every fault teaches the floor to ignore it. One history read per
+// faulted order.
 func (h *Handlers) faultLinesFor(orders []*domain.Order) (map[int64]template.HTML, int) {
 	lines := make(map[int64]template.HTML)
 	notice := 0
@@ -334,28 +319,15 @@ func (h *Handlers) faultLinesFor(orders []*domain.Order) (map[int64]template.HTM
 }
 
 // waitSinceFor answers "how long has this order been waiting" for every order on
-// the page that is still acquiring, as the RFC3339 instant its current wait
-// began. Keyed by order id; absent means no clock, which is the honest rendering
-// for an order that is not waiting and for one whose episode row could not be
-// read.
+// the page that orderIsWaiting admits, as the RFC3339 instant its current wait
+// began. Keyed by order id; absent means no clock (not waiting, or its history
+// row could not be read).
 //
-// ── WHY THE HISTORY ROW AND NOT orders.updated_at ─────────────────────────
-//
-// updated_at means TOUCHED, not PROGRESSED. About twenty writers move it and
-// several of them run on the dispatch retry loop, so an order that re-enters the
-// scanner every tick, is refused, and parks again refreshes its own clock — the
-// order going nowhere fastest is the one that looks busiest.
-// store/reconciliation's stuck detector was measured making exactly that mistake
-// (order 143, sixteen minutes of "activity" in which nothing happened) and moved
-// onto the same instrument this uses.
-//
-// The row is the one that opened the episode the order is resting in — the row
-// SetQueueDetail stamps the wait's cause onto. That is what makes this the start
-// of THIS wait rather than of the order.
-//
-// ONE BATCH READ PER STATUS PRESENT, and the statuses come from the orders
-// themselves rather than from a list. Two round trips at the very most on the
-// acquiring pair, one more for each waiting runtime status actually on the page.
+// The instant is the latest history row for the order's status, not
+// orders.updated_at: updated_at means touched, and the dispatch retry loop
+// touches an order that re-parks every tick. One batch read per waiting status
+// on the page.
+// Scar: www-wait-clock-not-updated-at
 func (h *Handlers) waitSinceFor(orders []*domain.Order) map[int64]string {
 	byStatus := map[protocol.Status][]int64{}
 	for _, o := range orders {
@@ -383,56 +355,16 @@ func (h *Handlers) waitSinceFor(orders []*domain.Order) map[int64]string {
 	return out
 }
 
-// orderIsWaiting reports whether an order is waiting RIGHT NOW, for the two
-// display seams on this page.
-//
-// ── IT IS NOT protocol.IsWaiting ALONE, AND THAT WAS A LIVE HOLE ──────────
-//
-// Both seams asked the protocol's waiting set ({queued, sourcing} then; `queued`
-// since C1): pre-dispatch, no robot committed. Three of the five wait populations in dispatch's mechanism
-// table sit OUTSIDE that set — PopGateStaged and PopStationWait are `staged`,
-// PopCompoundParent is `reshuffling` — and eight causes can land ONLY there
-// (the staged dig-blocker refusals, the four gate causes, station-wait). Every
-// order parked under one of those rendered with no duration at all and was
-// missing from the queue-code summary entirely: a robot physically parked at a
-// lane's mark, which is the most expensive wait in the system, was the one the
-// page said least about. PopStationWait's own doc records three robots sitting
-// in exactly this gap for a whole soak while people looked for the fence that
-// was refusing them.
-//
-// ── AND IT IS NOT "CARRIES A CAUSE" EITHER ───────────────────────────────
-//
-// The obvious widening — any row with a queue_cause — was wrong while a cause
-// was cleared only on terminalize and on ResumeCompound: an order that waited
-// for a slot and then dispatched carried that cause all the way to delivery.
-// The store now clears it on every move out of protocol.CanHoldWait
-// (store/orders/orders.go waitEndsSQL), so the cause alone is honest for new
-// transitions; this check stays because rows parked before that change still
-// carry theirs until they next move, and it costs nothing.
-//
-// ── AND `pending` IS THE FOURTH POPULATION, FOR THE SAME REASON ──────────
-//
-// A dig leg is the one thing in the plant that writes a cause and then RESTS
-// where it is: seven sites in dispatch/compound.go (five in AdvanceCompoundOrder,
-// two in handleStaleDigLeg) park it and deliberately leave the status alone,
-// because being unsent is what the re-drive selects. Under
-// the protocol's set alone every one of those showed no wait at all — while the
-// 30-minute anomaly board flagged the same legs as stuck. Two instruments
-// looking at one row and disagreeing, and the one an operator reads was the one
-// saying nothing.
-//
-// It is admitted on THE CAUSE, not on the status word — which is what makes it
-// safe here and would not be safe as a widening of IsWaiting. A pending order
-// with no cause is a birth certificate and stays invisible; a pending order with
-// one is resting, and the causes are cleared when a leg is admitted
-// (compound.go, right after the admission verdict) so an admitted leg stops
-// rendering a wait before it moves.
-//
-// So it is BOTH: a cause on the row, AND a status in which a cause means a
-// present wait. The status list is LOCAL to this page on purpose —
-// protocol.IsWaiting feeds the station pushes, soakstat and a drift pin, and
-// widening it there would change what "waiting" means for machinery that has
-// nothing to do with rendering a page.
+// orderIsWaiting reports whether an order is waiting now, for the page's two
+// display seams (waitSinceFor, countQueueCodes): a cause on the row, and a status
+// in which a cause means a present wait. That is protocol.IsWaiting's set plus
+// `staged` (PopGateStaged, PopStationWait), `reshuffling` (PopCompoundParent)
+// and `pending` (a dig leg parks under a cause without moving).
+// PIN: TestOrderIsWaiting_IncludesStagedAndReshuffling
+// PIN: TestOrderIsWaiting_ExcludesADispatchedOrderCarryingAStaleCause
+// PIN: TestOrderIsWaiting_ExcludesAPendingOrderWithNoCause
+// The list is local to this page: protocol.IsWaiting decides what the store
+// tells a station (store/order_tell.go), so widening it there changes more.
 func orderIsWaiting(o *domain.Order) bool {
 	if o.QueueCause == "" {
 		return false
@@ -440,7 +372,7 @@ func orderIsWaiting(o *domain.Order) bool {
 	switch o.Status {
 	case protocol.StatusStaged, protocol.StatusReshuffling:
 		// A robot parked at a lane's mark, or a compound parent whose chapter has
-		// stopped with a leg still open. Both carry causes no acquiring order can.
+		// stopped with a leg still open.
 		return true
 	case protocol.StatusPending:
 		// A dig leg holding where it is, under a named cause.
@@ -450,18 +382,13 @@ func orderIsWaiting(o *domain.Order) bool {
 	}
 }
 
-// countQueueCodes tallies the WAITING orders by their structured queue_code so
-// the orders page can show, at a glance, WHY the set is stuck — e.g. "3 waiting
-// for material, 2 waiting for a slot". The code is the analytic dimension behind
-// the free-text queue_reason sentence; grouping here (rather than a SQL GROUP BY)
-// reuses the order list already loaded for the page.
+// countQueueCodes tallies the waiting orders by queue_code so the orders page
+// can show why the set is stuck ("3 waiting for material, 2 waiting for a
+// slot"), over the order list already loaded for the page.
 //
-// SELECTED ON THE CAUSE, COUNTED BY THE CODE. The selection has to be the fine
-// value because that is the one that says a wait is live (see orderIsWaiting);
-// the tally has to be the coarse one because the code is what queueCodeLabels
-// renders and what an operator can act on. Selecting on the code would readmit
-// any row that parked before the store began clearing the columns on a move
-// (waitEndsSQL).
+// Selected on the cause, counted by the code: the cause says a wait is live
+// (orderIsWaiting); the code is what queueCodeLabels renders.
+// PIN: TestCountQueueCodes_SelectsOnCauseCountsByCode
 func countQueueCodes(orders []*domain.Order) map[string]int {
 	counts := make(map[string]int)
 	for _, o := range orders {
@@ -474,9 +401,9 @@ func countQueueCodes(orders []*domain.Order) map[string]int {
 }
 
 // queueCodeLabels maps each queue code to a short display label for the orders
-// page summary. Single source for the operator-facing wording; every code in
-// protocol.AllQueueCodes has one (TestQueueCodeLabels_EveryQueueCodeHasAChip),
-// so a new code is added in the formatter and here together.
+// page summary. Every code in protocol.AllQueueCodes has one, so a new code is
+// added in the formatter and here together.
+// PIN: TestQueueCodeLabels_EveryQueueCodeHasAChip
 func queueCodeLabels() map[string]string {
 	return map[string]string{
 		string(protocol.QueueWaitingForMaterial): "Waiting for material",
@@ -496,13 +423,9 @@ func (h *Handlers) handleOrderDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// There is no separate order detail page any more. It rendered the same
-	// manifest as the row-click modal, so maintaining a second surface —
-	// with its own layout, its own controls and its own way of going stale
-	// — bought nothing. /orders?open=N opens that order's modal on load, so
-	// an order is still linkable and bookmarkable; this redirect keeps old
-	// links, bookmarks and the "View Order" links on the mission pages
-	// landing on the order rather than 404ing.
+	// An order's detail is the board's modal: /orders?open=N opens it on load.
+	// This redirect lands old links, bookmarks and the mission pages' "View
+	// Order" links on it.
 	http.Redirect(w, r, "/orders?open="+strconv.FormatInt(id, 10), http.StatusMovedPermanently)
 }
 
@@ -595,18 +518,14 @@ func (h *Handlers) apiReissueTerminate(w http.ResponseWriter, r *http.Request) {
 	h.jsonSuccess(w)
 }
 
-// apiHardReleaseOrder is W3's door: advance a dwelling order past its wait when
-// the mechanism that should have done it is wedged.
+// apiHardReleaseOrder advances a dwelling order past its wait when the
+// mechanism that should have done it is wedged.
 //
-// SAME GUARDS AS ITS NEIGHBOURS, deliberately — it sits in the protected group
-// beside /orders/cancel and /robots/force-complete, which are the comparable
-// "an engineer has decided" verbs. It is not a new privilege class, and the
-// actor is recorded because a hard release of a STATION-owned wait overrides a
-// cell that may still be occupied.
-//
-// The station HMI must never offer this. The board offers Release only for waits
-// the station owns — a read now that ownership is carried, not a guess — and
-// this door exists for the other kind.
+// It sits in the protected group beside /orders/cancel and
+// /robots/force-complete, the comparable "an engineer has decided" verbs, and
+// records the actor. The station HMI should never offer it: the board offers
+// Release only for waits the station owns, and this door is for waits Core owns
+// (canHardReleaseOrder).
 func (h *Handlers) apiHardReleaseOrder(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		OrderID int64 `json:"order_id"`
@@ -678,25 +597,20 @@ func (h *Handlers) apiGetOrderEnriched(w http.ResponseWriter, r *http.Request) {
 		// a return order carries recovers_order_id on its own row.
 		RecoveredBy *domain.Order `json:"recovered_by,omitempty"`
 		// CanCancel drives the manifest's Cancel Order button. Computed here
-		// rather than re-derived in JS so the client-rendered controls use
-		// the same gate as the server-rendered list rows — a status list
-		// duplicated into JS is exactly how the old template denylists
-		// drifted from the engine.
+		// rather than in JS so the client-rendered controls use the same gate
+		// as the server-rendered list rows.
 		CanCancel bool `json:"can_cancel"`
-		// CanHardRelease drives the Hard Release button, and is computed here for
-		// the same reason CanCancel is: the control may only appear where the
-		// handler would accept it. It is TRUE only for a wait CORE owns — a
-		// station-owned wait belongs to the station's board, and the handler
-		// refuses it too.
+		// CanHardRelease drives the Hard Release button, computed here for the
+		// same reason: true only for a staged wait Core owns
+		// (canHardReleaseOrder); a station-owned wait belongs to its board.
 		CanHardRelease bool `json:"can_hard_release"`
 		// CanReissueTerminate drives Re-send Terminate: Core ended the order and
 		// the fleet, asked live just now, still reports it running — a terminate
 		// it did not take (engine.chaseUnterminatedOrders re-sends on its own).
 		CanReissueTerminate bool `json:"can_reissue_terminate"`
-		// Notes are the order's audit rows that record a DECISION its history
-		// does not — a half-swap, a re-sent terminate, the fleet going quiet about
-		// it — one short line each (orderNotes). They were written to the audit
-		// log and read by nothing (2026-11-05).
+		// Notes are the order's audit rows that record a decision its history
+		// does not (a half-swap, a re-sent terminate, the fleet going quiet
+		// about it), one short line each (orderNotes).
 		Notes []orderNote `json:"notes,omitempty"`
 		// FaultLine is the rendered fault sentence with its live-clock spans,
 		// for a faulted order. Server-rendered for the same reason CanCancel is
@@ -711,11 +625,10 @@ func (h *Handlers) apiGetOrderEnriched(w http.ResponseWriter, r *http.Request) {
 		RouteView domain.RouteView   `json:"route_view"`
 	}
 
-	// A WAIT THAT ENDED IS NOT SHOWN AS ONE. queue_reason was not cleared when a
-	// park ended well, and the modal printed it bare: SPR order 6903 read
-	// "Waiting for partner robot" for half an hour after its release, with AMR-10
-	// mid-unload. The store clears it on the move now (waitEndsSQL); this stays
-	// for rows parked before that. Same predicate as the page's counts.
+	// A wait that ended is not shown as one: the store clears queue_reason on a
+	// move out of a waiting status (waitEndsSQL), and this covers a row whose
+	// reason outlived its wait. Same predicate as the page's counts.
+	// Scar: www-modal-ended-wait-reason
 	if !orderIsWaiting(order) {
 		order.QueueReason = ""
 	}
@@ -738,8 +651,7 @@ func (h *Handlers) apiGetOrderEnriched(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(order.Carts) > 0 {
-		// The carts alone (its rows), in the order they are lifted. Their
-		// manifests were read here once and never rendered, so they are not.
+		// The carts alone (their rows), in the order they are lifted.
 		result.Carts, _ = h.engine.BinService().CartsOfOrder(order.ID)
 	}
 	if order.SourceNode != "" {
@@ -830,17 +742,11 @@ func (h *Handlers) apiManualOrderSubmit(w http.ResponseWriter, r *http.Request) 
 	src := protocol.Address{Role: protocol.RoleCore, Station: domain.RequesterOperator}
 	dst := protocol.Address{Role: protocol.RoleCore}
 
-	// EVERY SPOT ORDER ON THIS PAGE IS no_demand, and each of the six create
-	// sites below says so itself. Four of them synthesize a protocol request and
-	// hand it to the real intake path, which classifies from the envelope — an
-	// unstamped request would arrive indistinguishable from an old Edge's and
-	// land ORPHAN, putting an operator's deliberate action into the bucket that
-	// exists to mean "we lost a demand link." The other two write a domain.Order
-	// directly and never reach a classifier at all.
-	//
-	// Stamped at the create site rather than inferred from StationID ==
-	// "core-operator" downstream: the class is known HERE, and a magic-string read at
-	// intake is the inference this whole column exists to make unnecessary.
+	// Every spot order this handler files is no_demand, stamped at its create
+	// site: intake classifies a protocol request from its envelope, and an
+	// unstamped one lands orphan. The bin-move door stamps its own
+	// (engine.CreateBinMove). Stamped here, not inferred from the requester
+	// downstream: the class is known at the create site.
 
 	switch req.OrderType {
 	case "staged":
@@ -852,11 +758,9 @@ func (h *Handlers) apiManualOrderSubmit(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// Transport types: move, retrieve, retrieve_empty. retrieve_empty is now a
-	// first-class OrderType — pass it through as-is. (Pre-cleanup this site
-	// translated retrieve_empty → retrieve + RetrieveEmpty bool; lifecycle_service
-	// still normalizes the bool form for old edge callers, but core's own forms
-	// emit the typed value directly.)
+	// Transport types: move, retrieve, retrieve_empty, passed through as typed
+	// (the RetrieveEmpty bool form is normalized in dispatch/lifecycle_service.go
+	// for Edge callers).
 	orderType := protocol.OrderType(req.OrderType)
 
 	// Batch retrieve: create N independent orders
@@ -886,10 +790,9 @@ func (h *Handlers) apiManualOrderSubmit(w http.ResponseWriter, r *http.Request) 
 				continue
 			}
 			h.engine.Dispatcher().HandleOrderRequest(env, orderReq)
-			// Read every one back, not just the first. `count` used to echo
-			// the number ASKED for, so a batch where every envelope failed
-			// still answered 200 with "20 orders created" — and an operator
-			// who asked for twenty and got none was told they got twenty.
+			// Read every one back: `count` is the orders that exist and are
+			// not terminal, not the number asked for.
+			// Scar: www-manual-batch-count
 			o, err := h.engine.OrderService().GetOrderByUUID(batchUUID)
 			if err != nil || protocol.IsTerminal(o.Status) {
 				continue
@@ -962,24 +865,15 @@ func (h *Handlers) submitSpotComplexOrder(w http.ResponseWriter,
 		OriginClass: protocol.OriginClassNoDemand,
 		Steps: []protocol.ComplexOrderStep{
 			{Action: "pickup", Node: sourceNode},
-			// DECLARED, because this form is the one place Core knows. The role
-			// test cannot recognise a staging node — it is a station with no
-			// parent and no STOR type, so the storage rule rejects it and both destination
-			// gates stand down, leaving the node reserved by nothing and checked
-			// by nothing — so a second order takes it while the first robot is on
-			// its way.
-			//
-			// Everywhere else the Edge has to declare it, because the staging
-			// designation lives in the cell config Core does not have. HERE the
-			// operator has just typed it into a field named staging_node and the
-			// handler has already refused the request without one. There is no
-			// inference in this: the request says which node is the staging node.
+			// Declared exclusive: Core's role test cannot recognise a staging
+			// node, so undeclared it is reserved and checked by nothing. Here the
+			// request names it (staging_node, required above).
+			// PIN: TestStagedOrder_DeclaresTheStagingDropoffExclusive
 			{Action: "dropoff", Node: stagingNode, ExclusiveSlot: true},
 			{Action: "wait"},
 			{Action: "pickup", Node: stagingNode},
-			// NOT declared. deliveryNode is where the material is going, and on
-			// this form that is routinely a LINE node. Gating a line dropoff
-			// re-creates the deadlock 2b05dce fixed.
+			// Not declared: the delivery node is routinely a line node, and
+			// gating a line dropoff deadlocks. Same PIN.
 			{Action: "dropoff", Node: deliveryNode},
 		},
 	}
@@ -994,30 +888,16 @@ func (h *Handlers) submitSpotComplexOrder(w http.ResponseWriter,
 	h.readBackManualOrder(w, orderUUID)
 }
 
-// payloadAtSource answers what is in the bin an order is about to pick up, so
-// the screen does not have to ask.
+// payloadAtSource answers what is in the bin a staged order is about to pick
+// up: the one bin at a concrete source node. Dispatch reads the order's payload
+// to pick the robot group and load sequence (Dispatcher.robotGroupForPayload,
+// Dispatcher.loadSequenceForPayload), so the bin's answer beats the operator's.
+// PIN: TestStagedOrder_TakesThePayloadFromTheBinNotTheOperator
 //
-// The staged form asked for a payload beside the source node, which is the same
-// question twice: the source names the place, the place holds the bin, and the
-// bin knows what it is. Two answers to one question can disagree, and the order
-// carried the operator's. That answer is not decoration — dispatch reads it to
-// pick the robot group and the advanced load sequence
-// (robotGroupForPayload / loadSequenceForPayload in dispatch/dispatcher.go), so
-// a mis-click sent the wrong robot to a real bin. The allocator already logs the
-// disagreement when it finally sees both (allocator.go), which is late.
-//
-// A GROUP source is a different question and keeps the operator's answer. There
-// the payload is not a description of a bin we can already see — it is the
-// SELECTOR the resolver uses to choose one among the group's children
-// (resolveStepNode consults payloadCode only for synthetic NGRPs). Overwriting
-// it would be answering the question the operator was actually asked. So:
-// derive when the source names one place, ask when it names a set.
-//
-// Anything unreadable — no such node, a lookup error, or more than one bin
-// sitting there — returns what the caller sent and lets the rest of the door
-// judge it. This resolves the name the same way intake does
-// (GetNodeByDotName), so the door and the resolver cannot disagree about which
-// node a name means.
+// A group source keeps the operator's answer: there the payload is the selector
+// that chooses among the group's children (plan.Planner.StepNode). No such node,
+// a lookup error, or other than one bin there returns what the caller sent. The
+// name resolves as intake resolves it (GetNodeByDotName).
 func (h *Handlers) payloadAtSource(sourceNode, asked string) string {
 	node, err := h.engine.NodeService().GetByDotName(sourceNode)
 	if err != nil || node == nil || node.IsSynthetic {
@@ -1038,16 +918,10 @@ func (h *Handlers) payloadAtSource(sourceNode, asked string) string {
 	return found
 }
 
-// readBackManualOrder answers a submission that is on its way.
-//
-// It used to answer both outcomes. Success and failure came back through here
-// alike, so a rejected order was reported as 200 with {"status":"failed"} and
-// the screen printed "Order #14 created (failed)" — created, in the same
-// sentence as the word for what actually happened. Anything reading the HTTP
-// status alone, which is most things, saw a success.
-//
-// The rule now is that a 2xx means an order exists and is on its way. A
-// terminal row is an error response, not a success carrying bad news.
+// readBackManualOrder answers a submission: a 2xx means an order exists and is
+// on its way; a row intake already ended is an error response, not a success
+// carrying bad news.
+// Scar: www-manual-order-read-back
 func (h *Handlers) readBackManualOrder(w http.ResponseWriter, orderUUID string) {
 	order, err := h.engine.OrderService().GetOrderByUUID(orderUUID)
 	if err != nil {
@@ -1072,13 +946,8 @@ func (h *Handlers) readBackManualOrder(w http.ResponseWriter, orderUUID string) 
 }
 
 // submitSpotRetrieveSpecific is the operator's half of the one bin-move door:
-// name a bin, and wherever it is now is the source.
-//
-// Everything below the request shape is shared with the engineers' page. The
-// two used to be separate functions that had drifted twelve ways, and each
-// difference was a bug waiting its turn — the quantity, the same-node move, the
-// lost race reported as a server fault, the missing creation history. They are
-// one function now, and this is the adapter for one of its two input shapes.
+// name a bin, and wherever it is now is the source. Everything below the
+// request shape is shared with the bins page (fileBinMove).
 func (h *Handlers) submitSpotRetrieveSpecific(w http.ResponseWriter, binLabel, deliveryNode, desc string, priority int, orderUUID string) {
 	h.fileBinMove(w, engine.BinMoveRequest{
 		Selection:    engine.BinSelectionByLabel,

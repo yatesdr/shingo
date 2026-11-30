@@ -150,16 +150,15 @@ func TestNoPageModuleDefinesADurationFormatter(t *testing.T) {
 }
 
 // TestEscapeHtmlDefinedOnce: the HTML escape is defined in one file across
-// shared/ and Core's static tree — shared/dom.js, the copy that escapes
-// quotes (pin: shared/testdata/js/utils.escape.test.js). Core had app.js's copy and five
-// page-local ones (dashboard, dashboard-node-report, dashboard-map, missions'
-// escapeText/escapeAttr), all but one leaving `"` and `'` alone, so the h template could
-// be broken out of from inside an attribute. A page-local escaper under
-// another name is caught by its shape: `&` replaced by hand, or a text node
-// read back through innerHTML. Edge's own copies (shingoedge.js,
-// operator-util.js) and shared/esc.js are outside this tree's say and listed
-// in the round-2 report, not here; one name defined once across all three
+// shared/ and Core's static tree — shared/dom.js, the copy that escapes quotes
+// (held by shared/testdata/js/utils.escape.test.js). A page-local escaper under
+// another name is caught by its shape: `&` replaced by hand, or a text node read
+// back through innerHTML. Edge's own copies (shingoedge.js, operator-util.js) and
+// shared/esc.js are outside this tree; one name defined once across all three
 // trees, by name only, is shared's TestSharedHelpersDefinedOnce.
+//
+// Scar: Core had app.js's copy and five page-local ones, all but one leaving `"`
+// and `'` alone, so the h template could be broken out of from an attribute.
 func TestEscapeHtmlDefinedOnce(t *testing.T) {
 	def := regexp.MustCompile(`function\s+escapeHtml\s*\(|\bescapeHtml\s*=\s*(?:function|\()`)
 	shape := regexp.MustCompile(`replace\(/&/g|textContent\s*=[^;]*;\s*return\s+\w+\.innerHTML|createTextNode\([^)]*\)\);\s*return\s+\w+\.innerHTML`)

@@ -5,17 +5,10 @@ import (
 	"testing"
 )
 
-// A MOVE IS NOT A DROPOFF, so an occupied destination must not refuse it.
-//
-// apiRobotMoveTo used to run the dropoff-capacity gate and answer 409
-// "Waiting for a slot at ALN_003 — 1 bin there now" for a command that picks up
-// nothing, places nothing, and writes no order row. It refused precisely the
-// case the endpoint is most useful for: sending a robot somewhere BECAUSE
-// something is there.
-//
-// Asserted on the source rather than through a live dispatcher, because what
-// went wrong was a CALL that should not exist — and the cheapest honest way to
-// pin "this handler does not consult bin capacity" is that it does not.
+// TestApiRobotMoveTo_DoesNotConsultDropoffCapacity pins, on the source, that
+// apiRobotMoveTo calls neither rejectIfOccupied nor PreviewDropoffCapacity: a
+// move is not a dropoff. Source, not a live dispatcher, because the defect was
+// a call that should not exist (the story: TestRobotMove_AnOccupiedDestinationIsNotAnObstacle).
 func TestApiRobotMoveTo_DoesNotConsultDropoffCapacity(t *testing.T) {
 	t.Parallel()
 	src := readSourceFile(t, "handlers_robots.go")
@@ -29,8 +22,8 @@ func TestApiRobotMoveTo_DoesNotConsultDropoffCapacity(t *testing.T) {
 	}
 }
 
-// And the helper goes with it: its only caller was the move handler, and a
-// guard kept alive with no caller is one somebody re-applies by pattern-match.
+// TestRejectIfOccupied_IsGone pins that the move gate's helper stays deleted:
+// a guard kept alive with no caller is one somebody re-applies by pattern-match.
 func TestRejectIfOccupied_IsGone(t *testing.T) {
 	t.Parallel()
 	if strings.Contains(readSourceFile(t, "helpers.go"), "func (h *Handlers) rejectIfOccupied") {

@@ -5,28 +5,13 @@ import (
 	"time"
 )
 
-// handlers_material_flags.go — Stage 5.11.
-//
-// RENAMED FROM "the material-downtime flag" TO "Material flags", and the rename
-// is the row's whole correction rather than a tidy-up. ShinGo cannot see
-// downtime: it records that a place asked for material and when the asking
-// stopped, and nothing anywhere records whether a line was stopped, whether
-// anybody was waiting, or what it cost. A page called "material downtime" makes
-// a claim its own data cannot support — and the old name is what sent every deep
-// negative ledger to the maintenance owner when a negative ledger is a CYCLE
-// COUNT.
-//
-// TWO SECTIONS ON ONE PAGE, AND THAT IS THE DESIGN. The style guide's rule
-// against two grains under one heading is honoured by giving each half its own
-// heading, its own selector and its own stated owner; what would break 5.11 is
-// SPLITTING them, because the entire point of the row is that these two readings
-// look alike on a bad day and go to different people. A reader who sees only one
-// of them is the reader the old wording misled.
-//
-// SEPARATE PAGE FROM /demand-episodes for the reason that page's own header
-// gives: its row is an episode, and half of this page's rows are carriers. The
-// browser answers "what did this demand cost in orders"; this answers "what
-// should someone go and look at now".
+// The material-flags page: what someone should go and look at now. It is not
+// "material downtime": ShinGo records that a place asked for material and when
+// the asking stopped, not whether a line stopped or anyone waited, and a deep
+// negative ledger is a cycle count. Its sections each have their own heading,
+// selector and owner, on one page because they look alike on a bad day and go
+// to different people. It is apart from /demand-episodes because half its rows
+// are carriers, not episodes.
 
 // materialFlagLimit caps the episode read.
 //
@@ -48,25 +33,18 @@ func (h *Handlers) handleMaterialFlags(w http.ResponseWriter, r *http.Request) {
 		"OverpackBinloads":  FormatRatio(c.OverpackBinloads),
 	}
 
-	// THE DISPLAY CONSTANTS ARE VALIDATED HERE, AND BEFORE THIS THEY WERE
-	// VALIDATED NOWHERE. config.DisplayConfig.Validate had no production caller at
-	// all — only two tests — so a plant that inverted worry_after and
-	// concern_after got no error from anything: the bands would be unreachable in
-	// an order no rendering code checks for and the surface would simply be wrong
-	// and quiet. Reported on the page rather than refused at startup on purpose: a
-	// display constant must not be able to stop a plant's core from booting, and a
-	// display problem belongs on the display. The page still renders with the
-	// resolved values, and says they are inconsistent.
+	// The display constants are validated here, reported on the page rather
+	// than refused at startup: a display constant must not stop Core booting,
+	// and an inverted worry_after / concern_after would leave the bands
+	// unreachable and the page wrong and quiet. The page renders with the
+	// resolved values and says they are inconsistent.
 	if err := c.Validate(); err != nil {
 		data["ConfigError"] = err.Error()
 	}
 
-	// ── The episode half ─────────────────────────────────────────────────────
-	//
-	// since = now, deliberately. ListDemandEpisodes' scope is "open, plus
-	// anything that closed inside the window", so passing the present instant
-	// returns every open episode and essentially no closed ones. A CLOSED EPISODE
-	// IS NOT A FLAG — it is history, and history is what /demand-episodes is for.
+	// The episode half. since = now: List's scope is "open, plus anything
+	// that closed inside the window", so the present instant returns every open
+	// episode and no closed ones. A closed episode is history, not a flag.
 	episodes, truncated, err := h.engine.DemandEpisodeService().List(now, materialFlagLimit)
 	if err != nil {
 		// SHOWN, NOT SWALLOWED. An empty flag list is the most reassuring thing
@@ -86,12 +64,9 @@ func (h *Handlers) handleMaterialFlags(w http.ResponseWriter, r *http.Request) {
 		data["FlagLimit"] = materialFlagLimit
 	}
 
-	// ── The ledger half ──────────────────────────────────────────────────────
-	//
-	// A SECOND READ, AND A FAILURE HERE IS NOT A FAILURE OF THE PAGE. The two
-	// halves are independent by design; one being unreadable must not make the
-	// other look absent. What is not acceptable is rendering an empty candidate
-	// table as though the carriers had been read.
+	// The ledger half: a second read, whose failure is not the page's. One
+	// half being unreadable must not make the other look absent, and an empty
+	// candidate table must not render as though the carriers had been read.
 	carriers, err := h.engine.CarrierBindings()
 	if err != nil {
 		data["BindingError"] = err.Error()
@@ -101,17 +76,10 @@ func (h *Handlers) handleMaterialFlags(w http.ResponseWriter, r *http.Request) {
 		data["Bindings"] = rows
 		data["BindingSummary"] = summary
 
-		// ── The carrier-rule half ────────────────────────────────────────────
-		//
-		// THE SAME READ, A SECOND SELECTOR. One question is "whose count has had
-		// the longest to drift" and the other is "which carrier can never be
-		// fetched at all"; they are different findings with different owners, and
-		// they are selected from one population so the page cannot contradict
-		// itself about how many carriers exist.
-		//
-		// It shares BindingError for the same reason: there is one read, so there
-		// is one way for it to fail, and reporting it twice would suggest two
-		// things went wrong.
+		// The carrier-rule half: the same read, a second selector ("which
+		// carrier can never be fetched", beside "whose count has had longest to
+		// drift"), so the page cannot contradict itself about how many carriers
+		// exist. It shares BindingError: one read, one way to fail.
 		undeclared, undeclaredSummary := SelectUndeclaredCarriers(carriers, now)
 		data["Undeclared"] = undeclared
 		data["UndeclaredSummary"] = undeclaredSummary

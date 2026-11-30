@@ -7,23 +7,22 @@ import (
 	"shingocore/domain"
 )
 
-// orders_waiting_test.go — WHICH ORDERS THE PAGE SAYS ARE WAITING.
-//
-// Two seams on the orders page ask this: waitSinceFor, which prints how long a
-// wait has been standing, and countQueueCodes, which builds the summary chips.
-// Both used to ask protocol.IsAcquiring, and both were wrong in the same
-// direction — but only for the populations nobody was watching.
+// These tests pin which orders the orders page calls waiting: orderIsWaiting,
+// which both waitSinceFor (the wait clock) and countQueueCodes (the summary
+// chips) ask.
 
 func waitingOrder(status protocol.Status, cause string) *domain.Order {
 	return &domain.Order{Status: status, QueueCause: cause, QueueCode: "waiting_for_slot"}
 }
 
-// A STAGED ORDER IS A PARKED ROBOT, and it was the one the page said least
-// about. PopGateStaged and PopStationWait are both `staged`, and eight causes can
-// land ONLY on them — the staged dig-blocker refusals, the four gate causes,
-// station-wait. The protocol's waiting set ({queued, sourcing} then, `queued`
-// since C1) holds none of them, so every one of those rendered
-// with no duration and was absent from the summary chips entirely.
+// TestOrderIsWaiting_IncludesStagedAndReshuffling pins that a staged or
+// reshuffling order under a cause reads as waiting, beside a queued one.
+// PopGateStaged and PopStationWait are `staged` and PopCompoundParent is
+// `reshuffling`, all outside protocol.IsWaiting.
+//
+// Scar: under the protocol's waiting set alone, every order parked at a lane's
+// mark rendered with no duration and was missing from the summary chips: the
+// most expensive wait in the system was the one the page said least about.
 func TestOrderIsWaiting_IncludesStagedAndReshuffling(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -45,12 +44,11 @@ func TestOrderIsWaiting_IncludesStagedAndReshuffling(t *testing.T) {
 	}
 }
 
-// A CAUSE ON THE ROW IS NOT ENOUGH, and this is the trap in the obvious
-// widening. queue_reason/code/cause are cleared ONLY on terminalize
-// (store/orders.go) and on ResumeCompound. NOTHING clears them when a park ends
-// well, so an order that waited for a slot and then dispatched carries that
-// cause all the way to delivery. Selecting on the cause alone would print a wait
-// clock beside a robot that is driving.
+// TestOrderIsWaiting_ExcludesADispatchedOrderCarryingAStaleCause pins that a
+// cause alone does not make a wait: a moving order whose row still carries the
+// cause it parked under must not get a wait clock beside a driving robot. The
+// store clears the columns on a move out of a waiting status (waitEndsSQL);
+// this holds for a row whose cause outlived its wait anyway.
 func TestOrderIsWaiting_ExcludesADispatchedOrderCarryingAStaleCause(t *testing.T) {
 	t.Parallel()
 	for _, s := range []protocol.Status{
@@ -65,8 +63,9 @@ func TestOrderIsWaiting_ExcludesADispatchedOrderCarryingAStaleCause(t *testing.T
 	}
 }
 
-// AND A STATUS ALONE IS NOT ENOUGH EITHER. A staged order with no cause is a
-// robot doing its job at a mark, not a wait — the seams must not invent one.
+// TestOrderIsWaiting_ExcludesAnOrderWithNoCause pins that a status alone does
+// not make a wait: a staged order with no cause is a robot doing its job at a
+// mark.
 func TestOrderIsWaiting_ExcludesAnOrderWithNoCause(t *testing.T) {
 	t.Parallel()
 	for _, s := range []protocol.Status{
@@ -80,8 +79,9 @@ func TestOrderIsWaiting_ExcludesAnOrderWithNoCause(t *testing.T) {
 	}
 }
 
-// The summary chips SELECT on the cause and COUNT by the code — the fine value
-// says a wait is live, the coarse one is what queueCodeLabels can render.
+// TestCountQueueCodes_SelectsOnCauseCountsByCode pins that the summary chips
+// select on the cause and count by the code: the cause says a wait is live, the
+// code is what queueCodeLabels renders.
 func TestCountQueueCodes_SelectsOnCauseCountsByCode(t *testing.T) {
 	t.Parallel()
 	staged := waitingOrder(protocol.StatusStaged, "gate-append-failed")
@@ -97,17 +97,13 @@ func TestCountQueueCodes_SelectsOnCauseCountsByCode(t *testing.T) {
 	}
 }
 
-// A PENDING LEG IS THE FOURTH POPULATION, and it was the one two instruments
-// disagreed about.
+// TestOrderIsWaiting_IncludesAPendingLegHoldingUnderACause pins that a pending
+// order under a cause reads as waiting: a dig leg parks with a cause and keeps
+// `pending`, because being unsent is what the compound re-drive selects.
 //
-// A dig leg parks with a cause and deliberately does NOT move: being unsent is
-// what the compound re-drive selects, so the cause is written alongside the
-// status rather than instead of it (dispatch/compound.go: seven sites, five in
-// AdvanceCompoundOrder and two in handleStaleDigLeg). Under
-// IsAcquiring alone the orders page showed no wait at all for any of them —
-// while reconciliation's 30-minute anomaly board flagged the same rows as stuck.
-// One row, two instruments, opposite answers, and the one an operator actually
-// reads was the silent one.
+// Scar: the page showed no wait at all for a resting dig leg while
+// reconciliation's anomaly board flagged the same row as stuck: one row, two
+// instruments, and the one an operator reads was the silent one.
 func TestOrderIsWaiting_IncludesAPendingLegHoldingUnderACause(t *testing.T) {
 	t.Parallel()
 	if !orderIsWaiting(waitingOrder(protocol.StatusPending, "lane-occupied")) {
@@ -117,13 +113,10 @@ func TestOrderIsWaiting_IncludesAPendingLegHoldingUnderACause(t *testing.T) {
 	}
 }
 
-// AND IT IS ADMITTED ON THE CAUSE, NOT ON THE WORD `pending`.
-//
-// This is what keeps the widening safe. Pending is a birth certificate: every
-// order in the plant passes through it, and most are only there for the
-// milliseconds before their door queues them. A pending row with no cause is not
-// a wait and must stay invisible, or the board grows a wait clock beside every
-// order the instant it is created.
+// TestOrderIsWaiting_ExcludesAPendingOrderWithNoCause pins that `pending` is
+// admitted on the cause, not the status word: every order is born pending, and
+// a pending row with no cause must stay invisible or every new order grows a
+// wait clock.
 func TestOrderIsWaiting_ExcludesAPendingOrderWithNoCause(t *testing.T) {
 	t.Parallel()
 	if orderIsWaiting(waitingOrder(protocol.StatusPending, "")) {
@@ -133,8 +126,8 @@ func TestOrderIsWaiting_ExcludesAPendingOrderWithNoCause(t *testing.T) {
 	}
 }
 
-// The summary chips are the other seam, and they must pick the population up
-// too — they key on the same predicate, which is the point of there being one.
+// TestCountQueueCodes_CountsAPendingLeg pins that the summary chips count a
+// resting pending leg too: they key on the same predicate.
 func TestCountQueueCodes_CountsAPendingLeg(t *testing.T) {
 	t.Parallel()
 	counts := countQueueCodes([]*domain.Order{
@@ -148,11 +141,10 @@ func TestCountQueueCodes_CountsAPendingLeg(t *testing.T) {
 	}
 }
 
-// EVERY CODE HAS ITS CHIP. The template renders a code through queueCodeLabels
-// and falls back to the bare code, so a code missing from the map shows an
-// operator "waiting_for_outside: 2". The map is walked against
+// TestQueueCodeLabels_EveryQueueCodeHasAChip walks queueCodeLabels against
 // protocol.AllQueueCodes both ways: every code has a label, and no label is for
-// a code that is not one.
+// a code that is not one. The template falls back to the bare code, so a
+// missing label shows an operator "waiting_for_outside: 2".
 func TestQueueCodeLabels_EveryQueueCodeHasAChip(t *testing.T) {
 	t.Parallel()
 	labels := queueCodeLabels()

@@ -53,7 +53,7 @@ func (h *Handlers) handleInventory(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleInventoryCountHistory renders /inventory/count-history: the count
-// ledger lists that left /inventory (2026-10-29), moved as they were, with the
+// ledger lists, on their own page beside /inventory, with the
 // production tick feed panel (partials/tick-feed-panel.html). A failed feed
 // read renders the panel's empty state rather than failing the page.
 func (h *Handlers) handleInventoryCountHistory(w http.ResponseWriter, r *http.Request) {
@@ -86,27 +86,15 @@ func (h *Handlers) apiInventoryLoop(w http.ResponseWriter, r *http.Request) {
 	h.jsonOK(w, view)
 }
 
-// apiInventoryLedgerExceptions is /inventory/count-history's count ledger:
-// bins whose UOP is negative right now, the payloads whose plant-wide total is
-// negative, the dropped deltas per payload beside each payload's ledger total,
-// the open report divergences, and the strict-pack lists (hold drop runs,
-// declared-full stamps). The zero-crossing excursions ride along as API
-// forensics; no page draws them.
-//
-// BLANK ON A GOOD DAY, the exception lists. That is the design: a page of
-// charts computed from a handful of points is worse than nothing, and a list
-// that is empty until something is wrong is the right instrument.
-//
-// Read-side only — every value comes from bins, bin_uop_ledger and
-// bin_uop_exception (the open report_divergence episodes the lineside report's
-// comparison records), which are already on disk. No new table.
-//
-// ?since=<RFC3339> and ?limit= bound the excursions, the dropped deltas and the
-// strict-pack lists (default 7 days, 200 rows): the lists are routine records
-// rather than faults, so the
-// page shows them as lists with a count, and a quiet line when the window
-// holds none. hold_drop_runs counts every drop in the window; the limit bounds
-// the runs, never the count.
+// apiInventoryLedgerExceptions is /inventory/count-history's count ledger: bins
+// whose UOP is negative now, payloads whose plant-wide total is negative, the
+// dropped deltas per payload beside its ledger total, the open report
+// divergences, and the strict-pack lists (hold drop runs, declared-full
+// stamps); the zero-crossing excursions ride along as API forensics. Blank on a
+// good day, by design. Read-side only, from bins, bin_uop_ledger and
+// bin_uop_exception. ?since=<RFC3339> and ?limit= (default 7 days, 200 rows)
+// bound the excursions, dropped deltas and strict-pack lists; hold_drop_runs
+// counts every drop in the window, and the limit bounds the runs, never the count.
 func (h *Handlers) apiInventoryLedgerExceptions(w http.ResponseWriter, r *http.Request) {
 	openBins, err := h.engine.OpenNegativeBins()
 	if err != nil {
@@ -151,8 +139,8 @@ func (h *Handlers) apiInventoryLedgerExceptions(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	// The lineside checksum's open findings, beside the delta panel (the owner
-	// ruled the placement). The delta panel says which counts never landed;
+	// The lineside checksum's open findings, beside the delta panel. The
+	// delta panel says which counts never landed;
 	// this says which carriers the Edge and Core still disagree about, which is
 	// where a count that never landed shows up next. Open episodes only: a
 	// recovered one is history, and the page is blank on a good day.
@@ -198,7 +186,7 @@ func (h *Handlers) apiInventoryLedgerExceptions(w http.ResponseWriter, r *http.R
 		"declared_full_stamps": stamps,
 	}
 	// Each part's ratio above 1, so the page shows its counts in UoP with
-	// their parts beside them (owner, 2026-11-19). Absent at a ratio-1 plant:
+	// their parts beside them. Absent at a ratio-1 plant:
 	// the answer is what it was.
 	if ratios := h.payloadRatios(); len(ratios) > 0 {
 		out["uop_ratios"] = ratios
@@ -210,10 +198,9 @@ func (h *Handlers) apiInventoryLedgerExceptions(w http.ResponseWriter, r *http.R
 // history: when a (process, style) stopped being sourceable, what it was
 // missing, and when it recovered.
 //
-// The monitor has computed this diff every two minutes since it was written
-// and never wrote it down, so the root physical condition of 2026-07-21 —
-// zero system stock on SYN-PART07A.06 — was known continuously and recorded
-// nowhere.
+// The monitor computes this diff every two minutes; persisting it is what lets
+// a stock-out be read after the fact.
+// Scar: www-sourceability-history-persisted
 //
 // ?since=<RFC3339> (default 7 days), ?process=, ?payload=, ?limit=.
 func (h *Handlers) apiSourceabilityEvents(w http.ResponseWriter, r *http.Request) {
@@ -337,7 +324,7 @@ func (h *Handlers) apiInventoryExport(w http.ResponseWriter, r *http.Request) {
 		f.SetCellValue(sheet, cell("K", rn), row.PartNumber)
 		f.SetCellValue(sheet, cell("L", rn), row.Qty)
 		// UOP Remaining is the bin's count in UoP: count ÷ its payload's ratio,
-		// whole (owner, 2026-11-19; it was the count itself). Its parts are
+		// whole. Its parts are
 		// in Qty. At a ratio of 1, and for a kit, it is the count.
 		uopShown, _ := protocol.SplitUOP(row.UOPRemaining, ratios[row.PayloadCode])
 		f.SetCellValue(sheet, cell("M", rn), uopShown)
@@ -421,24 +408,14 @@ func cell(col string, row int) string {
 	return fmt.Sprintf("%s%d", col, row)
 }
 
-// apiKanbanLevels returns the keeper's last tick, one row per
-// (group, bin type): the effective want, its base and the process driving it, the
-// three populations it subtracted, and the kanban's want against its positions.
-// Read by the Nodes page's group modal (nodes-kanban.js renderKeeperLevels),
-// beside the level it keeps; the path keeps its /inventory prefix from when
-// the inventory page drew it.
-//
-// THE SUBTRACTION IS THE PAYLOAD, not a status word. An operator looking at a
-// group that is short and quiet needs to see WHICH term closed the gap — asks
-// already out, or carriers already coming — because those have opposite
-// remedies, and a single "ok / low" pill hides exactly that. Every term is a
-// separate question with a separate way of being wrong, so every term is a
-// column.
-//
-// EMPTY ON A PLANT WITH NO KANBAN, and empty before the first tick.
-// Both render as the section not appearing, which is correct: there is nothing
-// to say, and a card reading "0 groups" is a card that has to be scrolled past
-// forever.
+// apiKanbanLevels returns the keeper's last tick, one row per (group, bin type):
+// the effective want, its base and the process driving it, the three
+// populations it subtracted, and the kanban's want against its positions. Read
+// by the Nodes page's group modal (nodes-kanban.js renderKeeperLevels); the path
+// keeps its /inventory prefix. Every term is a column, not an "ok / low" pill:
+// asks already out and carriers already coming have opposite remedies. Empty on
+// a plant with no kanban and before the first tick; the section then does not
+// appear.
 func (h *Handlers) apiKanbanLevels(w http.ResponseWriter, r *http.Request) {
 	h.jsonOK(w, h.engine.KanbanLineStates())
 }

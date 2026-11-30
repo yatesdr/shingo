@@ -281,7 +281,8 @@ type kanbanLayerWant struct {
 //
 // AN ABSENT layer_wants LEAVES THE STORED ONES STANDING; a list, empty
 // included, replaces them. So a caller that never loaded the heights cannot
-// clear them by saving the level. Pin: TestKanbanLevel_LayerWants.
+// clear them by saving the level.
+// PIN: TestKanbanLevel_LayerWants
 func (h *Handlers) apiKanbanLevelSet(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		GroupNodeID int64              `json:"group_node_id"`

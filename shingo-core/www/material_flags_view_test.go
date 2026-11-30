@@ -10,16 +10,10 @@ import (
 	"shingocore/domain"
 )
 
-// material_flags_view_test.go — 5.11's rules, held as executable claims.
-//
-// The two that carry the row are asserted first and hardest:
-//
-//  1. THE LEDGER SELECTS NOTHING. Both directions, using the two exemplars
-//     measured in the Springfield dump — a three-week binding with a shallow
-//     ledger, and a ten-binload ledger on a binding hours old. If a future edit
-//     folds the sign back into the selector, exactly one of these fails.
-//  2. NO DATA, ZERO AND NOT APPLICABLE STAY APART. Four absences can appear on
-//     one carrier row and they mean four different things.
+// The material-flags view rules, asserted. The two that carry the page come
+// first: the ledger selects nothing, held both ways with a shallow ledger on an
+// old binding and a deep ledger on a young one; and no data, zero and not
+// applicable stay apart on one carrier row.
 
 func mfDisp() config.DisplayConfig { return config.DisplayDefaults() }
 
@@ -180,8 +174,9 @@ func TestSettledLedgerIsNotHealthy(t *testing.T) {
 	}
 }
 
-// TestLedgerReadingLabelRendersAnUnknownAsItself is 5.5's rule applied to this
-// vocabulary. The default must never fall through to the reassuring reading.
+// TestLedgerReadingLabelRendersAnUnknownAsItself pins the unknown-value rule on
+// LedgerReading.Label: an unknown reading renders as itself, never as the
+// reassuring one.
 func TestLedgerReadingLabelRendersAnUnknownAsItself(t *testing.T) {
 	got := LedgerReading("mixed_contents").Label()
 	if got != "Mixed contents" {
@@ -448,15 +443,12 @@ func TestMaterialFlagSummaryHasNoLongestWhenNothingIsOpen(t *testing.T) {
 	}
 }
 
-// ── Constraint 2, as a property of the type ──────────────────────────────────
+// ── No metric grading anyone, as a property of the type ──────────────────────
 
-// TestNoDurationTotalOnTheSummary makes "no metric grading anyone" checkable
-// rather than aspirational.
-//
-// A count of what is open right now cannot be accumulated into a scorecard. A
-// SUM OF DURATIONS can, trivially, and it is one field away at all times — so
-// the absence of that field is asserted here, by reflection, with the reason
-// attached. Anyone adding it has to delete this test in the same diff.
+// TestNoDurationTotalOnTheSummary pins, by reflection, that MaterialFlagSummary
+// carries no sum of durations and no time.Duration field: a count of what is
+// open now cannot be accumulated into a scorecard, and a sum of durations is
+// one field away from one.
 func TestNoDurationTotalOnTheSummary(t *testing.T) {
 	// Named fields, so a rename does not silently satisfy the check.
 	banned := map[string]bool{
@@ -499,16 +491,10 @@ func firstDurationField(v any) (string, bool) {
 
 // ── The carrier-rule half ───────────────────────────────────────────────────
 //
-// THE THIRD SECTION IS A THIRD SELECTOR OVER THE SAME READ. The binding half
-// asks whose count has had the longest to drift; this asks which carrier can
-// never be fetched at all. Sharing the population is what keeps the two from
-// disagreeing about how many carriers exist; sharing a SELECTOR would be the
-// merge the page header refuses.
-//
-// The selector is the STAMP (domain.CarrierBinding.UndeclaredCarrierAt), which
-// is what the write door decided and what /inventory counts. Re-deriving the
-// rule here would give this page a private opinion, and the day it differed
-// from the count on /inventory nobody would know which to believe.
+// A third selector over the same read: the binding half asks whose count has
+// had longest to drift, this asks which carrier cannot be fetched at all. Its
+// selector is the stamp (domain.CarrierBinding.UndeclaredCarrierAt), the one
+// /inventory counts.
 
 func undeclaredCarrier(id int64, label, payload, binType, declared string, flaggedAgo time.Duration, base time.Time) domain.CarrierBinding {
 	at := base.Add(-flaggedAgo)

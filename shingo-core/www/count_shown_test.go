@@ -14,8 +14,8 @@ import (
 	"shingocore/store/reconciliation"
 )
 
-// count_shown_test.go — Core's server-drawn counts above a part's ratio of 1
-// (owner, 2026-11-19): the whole UoP where the count stood, its parts small
+// count_shown_test.go — Core's server-drawn counts above a part's ratio of 1:
+// the whole UoP where the count stood, its parts small
 // beside it; at a ratio of 1 the page as it was. One rule (countShown), and
 // each page that reads it, rendered through its template.
 

@@ -44,13 +44,10 @@ func testHandlers(t *testing.T) (*Handlers, *store.DB) {
 	cfg := config.Defaults()
 	cfg.Messaging.StationID = "test-www"
 
-	// THE ENGINE'S LOG GOES QUIET WHEN THE TEST ENDS. Engine.Stop does not wait
-	// for the after-queue's goroutine, so a job still running when it returns
-	// (a threshold recheck after a count, its database closed under it) logs
-	// after the test is done, and t.Logf then races the test's end: the race
-	// detector caught it in TestAdminCount_BroadcastsCoresNumberFenced
-	// (2026-11-20). A line after the test's cleanup is dropped; the lock makes
-	// the drop and a line in flight one or the other.
+	// The engine's log goes quiet when the test ends: Engine.Stop does not wait
+	// for the after-queue's goroutine, so a job still running (a threshold
+	// recheck after a count) logs after the test, and t.Logf would race its end.
+	// A line after cleanup is dropped; the lock makes drop and send exclusive.
 	var logMu sync.Mutex
 	ended := false
 	logf := func(format string, args ...any) {
@@ -120,12 +117,10 @@ func requireAudit(t *testing.T, db *store.DB, binID int64, action, oldVal, newVa
 	if err != nil {
 		t.Fatalf("list audit: %v", err)
 	}
-	// The engine wiring (wiring.go) subscribes to EventBinUpdated and writes an
-	// additional audit entry with actor="system". Since EventBus is synchronous,
-	// the engine entry is always newer than the handler's direct AppendAudit.
-	// We search by action+actor to find the correct handler-written entry,
-	// because some engine event actions match the handler's action string
-	// (e.g. both write "locked", "counted", "cleared").
+	// The engine wiring (wiring.go) writes a second audit entry on
+	// EventBinUpdated, actor "system", newer than the handler's (the bus is
+	// synchronous); some actions match the handler's ("locked", "counted",
+	// "cleared"), so the handler's entry is found by action and actor.
 	var found *audit.Entry
 	for _, e := range entries {
 		if e.Action == action && e.Actor == actor {
@@ -389,21 +384,14 @@ func adjustmentsForBin(t *testing.T, db *store.DB, binID int64) []protocol.UOPAd
 	return out
 }
 
-// The load must tell Edge what the tile now holds, ONCE, from inside the load's
-// own transaction.
+// TestExecuteBinAction_LoadPayload_AnnouncesOnceAsAPerson pins that an admin
+// load tells the Edge what the tile holds, once, declared by a person, as the
+// epoch bump's own announcement (the in-transaction half is
+// TestSetForProduction_AnnouncementRollsBackWithTheReset). No OrderDelivered
+// names an admin-loaded bin, so without it the station never binds the slot.
 //
-// Load Payload is Core-only — no OrderDelivered envelope ever names the bin,
-// because nothing was delivered — so without a message the station will bind
-// from, active_bin_id stays unset and PLC ticks pile into pending_uop_delta
-// against no bin (SPR 2026-09-17: two admin loads sat unbound ~7 h).
-//
-// The message is the epoch bump's own announcement, declared by a person. It
-// used to be a second broadcast sent after the transaction committed, beside a
-// first one the bump sent as a machine that the station deliberately ignores —
-// so this door announced twice and the durable one carried the wrong answer.
-// The in-tx half is held by
-// TestSetForProduction_AnnouncementRollsBackWithTheReset in the service
-// package; what this test adds is the door, the count and the number of them.
+// Scar: two admin loads at Springfield sat unbound for about seven hours, their
+// PLC ticks piling into pending_uop_delta, until someone cycle-counted them.
 func TestExecuteBinAction_LoadPayload_AnnouncesOnceAsAPerson(t *testing.T) {
 	t.Parallel()
 	h, db, sd, _ := setupBinForAction(t)
@@ -461,9 +449,14 @@ func TestExecuteBinAction_LoadPayload_AnnouncesOnceAsAPerson(t *testing.T) {
 	}
 }
 
-// The mirror on the opposite edge of the lifecycle. Clear had the same two
-// announcements for the same reason, and the count-of-zero it declares is what
-// binds a staged carrier the station never bound (HK 2026-07-28, see binClear).
+// TestExecuteBinAction_Clear_AnnouncesOnceAsAPerson is the load's mirror: the
+// clear announces once, as a person, a count of zero, which is what binds a
+// staged carrier the station never bound.
+//
+// Scar: the admin clear once announced a release, unbinding a seat whose
+// carrier was still on the node: ticks piled into pending_uop_delta against no
+// bin, and on a node already unbound the correction was refused outright, so
+// at Hopkinsville the operator's instinctive fix guaranteed no recovery.
 func TestExecuteBinAction_Clear_AnnouncesOnceAsAPerson(t *testing.T) {
 	t.Parallel()
 	h, db, sd, _ := setupBinForAction(t)
@@ -642,8 +635,10 @@ func TestExecuteBinAction_Move_UnknownNode(t *testing.T) {
 	}
 }
 
-// Bug: 2026-04-13 — binMove() had no guard against same-node moves; the dropdown
-// also offered the bin's current location as a destination.
+// TestExecuteBinAction_Move_SameNode pins the same-node guard.
+//
+// Scar: binMove() once had no guard against same-node moves, and the dropdown
+// offered the bin's current location as a destination.
 func TestExecuteBinAction_Move_SameNode(t *testing.T) {
 	t.Parallel()
 	h, _, sd, bin := setupBinForAction(t)
@@ -676,7 +671,7 @@ func TestExecuteBinAction_Move_RefusesOccupiedDestination(t *testing.T) {
 	if err == nil {
 		t.Fatal("move to occupied destination should error")
 	}
-	// The refusal names the node and the bin on it (SPR 2026-11-19: "node 27
+	// The refusal names the node and the bin on it ("node 27
 	// already has 1 bin(s)" could not be matched to the cart on the floor).
 	if want := sd.LineNode.Name + " already has BIN-OCC-1; move or retire it first"; err.Error() != want {
 		t.Errorf("error = %q, want %q", err.Error(), want)
@@ -712,9 +707,10 @@ func (l *lockedLog) String() string {
 // TestBinAction_Move_ABinALiveOrderHoldsIsRefusedNamingTheOrder: the bins
 // page's move of a cart a live order still counts on is refused with the
 // order, its status and its route named, never an instruction to cancel it
-// (the never-cancel ruling, store/reconciliation), and the refusal is logged:
-// who, what, which bin, why. SPR ALN_011, 2026-11-12: the morning's refusals
-// left no trace.
+// (the never-cancel rule, store/reconciliation), and the refusal is logged: who, what,
+// which bin, why.
+//
+// Scar: at Springfield a morning's refusals left no trace.
 //
 // Not parallel: it swaps the process-global logger.
 func TestBinAction_Move_ABinALiveOrderHoldsIsRefusedNamingTheOrder(t *testing.T) {
@@ -754,7 +750,7 @@ func TestBinAction_Move_ABinALiveOrderHoldsIsRefusedNamingTheOrder(t *testing.T)
 // TestBinAction_Move_AForeignCarrierTypeWarnsAndMoves: a hand move onto a line
 // whose part takes another carrier type answers with a warning naming the line,
 // its part, the types it takes and the bin's own, and the move stands: a person
-// recording where a cart is is believed (owner, 2026-11-12, D10). A type the
+// recording where a cart is is believed. A type the
 // part takes, or a part with no carrier rows, says nothing.
 func TestBinAction_Move_AForeignCarrierTypeWarnsAndMoves(t *testing.T) {
 	t.Parallel()

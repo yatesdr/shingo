@@ -25,7 +25,7 @@ import (
 )
 
 // bin_load_legal_paths_docker_test.go — the loads the held-carrier check must
-// leave alone, and the boundary it draws (owner, 2026-10-18): a carrier is not
+// leave alone, and the boundary it draws: a carrier is not
 // loadable while its order is active before delivery (dispatched, in transit,
 // held); from delivered onward it is loadable, and that load confirms a loader
 // order exactly as before the check.

@@ -13,25 +13,12 @@ import (
 	"shingocore/domain"
 )
 
-// phase6_pages_render_test.go — the Phase 6 pages actually render.
-//
-// ── WHY THIS EXISTS, AND IT IS NOT BELT-AND-BRACES ───────────────────────────
-//
-// router.go clones (layout + partials) SEPARATELY FOR EACH PAGE, so a
-// {{define}} written inside a page template is reachable from that page and
-// from nowhere else. Nothing catches the mistake earlier than render: the
-// template parses, template.Must is happy, every unit test is green, and the
-// page 500s the first time a human opens it.
-//
-// That is precisely what happened while building 5.7. /orphans consumes the
-// de-cell renderer, de-cell was defined inside demand-episodes.html, and the
-// orphan page — whose entire job is to be readable on the day something is
-// wrong — failed with "no such template de-cell". The fix moved de-cell into
-// partials/cells.html; this test is what would have found it, and what will
-// find it again when the next Phase 6 surface reaches for a shared define.
-//
-// It also holds the two rendering constraints no Go unit test can see, because
-// they are properties of the emitted markup rather than of any value.
+// These tests render the demand-analysis pages (orphans, demand episodes,
+// material flags, cycle time) for real. router.go clones layout and partials
+// per page, so a {{define}} inside a page template is reachable from that page
+// only, and nothing earlier than render catches it: the template parses and the
+// page 500s the first time someone opens it. They also hold rendering
+// constraints that are properties of the emitted markup, not of any value.
 
 // renderPage builds a page exactly the way router.go does — same base, same
 // clone-per-page, same entry template — so a failure here is a failure the
@@ -71,7 +58,7 @@ func renderPage(t *testing.T, page string, data map[string]any) string {
 	return buf.String()
 }
 
-// TestOrphansPageRenders is 5.7's page.
+// TestOrphansPageRenders renders the orphans page.
 func TestOrphansPageRenders(t *testing.T) {
 	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
 	since := now.Add(-4 * time.Hour)
@@ -107,7 +94,7 @@ func TestOrphansPageRenders(t *testing.T) {
 	}
 }
 
-// TestDemandEpisodesPageRendersTheCauseColumn is 5.2's addition to the browser.
+// TestDemandEpisodesPageRendersTheCauseColumn renders the browser's cause column.
 func TestDemandEpisodesPageRendersTheCauseColumn(t *testing.T) {
 	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
 	expected := 4
@@ -159,14 +146,9 @@ func TestDemandEpisodesPageRendersTheCauseColumn(t *testing.T) {
 	}
 }
 
-// TestMaterialFlagsPageRenders is 5.11's page, and it holds the two things no
-// Go unit test can see: that every section is on the page at once, and that the
-// copy makes no claim the data cannot support.
-//
-// THREE SECTIONS SINCE B5a. The carrier-rule half lists carriers holding a part
-// their bin type is not declared to carry — findings the produce door records
-// instead of refusing, because the parts are already in the bin by the time a
-// cell reports a finalize.
+// TestMaterialFlagsPageRenders holds what no Go unit test can see: every
+// section (episodes, bindings, undeclared carriers) is on the page at once, and
+// the copy makes no claim the data cannot support.
 func TestMaterialFlagsPageRenders(t *testing.T) {
 	now := time.Date(2026, 7, 25, 12, 0, 0, 0, time.UTC)
 	c := disp()
@@ -290,18 +272,10 @@ func TestMaterialFlagsPageRenders(t *testing.T) {
 	}
 }
 
-// TestPhase6PagesUseNoChips holds the earned constraint at the markup level.
-//
-// The .chip-* family fails both contrast floors STRUCTURALLY — a chip's fill is
-// a color-mix of its own label colour, so the two floors pull against each
-// other and no percentage satisfies both. Fifteen of twenty-eight combinations
-// are below AA on text, worst .chip-ok at 2.89:1. Phase 6 is the surface that
-// would consume them at scale, which is exactly why it does not.
-//
-// Asserted against the TEMPLATE SOURCE rather than the rendered output,
-// deliberately: rendered output carries layout.html's chrome, and a rule about
-// what these pages introduce must not be able to fail because of something they
-// inherit.
+// TestPhase6PagesUseNoChips pins that these pages use no .chip-* class: a
+// chip's fill mixes its own label colour, so the family cannot pass both
+// contrast floors. Asserted on the template source, not the rendered output,
+// so the layout's chrome cannot fail a rule about what these pages introduce.
 func TestPhase6PagesUseNoChips(t *testing.T) {
 	for _, page := range []string{
 		"templates/demand-episodes.html",
@@ -333,21 +307,13 @@ func TestPhase6PagesUseNoChips(t *testing.T) {
 	}
 }
 
-// TestSharedCellDefinesLiveInPartials is the structural half of the render bug.
+// TestSharedCellDefinesLiveInPartials pins that de-cell and de-cell-value are
+// defined in a partial, in exactly one place, whatever the file is called: a
+// {{define}} inside a page is reachable only from that page, and partials/*.html
+// parses every partial, so a duplicate would resolve silently by parse order.
 //
-// de-cell is consumed by more than one page, and a {{define}} inside a page is
-// reachable only from that page. Keeping this checkable means the next surface
-// that reaches for it gets a clear failure instead of a 500.
-//
-// DELIBERATELY FILENAME-AGNOSTIC. The invariant is "these defines live in a
-// partial and in exactly one place", not "they live in the file I happened to
-// create". Two Phase 6 lanes hit this same 500 independently and each moved the
-// defines to a partial of its own naming; a test that pinned one filename would
-// fail on the other lane's merge while the invariant it exists for was
-// perfectly satisfied. It also catches the outcome that actually matters when
-// both partials survive a merge — partials/*.html parses ALL of them, so a
-// duplicate define is resolved silently by parse order and one page's absence
-// styling starts coming from a file nobody thinks is live.
+// Scar: de-cell was defined inside demand-episodes.html, and /orphans, which
+// renders it, answered 500 "no such template de-cell" the first time it opened.
 func TestSharedCellDefinesLiveInPartials(t *testing.T) {
 	partials, err := fs.Glob(templateFS, "templates/partials/*.html")
 	if err != nil {
@@ -393,36 +359,15 @@ func TestSharedCellDefinesLiveInPartials(t *testing.T) {
 	}
 }
 
-// TestNoSecondCellRendererUnderAnotherName is the NAME-AGNOSTIC half.
+// TestNoSecondCellRendererUnderAnotherName is the name-agnostic half: it
+// recognises a Cell renderer by shape (it dispatches on .Kind across at least
+// two states and emits a set of CSS classes), so two defines with one (kinds,
+// classes) signature are the same renderer whatever they are called. A new
+// weight with its own signature (de-cell-value) passes: one implementation per
+// rendered form. Pages are scanned too: a page-local copy is the original 500.
 //
-// ── WHY THE TEST ABOVE IS NOT ENOUGH, MEASURED ───────────────────────────────
-//
-// TestSharedCellDefinesLiveInPartials asserts on the strings `de-cell` and
-// `de-cell-value`. It is filename-agnostic and that was the right call — two
-// lanes moved the defines to partials of their own naming and it passed both.
-// But it is not NAME-agnostic, and a third lane wrote the same renderer as
-// `num-cell`. With partials/cells.html and partials/num-cell.html both present
-// after the round-3 merge, that test PASSED: `de-cell` still lived in exactly
-// one partial, and `num-cell` was invisible to every assertion in this file.
-// Verified by running it in that state before consolidating.
-//
-// That is the whole failure mode of a name-based guard on a copy-paste problem.
-// The next lane will not call it de-cell either — it will call it stat-cell, or
-// value-cell, or figure — and the assertion above will pass again.
-//
-// So this one asserts on SHAPE. A Cell renderer is recognisable without its
-// name: it dispatches on .Kind across at least two of the three states, and it
-// emits a specific set of CSS classes. Two defines with the same (kinds,
-// classes) signature are the same renderer whatever they are called.
-//
-// A genuinely NEW weight is still allowed, and that is deliberate rather than a
-// gap: de-cell-value dispatches on the same kinds but emits kpi-value/tnum
-// instead of the span classes, so it has its own signature and passes. The rule
-// is "one implementation per rendered form", not "one define".
-//
-// PAGES ARE SCANNED TOO. A structural copy in a page file is the original 500 —
-// invisible to every other page — and a page-local copy under a fresh name is
-// exactly what the name-based check cannot see.
+// Scar: TestSharedCellDefinesLiveInPartials passed with a third copy named
+// num-cell in its own partial, invisible to a guard keyed on the name `de-cell`.
 func TestNoSecondCellRendererUnderAnotherName(t *testing.T) {
 	type home struct {
 		file string
@@ -570,22 +515,13 @@ func sortedKeys(m map[string]bool) string {
 	return strings.Join(out, ",")
 }
 
-// TestPlainValueCellEmitsNoEmptyTitle holds the rendering decision the merge
-// made, at the markup level.
-//
-// The three round-3 copies disagreed here and only here. num-cell's plain-value
-// arm emitted `<span title="{{.Title}}">`; de-cell's emitted bare text. Value()
-// leaves Title empty, so num-cell put title="" on every plain value that had
-// nothing to say — five per healthy /cycle-time row, measured. de-cell as-is
-// dropped the one plain value that DOES have something to say: the Tail cut
-// column's derivation.
-//
-// The merged partial emits the attribute if and only if there is a title, so
-// both halves of that are assertions and this test holds both.
-//
-// VERIFIED RED BY: reverting the value arm to num-cell's unconditional
-// `<span title="{{.Title}}">` — the empty-title assertion fired with 5. And by
-// reverting it to de-cell's bare `{{.Text}}` — the Tail-cut assertion fired.
+// TestPlainValueCellEmitsNoEmptyTitle pins the shared cell's plain-value arm:
+// it emits title="..." if and only if there is a title, so a healthy
+// /cycle-time row carries no empty title and the Tail cut column keeps its
+// derivation.
+// MUTATION: make the value arm an unconditional `<span title="{{.Title}}">`;
+// the empty-title assertion fires. Make it a bare `{{.Text}}`; the Tail-cut
+// assertion fires.
 func TestPlainValueCellEmitsNoEmptyTitle(t *testing.T) {
 	c := disp()
 	rows := []EpisodeRow{{
@@ -625,13 +561,9 @@ func TestPlainValueCellEmitsNoEmptyTitle(t *testing.T) {
 	}
 }
 
-// stripTemplateComments removes {{/* ... */}} blocks.
-//
-// Needed because the Phase 6 templates document their own constraints in
-// prose, and a source-level rule that cannot tell a rule from its explanation
-// fires on the files that follow it — while a file that quietly used a chip
-// and said nothing would pass. Checking the markup instead of the file makes
-// the test measure the thing it names.
+// stripTemplateComments removes {{/* ... */}} blocks: the templates explain
+// their own constraints in prose, and a source rule that cannot tell a rule
+// from its explanation would fire on the files that follow it.
 func stripTemplateComments(s string) string {
 	var b strings.Builder
 	for {

@@ -173,7 +173,7 @@ func TestApiBinLoad_ACarrierThePartMayNotRideIsRefused(t *testing.T) {
 		t.Fatalf("status: got %d, want 409; body=%s", rec.Code, rec.Body.String())
 	}
 	// The sentence names the carrier, the carriers the part may ride and that
-	// nothing was loaded, and nothing else (owner, 2026-10-12).
+	// nothing was loaded, and nothing else.
 	for _, want := range []string{"LD-FOREIGN", "LD-FITS", "Nothing was loaded"} {
 		assertJSONError(t, rec.Body.Bytes(), want)
 	}
@@ -250,7 +250,7 @@ func claimedAt(status protocol.Status) heldCase {
 	}, true}
 }
 
-// heldRefusalSentence is the owner's sentence (2026-10-18), written out here
+// heldRefusalSentence is the held-carrier refusal's sentence, written out here
 // rather than read from the service so a change to it fails these pins.
 func heldRefusalSentence(order int64) string {
 	return fmt.Sprintf("Order %d holds this bin (robot on its way) — cancel it first, or load after it leaves.", order)
@@ -316,8 +316,8 @@ func TestApiBinLoad_AHeldCarrierIsRefused(t *testing.T) {
 }
 
 // TestExecuteBinAction_LoadPayload_AHeldCarrierIsRefused — the admin Load
-// Payload asks the same check and answers with the same sentence (owner,
-// 2026-10-18): no admin bypass, the cancel is the audited override. Its refusal
+// Payload asks the same check and answers with the same sentence:
+// no admin bypass, the cancel is the audited override. Its refusal
 // keeps the action door's existing shape (400 with the error, which the bins
 // page toasts as "Error: <sentence>").
 func TestExecuteBinAction_LoadPayload_AHeldCarrierIsRefused(t *testing.T) {

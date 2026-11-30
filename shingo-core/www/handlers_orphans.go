@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// handlers_orphans.go — Stage 5.7, the orphan lane and its trend.
+// handlers_orphans.go — the orphan lane and its trend.
 //
 // AN ORPHAN is an order that should have carried a demand origin and did not
 // (origin_class = 'orphan', migration 61). Findings are never deleted and never

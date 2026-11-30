@@ -39,7 +39,7 @@ import (
 //     bin's history-free detail to its result.
 //   - apiBinDetail: the key set, and that `audit` is the bin's whole history
 //     (unchanged by LC12); ?history=0 is the same answer without the audit.
-//     The live table (2026-11-19) adds `process` and `has_notes`, each absent
+//     The live table adds `process` and `has_notes`, each absent
 //     when empty: a bin with notes carries has_notes.
 //   - apiBinRows: the rows the live table repaints from (TestPinBins_Rows).
 //   - record_count: a typed value, a stale value (the count moved after the page
@@ -126,7 +126,7 @@ func pinCountBinUpdates(h *Handlers, id int64, fn func()) int {
 
 // pinHistoryFreeKeys is the key set of a history-free answer for a bin with a
 // payload, notes and no claim (LC12): the detail's keys without `audit`. The
-// live table (2026-11-19) added has_notes, present because the pin's bin has
+// live table added has_notes, present because the pin's bin has
 // notes.
 const pinHistoryFreeKeys = "bin,has_notes,manifest,recent_orders,template"
 
@@ -489,7 +489,7 @@ func TestPinBins_DetailKeysAndFullAudit(t *testing.T) {
 		t.Fatalf("seeded %d audit rows, want >= 120", len(all))
 	}
 
-	// has_notes is the live table's (2026-11-19): this bin has 120 notes.
+	// has_notes is the live table's: this bin has 120 notes.
 	got := pinBinDetail(t, h, b.ID)
 	if k := pinKeys(got); k != "audit,bin,has_notes,manifest,recent_orders,template" {
 		t.Errorf("detail keys (unclaimed) = %s", k)

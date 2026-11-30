@@ -70,12 +70,9 @@ func (h *Handlers) binMaintenance(b *domain.Bin, _ json.RawMessage) error {
 }
 
 func (h *Handlers) binRetire(b *domain.Bin, _ json.RawMessage) error {
-	// Retire sets status='retired' AND node_id=NULL atomically so the
-	// carrier vacates production immediately. Pre-Round-3 this handler
-	// only changed status; the bin stayed at its old node and continued
-	// to occupy that slot in node-tile / capacity readers — operators
-	// had to manually move retired bins to an out-of-line node to free
-	// the slot. Routing through BinService.Retire closes that gap.
+	// Retire sets status='retired' and node_id=NULL together
+	// (BinService.Retire), so the carrier frees its slot in the node-tile and
+	// capacity readers at once.
 	if err := h.engine.BinService().Retire(b.ID); err != nil {
 		return err
 	}
@@ -136,9 +133,8 @@ func (h *Handlers) binUnlock(b *domain.Bin, _ json.RawMessage) error {
 
 func (h *Handlers) binLoadPayload(b *domain.Bin, params json.RawMessage) error {
 	// UOPOverride is *int so an explicit zero survives the wire: absent =
-	// template capacity; present (0 included) = the operator's declared
-	// count. The old int-zero sentinel forced every "labeled but empty"
-	// load to full capacity (HK 2026-07-16).
+	// template capacity; present (0 included) = the operator's declared count.
+	// Scar: www-load-explicit-zero
 	var p struct {
 		PayloadCode string `json:"payload_code"`
 		UOPOverride *int   `json:"uop_override"`
@@ -146,20 +142,11 @@ func (h *Handlers) binLoadPayload(b *domain.Bin, params json.RawMessage) error {
 	if err := json.Unmarshal(params, &p); err != nil && len(params) > 0 {
 		return fmt.Errorf("invalid params: %w", err)
 	}
-	// A PERSON AT THIS DOOR DECLARED WHAT THE CARRIER HOLDS, and the epoch bump
-	// inside the load says so on the wire. That is what lets the station bind an
-	// empty slot to it: a Load Payload is Core-only — no OrderDelivered envelope
-	// ever names this bin, because nothing was delivered — so without a message
-	// the station will bind from, active_bin_id stays unset and every PLC tick
-	// after the load piles into pending_uop_delta against no bin. SPR
-	// 2026-09-17: two admin loads sat unbound for ~7 h and "weren't counting"
-	// until someone cycle-counted them.
-	//
-	// The announcement rides the bump's own outbox row, inside the load's
-	// transaction (service.bumpEpoch), so it cannot be lost to a crash between
-	// the commit and the send. That row carries the epoch, the count and the
-	// node, all three read from the statement that wrote them — which is why
-	// LoadPayload hands back no epoch for this handler to forward.
+	// A person at this door declares what the carrier holds, and the load's
+	// epoch bump says so on the wire, so the station binds an empty slot to it
+	// (no OrderDelivered ever names this bin). The announcement rides the bump's
+	// outbox row inside the load's transaction (service.bumpEpoch).
+	// PIN: TestExecuteBinAction_LoadPayload_AnnouncesOnceAsAPerson
 	if err := h.engine.BinService().LoadPayload(b.ID, p.PayloadCode, p.UOPOverride,
 		protocol.DeclaredByPerson); err != nil {
 		return err
@@ -175,26 +162,11 @@ func (h *Handlers) binLoadPayload(b *domain.Bin, params json.RawMessage) error {
 
 func (h *Handlers) binClear(b *domain.Bin, _ json.RawMessage) error {
 	oldCode := b.PayloadCode
-	// A person at the admin door declaring this carrier is now empty; the epoch
-	// bump announces it as one, in the clear's own transaction. See binLoadPayload
-	// for why the declarer and not a second broadcast.
-	//
-	// WHAT THE STATION IS TOLD IS A COUNT OF ZERO, NOT A RELEASE, and the
-	// distinction is the whole reason this door announces at all. Released means
-	// "the bin was moved OFF this node", so the station unbinds active_bin_id and
-	// stops attributing PLC ticks to it. A clear moves nothing: the carrier is
-	// still physically on the node, it is merely empty now. Unbinding it stranded
-	// the slot — ticks piled into pending_uop_delta against no bin — and on a node
-	// that was ALREADY unbound the correction was rejected outright ("bin N not
-	// active at node X — bound elsewhere, ignoring"), so Clear could not even
-	// repair what it had broken. That is the trap behind HK 2026-07-28: the
-	// operator's instinctive fix was the one action that guaranteed no recovery.
-	//
-	// A plain count correction to zero is right in both states: a bound node keeps
-	// its binding and zeroes the tile, and an unbound node BINDS the staged carrier
-	// through the repair path, which is what DeclaredByPerson buys. bumpEpoch reads
-	// uop_remaining from the statement that just wrote it, so the zero is the
-	// clear's own. Released stays in use by binMove, where the bin genuinely left.
+	// A person declaring this carrier empty: the epoch bump announces a count
+	// of zero, not a release, because the carrier is still on the node. A bound
+	// seat keeps its binding and zeroes the tile; an unbound one binds the
+	// carrier through the repair path (DeclaredByPerson). Released is binMove's.
+	// PIN: TestExecuteBinAction_Clear_AnnouncesOnceAsAPerson
 	_, err := h.engine.BinService().Manifest().ClearForReuse(b.ID, nil, protocol.DeclaredByPerson)
 	if err != nil {
 		return err
@@ -236,13 +208,11 @@ func (h *Handlers) binMove(b *domain.Bin, params json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	// RE-ARM THE LOG, for the same reason apiClearTransitAnomaly does: a bin
-	// moved off `_TRANSIT` or off a deck has its anomaly cleared in the same
-	// transaction (bins.MoveByHandAnnounced, offTransit), and the engine's
-	// silencer holds the note it last printed for that bin. Unconditional on
-	// purpose — the map is a record of what was said, not state, and
-	// forgetting a note that was not stale only means the next genuine
-	// stranding announces itself, which is what it is supposed to do.
+	// Re-arm the log, as apiClearTransitAnomaly does: a bin moved off _TRANSIT
+	// or a deck has its anomaly cleared in the move's transaction
+	// (bins.MoveByHandAnnounced), and the engine's silencer holds the note it
+	// last printed. Unconditional: forgetting a fresh note only lets the next
+	// genuine stranding announce itself.
 	h.engine.Recovery().ForgetStrandedNote(b.ID)
 	h.engine.AuditService().Append("bin", b.ID, "moved", b.NodeName, res.DestNode.Name, protocol.AuditActorUI)
 	h.engine.EventBus().Emit(engine.Event{Type: engine.EventBinUpdated, Payload: engine.BinUpdatedEvent{
@@ -257,23 +227,18 @@ func (h *Handlers) binMove(b *domain.Bin, params json.RawMessage) error {
 		// carries an empty Resource, which is the accurate answer.
 	}})
 
-	// Both nodes hear of the move from rows MoveByHand wrote in the move's own
-	// transaction. The OLD node gets the Released (BinService.releasedFrom):
-	// the Edge whose seat still points at the bin clears it, so its PLC ticks
-	// stop counting down a bin that has moved away (the "moved bin keeps
-	// counting down" bug), unless that seat has bound the carrier again since,
-	// at a newer placement stamp. The NEW node gets the landing
-	// (service.announceLanding), addressed to the station claiming the node
-	// (Lane H, H.2, H.3). Both used to be sent from here after the commit,
-	// the Released broadcast and the landing as a broadcast Bound.
+	// Both nodes hear of the move from rows MoveByHand wrote in its own
+	// transaction: the old node the Released (BinService.releasedFrom), so its
+	// seat stops counting down a bin that left unless it has rebound the
+	// carrier since; the new node the landing (service.announceLanding),
+	// addressed to the station claiming it.
 	return nil
 }
 
 // binMoveWarning is what the bins page shows after a move when the node the
-// bin now stands at runs no part its type may carry (BinService.
-// CarrierTypeWarning; owner, 2026-11-12, D10): "" otherwise. The move has
-// already happened and stays: a warning, never a refusal. A check that cannot
-// read says nothing rather than holding up the answer.
+// bin now stands at runs no part its type may carry
+// (BinService.CarrierTypeWarning): "" otherwise. The move has happened and
+// stays: a warning, never a refusal. A check that cannot read says nothing.
 func (h *Handlers) binMoveWarning(b *domain.Bin) string {
 	warn, err := h.engine.BinService().CarrierTypeWarning(b)
 	if err != nil {
@@ -311,16 +276,9 @@ func (h *Handlers) binRecordCount(b *domain.Bin, params json.RawMessage) error {
 	h.emitBinUpdate(b, engine.BinActionCounted, "")
 
 	// The corrected count goes from inside RecordCount's transaction
-	// (BinService.announceCount) to the stations the landing's rule addresses
-	// (announceLifecycle), each fenced at its own cursor (cursorFences). A
-	// station that models this node applies it: if the bin is bound there it
-	// rebases on the fence when it holds the count's generation (and takes the
-	// number as is, with the generation, otherwise or with no fence); if the
-	// bin is staged-but-unbound (the SNF3
-	// detachment) the correction BINDS it with the count and epoch (P2-C5).
-	// A station that does not model the node drops it. This door used to send
-	// its own copy after the commit, unfenced; that copy is gone, so a count
-	// announces once.
+	// (BinService.announceCount) to the stations the landing's rule addresses,
+	// each fenced at its own cursor; a station that does not model the node
+	// drops it. This door sends no copy of its own, so a count announces once.
 	return nil
 }
 

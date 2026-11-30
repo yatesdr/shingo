@@ -15,15 +15,8 @@ import (
 )
 
 // dashboardTemplates maps a wall-display kind to the chromeless template that
-// renders it. This is the platform's extensibility seam: the platform itself
-// is kind-agnostic; adding a kind means registering a renderer template here
-// (and a matching branch in the page JS).
-//
-// FOUR KINDS, and the map is the count. The comment here read "v1 ships one
-// kind" while the literal below it registered four — a line that was true when
-// written and has been wrong through three additions since, which is exactly
-// how a reader ends up trusting prose over the code beside it. Both plants run
-// three of the four today (Springfield also runs node-report).
+// renders it: the platform is kind-agnostic, and adding a kind means
+// registering a renderer template here (and a matching branch in the page JS).
 var dashboardTemplates = map[string]string{
 	"task-board":  "dashboard-display.html",
 	"robot-map":   "dashboard-map.html",
@@ -31,17 +24,12 @@ var dashboardTemplates = map[string]string{
 	"node-report": "dashboard-node-report.html",
 }
 
-// handleWallDisplay renders one wall display. By default it renders INSIDE
-// Core's chrome (nav stays — you're never stranded off-core, SB's call): a thin
-// frame with a Fullscreen link around the kiosk page in an iframe. With
-// ?kiosk=1 it renders the chromeless wall-monitor page itself (what the iframe
-// loads, and what Fullscreen opens). The config is baked in server-side; the
-// kiosk JS pulls live data from the public board API.
-//
-// Each kiosk template renders the display's own NAME in its header — see
-// dashboard-frame.html's comment, which records that the frame drops its title
-// precisely because all four kiosks carry theirs. A chromeless screen has to
-// say what it is; the framed one must not say it twice.
+// handleWallDisplay renders one wall display. By default it renders inside
+// Core's chrome (the nav stays): a thin frame with a Fullscreen link around the
+// kiosk page in an iframe. With ?kiosk=1 it renders the chromeless kiosk page
+// itself (what the iframe loads and Fullscreen opens). The config is baked in
+// server-side; the kiosk JS pulls live data from the public board API. Each
+// kiosk template prints the display's name in its header, so the frame does not.
 func (h *Handlers) handleWallDisplay(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
@@ -70,19 +58,11 @@ func (h *Handlers) handleWallDisplay(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleWallDisplayMoved answers the old /dashboard/{id} with a permanent
-// redirect to /wall-display/{id}.
-//
-// IT CARRIES THE QUERY STRING, and that is the whole reason this is a handler
-// and not a one-line closure. ?kiosk=1 selects the chromeless page; the bare
-// path selects the framed one. A wall monitor is pointed at the kiosk form and
-// a person clicks the framed form, so a redirect that drops the query does not
-// 404 and does not error — it quietly returns every floor screen in the plant
-// with Core's nav bar across the top, and nobody finds out until they look at
-// a monitor. Both plants run three enabled displays each; there is no version
-// of this worth shipping a round later than the rename.
-//
-// The id is re-parsed rather than pasted through, so the Location this emits
-// is always a number this route could have produced.
+// redirect to /wall-display/{id}, carrying the query string: ?kiosk=1 selects
+// the chromeless page a wall monitor points at, so a redirect that dropped it
+// would put Core's nav bar across every floor screen, with no error anywhere.
+// The id is re-parsed, so the Location is always a number this route makes.
+// PIN: TestWallDisplayMoved_PreservesQueryString
 func (h *Handlers) handleWallDisplayMoved(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
@@ -125,15 +105,9 @@ func (h *Handlers) handleBoardKindRedirect(w http.ResponseWriter, r *http.Reques
 }
 
 // handleWallDisplaysMoved backs both /wall-displays and the old /dashboards.
-// Neither is a page: the standalone Manage table was retired in refactor #3 and
-// wall displays are made and edited on the hub at "/", so both send you there.
-//
-// /wall-displays is registered so the URL owner decision 11 names resolves to
-// something. It is NOT a new management page — decision 11 read as if
-// /dashboards still managed them, and it has not since refactor #3.
-//
-// Both are PUBLIC; see the routing comment for why /dashboards moved out of the
-// auth group. This handler reads nothing and can leak nothing.
+// Neither is a page: wall displays are made and edited on the hub at "/", so
+// both send you there. Both are public (see the routing comment); this handler
+// reads nothing and can leak nothing.
 func (h *Handlers) handleWallDisplaysMoved(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusFound)
 }
@@ -243,12 +217,10 @@ func (h *Handlers) apiDeleteDashboard(w http.ResponseWriter, r *http.Request) {
 
 // apiStations returns the selectable station IDs for dashboard area scoping.
 // The board filter matches an order's requester exactly (station_uid, or a Core
-// actor in requested_by), so the list is built from values that can actually
-// match: the distinct requesters seen on orders,
-// plus registered edges (station ID, and station.line composites for each
-// registered line — so a fresh line is offerable before its first order).
-// The dashboards admin renders these as checkboxes instead of a free-text
-// field, where a typo silently scoped a board to nothing.
+// actor in requested_by), so the list is built from values that can match: the
+// distinct requesters seen on orders, plus every registered Edge's station id,
+// so a fresh station is offerable before its first order. The dashboards admin
+// renders these as checkboxes, not a free-text field.
 func (h *Handlers) apiStations(w http.ResponseWriter, r *http.Request) {
 	set := map[string]bool{}
 	fromOrders, oErr := h.engine.OrderService().ListOrderStations()
@@ -257,15 +229,8 @@ func (h *Handlers) apiStations(w http.ResponseWriter, r *http.Request) {
 			set[s] = true
 		}
 	}
-	// ONE ENTRY PER REGISTERED EDGE, ITS STATION ID, AND NOTHING COMPOSED.
-	//
-	// This used to also emit e.StationID + "." + ln for every line id on the
-	// row, which at Springfield produced 'plant-a.line-1.line-1' — an option in
-	// the dashboard scope picker that NO row from ListOrderStations() can ever
-	// match, so selecting it scoped a board to nothing. It was not a typo: the
-	// register payload sent []string{cfg.LineID} regardless of any station
-	// override, so 'line-1' was the only value it could ever carry and the
-	// composition was wrong for every plant, always. The field is retired.
+	// One entry per registered Edge: its station id, nothing composed.
+	// Scar: www-stations-no-composed-ids
 	edges, eErr := h.engine.NodeService().ListEdges()
 	for _, e := range edges {
 		if e.StationUID == "" {
@@ -277,20 +242,11 @@ func (h *Handlers) apiStations(w http.ResponseWriter, r *http.Request) {
 		h.jsonError(w, oErr.Error(), http.StatusInternalServerError)
 		return
 	}
-	// THE ID IS WHAT ROUND-TRIPS; THE LABEL IS ONLY EVER READ.
-	//
-	// Every consumer of this list is a picker or a filter, and each one sends a
-	// value back: dashboards.stations_json stores the selected ids, and the
-	// missions/overview filters put theirs in a query string that is matched
-	// against an order's requester exactly. So the option carries both — the
-	// caller binds `id` to the value it will submit and `label` to the text a
-	// person reads.
-	// Collapsing them back into one string is how a display name ends up in a
-	// stored column, which is the failure the whole display-name split exists
-	// to prevent (store/registry/registry.go, SetDisplayName).
-	//
-	// Unenrolled stations resolve to themselves, so core-operator / core-direct /
-	// core-test render as they always have.
+	// The id is what round-trips; the label is only read. Every consumer is a
+	// picker or filter that submits the id (dashboards.stations_json, the
+	// missions/overview query strings), so a display name must not reach a
+	// stored column (store/registry/registry.go, SetDisplayName). Unenrolled
+	// stations (core-operator, core-direct, core-test) label as themselves.
 	type stationOption struct {
 		ID    string `json:"id"`
 		Label string `json:"label"`
@@ -378,32 +334,15 @@ type transitRow struct {
 }
 
 // transitRows builds the in-flight half of the node report: every non-retired
-// bin sitting at _TRANSIT that this loader cares about, with the destination,
-// source and robot read off the order that CLAIMS it.
+// bin at _TRANSIT that this loader cares about, with the destination, source
+// and robot read off the order that claims it (maps keyed by order id).
+// PIN: TestApiDashboardNodeReport_TransitReadsTheClaimingOrder
 //
-// It exists because the two layout branches carried these ~40 statements
-// verbatim, and the comment they carried said what that cost: the maps were
-// once keyed by bin id and indexed by claiming-order id, and because both are
-// dense small integers the lookup never failed loudly -- it answered about
-// whichever order happened to share a number with the bin. That had to be found
-// and fixed twice. The next defect in here should only have to be fixed once.
-//
-// payloadSet is what each branch means by "this loader's payloads": the
-// configured payload list in shared-window mode, the payloads on its home rows
-// in dedicated-positions mode. That difference is the only thing that ever
-// varied between the two copies.
-//
-// loaderNodes is the SCOPING half: the names of the loader's own nodes (its
-// homes/windows). The payload filter alone made the banner plant-wide - a full
-// bin of a bound payload showed wherever it was going, and the return-trip arm
-// (empty/partial) had no payload check at all, so every empty in the plant
-// appeared on every node-report wall (SPR 2026-10-12: a stage-1 FG dashboard
-// banner-popping a UTN node it had never claimed). The claiming order's
-// destination was already in hand - it is what the row PRINTS - it was just
-// never asked the scoping question. Now it is: a trip shows only when its
-// destination or its source is one of the loader's own nodes. Bins with no
-// claiming order are scoped out with everything else: a transit bin nobody
-// claims is a ghost, and a ghost has no destination to attribute to anyone.
+// payloadSet is "this loader's payloads" (the configured list for a shared
+// window, the home rows' payloads for dedicated positions). loaderNodes scopes
+// it: a trip shows only when its destination or source is one of the loader's
+// own nodes, and a transit bin no order claims shows nowhere.
+// PIN: TestApiDashboardNodeReport_TransitScopesToTheLoadersOwnNodes
 func (h *Handlers) transitRows(allBins []*domain.Bin, payloadSet map[string]bool, loaderNodes map[string]bool) []transitRow {
 	activeOrders, _ := h.engine.OrderService().ListActiveOrders()
 	// KEYED BY ORDER ID, which is what reads it -- see the note above.
@@ -487,17 +426,11 @@ func (h *Handlers) apiDashboardNodeReport(w http.ResponseWriter, r *http.Request
 
 	var cfg struct {
 		LoaderID int64 `json:"loader_id"`
-		// Rows overrides WHAT EACH ROW IS: "positions" (one row per loader
-		// home) or "payloads" (one row per bound payload). Empty - the stored
-		// default for every dashboard that predates the field - means FOLLOW
-		// THE LOADER'S LAYOUT, which is what the branch below used to be keyed
-		// on alone: the grain was a consequence of a config row nobody was
-		// asked about. A stage-1 FG unloader is created shared_window whether
-		// or not the wall wants a per-position grid, and the operator
-		// configuring the dashboard knows which view their floor reads - so
-		// the choice is theirs now. An unrecognised value falls back to the
-		// layout default rather than erroring: a stale hand-edited config
-		// renders the ordinary view, not a broken kiosk.
+		// Rows overrides what each row is: "positions" (one per loader home)
+		// or "payloads" (one per bound payload). Empty, the stored default,
+		// follows the loader's layout; the operator configuring the wall
+		// chooses the grain. An unrecognised value falls back to the layout
+		// default, so a stale hand-edited config renders the ordinary view.
 		Rows string `json:"rows"`
 	}
 	if err := json.Unmarshal(d.Config, &cfg); err != nil || cfg.LoaderID == 0 {
@@ -550,7 +483,7 @@ func (h *Handlers) apiDashboardNodeReport(w http.ResponseWriter, r *http.Request
 	}
 
 	// Each payload's UOP ratio above 1, so the kiosk shows a count in UoP with
-	// its parts beside it (owner, 2026-11-19). Absent at a ratio-1 plant: the
+	// its parts beside it. Absent at a ratio-1 plant: the
 	// answer is what it was.
 	if ratios, err := h.engine.PayloadService().UOPRatios(); err != nil {
 		log.Printf("node report: payload ratios: %v", err)
@@ -569,13 +502,10 @@ func (h *Handlers) nodeReportSharedWindow(
 	w http.ResponseWriter, resp map[string]any, svc *service.LoaderService,
 	nodeSvc *service.NodeService, loaderID int64, activeStylePayloads map[string]bool,
 ) bool {
-	// A DEDICATED LOADER NAMES ITS PARTS ON ITS HOMES, not in the payload
-	// bindings (the pinned home IS the binding). This branch is reachable for
-	// one now - the dashboard's rows override - so an empty binding set on a
-	// dedicated loader is not an empty wall: the service falls back to the
-	// homes' pinned payload codes. Without this the reverse override renders
-	// "no payloads configured" against a loader whose whole layout is a
-	// payload map.
+	// A dedicated loader names its parts on its homes, not in the payload
+	// bindings, and the dashboard's rows override can reach this branch for
+	// one: the service falls back to the homes' pinned payload codes, so the
+	// wall does not read "no payloads configured" against a payload map.
 	payloads, pErr := svc.PayloadsOrHomes(loaderID)
 	if pErr != nil {
 		h.jsonError(w, pErr.Error(), http.StatusInternalServerError)
@@ -658,11 +588,9 @@ func (h *Handlers) nodeReportPositions(
 		h.jsonError(w, err.Error(), http.StatusInternalServerError)
 		return false
 	}
-	// TWO READS FOR THE BOARD, NOT TWO PER HOME. This loop used to call
-	// GetNode and ListBinsByNode per home, so the 22-tile Springfield board
-	// cost 44 queries on a poll endpoint a kiosk hits continuously. The
-	// shared-window branch above already batches exactly these two reads;
-	// this one was missed.
+	// Two reads for the board, not two per home: GetNode and ListBinsByNode
+	// batched, as the shared-window branch batches them, on a poll endpoint a
+	// kiosk hits continuously.
 	homeNodeIDs := make([]int64, 0, len(homes))
 	for _, hm := range homes {
 		homeNodeIDs = append(homeNodeIDs, hm.PositionNodeID)

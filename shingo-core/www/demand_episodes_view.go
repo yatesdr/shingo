@@ -12,47 +12,22 @@ import (
 	"shingocore/domain"
 )
 
-// demand_episodes_view.go — the demand browser's view model (Stage 5: 5.1, 5.4,
-// 5.5, 5.6, and 5.14's rendering).
-//
-// EVERYTHING HERE IS A PURE FUNCTION OF (row, constants). No database, no
-// clock reaching for time.Now, no template. That is deliberate: the rules this
-// file encodes are the ones most likely to be got wrong and least likely to be
-// noticed, so they have to be testable without Postgres and without a browser.
-//
-// The rules, and where each comes from:
-//
-//  1. NO DATA, ZERO AND NOT APPLICABLE RENDER DIFFERENTLY FROM EACH OTHER.
-//     docs/ui-style-guide.md § The numbers themselves, rule 4. This is the one
-//     the surface exists to get right: ZERO ORDERS AGAINST A REAL DEMAND is the
-//     plan's worst case, and a page that cannot tell it from a dead feed sends
-//     someone to inspect a healthy cell and says nothing on the day the feed
-//     breaks. The distinction is carried by a TYPE (Cell), not by CSS, because
-//     if it arrives at the renderer as a plain int it was destroyed upstream and
-//     no styling recovers it.
-//
-//  2. A SMOOTH SCALE MUST NEVER ENCODE A THRESHOLD. The teal ramp carries
-//     magnitude only up to WorryAfter. Crossing WorryAfter and crossing
-//     ConcernAfter each take their own channel — a band name printed as text
-//     plus a ring class — never colour alone. Were ConcernAfter simply the top
-//     of the ramp, a 61-minute episode and a three-hour one would render
-//     identically, losing all discrimination exactly past the line where it
-//     matters most.
-//
-//  3. AN UNRECOGNISED VALUE IS NOT AN ABSENT ONE (5.5). Every close_reason and
-//     closed_by switch renders an unknown value AS ITSELF. That vocabulary has
-//     already grown twice — claim_removed, superseded — and a default rendering
-//     "unknown" throws away the only information the row had.
-//
-//  4. NO DISPLAY CONSTANT IS A LITERAL. Every number comes from
-//     config.DisplayConfig and has a provenance record. See config/provenance.go.
+// The demand browser's view model, as pure functions of (row, constants) so its
+// rules test without Postgres or a browser. No data, zero and not applicable
+// render differently, carried by a type (Cell): zero orders against a real
+// demand is the worst finding and must not read as a dead feed (rule 4 of "The
+// numbers themselves", docs/ui-style-guide/06-data-visualization.md). A smooth
+// scale never encodes a threshold: crossing WorryAfter or ConcernAfter takes a
+// printed band name and a ring, never colour alone. An unrecognised close_reason
+// or closed_by renders as itself (humanizeUnknown). Every display constant is in
+// config.DisplayConfig, with a provenance record (config/provenance.go).
 
 // ── Cell: a value that knows whether it had a value ──────────────────────────
 
-// CellKind distinguishes the three states rule 4 of the number doctrine keeps
-// apart. It exists because `int` cannot: Go's zero value is indistinguishable
-// from unset, which is the same bug as COALESCE(x, 0) on a display column and
-// `x || 0` in JavaScript.
+// CellKind distinguishes the three states rule 4 of "The numbers themselves"
+// keeps apart. It exists because `int` cannot: Go's zero value is
+// indistinguishable from unset, the same bug as COALESCE(x, 0) on a display
+// column and `x || 0` in JavaScript.
 type CellKind string
 
 const (
@@ -82,9 +57,8 @@ type Cell struct {
 	Title string
 
 	// Muted greys a real value whose denominator is too small to support it
-	// (5.4). Distinct from CellNoData: the number exists and is shown, it is
-	// just not load-bearing. Greying a value and dashing it out are different
-	// claims and must not collapse into one.
+	// (below MinExpectedOrders). Distinct from CellNoData: the number exists and
+	// is shown, it is just not load-bearing.
 	Muted bool
 }
 
@@ -104,7 +78,7 @@ func NA(why string) Cell {
 	return Cell{Kind: CellNA, Text: "n/a", Title: why}
 }
 
-// ── Duration bands (5.14) ────────────────────────────────────────────────────
+// ── Duration bands ───────────────────────────────────────────────────────────
 
 // DurationBand is which side of the two SME-judged lines an episode sits on.
 type DurationBand string
@@ -128,7 +102,7 @@ func (b DurationBand) Label() string {
 	case BandCalm:
 		return ""
 	default:
-		// Rule 3 applied to this vocabulary too: an unrecognised band renders as
+		// An unrecognised band renders as
 		// itself rather than silently as calm.
 		return string(b)
 	}
@@ -151,16 +125,11 @@ func BandFor(d time.Duration, c config.DisplayConfig) DurationBand {
 }
 
 // RampStep returns which step of the --viz-seq-N teal ramp a duration renders
-// at, from 1 to c.RampSteps, or 0 for "no ramp at all".
-//
-// THE RAMP STOPS AT WorryAfter. Past that line magnitude is carried by the band
-// name and the ring, not by the colour, which is why this saturates rather than
-// continuing. Calm is graduated; alerts are loud and separate.
-//
-// A zero or negative duration returns 0 — no ramp — rather than step 1. An
-// episode that has just opened has no magnitude to show, and painting it the
-// palest teal would make "nothing has happened yet" look like a small amount of
-// something.
+// at, from 1 to c.RampSteps, or 0 for no ramp. The ramp saturates at
+// WorryAfter: past it magnitude is carried by the band name and the ring, not
+// by colour. A zero or negative duration returns 0, not step 1: an episode that
+// has just opened has no magnitude, and the palest teal would make "nothing yet"
+// look like a little of something.
 func RampStep(d time.Duration, c config.DisplayConfig) int {
 	if d <= 0 || c.RampSteps <= 0 || c.WorryAfter <= 0 {
 		return 0
@@ -168,12 +137,10 @@ func RampStep(d time.Duration, c config.DisplayConfig) int {
 	if d >= c.WorryAfter {
 		return c.RampSteps
 	}
-	// CEIL, NOT TRUNCATE. The steps bin the half-open range (0, WorryAfter) into
-	// RampSteps equal buckets — with the default 45m/5 that is (0,9] (9,18]
-	// (18,27] (27,36] (36,45). Truncating instead would give the top step to
-	// exactly one instant, the worry line itself, which would make step 5 a
-	// synonym for the band rather than the last step of the calm range and leave
-	// the ramp visually short of its own top for every real value.
+	// Ceil, not truncate: the steps bin (0, WorryAfter) into RampSteps equal
+	// buckets (45m/5 gives (0,9] (9,18] (18,27] (27,36] (36,45)). Truncating
+	// would give the top step only to the worry line itself, making it a
+	// synonym for the band rather than the last calm step.
 	step := int(math.Ceil(float64(d) / float64(c.WorryAfter) * float64(c.RampSteps)))
 	if step < 1 {
 		step = 1
@@ -184,21 +151,13 @@ func RampStep(d time.Duration, c config.DisplayConfig) int {
 	return step
 }
 
-// ── close_reason and closed_by (5.5, 5.6) ────────────────────────────────────
+// ── close_reason and closed_by ───────────────────────────────────────────────
 
-// CloseReasonLabel renders a close reason for display.
-//
-// THE DEFAULT RENDERS THE VALUE AS ITSELF. This is 5.5, and the reason is
-// concrete: the vocabulary has grown twice already — claim_removed and
-// superseded were both added after the first switches over it were written — and
-// a default rendering "unknown" or "" would have turned each of those additions
-// into a silent data-loss bug in the UI. The row's only information is the
-// string it carries; a renderer that discards it in favour of a constant has
-// destroyed the one thing it was given.
-//
-// Underscores become spaces so an unrecognised value reads as prose rather than
-// as a leaked identifier, but the WORD IS NEVER CHANGED — no truncation, no
-// substitution, no fallback.
+// CloseReasonLabel renders a close reason for display. The default renders the
+// value as itself: the vocabulary has grown (claim_removed, superseded), and a
+// default of "unknown" or "" would turn each addition into silent data loss.
+// Underscores become spaces so an unrecognised value reads as prose, but the
+// word is never changed (humanizeUnknown).
 func CloseReasonLabel(reason string) string {
 	switch reason {
 	case "":
@@ -228,7 +187,7 @@ func CloseReasonLabel(reason string) string {
 	}
 }
 
-// ClosedByLabel renders which mechanism closed an episode (5.6).
+// ClosedByLabel renders which mechanism closed an episode.
 //
 // Same default rule. The vocabulary here is two values today and the third
 // state is NULL, which this function never sees — the caller handles it, because
@@ -261,7 +220,7 @@ func humanizeUnknown(v string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// ── Number formatting (the number doctrine) ──────────────────────────────────
+// ── Number formatting ("The numbers themselves") ─────────────────────────────
 
 // FormatDuration renders a duration compound, never as decimal hours, at the
 // precision the measurement supports.
@@ -327,7 +286,7 @@ type EpisodeRow struct {
 	Duration     time.Duration
 	DurationText string
 
-	// Band, BandLabel and RampStep are 5.14. BandLabel is the PRINTED name and is
+	// BandLabel is the printed name of Band, and is
 	// empty for calm; RampStep is the teal magnitude, saturating at the worry
 	// line. Colour never carries the band on its own.
 	Band      DurationBand
@@ -347,28 +306,21 @@ type EpisodeRow struct {
 	Expected Cell
 
 	// Ratio is actual ÷ expected. No data when expected is unknown; muted when
-	// the denominator is below the configured floor (5.4).
+	// the denominator is below the configured floor (MinExpectedOrders).
 	Ratio     Cell
 	RatioSort float64
 
-	// CloseReason and ClosedBy are 5.5 and 5.6. Both are n/a while the episode
+	// CloseReason and ClosedBy are both n/a while the episode
 	// is open — a question not yet asked, not an absent answer.
 	CloseReason Cell
 	ClosedBy    Cell
 
-	// Outcomes, Cause and CauseClass are 5.2, filled by AttachCauses from a
-	// SECOND query rather than by BuildEpisodeRow. They are deliberately not
-	// built here: the child mix is not on the episode row, and threading a
-	// per-row lookup through this function would make a pure transform of one
-	// stored row into something that needs the whole result set. See
-	// demand_causes_view.go, which owns every rule about them.
-	//
-	// CAUSE IS THE AUTHORITATIVE ONE; Outcomes is the detail behind it. When the
-	// mix could not be read Cause is no-data and Outcomes is the zero struct —
-	// all-zero counts that MEAN NOTHING, because the query failed rather than
-	// returning nothing. Render Outcomes only where Cause has already said the
-	// read succeeded, or the page prints six confident zeroes for a number
-	// nobody has.
+	// Outcomes, Cause and CauseClass are filled by AttachCauses from a second
+	// query, not by BuildEpisodeRow: the child mix is not on the episode row
+	// (demand_causes_view.go owns its rules). Cause is the authoritative one:
+	// when the mix could not be read Cause is no-data and Outcomes is the zero
+	// struct, whose zeroes mean nothing, so render Outcomes only where Cause
+	// says the read succeeded.
 	Outcomes   ChildOutcomes
 	Cause      Cell
 	CauseClass string
@@ -380,11 +332,10 @@ type EpisodeRow struct {
 
 // Sort groups. Lower sorts first.
 const (
-	// sortGroupZeroOrders — a real expectation and NOT ONE ORDER against it.
-	// The plan is explicit that this is worse than a high ratio, and its ratio is
-	// 0.0, which a plain descending ratio sort would bury at the very bottom of
-	// the page. Floating it is not a deviation from "sort by ratio"; it is the
-	// only way a ratio sort can avoid hiding its own worst case.
+	// sortGroupZeroOrders — a real expectation and not one order against it:
+	// worse than a high ratio, yet its ratio is 0.0, which a descending ratio
+	// sort would bury at the bottom. Floating it keeps the sort from hiding its
+	// own worst case.
 	sortGroupZeroOrders = 0
 
 	// sortGroupNoRatio — the denominator is unknowable, so the ratio column
@@ -397,12 +348,9 @@ const (
 	sortGroupRanked = 2
 )
 
-// BuildEpisodeRow renders one stored episode into its display form.
-//
-// `now` is a parameter, never time.Now() — an open episode's duration depends on
-// it, and a function that reads the clock internally cannot be tested at a
-// boundary. This repo already established clock injection in Phase 3 for exactly
-// this reason.
+// BuildEpisodeRow renders one stored episode into its display form. now is a
+// parameter, never time.Now(): an open episode's duration depends on it, and a
+// function that reads the clock cannot be tested at a boundary.
 func BuildEpisodeRow(e domain.DemandEpisode, now time.Time, c config.DisplayConfig) EpisodeRow {
 	o := e.DemandOrigin
 	children := e.Children
@@ -447,24 +395,11 @@ func BuildEpisodeRow(e domain.DemandEpisode, now time.Time, c config.DisplayConf
 		OrdersText:   FormatCount(children),
 	}
 
-	// ── The kanban kind's two borrowed columns ─────────────────────────────
-	//
-	// A kanban episode has no payload and no formula, so two columns that are
-	// load-bearing for every other kind arrive empty. Both are filled from what
-	// the row ALREADY STORES rather than from a new column or a second query.
-	//
-	// PLACE: the carrier type is the identity here — one episode per (group,
-	// type) — and it lives in the episode key, which is where the keeper put
-	// it. Parsing it back is not a workaround: the key is the canonical spelling
-	// of that pair, and a duplicate copy in payload_code would be a second
-	// spelling free to disagree with it.
-	//
-	// EXPECTED: the effective want − resident at the moment the episode opened,
-	// which is exactly Threshold − OpenedTotal, both already stored. That is the shortfall
-	// the episode was opened over, so the ratio reads as "carriers this shortfall
-	// eventually cost". It is deliberately NOT the keeper's first gap: the gap
-	// also subtracts what was already coming, and a denominator that shrinks
-	// because the keeper was smart would flatter the ratio for the wrong reason.
+	// The kanban kind borrows two columns, having no payload and no formula.
+	// Place is the carrier type, parsed from the episode key (one episode per
+	// group and type). Expected is Threshold − OpenedTotal, the shortfall it
+	// opened over, not the keeper's first gap, which also subtracts what was
+	// already coming and would flatter the ratio.
 	expected := o.ExpectedOrders
 	if o.Kind == protocol.EpisodeKindKanban {
 		if expected == nil {
@@ -474,7 +409,7 @@ func BuildEpisodeRow(e domain.DemandEpisode, now time.Time, c config.DisplayConf
 		}
 	}
 
-	// ── Expected, ratio, and the small-denominator rule (5.4) ────────────────
+	// ── Expected, ratio, and the small-denominator rule ──────────────────────
 	switch {
 	case expected == nil:
 		why := "expected orders could not be computed for this episode"
@@ -504,7 +439,7 @@ func BuildEpisodeRow(e domain.DemandEpisode, now time.Time, c config.DisplayConf
 
 		// Grey a ratio its denominator cannot support. The value is still shown —
 		// muted is not absent — and the absolute order count beside it carries the
-		// row, which is the whole point of 5.4: expected 1 / actual 3 reads as 3×
+		// row: expected 1 / actual 3 reads as 3×
 		// and is two extra orders.
 		if exp < c.MinExpectedOrders {
 			row.Ratio.Muted = true
@@ -522,7 +457,7 @@ func BuildEpisodeRow(e domain.DemandEpisode, now time.Time, c config.DisplayConf
 		}
 	}
 
-	// ── close_reason (5.5) and closed_by (5.6) ───────────────────────────────
+	// ── close_reason and closed_by ─────────────────────────────────────────────
 	if open {
 		// NOT no-data. The episode has not closed, so there is no close reason to
 		// have heard about — the question does not apply yet.
@@ -565,23 +500,16 @@ func kindLabel(kind string) string {
 		// the verb form reads like an instruction to the operator.
 		return "Kanban level"
 	default:
-		// Rule 3 again. origin kinds can grow the same way close reasons did.
+		// An unrecognised origin kind renders as itself, as close reasons do.
 		return humanizeUnknown(kind)
 	}
 }
 
-// SortRows orders the browser: by cost ratio, descending, with the two classes
-// the ratio cannot rank floated above rather than buried below (5.1).
-//
-// A plain ORDER BY ratio DESC would put "zero orders against a real demand" —
-// ratio 0.0, and the worst thing this page can show — at the very bottom, below
-// every mild row on the floor. That is the number doctrine's failure one layer
-// up: an absence sorted as though it were the smallest value.
-//
-// Ties break on duration, longest first, so two rows the ratio cannot separate
-// are separated by the other axis. The design records that ratio and duration
-// are independent, so this is a second reading rather than a tiebreak of
-// convenience.
+// SortRows orders the browser by cost ratio, descending, with the two classes
+// the ratio cannot rank floated above rather than buried below: a plain ratio
+// sort would put "zero orders against a real demand" (ratio 0.0, the worst row)
+// at the bottom, an absence sorted as the smallest value. Ties break on
+// duration, longest first: ratio and duration are independent readings.
 func SortRows(rows []EpisodeRow) {
 	sort.SliceStable(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
@@ -595,21 +523,14 @@ func SortRows(rows []EpisodeRow) {
 	})
 }
 
-// ── closed_by as a visible number (5.6) ──────────────────────────────────────
+// ── closed_by as a visible number ────────────────────────────────────────────
 
-// ClosedBySummary is the 5.6 surface: how closes are split between the
-// notification paths and the reconciling sweep.
-//
-// WHY THIS IS A NUMBER ON A PAGE. The sweep is the correctness floor under six
-// notification close paths; it exists so a missed notification degrades to
-// "closed late" instead of "stranded forever". That safety net has a cost: when
-// the notification paths stop firing, everything still closes, the page still
-// looks healthy, and NOTHING ELSE IN THE SYSTEM WOULD SAY SO. The sweep's share
-// climbing toward 100% is the only signal that the fast paths have gone silent.
-//
-// The style guide assigns this a LINE of the sweep's share over time, because
-// the alarm is a slope. This struct is the current reading that the line is
-// plotted from; the line itself is a later round.
+// ClosedBySummary is how closes split between the notification paths and the
+// reconciling sweep. The sweep is the correctness floor under the notification
+// close paths, so when those stop firing everything still closes and the page
+// still looks healthy: the sweep's share climbing toward 100% is the one signal
+// that the fast paths have gone silent. This is the current reading; the style
+// guide's line of that share over time is not drawn yet.
 type ClosedBySummary struct {
 	Notification int
 	Sweep        int

@@ -87,15 +87,11 @@ func (d *Doors) binLoad(req protocol.BinLoadRequest) asks.Result {
 	}
 	manifestJSON, _ := json.Marshal(manifest)
 
-	// ABSENCE IS THE QUESTION, NOT ZERO: a missing uop_count is the standard
-	// pack, a declared one (zero included) is written as given. An unknown
-	// payload is refused rather than loaded at 0 — a 0 there is a ledger entry
-	// that reads as a measured empty bin. Both rules, and the one transaction
-	// the set and the confirm now share, are BinManifestService.LoadAtLine's.
-	//
-	// A REPLACE is the same LOAD onto a carrier whose old tote left: its clear,
-	// the departure that tote owes CMS, and this load, in one transaction
-	// (Engine.ReplaceAndBookDeparture). Same rules, same refusals.
+	// Absence is the question, not zero: a missing uop_count is the standard
+	// pack, a declared one (zero included) is written as given, and an unknown
+	// payload is refused, not loaded at 0 (BinManifestService.LoadAtLine). A
+	// REPLACE is the same LOAD onto a carrier whose old tote left, in one
+	// transaction with its clear and departure (ReplaceAndBookDeparture).
 	var (
 		newEpoch int64
 		written  int
@@ -110,8 +106,8 @@ func (d *Doors) binLoad(req protocol.BinLoadRequest) asks.Result {
 		var held *service.HeldCarrierError
 		switch {
 		case errors.As(err, &held):
-			// A live order holds the carrier (owner, 2026-10-18: "Refuse a
-			// held bin"). The Edge shows this sentence as the LOAD's refusal.
+			// A live order holds the carrier: a held bin is refused.
+			// The Edge shows this sentence as the LOAD's refusal.
 			return d.refuseAt(req.NodeName, http.StatusConflict, held.Error())
 		case errors.As(err, &carrier):
 			// A conflict between the part and the carrier standing at the
@@ -188,8 +184,8 @@ func carrierSummary(b *domain.Bin) string {
 
 // loaderCarrierRefusal is the sentence an operator reads when the carrier rule
 // refuses their LOAD at a loader window: the carrier, the carriers the part may
-// ride, and that nothing was written (owner, 2026-10-12: it names the carriers
-// the part may ride, and nothing else).
+// ride, and that nothing was written, naming the carriers the part may ride
+// and nothing else.
 func loaderCarrierRefusal(r *service.CarrierRefusedError) string {
 	allowed := "its allowed carriers could not be read"
 	if len(r.Allowed) > 0 {
@@ -356,17 +352,11 @@ func (d *Doors) binClear(req protocol.BinClearRequest) asks.Result {
 		binTypeID = &id
 	}
 
-	// THE ENGINE'S CLEAR, NOT THE SERVICE'S, and that is what makes this door
-	// the one CMS hears. When the node resolves to a CMS boundary the bin's
-	// contents are booked as a departure in the SAME transaction as the clear;
-	// when it does not, this is byte-for-byte the old call. The UI's admin clear
-	// deliberately still goes to the service and stays silent — see
-	// engine.ClearForReuseAndBookDeparture.
-	//
-	// A REFUSAL HERE IS RECOVERABLE AND IS MEANT TO BE. If the departure rows
-	// cannot be written the clear is refused with them, and the unloader presses
-	// the button again; the alternative is a clear that destroys the count with
-	// nothing recording that material left.
+	// The engine's clear, not the service's, so CMS hears it: at a CMS
+	// boundary the bin's contents are booked as a departure in the clear's
+	// transaction (EngineOrchestration.ClearForReuseStampAndBookDeparture). If
+	// the departure rows cannot be written the clear is refused with them and
+	// the unloader presses again, rather than destroying an unrecorded count.
 	newEpoch, err := d.orchestration.ClearForReuseStampAndBookDeparture(bin.ID, node.ID, binTypeID, stamp, req.Layers)
 	if err != nil {
 		return d.refuseAt(req.NodeName, http.StatusInternalServerError, err.Error())
@@ -381,10 +371,9 @@ func (d *Doors) binClear(req protocol.BinClearRequest) asks.Result {
 	d.hub.Broadcast("bin-update", sseJSON(map[string]any{
 		"node_id": node.ID, "action": "cleared", "bin_id": bin.ID,
 	}))
-	// cleared_payload_code is what the carrier held before this clear — `bin` was
-	// read above, before ClearForReuseAndBookDeparture. The Edge logs it with the
-	// CLEAR; it no longer reads node-bins first to learn it, and a successful
-	// answer here is what tells it a carrier was there (the no-bin refusal above).
+	// cleared_payload_code is what the carrier held before this clear (`bin` was
+	// read before the clear). The Edge logs it with the CLEAR, and a successful
+	// answer is what tells it a carrier was there (the no-bin refusal above).
 	return accepted(protocol.BinClearResponse{
 		Status:             "ok",
 		BinID:              bin.ID,
@@ -399,30 +388,17 @@ func (d *Doors) binClear(req protocol.BinClearRequest) asks.Result {
 }
 
 // robotComingRefusal refuses the CLEAR of a cart a robot is coming for, nil
-// otherwise: the clear would zero the cart, and the order would then carry it
-// on empty. Coming for it: the cart's claimant is an order the fleet
-// holds (protocol.IsVendorTracked: dispatched, which is the fleet's yes, then
-// in transit, staged or faulted) whose plan lifts it here (liftsHere). A lift
-// takes the cart off the node, so a cart still standing here is not yet lifted.
-// Two sentences, one for a robot staged at this node to lift it next
-// (stagedToLiftAt; brief H H3, 2026-11-25: "a robot staging should not invite
-// loader interaction") and one for any other, on its way or staged elsewhere
-// (brief I I1, the owner 2026-11-25 18:02: "shouldnt it not allow a clear
-// because active in transit order?"). Each names where the order sets the
-// cart down (cartGoesTo).
-//
-// Every other cart clears as before: one its claimant set down here and does
-// not lift again (an index press's Robot 1 leaves the press's cart at its
-// outbound, an unloader's window, and goes on for the refill, still claiming
-// it: the unloader's CLEAR of it is its ordinary step); one claimed while Core
-// asks the fleet (the hand's claim, before the fleet's yes); one a queued order
-// has only reserved (no claim; the kanban rig's walk clears one); one whose
-// claim an ended order left; one whose claimant cannot be read. Read outside
-// the clear's transaction, as the bin_id check is, so a robot sent between
-// this read and the clear is not refused. A cart nobody claims costs this no
-// statement; a claimed one, its claimant's read (the carts ride it). Pinned by
-// TestBinClearDoor_Arms and, across the two modules, by
-// TestScenario_TwoRobotLine_ThroughItsHome_LoaderCardWhileStaged.
+// otherwise: the clear would zero the cart and the order would carry it on
+// empty. Coming for it: the cart's claimant is an order the fleet holds
+// (protocol.IsVendorTracked) whose plan lifts it here (liftsHere). Two
+// sentences, one for a robot staged at this node to lift it next
+// (stagedToLiftAt), one for any other; each names where the cart goes
+// (cartGoesTo). Every other cart clears: one its claimant set down here and
+// does not lift again, one claimed before the fleet's yes, one only reserved,
+// one an ended order left, one whose claimant cannot be read. Read outside the
+// clear's transaction, so a robot sent between the read and the clear passes.
+// PIN: TestBinClearDoor_Arms
+// PIN: TestScenario_TwoRobotLine_ThroughItsHome_LoaderCardWhileStaged
 func (d *Doors) robotComingRefusal(nodeName string, bin *domain.Bin) *asks.Result {
 	if bin.ClaimedBy == nil {
 		return nil

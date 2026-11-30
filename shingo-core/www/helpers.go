@@ -130,51 +130,27 @@ func (h *Handlers) parseJSON(w http.ResponseWriter, r *http.Request, dst any) bo
 }
 
 // canCancelStatus reports whether a cancel control should render for an order
-// in this status. It is the status half of engine.CancelOrder's refusal
-// (OrderFinishedError), so a button should appear only where the handler
-// accepts it. The other half is not a status: a cart set down while its order
-// still reads in_transit (the landing, before the delivered write) is refused
-// too, so for that moment the button shows and the press answers 409. Exposed
-// to templates as {{canCancel}} and to the enriched-order API as `can_cancel`,
-// so the server-rendered list rows and the client-rendered manifest agree by
-// construction.
-//
-// This replaced hand-listed status denylists that had drifted from the
-// engine: the list view missed "skipped" (terminal, so Cancel was a dead
-// button on every skipped row) and the detail view also left Terminate up
-// for delivered and confirmed. Deriving it from the predicates means adding
-// a status to protocol/status.go can't reopen the gap.
+// in this status: the status half of engine.CancelOrder's refusal
+// (OrderFinishedError), derived from the predicates so a new status in
+// protocol/status.go cannot reopen a gap. The other half is not a status: a
+// cart set down while its order still reads in_transit is refused too, so for
+// that moment the button shows and the press answers 409. Exposed as
+// {{canCancel}} and the enriched order's `can_cancel`, so the list rows and the
+// manifest agree by construction.
+// Scar: www-cancel-from-predicates
 func canCancelStatus(s protocol.Status) bool {
 	return !dispatch.IsPostDelivery(s) && !protocol.IsTerminal(s)
 }
 
-// canHardReleaseOrder reports whether the Core-side hard release (W3) should
-// render for this order — computed here, like canCancelStatus, so the button
-// cannot appear where the handler would refuse it.
+// canHardReleaseOrder reports whether the Core-side hard release should render
+// for this order: a staged wait Core owns (dispatch.CoreOwnsWaitAt), computed
+// here like canCancelStatus so the button appears only where the handler acts.
 //
-// ── ONLY FOR A WAIT CORE OWNS ─────────────────────────────────────────────
-//
-// A STATION-owned wait is released from the station's own board, by the person
-// who can see whether the cell is clear. Offering a Core-side override for one
-// would invite an engineer to advance a robot into a cell somebody is working
-// in, from a screen that cannot show them the cell — and it would do it in the
-// one case where the ordinary path is not even broken.
-//
-// So the hatch is scoped to the waits Core is responsible for advancing: a lane
-// wait whose evaluator is wedged is a wedge only Core can clear, and that is
-// exactly the shape this stream kept meeting.
-//
-// An untagged wait (pre-ruling plan, still draining) reads as station-owned and
-// therefore does NOT get the button — the conservative direction, and consistent
-// with protocol.IsStationWaitKind, which is the single place that rule lives.
-//
-// AND THAT SCOPING IS WHAT KEEPS THE SEQUENTIAL SHAPE OUT OF THIS HATCH. Every
-// position of a sequential A/B changeover opens with a station wait at its own
-// node, held until the operator releases it from the board in front of him —
-// which is the guarded click, the one that refuses to strip a position the line
-// is still pulling from. A Core-side hard release would be that click with the
-// guard removed and the aisle out of sight. Nothing special is written here for
-// it: it is station-owned, so it is already out.
+// A station-owned wait is released from the station's board by the person who
+// can see the cell; a Core override would advance a robot into a cell from a
+// screen that cannot show it. An untagged wait reads as station-owned
+// (protocol.IsStationWaitKind), and so does every position of a sequential A/B
+// changeover, whose release is the guarded click on the line's own board.
 func canHardReleaseOrder(o *domain.Order) bool {
 	if o == nil || o.Status != protocol.StatusStaged {
 		return false
@@ -226,8 +202,8 @@ func templateFuncs(namer stationNamer) template.FuncMap {
 		},
 		"routeStateWords": func(s domain.RouteState) string { return routeStateWords[s] },
 		// swapWord is a swap type's word as every screen says it, from the one
-		// table the Edge's screens read too (shared/swapwords; the owner's
-		// eighth answers): the Test Orders page's swap-type pickers.
+		// table the Edge's screens read too (shared/swapwords): the Test
+		// Orders page's swap-type pickers.
 		"swapWord": func(mode string) string { return swapwords.Word(protocol.SwapMode(mode)) },
 
 		"simMode":    simModeEnabled, // dev speed top-strip gate; false in prod builds
@@ -238,14 +214,11 @@ func templateFuncs(namer stationNamer) template.FuncMap {
 		// every render of the page draws the one list.
 		"orderStatusFilters": func() []orderStatusFilter { return orderStatusFilters },
 
-		// stationName renders the operator's label for a station identity.
-		//
-		// USE THIS FOR AN EDGE STATION AND NOTHING ELSE. A SEER fleet station
-		// (mission_events.rds_station, mission-detail.html's "Station"
-		// column) is a different namespace that must never be looked up here.
-		// Core's own order sources — core-operator, core-direct, core-test — and
-		// the '*' broadcast address have no registry row and fall through to
-		// themselves, which is correct and is why there is no error case.
+		// stationName renders the operator's label for an Edge station
+		// identity, and nothing else: a SEER fleet station
+		// (mission_events.rds_station) is another namespace. Core's own order
+		// sources and the '*' broadcast have no registry row and render as
+		// themselves, which is why there is no error case.
 		"stationName": func(station string) string {
 			if namer == nil {
 				return station
@@ -316,12 +289,10 @@ func templateFuncs(namer stationNamer) template.FuncMap {
 		"formatDayClock": func(t time.Time) string {
 			return t.In(plantLocation).Format("Jan 02 15:04")
 		},
-		// formatTimeSeconds: formatTime's full stamp with seconds, for a table
-		// column whose rows can share a minute (orders are created several a
-		// minute, so the board's Created column read "07:24" four rows running
-		// and their order was unreadable). Same <time data-utc> shape as
-		// planttime.Format. Core-only until a second surface needs it
-		// (docs/shared-layer-promotion.md).
+		// formatTimeSeconds: formatTime's full stamp with seconds, for a column
+		// whose rows can share a minute (the board's Created column). Same
+		// <time data-utc> shape as planttime.Format; Core-only until a second
+		// surface needs it (docs/shared-layer-promotion.md).
 		"formatTimeSeconds": func(t time.Time) template.HTML {
 			if t.IsZero() {
 				return template.HTML("-")
@@ -367,20 +338,10 @@ func templateFuncs(namer stationNamer) template.FuncMap {
 		"f1": func(f float64) string {
 			return fmt.Sprintf("%.1f", f)
 		},
-		// f2 prints a localization confidence exactly as the vendor publishes
-		// it. Two decimals and no rescaling to a percentage: the figure comes
-		// from an upstream system and an operator comparing this tile against
-		// RoboShop should see the same number, not a derived one.
-		//
-		// NEGATIVE ZERO IS NORMALISED, and it is not hypothetical: Springfield
-		// AMR-04 reported -0 fifteen times in the first two minutes of
-		// collection, while driving and on task. IEEE keeps the sign, so
-		// "%.2f" renders it "-0.00" — which reads as a broken display rather
-		// than as the genuine near-total loss of localization it represents,
-		// and the first thing anyone does with a display they distrust is
-		// ignore it. The STORED value keeps its sign; only the rendering is
-		// normalised. (-0 == 0 is true, so this catches exactly that case and
-		// leaves every real value alone.)
+		// f2 prints a localization confidence as the vendor publishes it: two
+		// decimals, no rescaling, so it matches RoboShop. Negative zero renders
+		// as 0.00, not "-0.00" (a broken-looking display); the stored value
+		// keeps its sign. PIN: TestF2_NormalisesNegativeZero
 		"f2": func(f float64) string {
 			if f == 0 {
 				f = 0
@@ -388,17 +349,10 @@ func templateFuncs(namer stationNamer) template.FuncMap {
 			return fmt.Sprintf("%.2f", f)
 		},
 		// confidenceBand maps a localization confidence onto the health-chip
-		// vocabulary. The cuts are the VENDOR'S OWN operator thresholds
-		// (rds-user-manual.pdf: >0.8 green, >0.3 yellow, else red), so this
-		// HMI and the fleet manager agree rather than offering a second
-		// opinion about the same number.
-		//
-		// Reuses .chip-ok/.chip-near/.chip-below rather than styling a new
-		// pill: their inks are the measured --chip-ink-* values (4.60–4.63:1
-		// worst case) and a hand-rolled colour would not be. Per the chip
-		// ruling in docs/ui-style-guide.md, the pill is only exempt from the
-		// 3:1 boundary floor because it PRINTS ITS VALUE — the number inside
-		// is the meaning, and this must never become an icon-only chip.
+		// vocabulary at the vendor's own operator thresholds (>0.8 green,
+		// >0.3 yellow, else red), so this HMI and the fleet manager agree.
+		// The pill prints its value, which is what exempts it from the 3:1
+		// boundary floor (docs/ui-style-guide.md); it is never icon-only.
 		"confidenceBand": func(f float64) string {
 			switch {
 			case f >= 0.80:

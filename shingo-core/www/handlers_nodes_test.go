@@ -16,24 +16,9 @@ import (
 	"shingocore/store/nodes"
 )
 
-// Characterization tests for handlers_nodes.go form handlers — pinned before
-// the Stage 1 refactor that replaces h.engine.DB() with named query methods.
-//
-// The two handlers under characterization (handleNodeCreate, handleNodeUpdate)
-// each chain five DB writes followed by an EventBus emit:
-//
-//   handleNodeCreate (handlers_nodes.go):
-//     1. CreateNode
-//     2. SetNodeProperty("station_mode")     [if non-empty]
-//     3. SetNodeStations / clear             [based on mode]
-//     4. SetNodeProperty("bin_type_mode")    [if non-empty]
-//     5. SetNodeBinTypes / clear             [based on mode]
-//     6. EventBus.Emit(NodeUpdated{Action:"created"})
-//     7. http.Redirect(303 SeeOther) → /nodes
-//
-// handleNodeUpdate is identical except for the lookup + UpdateNode at step 1
-// and the "updated" action label. The refactor must preserve both the
-// ordering and the SeeOther redirect.
+// Characterization tests for the node form handlers (handleNodeCreate,
+// handleNodeUpdate): the writes, through NodeService.ApplyAssignments, the
+// NodeUpdated emit ("created" or "updated"), and the 303 SeeOther to /nodes.
 
 // postForm drives a form-based handler with url-encoded values and returns
 // the recorder.
@@ -363,7 +348,7 @@ func TestHandleNodeDelete_NotFoundReturns404(t *testing.T) {
 	}
 }
 
-// --- a node's name, type and parent through the two form doors (docket B2, B15) ---
+// --- a node's name, type and parent through the two form doors ---
 
 // pageSaveForm is what the Nodes page's node form posts for n
 // (www/templates/nodes.html, #node-form, filled by nodes-detail.js when the box
@@ -443,13 +428,14 @@ func TestHandleNodeUpdate_ThePagesOwnSaveKeepsNameTypeAndParent(t *testing.T) {
 	}
 }
 
-// TestNodeForms_ARequestWithNoName (docket B2, B15): the two form doors sent a
-// request made by hand, with a name of spaces or none. A name of spaces is
-// answered 400 and nothing is written: the store refuses a node with no name.
-// An update that sends no name, no type and no parent keeps all three, as it
-// keeps the zone; one that sends the parent empty still clears it. Before the
-// guard each saved a node with no name, and an update that left the type and
-// the parent out cleared them, which took a lane slot out of its lane.
+// TestNodeForms_ARequestWithNoName: the two form doors sent a request made by
+// hand, with a name of spaces or none. A name of spaces is answered 400 and
+// nothing is written (the store refuses a node with no name). An update that
+// sends no name, no type and no parent keeps all three, as it keeps the zone;
+// one that sends the parent empty still clears it.
+//
+// Scar: each door once saved a node with no name, and an update that left the
+// type and parent out cleared them, which took a lane slot out of its lane.
 func TestNodeForms_ARequestWithNoName(t *testing.T) {
 	t.Parallel()
 	refused := func(t *testing.T, rec *httptest.ResponseRecorder) {

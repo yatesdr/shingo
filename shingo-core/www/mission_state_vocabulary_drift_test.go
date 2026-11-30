@@ -130,8 +130,7 @@ func readMissionDetailJS(t *testing.T) string {
 
 // captureBetween returns the text between the first open marker and the next
 // close marker after it. Fails loudly rather than returning "" so a renamed
-// marker is a red test instead of a vacuously passing one — the failure mode
-// §16 of the reshuffle design spends a page on.
+// marker is a red test instead of a vacuously passing one.
 func captureBetween(t *testing.T, src, open, closeMark string) string {
 	t.Helper()
 	_, rest, found := strings.Cut(src, open)

@@ -34,7 +34,7 @@ import (
 // saved key the copy no longer lists stays offered and selected, marked "not in
 // RDS". Nothing is typed, and the save takes any key the copy lists.
 //
-// Each field is the shared picker (shared/picker.js, style guide §34) through
+// Each field is the shared picker (shared/picker.js, docs/ui-style-guide.md) through
 // the page's RDS keys adapter (static/pages/bins-rdskeys.js), with two views:
 // Lift keys (or Wait keys), then All. A view keeps a key by the operation RDS
 // gives it, never by its name: the operations the copy gives the default key
@@ -187,7 +187,7 @@ type pageFamilyKeys struct {
 	lift, wait string
 }
 
-// ── THE BIN TYPES SECTION: A TAB PER CARRIER FAMILY (owner, 2026-11-18) ────
+// ── THE BIN TYPES SECTION: A TAB PER CARRIER FAMILY ────
 //
 // One tab per family, in family code order, each with its count of types. At
 // the top of a tab, the family's Lift and Wait keys once, with one Save; under

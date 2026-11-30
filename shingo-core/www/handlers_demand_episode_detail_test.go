@@ -18,8 +18,7 @@ import (
 	"shingocore/store/orders"
 )
 
-// handlers_demand_episode_detail_test.go — the episode detail page end to end
-// (5.12).
+// handlers_demand_episode_detail_test.go — the episode detail page end to end.
 //
 // The view rules are pinned without Docker in demand_episode_detail_view_test.go.
 // What needs a database is everything BETWEEN the rules and the reader: that the

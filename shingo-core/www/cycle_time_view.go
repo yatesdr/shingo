@@ -10,44 +10,24 @@ import (
 	"shingocore/domain"
 )
 
-// cycle_time_view.go — the cycle-time surface's view model (Stage 5.10).
-//
-// Pure functions of (stats, constants), same discipline as
-// demand_episodes_view.go, and it reuses that file's Cell / Value / NoData / NA
-// vocabulary rather than inventing a second one. The three absence states are
-// the same three absence states everywhere on this branch or they are not a
-// doctrine.
-//
-// WHAT THE STYLE GUIDE ASSIGNS THIS SURFACE, verbatim: "Distribution per (node,
-// payload); median annotated ON it, never alone. The tail is the
-// material-downtime signal." Three obligations, and each one is a thing this
-// file does rather than a thing it aspires to:
-//
-//   - DISTRIBUTION, not a single number. Every row carries its own histogram.
-//   - MEDIAN ANNOTATED ON IT. The band holding the median is marked in the
-//     picture; the printed p50 beside it is a second reading, not the only one.
-//   - THE TAIL IS THE SIGNAL. It gets its own column, and it reports NOT
-//     COMPUTABLE rather than zero whenever the cut could not be derived.
-//
-// AND NODE IS NOT AVAILABLE. See audit.ListCycleEvents: the truth-path INSERT
-// populates neither node_id nor the station column, so the grain is
-// (station, payload, direction). That is stated on the page, not papered over.
+// The cycle-time surface's view model: pure functions of (stats, constants),
+// reusing demand_episodes_view.go's Cell, Value, NoData and NA. The style guide
+// assigns it "Distribution per (node, payload); median annotated ON it, never
+// alone. The tail is the material-downtime signal": every row carries its own
+// histogram, the band holding the median is marked in it beside the printed
+// p50, and the tail has its own column, not computable rather than zero when
+// the cut cannot be derived. Node is not available: the truth-path INSERT
+// fills neither node_id nor the station column (see audit.ListCycleEvents), so the
+// grain is (station, payload, direction), and the page says so.
 
 // ── Precision ────────────────────────────────────────────────────────────────
 
-// FormatCycleDuration renders a cycle time at the precision the source supports.
-//
-// ROUNDS, rather than truncating to the second the way FormatDuration does on
-// its own. That matters here specifically: a 24.996 s median — a real measured
-// Springfield value — truncates to "24 s" and reads as a different mode from the
-// 25 s one beside it, which is exactly the false discrimination the style guide's
-// precision rule exists to prevent. Rounding first puts both in the same place.
-//
-// Nothing finer than a second is ever printed. The interval is a difference
-// between two service clocks, quantised by Edge's five-second accumulator flush;
-// "24.996 s" asserts a millisecond-accurate measurement from a source whose
-// resolution is five seconds, and an engineer who reads it will chase a
-// fractional regression that is entirely quantisation noise.
+// FormatCycleDuration renders a cycle time at the precision the source
+// supports: rounded to the second (FormatDuration alone truncates, so a 24.996 s
+// median would read "24 s", a different mode from the 25 s beside it), and
+// never finer. The interval is a difference between two service clocks,
+// quantised by the Edge's five-second accumulator flush, so milliseconds would
+// send an engineer after quantisation noise.
 func FormatCycleDuration(d time.Duration) string {
 	return FormatDuration(d.Round(time.Second))
 }
@@ -112,7 +92,7 @@ type CycleRow struct {
 	P90 Cell
 	P99 Cell
 
-	// Tail is the material-downtime signal (5.10's stated purpose). NO DATA when
+	// Tail is the material-downtime signal. NO DATA when
 	// the cut could not be derived — never zero. "No long cycles" and "we had no
 	// basis to look" are different claims and the second is the interesting one.
 	TailCount Cell
@@ -145,7 +125,7 @@ const (
 	// cycleGroupUnreadable — the row's median is at or below the flush cadence,
 	// so nothing on it is a cycle time. Floated to the top because it is a
 	// FINDING ABOUT THE FEED, and a finding about the feed buried under sixty
-	// ranked rows is a finding nobody reads. This is the same argument 5.1 makes
+	// ranked rows is a finding nobody reads. This is the argument SortRows makes
 	// for zero-order episodes, applied to a different unrankable class.
 	cycleGroupUnreadable = 0
 
@@ -199,12 +179,9 @@ func BuildCycleRow(s domain.CycleStats, c config.DisplayConfig) CycleRow {
 
 	// ── Median ───────────────────────────────────────────────────────────────
 	if !s.HaveMedian {
-		// NOT NO-DATA, and the difference is the whole point of having three
-		// states. A key reaches here with exactly one tick observed — a series is
-		// only created for a key that had at least one event, and one event yields
-		// zero intervals. Nothing is missing and nothing failed: an interval needs
-		// two events, so the question has not been asked yet. Same shape as an open
-		// episode having no close reason.
+		// Not no-data: a key reaches here with exactly one tick observed, and an
+		// interval needs two, so the question has not been asked yet (as an open
+		// episode has no close reason).
 		row.Median = NA("only one tick observed for this key — an interval needs two")
 	} else {
 		row.Median = Value(FormatCycleDuration(s.Median))
@@ -346,18 +323,12 @@ func buildCycleBands(s domain.CycleStats) ([]CycleBandCell, bool) {
 }
 
 // SortCycleRows orders the page by tail share, worst first, with the rows the
-// tail cannot rank floated ABOVE the ranked body rather than buried below it.
-//
-// A plain ORDER BY tail_share DESC would put every unrankable row at the bottom,
-// below every healthy cell on the floor — and the unrankable rows here are the
-// two most interesting states this page has: a key whose median is the flush
-// cadence (the feed, not the cell) and a key with too few cycles to say anything
-// about (a line that has stopped producing, or a payload that just started).
-// Sorting them last asserts they are calmer than everything above them, which is
-// not something the data says. Same argument 5.1 makes for zero-order episodes.
-//
-// Ties break on sample count, largest first, so two keys the tail cannot
-// separate are separated by how much evidence each carries.
+// tail cannot rank floated above the ranked body: a key whose median is the
+// flush cadence (the feed, not the cell) and a key with too few cycles (a line
+// that stopped, or a payload that just started) are the most interesting
+// states, and sorting them last would call them calmer than everything above
+// (as SortRows floats zero-order episodes). Ties break on sample count,
+// largest first.
 func SortCycleRows(rows []CycleRow) {
 	sort.SliceStable(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]

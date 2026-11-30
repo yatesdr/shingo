@@ -19,33 +19,15 @@ import (
 	"shingocore/store/plantclaims"
 )
 
-// TestApiCreateLoader_KeepsTheKindTheOperatorChose
+// TestApiCreateLoader_KeepsTheKindTheOperatorChose pins that create keeps the
+// loader kind the form's first question chose: "Single window" is
+// funnel_windows (one window filled at a time), and loaderPayload sends it on
+// create as on edit. The kind is a property of the loader, like layout, so it
+// is accepted before any window is dragged in.
 //
-// The loader form asks what KIND of loader this is — single window, multi
-// window, or dedicated homes — and it asks it first, as the question that
-// decides which other questions appear. "Single window" is funnel_windows:
-// one window filled at a time rather than carriers spread across all of them.
-//
-// The client sends it on create. loaderPayload derives
-// `funnel_windows: state.kind === 'single_window'` and its own comment calls
-// itself "the one place state becomes a request body, so create and edit
-// cannot drift on what they send." They do not drift on what they send. The
-// SERVER drifted on what it read: apiCreateLoader's request struct had no
-// such field, so the value was decoded into nothing and the loader was
-// created spread.
-//
-// What the operator saw: answer the headline question with "Single window",
-// press Create, and the modal reopens — it re-reads the created loader — now
-// showing "Multi window". No error, no warning. The only way to get what they
-// asked for was to notice the flip and save a second time through Update,
-// which does accept the field.
-//
-// The asymmetry was defended on the grounds that a loader is created before
-// its windows are dragged in, so at creation there is nothing to funnel. That
-// was true when the control was a checkbox halfway down a form about members.
-// It stopped being true when the kind became the first question, because the
-// kind is a property of the loader, not of its members — the same way layout
-// is, which create has always accepted.
+// Scar: apiCreateLoader's request struct once had no funnel_windows field, so
+// the value decoded into nothing: answer "Single window", press Create, and the
+// modal reopened showing "Multi window", with no error.
 func TestApiCreateLoader_KeepsTheKindTheOperatorChose(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
@@ -104,8 +86,8 @@ func TestApiCreateLoader_DefaultsToSpreadWhenTheKindIsNotSingleWindow(t *testing
 	}
 }
 
-// TestApiDeleteLoader_ReleasesTheLoadersPositions (brief M eighth answers,
-// orphans; census F-23): deleting a loader on the Loaders page archives it and
+// TestApiDeleteLoader_ReleasesTheLoadersPositions:
+// deleting a loader on the Loaders page archives it and
 // releases what it held: its positions (a home and a buffer), its part rows
 // and its carrier mix. Four Core readers find a position by its node and never
 // ask whether its loader is archived (the home read, the home-and-layout read,
@@ -164,7 +146,7 @@ func TestApiDeleteLoader_ReleasesTheLoadersPositions(t *testing.T) {
 
 // TestLoaderWindowBinTypes_ReadsAndWritesTheNodesAllowedBinTypes: the loader
 // page's per-window carrier list is the window's node's Allowed Bin Types
-// (owner, sixth answers item 5, 2026-11-28: one list). The list it reads
+// (one list). The list it reads
 // (/api/loader/list's window_bin_types) is the node's, as the nodes page set
 // it; its save (/api/loader/set-window-bin-types) writes the node's list as the
 // nodes page's "Selected types only" does (bin_type_mode specific) and audits
@@ -292,7 +274,7 @@ func TestLoaderWindowBinTypes_ReadsAndWritesTheNodesAllowedBinTypes(t *testing.T
 	}
 }
 
-// TestApiUpdateLoader_TheListNamesAPositionItsGroupLeavesOut (R289, R290),
+// TestApiUpdateLoader_TheListNamesAPositionItsGroupLeavesOut,
 // through the loaders page's doors: saving a loader made before v193 (POST
 // /api/loader/update) goes through and makes its group from the free home, and
 // the list the page draws (GET /api/loader/list) names the buffer standing in
@@ -370,7 +352,7 @@ func TestApiUpdateLoader_TheListNamesAPositionItsGroupLeavesOut(t *testing.T) {
 }
 
 // TestApiDeleteLoader_ItsGroupGoesWithItUnlessSomethingNamesIt, through the
-// loaders page's doors (brief M eighth answers, orphans; m-seat8's drift): a
+// loaders page's doors: a
 // loader's delete drops the groups Core kept for it, found by the column, and
 // gives their positions back to the grid. While a claim names one, the delete
 // is refused with 409 naming the claim, and nothing is written: the loader is

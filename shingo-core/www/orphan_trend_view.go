@@ -10,43 +10,15 @@ import (
 	"shingocore/domain"
 )
 
-// orphan_trend_view.go — Stage 5.7's view model: the orphan lane and the trend.
+// The orphan-lane view model: the orphan trend, as pure functions of (buckets,
+// window, constants).
 //
-// Pure functions of (buckets, window, constants). Same discipline as
-// demand_episodes_view.go and for the same reason.
-//
-// ── WHY A TREND AND NOT A LEVEL ──────────────────────────────────────────────
-//
-// A level ("how many orphans are there") is what store.ListOrphanFindings would
-// answer, and no page serves it; the plan is explicit that the trend is the
-// number that matters. A level on this bucket
-// is nearly uninformative: it is non-empty on any plant that has ever dropped a
-// notification, it never shrinks (findings are never deleted), and so it only
-// ever climbs. A monotonically rising number is not a signal.
-//
-// ── WHY A RATE AND NOT A COUNT ───────────────────────────────────────────────
-//
-// A bare count confounds "more orphans" with "more orders". Doubling output
-// doubles orphans at an unchanged failure rate and the count climbs while
-// nothing has got worse — which is the wrong direction for a reconciliation
-// alarm to be wrong in, because it manufactures the alarm rather than
-// suppressing it.
-//
-// ── AND WHY THE COUNT IS STILL DRAWN ─────────────────────────────────────────
-//
-// The rate's denominator can be ZERO — a quiet hour, a shutdown, a weekend —
-// and the style guide files "the window holds no rows" under NO DATA, not under
-// zero. So the rate has buckets it genuinely cannot report, and the guide's own
-// rule on lines is that one "asserts continuity between its points, which is a
-// claim; use one only where the gap between points is genuinely traversed". A
-// rate line would have to either bridge those gaps (a claim the data does not
-// support) or break into fragments.
-//
-// The COUNT has no such hole: a bucket with no orders has no orphans, measured,
-// and zero is the honest reading. So the magnitude marks are drawn from the
-// count — bars, baseline at zero, no continuity claim — and the RATE is carried
-// beside them as a Cell, which is the type that can say "unmeasured" out loud.
-// Both are the trend; only one of them can be drawn without lying in the gaps.
+// A trend, not a level: the level (store.ListOrphanFindings) only climbs. A
+// rate, not a count: a count rises with output at an unchanged failure rate.
+// But a bucket with no orders has no rate (no data, not zero), and a line would
+// bridge those gaps; the count has no hole, so bars draw the count from a zero
+// baseline and the rate rides beside them as a Cell, which can say
+// "unmeasured". PIN: TestBarsCarryTheCountNotTheRate
 
 // OrphanPoint is one bucket of the trend, fully rendered.
 type OrphanPoint struct {
@@ -73,18 +45,10 @@ type OrphanPoint struct {
 	Rate Cell
 
 	// BarStep is the count's magnitude, quantised to 0..c.BarSteps, selecting an
-	// .or-bar-N class.
-	//
-	// QUANTISED RATHER THAN A PERCENTAGE, for two reasons that happen to agree.
-	// The style guide forbids inline style= in new code, and a continuous height
-	// has nowhere else to live. And a bar drawn to the pixel from a count of 3
-	// against a count of 4 asserts a resolution the eye cannot read off a
-	// 24-pixel-wide column anyway — the same "never print more precision than
-	// the measurement supports" rule, applied to a mark instead of a figure.
-	//
-	// Step 0 is reserved for a count of zero and draws nothing. A bucket with
-	// one orphan gets step 1 even when the tallest bucket has two hundred, so
-	// "something happened here" never rounds away to "nothing did".
+	// .or-bar-N class: no inline style= height (docs/ui-style-guide/20-css-conventions.md),
+	// and no more resolution than the eye reads off a narrow column. Step 0 is
+	// a count of zero and draws nothing; one orphan gets step 1 even beside two
+	// hundred, so "something happened here" never rounds away.
 	BarStep int
 
 	// Empty marks a bucket with no orders, so the template can draw the gap as
@@ -109,18 +73,11 @@ func BuildOrphanTrend(buckets []domain.OrphanBucket, since, until time.Time, c c
 	}
 
 	// Index what came back by its bucket start, floored identically to the
-	// series below so a row and its generated slot agree on which bucket they
-	// are.
-	//
-	// NOT time.Truncate. Truncate floors against the ZERO TIME — 1 January of
-	// year 1 — and Postgres floored against the UNIX EPOCH. Those agree only
-	// when the gap between the two eras divides evenly by the bucket width, and
-	// the gap is 62,135,596,800 seconds: divisible by an hour and by a day, so
-	// every width anyone is likely to configure would have worked, and a fifty
-	// minute width would not have. THE FAILURE IS TOTAL AND SILENT — every key
-	// misses, every bucket renders as "no orders were created", and the page
-	// reports a plant that has stopped working while the counts sit unread in
-	// the result set. bucketStart floors against the same epoch Postgres used.
+	// series below. Not time.Truncate, which floors against year 1 while
+	// Postgres floors against the Unix epoch: they agree only for widths that
+	// divide the gap between the eras, and otherwise every key misses and every
+	// bucket renders as "no orders". bucketStart uses Postgres's epoch.
+	// PIN: TestBucketsAlignToTheSameEpochPostgresUsed
 	byStart := make(map[int64]domain.OrphanBucket, len(buckets))
 	for _, b := range buckets {
 		byStart[bucketStart(b.Start, width).Unix()] = b
@@ -221,7 +178,7 @@ func barStep(count, max, steps int) int {
 	return step
 }
 
-// OrphanLane is the per-site half of 5.7, rendered.
+// OrphanLane is the per-site half of the orphan lane, rendered.
 type OrphanLane struct {
 	Sites []OrphanSiteRow
 

@@ -1,7 +1,7 @@
 // handlers_dispatch.go — HTTP handlers for the bin-transit-state UI
 // surfaces:
 //   - capacity preview (Phase 4d)
-//   - transit anomaly listing + recovery (Phase 5)
+//   - transit anomaly listing + recovery
 //
 // Each is a thin wrapper that does parameter validation + permission
 // gate (where applicable) and delegates to the dispatch / service
@@ -32,7 +32,7 @@ func (h *Handlers) apiPreviewDropoffCapacity(w http.ResponseWriter, r *http.Requ
 
 // apiListTransitAnomalies returns bins parked at the synthetic
 // _TRANSIT node with no live order claim — the binary anomaly signal
-// from bin-transit-state Phase 5. Operators use this to find bins
+// from docs/bin-transit-state.md. Operators use this to find bins
 // that need physical recovery (robot fault between pickup and
 // delivery left the bin in flight, then the order failed).
 //

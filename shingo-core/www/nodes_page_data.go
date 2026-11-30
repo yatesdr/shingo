@@ -14,7 +14,7 @@ import (
 
 // nodesPageDataAdapter composes NodeService + BinService so getNodesPageData
 // can stay independent of *engine.Engine while we phase out the engine's
-// store passthroughs (PR 3a.5.1). robots is the engine's in-memory fleet
+// store passthroughs. robots is the engine's in-memory fleet
 // snapshot (GetAllCachedRobots): no query.
 type nodesPageDataAdapter struct {
 	ns     *service.NodeService
@@ -46,7 +46,7 @@ func (a *nodesPageDataAdapter) CachedRobots() []fleet.RobotStatus {
 
 // nodesPageDataStore is the narrow read surface getNodesPageData needs.
 // nodesPageDataAdapter satisfies this; *engine.Engine no longer does
-// (PR 3a.5.1 absorbed the 5 underlying queries into NodeService /
+// (the underlying queries are NodeService /
 // BinService and dropped the corresponding passthroughs).
 type nodesPageDataStore interface {
 	ListNodes() ([]*domain.Node, error)

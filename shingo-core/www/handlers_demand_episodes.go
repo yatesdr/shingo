@@ -5,14 +5,14 @@ import (
 	"time"
 )
 
-// handlers_demand_episodes.go — the demand browser (Stage 5.1, 5.4, 5.5, 5.6).
+// handlers_demand_episodes.go — the demand browser.
 //
 // PATH IS /demand-episodes, NOT /demand. The latter is the production-quota page
 // and has been since long before the demand grain existed; two unrelated
 // aggregates behind one word at two scales is the overloading the style guide
 // already names as the worst in this codebase, and quietly taking the URL would
 // have made it worse rather than better. Whether the two should be reconciled is
-// an IA decision (Stage 7.6's shape), not a rename to make in passing.
+// an IA decision, not a rename to make in passing.
 
 // episodeWindow is how far back closed episodes are shown.
 //
@@ -62,7 +62,7 @@ func (h *Handlers) handleDemandEpisodes(w http.ResponseWriter, r *http.Request) 
 	}
 	SortRows(rows)
 
-	// ── 5.2 — the child-outcome mix ──────────────────────────────────────────
+	// ── The child-outcome mix ──────────────────────────────────────────
 	//
 	// A SECOND QUERY, AND A FAILURE HERE IS NOT A FAILURE OF THE PAGE. The
 	// episode list is worth rendering without the cause column; what is not
@@ -83,7 +83,7 @@ func (h *Handlers) handleDemandEpisodes(w http.ResponseWriter, r *http.Request) 
 	data["Truncated"] = truncated
 	data["Limit"] = episodeLimit
 
-	// 5.6 — the sweep's share of closes, as a visible number.
+	// The sweep's share of closes, as a visible number.
 	closedBy, err := h.engine.DemandEpisodeService().ClosedBySince(since)
 	if err != nil {
 		// The list is still worth rendering without the summary. Say the summary

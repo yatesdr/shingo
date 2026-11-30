@@ -21,7 +21,7 @@ import (
 // through the relay. The matrix is computed SERVER-side (BuildMatrix): the
 // plurality/absence/tie rules are the hardest logic in the feature and the
 // Go suite is where this repo proves things — the browser only renders
-// states (SYNTH-round1, 2-of-3 over client-side computation).
+// states.
 
 // apiRobotDeviceConfig is GET /api/robots/device-config: the fleet matrix
 // over every robot's latest stored pull. A robot never pulled is a column
@@ -65,7 +65,7 @@ func (h *Handlers) apiRobotDeviceConfig(w http.ResponseWriter, r *http.Request) 
 }
 
 // The pull's own guards — single-flight and a server-owned relay gap. The
-// gap is a SERVER PROPERTY, not client goodwill (SYNTH-round1): any client,
+// gap is a SERVER PROPERTY, not client goodwill: any client,
 // any double-click, any script gets at most one relay call per 200 ms.
 var (
 	deviceConfigPullMu        sync.Mutex // one pull end-to-end, process-wide

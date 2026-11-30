@@ -333,7 +333,7 @@ func TestApiInventoryLedgerExceptions_ListsOpenReportDivergences(t *testing.T) {
 // TestApiInventoryLedgerExceptions_CarriesRatiosAboveOne: the answer carries
 // each part's ratio above 1 (uop_ratios), which count history reads to show a
 // count in UoP with its parts beside it; at a ratio-1 plant the key is absent
-// and the answer is what it was (owner, 2026-11-19).
+// and the answer is what it was.
 func TestApiInventoryLedgerExceptions_CarriesRatiosAboveOne(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
@@ -483,7 +483,7 @@ func TestApiInventoryLedgerExceptions_ListsHoldDropsAndStamps(t *testing.T) {
 }
 
 // TestHandleInventory_PageShape pins the server-rendered parts of the two
-// pages, which are two tabs of one (owner, 2026-10-30): Inventory and Count
+// pages, which are two tabs of one: Inventory and Count
 // history, the active tab marked. /inventory is two tables (supermarket
 // positions, lines) with the doubt line above them, and none of what left it,
 // the Bins link included; /inventory/count-history carries the count ledger
@@ -527,7 +527,7 @@ func TestHandleInventory_PageShape(t *testing.T) {
 	if !strings.Contains(body, `id="inv-drill"`) || !strings.Contains(body, "Carriers flagged for a recount") {
 		t.Error("the flagged-carriers modal shell is not on /inventory/count-history")
 	}
-	// Moved off count history (owner, 2026-10-29): the keeper's levels to the
+	// Moved off count history: the keeper's levels to the
 	// Nodes page's kanban, the lineside piles to the Bins page.
 	for _, gone := range []string{`id="mg"`, "Lineside Buckets", "/api/buckets"} {
 		if strings.Contains(body, gone) {

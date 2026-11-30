@@ -21,7 +21,7 @@ func (h *Handlers) handlePayloadsPage(w http.ResponseWriter, r *http.Request) {
 	// The three per-row columns are each one read for the whole table. They
 	// were three queries per payload (399 for a 133-payload table):
 	// compatible nodes, bin types, and a scan of every produce claim.
-	// Pin: TestHandlePayloadsPage_PerRowColumns.
+	// PIN: TestHandlePayloadsPage_PerRowColumns
 	compatNodes, err := h.engine.PayloadService().CompatibleNodeNamesByPayload()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
