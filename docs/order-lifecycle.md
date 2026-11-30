@@ -608,6 +608,13 @@ the level sweep downgrades to a bare move, and the move arrives at a full
 position and holds forever. That is the double-supply race, re-entered from the
 other side, and closing it is what the conjunction is for.
 
+**The placement witness is node-scoped**: the cell's runtime shows a bin at
+`claim.CoreNodeName` (`cellPlacementOutstanding`). That is unambiguous because
+exactly one leg per cycle places at the line, which
+`TestEverySwapLegDepartsProvablyAndConfirmsOnPlacement` fails the build over. An
+order-scoped witness would need `OrderUUID` on `protocol.UOPAdjustment`, a wire
+change no call site needs yet.
+
 **Three proof events**, not two:
 
 | Fact | Event | Where |
