@@ -1,21 +1,12 @@
-// Package eta computes operator-visible ETAs for in-transit orders.
+// Package eta computes the ETAs operators see on in-transit orders.
 //
-// The cache holds a per-route p70 transit time (in_transit → delivered)
-// computed over the last 7 days of order history. Refreshed on boot and
-// every 10 minutes. Lookups fall back to the global p70 when a route
-// has no samples, and to a static default when even the global is empty
-// (cold-start, fresh plant).
-//
-// Why p70: shipping the 70th percentile is a built-in "under-promise"
-// pad — 70 % of historical orders arrive in this much time or less,
-// which is the Uber/Amazon "feels-early" UX. No additional fudge
-// multiplier needed.
-//
-// Why last-in-transit → first-delivered (not first → first): on a
-// two-robot swap the order can transition in_transit → staged →
-// in_transit → delivered. The first in_transit includes the partner
-// wait, which is operator-irrelevant; the last in_transit is "robot
-// moving toward the line" which is the number the operator wants.
+// Cache holds a per-route p70 transit time over the last windowDays of order
+// history, refreshed at engine start and every refreshInterval; Lookup falls
+// back to the global p70, then to defaultTransit. The p70 is the pad: 70
+// percent of past orders arrived in that time or less, so no further
+// multiplier is applied. A transit runs from an order's last in_transit row to
+// its first delivered row, because on a two-robot swap the first in_transit
+// includes the wait for the partner, which the operator does not care about.
 package eta
 
 import (
@@ -31,9 +22,8 @@ import (
 )
 
 const (
-	// defaultTransit is the fallback when neither a route-specific nor a
-	// global p70 is available. Plant orders typically run 60–180 s; the
-	// midpoint is a defensible "we don't know yet" answer.
+	// defaultTransit is the estimate when neither a route nor a global p70
+	// exists yet: a middle guess until there is history.
 	defaultTransit = 2 * time.Minute
 
 	// outlierCap discards in_transit→delivered durations longer than this
@@ -72,8 +62,8 @@ type Cache struct {
 	globalP70 time.Duration
 }
 
-// NewCache returns an empty cache. Call Refresh before first Lookup, or
-// Start to wire the background refresher.
+// NewCache returns an empty cache: Lookup answers defaultTransit until
+// Refresh (or Start) fills it, and Run keeps it refreshed.
 func NewCache(db *sql.DB) *Cache {
 	return &Cache{
 		db:     db,
@@ -100,13 +90,11 @@ func (c *Cache) Lookup(source, delivery string) (time.Duration, bool) {
 	return defaultTransit, false
 }
 
-// Start runs the initial refresh synchronously so the first lookup after
-// Start returns real data, and returns its error so the engine can log it.
-// It starts nothing: the background refresher is Run, which the caller
-// spawns where its stop can wait for it (the engine's tracked group,
-// docket B4), whatever Start returned, so a cold-start failure (e.g. fresh
-// DB with no completed orders yet) still leaves the cache healthy for later
-// refreshes.
+// Start runs the first Refresh synchronously, so the first Lookup after it
+// has real data, and returns its error for the engine to log. It starts no
+// goroutine: Run is the background refresher, which the engine spawns on its
+// tracked group whatever Start returned, so a failed first refresh (the
+// database unreachable at boot, say) is retried on Run's next tick.
 func (c *Cache) Start() error {
 	return c.Refresh(context.Background())
 }
@@ -127,9 +115,9 @@ func (c *Cache) Run(stopChan <-chan struct{}) {
 	}
 }
 
-// Refresh rebuilds the cache from order_history. Atomically swaps the
-// map under a write lock so concurrent Lookups never see a partial
-// snapshot.
+// Refresh rebuilds the cache from order_history and swaps the route map and
+// the global p70 under one write lock, so a Lookup sees the old snapshot or
+// the new one, not a mix.
 func (c *Cache) Refresh(ctx context.Context) error {
 	routes, err := c.queryRouteMedians(ctx)
 	if err != nil {
