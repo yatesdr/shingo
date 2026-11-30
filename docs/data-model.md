@@ -312,7 +312,7 @@ is the act between `pending` and `dispatched`, not a stored status.
 | `move` | `OrderTypeMove` | generic move; no manifest semantics |
 | `complex` | `OrderTypeComplex` | multi-step order composed of sub-steps |
 | `ingest` | `OrderTypeIngest` | edge-legacy: no longer minted (manifest-only ingest write); kept for historical order rows |
-| `reshuffle_restore` | `OrderTypeReshuffleRestore` | OrderTypeReshuffleRestore is the RETIRED restore-blockers housekeeping type. The subsystem that minted it is deleted (blockers lie now) and no order is ever created with it again — the constant is kept ONLY so historical rows (and the one-shot retirement sweep) display and match a name rather than a raw string. |
+| `reshuffle_restore` | `OrderTypeReshuffleRestore` | OrderTypeReshuffleRestore is the retired restore-blockers housekeeping type: nothing creates one (blockers lie where a dig leaves them), and the constant stays so historical rows and Core's retirement sweep (store/orders.go) match a name rather than a raw string. |
 
 <!-- /generated -->
 
