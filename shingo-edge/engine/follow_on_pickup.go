@@ -9,7 +9,7 @@ import (
 	"shingoedge/store/orders"
 )
 
-// followOnOnPickup is Robot 3's one trigger (owner ruling 3): a leg of a pair
+// followOnOnPickup is Robot 3's one trigger: a leg of a pair
 // has lifted the carrier off a position behind an index press's front that no
 // leg of the pair sets down on, so that position is owed its next carrier, and
 // this makes it (carrierToPosition: a plain retrieve naming the press, confirmed

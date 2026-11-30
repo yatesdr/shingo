@@ -19,40 +19,16 @@ import (
 	"shingoedge/store/processes"
 )
 
-// sim_operator.go — the sim-mode auto operator (brief T3.2, D4). It subscribes
-// to the engine EventBus and performs, after a configurable delay, the manual-
-// swap LOAD / CLEAR a human operator would: an empty bin delivered to a
-// manual_swap+produce node gets LOADed; a full bin delivered to a
-// manual_swap+consume node gets CLEARed.
+// The sim-mode auto operator. It subscribes to the engine EventBus and, after a
+// configurable delay, performs the manual-swap LOAD / CLEAR a person would: an
+// empty delivered to a manual_swap produce node is LOADed, a full delivered to
+// a manual_swap consume node is CLEARed. It is in package engine, sim-tagged, to
+// use loadActiveNode and LoadBin/ClearBin without widening the engine's API.
 //
-// It lives in the engine package (sim-tagged) rather than a subpackage so it can
-// use the unexported node classifier (loadActiveNode) and the LoadBin/ClearBin
-// methods directly — exporting those purely for sim would widen the engine API
-// for no production benefit. Being //go:build sim, it is absent from every
-// non-sim build (so it can't affect the production engine or its test suites).
-//
-// IT RUNS A SCHEDULED CHANGEOVER (sim.operators.changeovers; sim_changeover.go)
-// as a person at the station does: START, the RELEASEs the screen offers, and
-// CUTOVER once the gate reads `{"can_complete":true,"blockers":[]}`. Nothing
-// else in the sim starts or cuts over a changeover.
-//
-// This note used to say auto-cutover was "deferred within T3.2", beside TWO
-// config keys that agreed with it: operators.changeover_auto_cutover, which
-// defaulted true and was set true in both dev yamls, and operators.cutover_delay,
-// which EDGE 2 set to 4m under a comment giving the cutover a time. So a reader
-// had a setting, a default, a duration, a timeline and a deferral note all
-// describing a cutover that was coming, and no code anywhere that would cause
-// one. Two agents in two days polled gate-status waiting for it. Both keys and
-// both fields deleted 2026-09-10; this paragraph is what replaces them.
-//
-// The EventCounterDelta→0 unloader trigger is still genuinely deferred.
-//
-// NOT TO BE CONFUSED WITH THE CATID MONITOR (plc_catid_monitor.go), which is
-// production, is wired, and does press CUTOVER — on a real PLC reporting the
-// new part on an `auto` process. That is a different mechanism on a different
-// signal; it is not scaffolding and it was never what this key meant.
-//
-// The delivery-driven LOAD/CLEAR below is the core of the four loops.
+// It runs a scheduled changeover (sim.operators.changeovers, sim_changeover.go)
+// as a person does: START, the RELEASEs the screen offers, and CUTOVER once the
+// gate reads can_complete with no blockers. Nothing else in the sim starts or
+// cuts over a changeover; the CATID monitor (plc_catid_monitor.go) is production.
 
 type simOperator struct {
 	e   *Engine
@@ -107,14 +83,11 @@ func (e *Engine) StartSimOperator(ctx context.Context, simCfg config.SimConfig, 
 	e.logFn("[sim] sim operator started (loader_auto_load=%s unloader_auto_clear=%s swap_release=%s)",
 		op.loaderDelay(), op.unloaderDelay(), op.swapReleaseDelay())
 
-	// Reconciliation sweep (restart-safety). The SubscribeTypes handlers above
-	// only fire on LIVE transitions, so any order already mid-choreography when
-	// this operator starts — e.g. after an edge restart — is invisible to them
-	// and orphans: its swap never releases/confirms, the consumer never
-	// resupplies, and the loop wedges. runReconcileLoop re-derives pending
-	// operator actions from current DB state on startup and on a periodic tick,
-	// routing them through the same idempotent schedule* helpers, so a restart
-	// mid-loop resumes cleanly instead of deadlocking.
+	// The SubscribeTypes handlers fire on live transitions only, so an order
+	// already mid-choreography at start (an Edge restart) would orphan;
+	// runReconcileLoop re-derives pending actions from the database at start
+	// and on a tick, through the same idempotent schedule* helpers.
+	// PIN: TestSimOperator_ReconcileDrivesEveryScheduler
 	go op.runReconcileLoop()
 }
 
@@ -136,27 +109,11 @@ func (op *simOperator) dwell(d time.Duration) bool {
 	return op.ctx.Err() == nil
 }
 
-// hasStore reports whether this operator still has an Edge store to read.
-//
-// ── WHY A WORKER CAN WAKE WITHOUT ONE ──
-//
-// A scheduled worker holds a POINTER TO THE ENGINE across a wait the sim clock
-// can stretch arbitrarily, so what it holds and what still exists are two
-// different questions. newTestSimOperator builds an Engine with no db, which is
-// deliberate, and a test that advances its manual clock also fires every
-// release timer scheduleRelease left pending; those workers wake into the
-// hollow Engine:
-//
-//	panic: runtime error: invalid memory address or nil pointer dereference
-//	shingoedge/store.(*DB).GetOrder(...)
-//	shingoedge/engine.(*simOperator).runRelease(...)
-//
-// It is `go test -count=20 -tags sim ./engine/` on main, intermittent because
-// the worker has to be scheduled before the binary exits, and it is why the sim
-// step of scripts/gate.sh cannot be relied on to be green.
-//
-// A worker that wakes must re-establish that it still has an engine before it
-// touches one.
+// hasStore reports whether this operator still has an Edge store to read. A
+// scheduled worker holds the Engine across a wait the sim clock can stretch,
+// and a test fixture's Engine has no db, so a worker that wakes checks this
+// before it touches the store.
+// PIN: TestSimOperator_AWokenReleaseWorkerSurvivesAnEngineWithNoStore
 func (op *simOperator) hasStore() bool { return op.e != nil && op.e.db != nil }
 
 func (op *simOperator) loaderDelay() time.Duration {
@@ -193,33 +150,13 @@ func (op *simOperator) onDelivered(ev Event) {
 	op.scheduleConfirm(d.OrderID, *d.ProcessNodeID) // sign off swap legs delivered to a line node
 }
 
-// deliveryLandedHere reports whether the delivered order actually left a bin at
-// the process node it is tracked against.
-//
-// ── AN UNLOADER'S OWN EMPTY-OUT WAS SCHEDULING ITS CLEAR ──────────────────
-//
-// A manual_swap unloader's U2 leg carries the drained carrier AWAY — source
-// FGN_001, destination SYN_PRESS_EMPTIES — and it is tracked at FGN_001's
-// process node. So its delivery scheduled a CLEAR at a node the same order had
-// just emptied. The worker waited its 8s, found nothing, burned all eight
-// retries in about three sim-seconds, and gave up nine sim-seconds before the
-// NEXT carrier arrived:
-//
-//	08:21:35  bin_picked_up bin=21 at FGN_001            <- U2 lifts the carrier
-//	08:21:38  auto-clear node 21 attempt 1..8: no bin at node FGN_001
-//	08:21:47  delivered fallback: bound bin 20 to node FGN_001   <- the real arrival
-//
-// AND THE DEDUPE MADE IT WORSE, because `schedule` drops a second call while one
-// is pending: a spurious run from the outbound leg could swallow the genuine one
-// from the inbound arrival. Sim 2026-08-30 measured 115 give-ups in a single run
-// — every one of them a clear that never happened, on a fixture whose empty pool
-// only refills when carriers ARE cleared.
-//
-// The test is the one outboundMoveInFlight already uses on the order side: a
-// move whose SOURCE is this slot is this slot's bin LEAVING. Anything else —
-// a delivery to here, a complex leg with no delivery_node, an unreadable row —
-// schedules as before, which keeps this a narrowing of a known-noisy trigger
-// rather than a new gate with its own failure mode.
+// deliveryLandedHere reports whether the delivered order left a bin at the
+// process node it is tracked against. A move whose source is this slot is the
+// slot's bin leaving (an unloader's U2 is tracked at its window), so its
+// delivery schedules no CLEAR; anything else (a delivery here, a complex leg
+// with no delivery_node, an unreadable row) schedules as before, by the test
+// outboundMoveInFlight uses on the order side.
+// PIN: TestSimOperator_OutboundDeliveryDoesNotScheduleAClear, TestSimOperator_ReconcileOutboundDeliveryDoesNotScheduleAClear
 func (op *simOperator) deliveryLandedHere(d OrderDeliveredEvent) bool {
 	if op.e == nil || op.e.db == nil {
 		return true // no store wired (unit fixtures) — behave exactly as before
@@ -253,40 +190,16 @@ func (op *simOperator) scheduleConfirm(orderID, nodeID int64) {
 	go op.runConfirm(orderID, nodeID)
 }
 
-// runConfirm signs off a swap leg that delivered a bin TO a produce/consume line
-// node. Why this exists: a produce/consume resupply (or A/B backfill) leg lands
-// `delivered` and stays non-terminal until something confirms it. The sim has no
-// human operator to confirm, and the only other confirm path — Core's
-// reconciliation auto-confirm sweep — confirms the CORE order but cannot
-// transition the EDGE order, so the Edge leg sits `delivered` forever and
-// CanAcceptOrders reports "active/staged order in progress", blocking the next
-// relief until the cell/press overfills (PLN_003 → hundreds of uop over cap).
-// Issuing the Edge receipt here (ConfirmDelivery) is the design's "Edge receipt"
-// confirm path (sim-plant-design.md §5): it transitions the Edge order AND notifies Core, so
-// both sides reach `confirmed` and the swap loop self-clears.
-//
-// Scope guards keep it to exactly the legs that need it:
-//   - manual_swap loader/unloader nodes are LOAD/CLEAR-driven (skip_auto_confirm);
-//     never auto-confirmed here.
-//   - an AUTO-CONFIRM leg signs itself off on FINISHED. It needs no receipt, and
-//     issuing one races its own transition.
-//   - the leg must actually do something at this node.
-//   - re-checks status==delivered after the dwell so a racing confirm is a no-op.
-//
-// The node test reads STEPS for a complex order, not delivery_node. That column
-// cannot answer it: an auto-confirmed leg's is blanked outright, and a
-// press-index R1's names the index node it stages at rather than the press it
-// serves. The old test (DeliveryNode == CoreNodeName) therefore skipped exactly
-// the legs that most need a receipt — press-index R1 and single-robot A, neither
-// of which auto-confirms — and they would sit `delivered` forever, with
-// CanAcceptOrders reporting "active/staged order in progress" until the cell
-// overfilled (the PLN_003 shape this function exists to prevent).
-//
-// "Touches this node" is the right question, and it is weaker than "leaves a bin
-// here" on purpose: press-index R1 serves the press by CLEARING it, so it leaves
-// no bin behind and still needs signing off. Simple orders keep using
-// delivery_node, which is unambiguous for them — the same split the delivered
-// gate makes in wiring_delivered.go.
+// runConfirm signs off a swap leg that delivered to a produce or consume line
+// node: the sim has no person to confirm, and Core's auto-confirm sweep cannot
+// move the Edge order, so the leg would sit delivered and CanAcceptOrders would
+// block the next relief. ConfirmDelivery is the Edge receipt
+// (docs/dev-env/sim-plant-design.md): both sides reach confirmed. It skips
+// manual_swap nodes (LOAD/CLEAR confirm those), an auto-confirm leg (it signs
+// itself off), and a leg that does not touch this node (legTouchesNode over a
+// complex order's steps, delivery_node for a simple one), and re-checks
+// delivered after the dwell.
+// PIN: TestSimOperator_LegServesNode_ReadsStepsNotDeliveryNode, TestSimOperator_LegServesNode_SimpleOrderUsesDeliveryNode
 func (op *simOperator) runConfirm(orderID, nodeID int64) {
 	defer func() {
 		op.mu.Lock()
@@ -395,13 +308,10 @@ func (op *simOperator) run(nodeID int64) {
 		return
 	}
 
-	// A manual_swap LOAD/CLEAR can land in a transient gap: the empty hasn't been
-	// placed at the slot yet, or the previous bin is still awaiting its outbound
-	// move. A single attempt that hits that gap orphans the order at `delivered`
-	// (the manual_swap node has no human to come back and act when the slot is
-	// ready). So retry a bounded number of times instead of firing once. action()
-	// is idempotent — it re-reads the node's bins each call — so a retry that still
-	// finds the slot not-ready is a harmless no-op until it is.
+	// A LOAD/CLEAR can land in a gap (the empty not yet at the slot, the last
+	// bin still awaiting its move out), and the node has no person to come
+	// back, so it retries a bounded number of times; action() re-reads the
+	// node's bins each call, so a retry before the slot is ready does nothing.
 	const (
 		maxAttempts = 8
 		retryDelay  = 4 * time.Second
@@ -516,18 +426,10 @@ func (op *simOperator) reconcile() {
 		o := active[i]
 		switch o.Status {
 		case protocol.StatusStaged:
-			// ── NO CUTOVER ARM, AND ITS ABSENCE IS THE CHANGE ─────────────
-			//
-			// This arm used to call scheduleFlip. It existed because the
-			// cutover was a separate operator action the sim had to take before
-			// a release could succeed — the 2026-08-30 deadlock this loop was
-			// written to close ("444 refusals, five robots pinned, four
-			// sim-hours"). Since 2026-09-27 (fact-owners Lane G) the release
-			// trunk flips the pair itself when the partner can feed the line,
-			// so scheduleRelease is the whole action: nothing left to re-derive.
-			//
-			// A LaneHeld leg is Core's to release; runRelease would only be
-			// refused (LC7), so the sweep does not schedule it.
+			// No cutover arm: the release trunk flips the pair itself when the
+			// partner can feed the line, so scheduleRelease is the whole action.
+			// A LaneHeld leg is Core's to release and runRelease would be
+			// refused, so the sweep does not schedule it.
 			if o.LaneHeld {
 				continue
 			}
@@ -558,49 +460,16 @@ func (op *simOperator) reconcile() {
 	op.driveChangeovers()
 }
 
-// sweepManualSwapNodes drives any manual_swap node that is holding a bin it
-// should have acted on, whether or not an order says so.
-//
-// ── WHY THE ORDER SWEEP ABOVE IS NOT ENOUGH ───────────────────────────────
-//
-// reconcile's loop is over ORDERS, so every path into it needs a live order in
-// `staged` or `delivered` pointing at the node. That is one assumption, and the
-// lane-stress rig broke it in a way nothing recovered from.
-//
-// The unloader FGN_001 took delivery of a full ASSY bin through Core's
-// "delivered fallback: bound bin N to node FGN_001 via delivery-node resolution"
-// path, which binds the bin WITHOUT emitting EventOrderDelivered. So onDelivered
-// never scheduled the clear, and by the time reconcile next ran the order was
-// terminal — invisible to a loop that only looks at active ones. FGN_001 sat
-// holding a full bin for the rest of the run.
-//
-// That one node is 41% of the plant's empty-carrier generation. With it dead the
-// carrier pool drained, and every producer in the plant — presses, welds, and the
-// loaders themselves — eventually had nothing to produce into. 65 orders in, the
-// rig stopped completely and stayed stopped for two and a half hours.
-//
-// ── SO THE SWEEP ASKS THE NODE, NOT THE ORDER ─────────────────────────────
-//
-// A manual_swap node's actionability is a fact about what is SITTING ON IT:
-//
-//	produce (loader)   holding an empty carrier  -> LOAD it
-//	consume (unloader) holding a full bin        -> CLEAR it
-//
-// Neither reading needs an order to exist, ever existed, or still exist. That is
-// what makes this self-healing rather than one more path that can be missed: any
-// way a bin arrives at one of these nodes — an order, a fallback binding, an
-// operator's hand, a restart mid-swap — converges here within a reconcile tick.
-// It also makes the 8-attempt give-up in run() harmless, because giving up is no
-// longer permanent.
-//
-// IT READS BINS BEFORE IT SCHEDULES, rather than scheduling everything and
-// letting classify sort it out. Scheduling a node with nothing to do costs eight
-// retries at four seconds apiece, per node, per tick — noise that would bury the
-// signal this exists to produce.
-//
-// AN ACTING READ: the bins the board shows, the Edge's copy of the bins feed
-// (LocalNodeBins), as a person standing at the board reads them; the doors it
-// then taps decide under the table's own rule. Nothing held, nothing swept.
+// sweepManualSwapNodes drives any manual_swap node holding a bin it should
+// have acted on, whether or not an order says so: a loader holding an empty
+// carrier is LOADed, an unloader holding a full bin is CLEARed
+// (operatorHasWorkAt). It asks the node, not an order, so a bin that arrived
+// any way (an order, a delivery-node fallback that emits no delivered event, a
+// hand, a restart mid-swap) is acted on within a reconcile tick, and run()'s
+// give-up is not permanent. It reads bins before it schedules, since a node
+// with nothing to do costs eight retries per tick. The read is the board's
+// (LocalNodeBins), as a person reads it; nothing held, nothing swept.
+// PIN: TestStageTwoPin_G17_TheSimClearsAtStageTwo
 func (op *simOperator) sweepManualSwapNodes() {
 	held := op.e.LocalNodeBins()
 	if !held.Held {
@@ -673,28 +542,12 @@ func (op *simOperator) sweepManualSwapNodes() {
 	}
 }
 
-// operatorHasWorkAt is the sweep's whole decision: does the bin sitting at this
-// node need the operator, given what the node is waiting for.
-//
-// AN EMPTY SLOT IS NOT AN EMPTY CARRIER, and that distinction is the first thing
-// the first live run caught. The bins read answers a row for every node it was
-// ASKED about, not only the ones holding something, so a loader window standing
-// empty comes back with BinID 0 and nothing stocked — which, on that alone, reads
-// as "an empty carrier waiting to be filled". Every idle loader in the plant got
-// scheduled, failed eight times with "no bin at node PLK_X1 — request an empty
-// bin first", and did it again on the next tick. The bin id is what separates
-// "there is a carrier here and it is empty" from "there is nothing here".
-//
-// A LOADER wants an empty carrier to fill; an UNLOADER wants a full bin to drain.
-// The two are exact opposites, which is what makes one predicate right for both
-// and makes getting it backwards produce a plant that looks busy and moves
-// nothing — the operator loading full bins and clearing empty ones.
-//
-// NOT STOCKED IS EMPTY: the row's Stocked is the count above zero, so a count
-// of 0 or below reads empty, and that boundary matters too: an over-consumed
-// carrier is negative, and a negative bin at a loader window is still a carrier
-// waiting to be filled. Treating it as "not empty" would leave exactly the bins
-// the negative sweep exists to rescue sitting where they are.
+// operatorHasWorkAt is the sweep's decision: does the bin at this node need the
+// operator? A loader wants an empty carrier, an unloader a full bin. A row with
+// bin id 0 is a node standing empty, not an empty carrier. Not stocked is
+// empty (a count of 0 or below), so an over-consumed negative carrier at a
+// loader window still waits to be filled.
+// PIN: TestOperatorHasWorkAt
 func operatorHasWorkAt(wantsEmpty bool, binID int64, stocked bool) bool {
 	if binID == 0 {
 		return false // the node is standing empty; there is nothing to act on
@@ -702,34 +555,15 @@ func operatorHasWorkAt(wantsEmpty bool, binID int64, stocked bool) bool {
 	return !stocked == wantsEmpty
 }
 
-// negBinMarket IS DELETED. It was `const negBinMarket = "SYN_MARKET"`, carrying
-// its own warning: "hardcoded to the demo's combined market name. If the plant
-// renames/splits its market group, update this... Untested — no sim run this
-// session."
-//
-// The lane-stress plant does not have a SYN_MARKET. It has SYN_STAMP and
-// SYN_COMP, so the children read of "SYN_MARKET" returned nothing, marketSlots was
-// empty, and the sweep returned at its length check on every single tick. Over a
-// two-and-a-half-hour soak it cleared ZERO bins and logged nothing, because it
-// only logs when it clears something — a sweep that cannot find its own subject
-// looks exactly like a sweep with nothing to do.
-//
-// Six carriers were stranded negative by the end of that run: half the plant's
-// twelve-bin pool, permanently out of circulation, on a rig where the empty
-// carrier is the binding resource.
-//
-// The replacement is not a better constant or a config key. It is a DERIVATION —
-// see collectMarketSlots — because a name written down in a second place is a
-// name that can disagree with the plant, and this one did, silently, for as long
-// as it existed.
+// negBinMarket is deleted: the markets are derived (collectMarketSlots), since
+// a market name written down here can disagree with the plant.
+// PIN: TestSimOperator_NamesNoPlantsNodes
 
-// clearNegativeBins resets any negative-UOP bin sitting in the combined market to a
-// clean empty (payload cleared, uop 0). Rationale (SB, 2026-07-12): the combined market
-// tolerates PARTIAL bins, but a NEGATIVE bin (an over-consumed carrier, e.g. a weld
-// overpack of -1/-2) must not re-enter circulation as supply or foul the empty pool.
-// This is the (deleted) consume-clear helper's valid goal at a robust seam: poll
-// observable market state instead of the fragile EventOrderStatusChanged trigger that
-// fired 0. Runs from reconcile() (single goroutine) so marketSlots needs no lock.
+// clearNegativeBins resets any negative-UOP bin in the plant's markets to a
+// clean empty (payload cleared, uop 0): a market tolerates partial bins, but an
+// over-consumed carrier must not re-enter circulation as supply or foul the
+// empty pool. It polls market state rather than waiting on an order event, and
+// runs from reconcile() (one goroutine), so marketSlots needs no lock.
 func (op *simOperator) clearNegativeBins() {
 	if op.e.cfg.SimCoreAPI == "" {
 		return
@@ -768,23 +602,13 @@ func (op *simOperator) clearNegativeBins() {
 	}
 }
 
-// collectMarketSlots enumerates the leaf storage-slot node names under the combined
-// market group, read from Core's node list (sim_core_oracle.go): a market's
-// children are its lanes (and any direct slots); each lane's children are its
-// slots. A child with no children of its own is treated
-// as a direct slot, so this is robust without depending on the node-type string.
-// It DERIVES the markets from the plant rather than being told their names.
-//
-// Every manual_swap and swap claim names where its material comes from and where
-// it goes — InboundSource and OutboundDestination — and those names ARE the
-// plant's markets, by construction: they are what the cells actually draw from
-// and push into. A plant with one combined market yields one name; lane-stress
-// yields SYN_STAMP and SYN_COMP; a plant nobody has written yet yields whatever
-// it uses. Nothing has to be kept in step with anything.
-//
-// A name that turns out not to be a group (a staging node, a line node named
-// directly) has no children and is treated as a single slot, which is the same
-// fallback the second level already used for a group's direct slot children.
+// collectMarketSlots enumerates the leaf storage-slot node names under the
+// plant's markets, read from Core's node list (sim_core_oracle.go): a market's
+// children are its lanes and direct slots, each lane's children its slots, and
+// a child with no children is a slot. The markets are the active claims'
+// InboundSource and OutboundDestination, the names the cells draw from and push
+// into, so nothing has to be kept in step with the plant. A name that is not a
+// group is a single slot.
 func (op *simOperator) collectMarketSlots() []string {
 	nodes, err := op.e.db.ListProcessNodes()
 	if err != nil {
@@ -873,22 +697,16 @@ func (op *simOperator) release(orderID int64, whenDone bool) {
 	if !op.hasStore() {
 		return
 	}
-	// A leg parked at a wait Core releases — a lane wait, a vacate hold Core
-	// took this station's release into, or a kind this Edge does not know — is
-	// Core's (G2, protocol.IsCoreWaitKind), and Core says so in
-	// OrderStaged's wait_kind. It used to be invisible from here, which is
-	// what the retired release cap stood in for (240 refusals in five minutes
-	// on the 2026-08-10 lane-stress rig); Core's next OrderStaged, at the
-	// station wait, schedules this again.
+	// A leg parked at a wait Core releases (a lane wait, a vacate hold, a kind
+	// this Edge does not know) is Core's (protocol.IsCoreWaitKind); Core's next
+	// OrderStaged, at the station wait, schedules this again.
+	// PIN: TestPinSimOperator_CoreHeldWaitIsNotReleased
 	if o, err := op.e.db.GetOrder(orderID); err == nil && protocol.IsCoreWaitKind(o.WaitKind) {
 		return
 	}
-	// A LaneHeld leg (staged with no Edge-authored step plan: a Core-created
-	// child order) is Core's to release too, and Core refuses it
-	// (invalid_state). The Edge rolls the refusal back to staged, and that
-	// transition scheduled this again, forever: 36,188 refusals for one child
-	// leg on the shingo-dev sim (LC7). The station hides Release on the same
-	// field. Checked before the pair branch so neither door is pressed.
+	// A LaneHeld leg (a Core-created child with no Edge step plan) is Core's
+	// to release and Core refuses it; the refusal rolls back to staged and
+	// would reschedule this forever. Checked before the pair branch.
 	// PIN: TestPinSimOperator_LaneHeldChildIsNotReleased
 	if o, err := op.e.db.GetOrder(orderID); err == nil && o.LaneHeld {
 		return
@@ -921,26 +739,11 @@ func (op *simOperator) release(orderID int64, whenDone bool) {
 		op.releaseAsPair(orderID)
 		return
 	}
-	// Two-robot swaps (two_robot, two_robot_press_index) go through the
-	// per-NODE release (releaseAsPair -> ReleaseStagedOrders), the same door a
-	// real operator's RELEASE BUTTON uses. Both doors now finalize the
-	// departing produce bin (finalizeDepartingProduce); the per-node door is
-	// kept because it is the one a real operator presses. (Before S1b only
-	// that door stamped the manifest, and a two-robot press bin released per
-	// leg landed in the supermarket manifest_confirmed=false -- observed:
-	// PRESS-1 PANEL-A -> SYN_MARKET, WELD-1 queued forever on "no bin of
-	// requested payload".)
-	// Sequential / single-robot modes stay on the per-leg path: ReleaseStagedOrders
-	// rejects non-two-robot modes, and forcing it would wedge A/B nodes (the
-	// pair_release trap documented in the sim-traps memory).
-	// A CONSUME NODE GETS ITS FORM FILLED IN ON THIS PATH TOO. The two-robot check
-	// above routes the PAIR MECHANISM, which is genuinely two-robot-only; the
-	// disposition is not, and used to be reachable only through it. See
-	// consumeDisposition for the run that cost — a single_robot consume node whose
-	// carriers left unsettled and never came back as empties.
-	//
-	// Produce keeps the blank disposition it has always sent here; the note above
-	// on why two-robot produce is routed to the pair path applies unchanged.
+	// Two-robot swaps release through the per-node door (releaseAsPair), the
+	// one an operator's RELEASE button uses; sequential and single-robot modes
+	// stay per leg (ReleaseStagedOrders rejects them). A consume node's
+	// disposition is declared on both paths (consumeDisposition); produce sends
+	// a blank one here.
 	disp := ReleaseDisposition{}
 	if order, err := op.e.db.GetOrder(orderID); err == nil && order != nil && order.ProcessNodeID != nil {
 		if _, _, claim, lerr := loadActiveNode(op.e.db, *order.ProcessNodeID); lerr == nil && claim != nil &&
@@ -960,37 +763,11 @@ func (op *simOperator) release(orderID int64, whenDone bool) {
 	op.e.logFn("[sim] operator auto-release order %d (swap-ready)", orderID)
 }
 
-// consumeDisposition returns the disposition a real operator would declare for
-// the carrier leaving a CONSUME node, and whether this node is a consume node at
-// all. It lives outside releaseAsPair because the ANSWER IS NOT ABOUT ROBOTS: it
-// is a property of what is physically left in the bin, and both release paths owe
-// it.
-//
-// ── WHY THIS IS SHARED, AND WHAT IT COST TO BE UNSHARED ───────────────────
-//
-// Core settles a count at RELEASE and nowhere else (SyncOrClearForReleased writes
-// uop 0 and the released_empty / released_underpack audit row). A release that
-// sends a blank disposition leaves the departing carrier's count unsettled and its
-// manifest untouched, so the carrier rides into the pool still labelled — and a
-// labelled carrier never satisfies EmptyCarrierWhere's blank-payload_code test
-// again. It is empty, and invisible.
-//
-// This logic used to sit inside releaseAsPair, which is reached only when
-// claim.SwapMode.IsTwoRobot(). That gate is correct FOR THE PAIR MECHANISM —
-// ReleaseStagedOrders rejects non-two-robot modes and forcing it wedges A/B nodes
-// — but the disposition rode along with it, so every single-robot and sequential
-// consume node kept sending a blank form.
-//
-// MEASURED, demo.yaml 2026-08-31. ALN_003 (WELD-2, PANEL-B) is the plant's only
-// single_robot CONSUME node, and PANEL-B is the payload that rides STANDARD-SM.
-// Eleven SM carriers ended a run all labelled, ZERO manifest-clear operations in
-// the whole run, and PRESS-2 dead waiting for an empty that could not exist. The
-// fixture's answer was to bolt an unloader onto PANEL-B purely to wipe labels —
-// which, because a drain window must be handed a FULL carrier, then destroyed 450
-// UOP of PANEL-B in 81 sim-minutes while WELD-2 got none.
-//
-// A real operator declares what is PHYSICALLY there, so the sim reads the carrier
-// and declares the same thing:
+// consumeDisposition returns the disposition a person would declare for the
+// carrier leaving a consume node, and whether the node is one. Both release
+// paths ask it: Core settles a count only at release, and a blank disposition
+// leaves the carrier labelled, so it never reads as an empty again.
+// Scar: edge-engine-sim-consume-disposition-unshared
 //
 //	tracked <= 0  -> RELEASE UNDERPACK. The carrier is empty; the tracked count
 //	                 disagreeing (negative, from an over-count) is exactly what
@@ -1007,10 +784,8 @@ func (op *simOperator) release(orderID int64, whenDone bool) {
 //	                 with its count and manifest intact, which is what makes it
 //	                 re-sourceable oldest-first.
 //
-// PRODUCE is deliberately NOT handled here. The per-leg path's produce-role branch
-// skips manifest sync (see the caller's note on why two-robot produce is routed to
-// the pair path instead), and sequential A/B produce nodes stay per-leg on purpose.
-// Declaring capture_lineside for them is a separate change with separate evidence.
+// Produce is not handled here: the per-leg path's produce branch skips the
+// manifest sync, and sequential produce nodes stay per leg.
 func (op *simOperator) consumeDisposition(nodeID int64) (ReleaseDisposition, bool) {
 	node, _, claim, err := loadActiveNode(op.e.db, nodeID)
 	if err != nil || claim == nil || claim.Role != protocol.ClaimRoleConsume {
@@ -1027,20 +802,17 @@ func (op *simOperator) consumeDisposition(nodeID int64) (ReleaseDisposition, boo
 		disp.Mode = DispositionReleaseUnderpack
 	case ferr == nil && b.Occupied && b.PayloadCode != "" && !op.changingOver(node) &&
 		b.UOPRemaining <= op.linesidePullAt(b.PayloadCode, claim.UOPCapacity):
-		// THE FLOOR'S PULL (owner, 2026-10-10): the last few parts go into the
-		// lineside bucket and the bin is released empty, so the weld runs on the
-		// bucket through the exchange. The capture door is the HMI's: the pile
-		// gains the remainder and the bin's capture_reduction takes it to 0.
+		// The floor's pull: the last few parts go into the lineside bucket and
+		// the bin is released empty, so the weld runs on the bucket through the
+		// exchange. The capture door is the HMI's: the pile gains the remainder
+		// and the bin's capture_reduction takes it to 0.
 		disp.Mode = DispositionCaptureLineside
 		disp.LinesideCapture = map[string]int{b.PayloadCode: b.UOPRemaining}
 	case ferr != nil:
-		// A HARNESS-FIDELITY HAZARD, NOT A PRODUCTION ONE, and it is worth a line
-		// because of what it turns into. The default is SendPartialBack, which
-		// returns the carrier LABELLED — and a labelled carrier never satisfies
-		// EmptyCarrierWhere's blank-payload test again, so it is empty and
-		// invisible. A telemetry blip during a soak run therefore shrinks the
-		// empty pool by one, permanently, and reads afterwards exactly like the
-		// carrier famine somebody would be running the soak to diagnose.
+		// A sim-harness hazard, not a production one: the default,
+		// SendPartialBack, returns the carrier labelled, so a telemetry
+		// blip shrinks the empty pool by one for good and reads like a
+		// carrier famine.
 		op.e.debugFn("sim-operator: node %s — the floor's count unread (%v), defaulting to send-partial-back; "+
 			"the carrier returns labelled and leaves the empty pool",
 			node.CoreNodeName, ferr)
@@ -1068,28 +840,15 @@ func (op *simOperator) linesidePullAt(payload string, claimCap int) int {
 	return (pack*pct + 99) / 100
 }
 
-// releaseAsPair pushes the operator's RELEASE BUTTON for the node this order
-// belongs to, rather than releasing this one leg.
-//
-// ── WHY THIS IS A SEPARATE PATH AND NOT A TIDIER SPELLING ────────────────
-//
-// ReleaseOrderWithLineside is the per-ORDER API door; ReleaseStagedOrders is
-// the per-NODE one, and it is the only thing an operator can actually press.
-// Everything the pair path owns has no sim coverage while the per-leg path is
-// the only one that runs: the lift hold on a placing leg while its sibling is
-// still coming, the press paperwork, the intent a not-yet-moving leg is held
-// with, and the disposition split that gives the evac leg the operator's
-// choice and the supply leg a bare one.
-//
-// THE DISPOSITION IS COMPUTED, not blank. A blank disposition is what the
-// per-leg path sends, and it is exactly what makes the U1 side-cycle trigger
-// dormant — the trigger fires on capture_lineside, so a sim that always sends
-// "" can never observe it. A produce node's operator is declaring a full bin,
-// which is capture_lineside; anything else releases without saying what
-// happened to the material. This is NOT what a station posts: the HMI's
-// produce RELEASE is a bare body (releasedFullBody in operator-release.js),
-// which never fires U1, so a sim run sees full-ins at the unloaders that a
-// plant's station releases do not order.
+// releaseAsPair presses the operator's RELEASE button for the node this order
+// belongs to (ReleaseStagedOrders, the per-node door) rather than releasing one
+// leg, so the sim covers what only the pair path owns: the lift hold on a
+// placing leg while its sibling is still coming, the press paperwork, the
+// intent a held leg carries, and the disposition split (the evac leg gets the
+// operator's choice, the supply leg a bare one). A produce node declares
+// capture_lineside, so the U1 side-cycle trigger can fire; a station's produce
+// RELEASE is a bare body (releasedFullBody in operator-release.js), so a sim
+// run sees full-ins at the unloaders that a plant's releases do not order.
 func (op *simOperator) releaseAsPair(orderID int64) {
 	order, err := op.e.db.GetOrder(orderID)
 	if err != nil || order == nil || order.ProcessNodeID == nil {
@@ -1124,24 +883,11 @@ func (op *simOperator) releaseAsPair(orderID int64) {
 // loader/unloader action + delay, or ok=false when the node isn't an
 // active-pull manual_swap loader/unloader the sim operator should drive.
 func (op *simOperator) classifyFromClaim(nodeID int64) (time.Duration, string, func() error, bool) {
-	// THE ENGINE METHOD, NOT THE PACKAGE FUNCTION, and the difference is a whole
-	// class of loader.
-	//
-	// This called the package-level loadActiveNode, which returns claim == nil for
-	// any node without a per-style style_node_claim — and a CORE-OWNED loader
-	// window has none by design. That is the entire point of the Core-owned loader
-	// refactor: Core owns the loader, and the edge operates its windows without a
-	// per-style claim. The Engine method exists precisely to synthesize a
-	// manual_swap claim for those nodes (operator_helpers.go synthLoaderClaim).
-	//
-	// So every Core-owned loader window was invisible to the sim operator: a bin
-	// delivered to one was never LOADed, and nothing else was going to do it. On
-	// lane-stress that is PLK_W1 and PLK_W2, the two windows of the shared BRKT
-	// loader — a whole payload's supply, with no operator behind it.
-	//
-	// A human at the HMI was never affected, because the HMI's load path already
-	// goes through the Engine method. Only the headless operator, which is the
-	// only operator a soak has.
+	// The Engine method, not the package function: it synthesizes a
+	// manual_swap claim for a Core-owned loader window (synthLoaderClaim),
+	// which has no per-style claim, so the sim LOADs those windows as the HMI
+	// does.
+	// Scar: edge-engine-sim-core-owned-loader-invisible
 	node, runtime, claim, err := op.e.loadActiveNode(nodeID)
 	if err != nil || node == nil || claim == nil {
 		return 0, "", nil, false
@@ -1189,26 +935,12 @@ func (op *simOperator) fullOnPart(coreNode string) string {
 	return domain.StageTwoPartCodes(parts, protocol.ClaimRoleConsume)[0]
 }
 
-// loadBin synthesizes a single-item manifest from the claim's payload + capacity
-// (a human operator scans a card; the sim just fills the configured payload).
-//
-// BOTH FIELDS FALL BACK, because a Core-owned loader's claim is SYNTHESIZED and
-// carries neither. SynthClaim supplies the six facts Core owns — role, swap
-// mode, allowed payloads, inbound source, outbound destination, auto-confirm —
-// and PayloadCode and UOPCapacity are not among them, so a loader window with no
-// stored style_node_claim reads payload "" and capacity 0. LoadBin refuses a
-// blank payload outright ("no payload code specified"), which would have stopped
-// the sim's loaders the moment their stored claims were quarantined.
-//
-// The fallbacks are the right authorities rather than convenient ones. The
-// payload comes from the claim's ALLOWED set, which SynthClaim scopes to this
-// node — a dedicated home carries only its own pinned part, a shared window the
-// whole set — so it is the same list the load gate accepts and the same card an
-// operator would be shown. The capacity comes from payload_catalog, which is the
-// Edge's mirror of Core's payload definitions and where a part's standard pack
-// actually lives; claim.UOPCapacity is a per-cell policy number that a loader
-// window has no business owning. A stored claim that carries its own values
-// still wins, so nothing about a robot-served cell changes.
+// loadBin loads the claim's payload at its capacity, with a one-item manifest
+// (a person scans a card; the sim fills the configured payload). A Core-owned
+// loader's synthesized claim carries neither, so each falls back: the payload
+// to the first of the claim's allowed set (SynthClaim scopes it to this node,
+// the list the load gate accepts), the capacity to payload_catalog's standard
+// pack, else 1. A stored claim's own values win.
 func (op *simOperator) loadBin(nodeID int64, claim *processes.NodeClaim) error {
 	payload := claim.PayloadCode
 	if payload == "" {
@@ -1237,18 +969,10 @@ func (op *simOperator) loadBin(nodeID int64, claim *processes.NodeClaim) error {
 
 // clearedLabelledAtZero is what a trained person at the loader does with a
 // carrier that came back labelled but reading 0: confirm it is empty, CLEAR it,
-// then load. LOAD refuses such a carrier and tells the operator to clear it,
-// because no outbound move is coming: Core will not send a carrier with no
-// units and the loader will not fill one with a label (the SHIM loop,
-// RULINGS-C2b-rebase6-and-loader-orphan §3, ruling a).
-//
-// A LABELLED CARRIER WITH UNITS IS NEVER CLEARED: it is stock, and it waits for
-// its outbound move as before. The read happens only after a refused load, so a
-// load that succeeds costs nothing more.
-//
-// AN ACTING READ: the board shows the carrier labelled and holding no parts
-// (its row in the Edge's copy of the bins feed: a part, not stocked), and the
-// person acts on that; the CLEAR it taps decides as any CLEAR does.
+// then load (LOAD refuses such a carrier: no outbound move is coming). A
+// labelled carrier with units is stock and is not cleared. The read, the
+// board's row as a person reads it, happens only after a refused load.
+// PIN: TestSimOperator_ClearsAndLoadsALabelledCarrierAtZero, TestSimOperator_NeverClearsALabelledCarrierWithUnits
 func (op *simOperator) clearedLabelledAtZero(nodeID int64) bool {
 	node, err := op.e.db.GetProcessNode(nodeID)
 	if err != nil || node == nil {

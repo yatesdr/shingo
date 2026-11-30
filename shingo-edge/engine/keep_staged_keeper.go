@@ -16,55 +16,29 @@ import (
 	"shingoedge/store/processes"
 )
 
-// keep_staged_keeper.go — the keeper of a keep-staged spot.
-//
-// ONE DECISION, ONE OWNER. What a spot needs is decided by decideSpot
-// (keep_staged_spot.go), and only the keeper asks it: the level sweep, for every
-// keep-staged line, idle ones included, so a spot is topped up without anyone
-// pressing anything; and the end of any order of the line, a pickup at the spot,
-// or the spot's row changing in the bins copy, at once instead of at the next
-// sweep; a pass the cell's held lock turns away runs once the cell is free,
-// unless a changeover start or cancel deciding the spot drops it (keepSpot). A
-// REQUEST does not: it asks only for the line, taking the spare when one stands
-// and the market's carrier when none does (requestClaim), so cancelling what a
-// REQUEST made leaves nothing of the spot's behind (a plant's line, 2026-10-08:
-// a refill created with each request outlived the request's cancel and took the
-// carrier it freed).
-//
-// It replaced a floor that ran only while a swap waited at Core and assumed that
-// swap would lift a spare. A swap planned before the spot was kept never does:
-// it stages its own carrier ON the spot. At that line (2026-10-08) the floor
-// sent the bin standing there back to a source the swap's own carrier held and
-// queued two refills behind both, and re-created all three on each of five
-// cancels. The keeper reads the legs' steps instead of assuming them, orders
-// nothing while a leg still drops onto the spot, and stops on a cancel.
-//
-// COST. One indexed read of the line's orders (ListKeptSpotRows) and, unless the
-// rows alone settle it (paused, or a leg dropping onto the spot), the spot's row
-// from the bins table (memory), per keep-staged line per sweep.
+// keep_staged_keeper.go: the keeper of a keep-staged spot. One decision, one
+// owner: what a spot needs is decideSpot's (keep_staged_spot.go), and only the
+// keeper asks it, from the level sweep for every keep-staged line, idle ones
+// included, and at once on the end of any order of the line, a pickup at the
+// spot, or the spot's row changing in the bins copy. A REQUEST asks only for
+// the line (requestClaim), so cancelling what it made leaves nothing of the
+// spot's behind. The keeper reads the legs' steps rather than assuming them,
+// orders nothing while a leg still drops onto the spot, and stops on a cancel.
+// Its cost is one indexed read of the line's orders (ListKeptSpotRows) and,
+// unless the rows settle it, the spot's row from the bins table, per sweep.
+// PIN: TestArch_RefillSpotHasOneCaller
 
 // keepSpot runs the keeper for one keep-staged line; trigger names what asked
-// (keeperSweep, keeperOrderEnd, keeperLift, keeperBinsCopy, keeperResume).
-//
-// TRY, NEVER WAIT, HERE. A held lock is another door deciding this cell now (a
-// request, a changeover start or cancel, a save, among others), and its
-// decision may not cover the spot: a REQUEST orders nothing for it (above), and
-// a holder that read the bins copy before its change decided from the old one.
-// The order-end kick runs inside the completion cascade, which events deliver
-// synchronously: a changeover start or cancel aborting under the lock reaches
-// here on its own goroutine, and the bins copy's wake arrives on the one inbound
-// goroutine. So a pass that meets a held lock waits for nothing: it is marked
-// for the line (markKeeper), and the keeper's worker runs it once the cell is
-// free, from the rows as they stand then (drainKeeperMarks). A changeover start
-// or cancel drops, as it lets go, the marks on the spots its own decision covers
-// (letGoDecided); for those the next decision point re-asks, at the latest the
-// next level sweep (demandReconcileInterval, 60 s), as it did for every pass a
-// held lock turned away until 2026-11-25 (docket B6). Pinned by
-// TestKeepStagedOneOwner_TheCopyCatchingUpIsADecisionPoint and
-// TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots.
-//
-// Every run records the line as keeping the spot (keptSpotLines), so the spot's
-// row changing in the bins copy runs it again (keepSpotsOnBinsChange).
+// (keeperSweep, keeperOrderEnd, keeperLift, keeperBinsCopy, keeperResume). It
+// tries the cell's lock and never waits: a held lock is another door deciding
+// the cell, whose decision may not cover the spot, and the order-end kick runs
+// inside the completion cascade. A pass that meets a held lock is marked
+// (markKeeper) and run once the cell is free (drainKeeperMarks); a changeover
+// start or cancel drops the marks on the spots its own decision covers as it
+// lets go (letGoDecided), and the next decision point re-asks. Every run
+// records the line as keeping the spot (keptSpotLines), so the spot's row
+// changing in the bins copy runs it again (keepSpotsOnBinsChange).
+// PIN: TestKeepStagedOneOwner_TheCopyCatchingUpIsADecisionPoint, TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots
 func (e *Engine) keepSpot(node *processes.Node, claim *processes.NodeClaim, trigger string) {
 	spot := spotNode(claim)
 	if node == nil || spot == "" {
@@ -211,15 +185,12 @@ func (q *keeperQueue) takeWhere(hit func(m keeperMark) bool) []keeperMark {
 
 // drainKeeperMarks runs every marked keeper pass, the oldest mark's cell first.
 // It takes the cell's lock with a wait and only then the cell's marks, so a
-// mark a changeover start or cancel holding the cell drops as it lets go
-// (letGoDecided) is never one it runs; for each it reads the line again and
-// runs the same pass as keepSpot (runMarked), deciding from the rows as they
-// stand once the cell is free. A pass turned away while this runs is marked
-// again and run in turn. It is the worker's whole job and the door a test
-// calls; no clock paces it. On a stopping engine it leaves what is left: the
-// marks are memory, and the next start's first sweep runs every kept line.
-// Pinned by TestKeepStagedOneOwner_TheCopyCatchingUpIsADecisionPoint and
-// TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots.
+// mark a changeover start or cancel drops as it lets go (letGoDecided) is never
+// one it runs; each runs as keepSpot's pass (runMarked) on the rows as they
+// stand then. A pass turned away meanwhile is marked again. It is the worker's
+// whole job and the door a test calls; no clock paces it. A stopping engine
+// leaves its marks (memory); the next start's first sweep runs every kept line.
+// PIN: TestKeepStagedOneOwner_TheCopyCatchingUpIsADecisionPoint, TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots
 func (e *Engine) drainKeeperMarks() {
 	for !e.stopping() {
 		cell, ok := e.keeper.oldestCell()
@@ -252,16 +223,13 @@ func (e *Engine) runMarked(m keeperMark) {
 
 // letGoDecided is a changeover start's or cancel's let-go of the cells it held
 // (what names it, for the log): first it drops the keeper's marks on the spots
-// its own decision covers, each spot with the lines that keep or kept it there
-// (spotChange's keeper and leaver), then it releases the cells' locks (unlock).
-// The drop comes first, so the worker, which takes a cell's marks only holding
-// the cell's lock (drainKeeperMarks), never runs one of them. A mark on any
-// other spot of a cell it held stays and is run. Docket B6, R77: run as the
-// cancel let go, the passes its own aborts turned away ordered refills the
-// moment it returned, ahead of the landing of its flown return
-// (TestScenario_KeepStagedCell_CallChangeoverCancel, red so on 2026-11-24); a
-// start's would order, as it returns, the refill it leaves to the keeper.
-// Pinned by TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots.
+// its own decision covers, each with the lines that keep or kept it (spotChange's
+// keeper and leaver), then it releases the cells' locks (unlock), so the worker,
+// which takes a cell's marks only under its lock, never runs one of them. A
+// mark on any other spot stays. Run as the cancel lets go, the passes its own
+// aborts turned away would order refills ahead of the landing of its flown
+// return.
+// PIN: TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots, TestScenario_KeepStagedCell_CallChangeoverCancel
 func (e *Engine) letGoDecided(what string, processID int64, spots []spotChange, unlock func()) {
 	covered := map[keeperCellSpot]bool{}
 	for _, ch := range spots {
@@ -379,24 +347,15 @@ func isSpotReturn(o *domain.Order, c *processes.NodeClaim) bool {
 
 // spotPause is the keeper's stop, decided from the rows: the sentence when the
 // line's newest keep-staged order (a refill or a return) ended cancelled,
-// failed or skipped and nothing has re-armed it since, blank otherwise.
-//
-// ANY CANCEL STOPS IT. Core fails a plain order for a structural reason
-// (congestion waits), so re-creating it each sweep would be a failure on a
-// timer, and a cancel is someone saying stop; the Edge does not record who
-// cancelled, and does not need to. What re-arms it: an order of the line created
-// after the end, a save of the claim, or the line's resume stamp (resumed),
-// which the board's RESUME, a REQUEST and a changeover START all write. A START
-// writes it because its own orders cannot be relied on to: they are created in
-// the second its aborts were written, and read as neither before nor after
-// (rearmKeptLines). The pause itself is not stored; it survives a restart
-// because the rows do.
-//
-// A RESUME IN THE CANCEL'S OWN SECOND RE-ARMS; NOTHING ELSE DOES. The Edge
-// stamps its rows to the second, so a stamp written in the second the refill
-// was cancelled reads as neither before nor after it. The resume stamp is only
-// ever a person saying go, so the tie goes to it. An order or a claim save in
-// that second could equally have come first, so it has to be strictly later.
+// failed or skipped and nothing has re-armed it since, blank otherwise. Any
+// cancel stops it: a cancel is someone saying stop, and Core fails a plain order
+// for a structural reason. An order of the line created after the end, a save
+// of the claim, or the line's resume stamp (the board's RESUME, a REQUEST and a
+// changeover START write it; rearmKeptLines) re-arms it. Rows are stamped to
+// the second, so a resume in the cancel's own second re-arms (it is a person
+// saying go), and an order or a save must be strictly later. Not stored: the
+// rows survive a restart.
+// PIN: TestSpotPause_FromTheRows
 func spotPause(rows []domain.Order, c *processes.NodeClaim, resumed *time.Time) string {
 	var last *domain.Order
 	var rearmed time.Time
@@ -440,8 +399,7 @@ func spotPause(rows []domain.Order, c *processes.NodeClaim, resumed *time.Time) 
 // tap that meets the cell being decided marks the pass, and the keeper's worker
 // runs it once the cell is free (keepSpot); a changeover start or cancel
 // deciding the spot drops it as it lets go, and the stamp stands for the
-// keeper's next pass. Until 2026-11-25 such a tap said it worked and did nothing
-// (docket B6).
+// keeper's next pass.
 func (e *Engine) ResumeKeepStaged(nodeID int64) error {
 	node, err := e.db.GetProcessNode(nodeID)
 	if err != nil || node == nil {
@@ -500,15 +458,9 @@ func (e *Engine) KeepStagedNote(line string) string {
 // when the incoming style does not claim it, and the start sent its spare
 // back); the active claim otherwise. targetStyleID is the changeover's incoming
 // style, 0 when none is armed; incoming reads that style's claim on the line.
-//
-// ONE OWNER THROUGH A CHANGEOVER. The keeper is the only thing that refills a
-// spot, and it keeps doing so while a changeover runs, for the claim the line
-// is changing to. Its own guards cover the window: a leg still bringing a
-// carrier to the spot holds it (legDropsOnSpot), nothing is ordered ahead of a
-// lift, and it only tries the cell's lock, which a start or a cancel holds while
-// it decides, and a pass that lock turns away is theirs to drop as they let go
-// (letGoDecided). The changeover row exists only from START, so a changeover
-// that is armed has started.
+// The keeper refills through a changeover for the claim the line is changing
+// to; its guards cover the window (legDropsOnSpot, no order ahead of a lift,
+// and a try of the cell's lock). The changeover row exists only from START.
 func keptFor(active *processes.NodeClaim, targetStyleID int64, incoming func(styleID int64) *processes.NodeClaim) *processes.NodeClaim {
 	if targetStyleID == 0 {
 		return active
@@ -560,25 +512,13 @@ type keptSpotLine struct {
 }
 
 // keepSpotsOnBinsChange runs the keeper again for every line it has run for
-// whose spot's row in the bins copy just changed (EventNodeBinsUpdated).
-//
-// THE COPY CATCHES UP AFTER THE ORDER MESSAGE. The keeper decides from the bins
-// copy, and Core's push of a bin's move travels apart from the message that ends
-// or lifts the order that moved it, so a kick can read the copy a moment before
-// the push lands. Deciding from the bin that has just left, it orders nothing:
-// the spare a return took reads as a wrong bin standing, the spare a leg lifted
-// as the right one. With nothing to run the keeper when the push landed, the
-// spot waited for the next sweep, a minute: in CI run 42888523152 (2026-11-10,
-// integration KSR produce/two_robot_press_index/e) the changeover's B fetch
-// never came, and holding the scenario's push back until the messages are
-// delivered failed 18 of its 56 subtests, every sequential and press moment
-// that waits for B after the spare's return. Do not drop this wake while the
-// keeper reads the copy and the copy travels apart from the order messages.
-// Pinned by TestKeepStagedOneOwner_TheCopyCatchingUpIsADecisionPoint.
-//
-// Only lines the keeper has run for since start: a spot it has not decided
-// since has no decision to correct, and the first sweep runs every kept line. A
-// line that no longer keeps the spot (lineKeeping) is forgotten.
+// whose spot's row in the bins copy just changed (EventNodeBinsUpdated). Core's
+// push of a bin's move travels apart from the message that ends or lifts its
+// order, so a kick can decide from the copy a moment before the push lands;
+// this wake corrects it, and should stay while the keeper reads the copy and
+// the copy travels apart. Only lines the keeper has run for since start; a line
+// that no longer keeps the spot (lineKeeping) is forgotten.
+// PIN: TestKeepStagedOneOwner_TheCopyCatchingUpIsADecisionPoint
 func (e *Engine) keepSpotsOnBinsChange(nodes []string) {
 	changed := make(map[string]bool, len(nodes))
 	for _, n := range nodes {
@@ -636,40 +576,15 @@ func (e *Engine) spotClaimAt(node *processes.Node) *processes.NodeClaim {
 }
 
 // returnUnwantedLanding sends a refill's bin straight back when it lands on a
-// spot nobody keeps it for.
-//
-// THE LINE'S OWN BIN, NOT A JUDGEMENT ABOUT A STRANGER. It acts only on a refill
-// this line ordered, judged by what the Edge ordered and not by a read; a bin
-// that reached the spot any other way is left where it stands (decideSpot). The
-// keeper orders refills only for the claim the spot is kept for (keptFor), so in
-// practice this is a keeper refill for a changeover's incoming claim, ordered
-// behind a leg's lift, that outlived the changeover's cancel.
-//
-// A refill already with the fleet cannot be cancelled, so it lands, possibly
-// after the last decision about its spot: a changeover cancelled while the
-// incoming style's refill was flying leaves that style's bin on a spot the
-// staying style keeps. A decision point reads the spot only when one runs, and
-// a swap waiting at Core for its spare does not run one; Edge does know, with
-// no read, what it ordered. It judges the landing by the refill's part and
-// role, not by the carrier: it has no read of the bin to judge a carrier by.
-//
-// "Wanted" is judged against the claim the spot is kept for now (keptFor). The
-// bin is wanted when that claim keeps this spot for the refill's part and role;
-// a refill for the incoming style landing before cutover stays. Otherwise it
-// goes back by a plain move to the refill's own source, carrying the refill's
-// part, an empty untagged. Only on a keep-staged spot of this line: a plain
-// retrieve to any other node is not this code's to undo.
-//
-// One return per bin: none is made while a live return from the spot exists,
-// and the request, floor and changeover reconciles count a live return as the
-// spare leaving. That check reads the line's live rows once, only when a landing
-// is unwanted; the cascade has already read the order, the node and the claim.
-//
-// Under the cell's prime lock, taken with a wait: a refill lands from Core's
-// confirm on the messaging goroutine, never inside a section that holds a
-// cell's lock. Those abort orders and do not confirm them, and a changeover
-// cancel's aborts do not reach the changeover's completion, which confirms
-// (handleOrphanedTaskOrderCompleted leaves the cancel's tasks alone).
+// spot nobody keeps it for: only a refill this line ordered, judged by what the
+// Edge ordered (the refill's part and role against keptFor's claim now), never
+// by a read; a bin that came any other way is decideSpot's. In practice it is a
+// keeper refill for a changeover's incoming claim that outlived the cancel. It
+// goes back by a plain move to the refill's own source, carrying its part (an
+// empty untagged), one per bin (none while a live return from the spot
+// exists), only on this line's keep-staged spot. Under the cell's prime lock,
+// with a wait: a refill lands from Core's confirm on the messaging goroutine,
+// never inside a section that holds a cell's lock.
 func (e *Engine) returnUnwantedLanding(ctx *orderCompletionCtx) {
 	o := ctx.order
 	keeper := ctx.SpotClaim()

@@ -305,7 +305,7 @@ func (e *Engine) releaseNodeInternal(nodeID int64, qty int64, overrideRemainingU
 // fallback claim, the changeover evacuation of a fanned-out press position
 // (door 4): a position owns changeover work but has no claim row under its own
 // name. The fallback is used only when the node resolves no claim of its own.
-// No door passes one since the hand-walked Evacuate button went (brief J J2).
+// No door passes one since the hand-walked Evacuate button went.
 //
 // ── THIS DOOR IS NOT LINE-PULL GUARDED, AND THAT IS DELIBERATE ────────────
 //

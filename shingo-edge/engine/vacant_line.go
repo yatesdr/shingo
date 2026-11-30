@@ -86,7 +86,7 @@ const (
 func (a binAnswer) bin() bool { return a != binNone }
 
 // binOnNode is the one answer to "is there a bin on this node", REQUEST's and
-// START's (brief M, M6.2; the owner's rulings 2026-11-28), three ways
+// START's, three ways
 // (binAnswer): a bin when this Edge recorded a landing there within
 // landingSettle (landedHere), else Core's record as both doors read it
 // (coreRecordAt over binsForDecision, then recordKnownNodesOnly). A name the
@@ -98,7 +98,7 @@ func (a binAnswer) bin() bool { return a != binNone }
 // through nodeStateAt (NodeState.Empty and Answered, NodeState.answer). The
 // Edge's own seat (NodeState.Seat) is not this answer: it says empty from the
 // operator's produce RELEASE, before the robot lifts, and keeps saying it after
-// a bin is set down by hand or by a move made in Core. Pinned by
+// a bin is set down by hand or by a move made in Core. PIN:
 // TestBinOnNode_IsTheRequestsAnswer.
 func binOnNode(record map[string]binAnswer, name string, runtime *processes.RuntimeState, now time.Time) binAnswer {
 	if landedHere(runtime, now) {
@@ -216,7 +216,7 @@ func (r Readiness) Count() int { return len(r.Clear) + len(r.Prime) }
 //   - a wrong carrier (wrongCarrier): cleared off, then a carrier brought,
 //     unless a leg is placing there, which a clear would collide with;
 //   - a right carrier, or one the table could not identify: nothing. Unknown
-//     builds the swap, and Core queues it (owner, round 4): a Wait here would
+//     builds the swap, and Core queues it: a Wait here would
 //     stop the press on a Core blip.
 //
 // Pure. occupancy is the request's occupancy map (a name missing or not known
@@ -259,7 +259,7 @@ func chainReadiness(claim *processes.NodeClaim, occupancy map[string]bool, deck 
 //     type, tops & bottoms, another part, or the part's carrier counted at
 //     nothing. The index takes stock of the part alone (binresolver.StockOnly).
 //     A partial of the part is kept: Core feeds consume partials and the press
-//     runs the next FIFO bin, half full or full (owner, round 4 Q3).
+//     runs the next FIFO bin, half full or full.
 func wrongCarrier(claim *processes.NodeClaim, row protocol.NodeBinsRow) bool {
 	switch {
 	case row.Bare:

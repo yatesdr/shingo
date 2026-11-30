@@ -405,7 +405,7 @@ func (e *Engine) stopping() bool {
 
 // wakeIntents asks the worker to re-plan a node's held intents. On a stopped
 // engine it does nothing: the intents are rows, and the next start's boot
-// sweep wakes every node that holds one (startIntentWorker). Pinned by
+// sweep wakes every node that holds one (startIntentWorker). PIN:
 // TestIntentWorker_AStoppedEngineReleasesNothing.
 func (e *Engine) wakeIntents(nodeID int64, why string) {
 	if e.stopping() {
@@ -481,7 +481,7 @@ const intentFloor = 15 * time.Second
 // startIntentWorker runs the worker goroutine, the 15 s floor, and the boot
 // sweep of every node holding an intent. Both goroutines run on the engine's
 // group and leave on the stop channel, and Stop waits for them (the worker's
-// leaving is pinned by TestIntentWorker_AStoppedEngineReleasesNothing, the
+// leaving is PIN: TestIntentWorker_AStoppedEngineReleasesNothing, the
 // wait by TestEngineStop_WaitsForTheLoopsStartLaunched). Until 2026-11-24
 // neither left, and a stopped engine went on releasing held legs from its
 // floor (docket B5; in the scenario rig, where a stopped engine shares its

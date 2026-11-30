@@ -1,4 +1,4 @@
-// flow_setup_check.go — the setup check (brief J, J4): a line whose old cart
+// flow_setup_check.go — the setup check: a line whose old cart
 // can never be set down without a person, said while the line is set up, as a
 // note on the composer bar (flowWarnings' kind: a warning, never a refusal).
 
@@ -40,7 +40,7 @@ import (
 // loader's member, when the Edge holds no loader facts (absent data is never a
 // finding), and when the claim names no part. Pure: the loader store is the
 // in-memory snapshot, so the check reads nothing
-// (TestPreviewFlow_ReadsOncePerRequest). Pinned by
+// (TestPreviewFlow_ReadsOncePerRequest). PIN:
 // TestPreviewFlow_TheSetupCheck, and against Core's park by
 // TestScenario_SequentialLine_SwapsThroughItsOwnHome (integration).
 func noSpotFindings(d flowDraft, steady []SteadyCell, loaders LoaderStore) []domain.NodeFinding {

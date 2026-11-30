@@ -121,7 +121,7 @@ func nameSet[V any](m map[string]V) map[string]bool {
 // sends again. A snapshot that changed something fires EventNodeBinsUpdated
 // naming what; an identical re-send only moves the received time. The list
 // digest it answers is Core holding that watch list (heldByCore). Nothing is
-// written to SQLite (pinned by TestNodeBins_NoSQLiteWrite).
+// written to SQLite (PIN: TestNodeBins_NoSQLiteWrite).
 func (e *Engine) ApplyNodeBinsSnapshot(snap protocol.NodeBinsSnapshot) error {
 	if snap.Digest == "" {
 		return fmt.Errorf("node-bins snapshot carries no digest")
@@ -244,7 +244,7 @@ func (e *Engine) binWatchChanged() {
 // from the process nodes and the stored claims' places, so a node only an
 // unsaved draft names (a running style's new staging) is never asked about
 // by them, and a decision that waits for its row waits for ever (census F-85,
-// pinned by TestRunningMove_AStagingNoClaimNamesIsWatchedSoTheRetrySaves).
+// PIN: TestRunningMove_AStagingNoClaimNamesIsWatchedSoTheRetrySaves).
 func (e *Engine) watchAlso(names ...string) {
 	own := e.binWatchNames()
 	var add []string
@@ -267,7 +267,7 @@ func (e *Engine) watchAlso(names ...string) {
 // binWatchList is this Edge's watch list (binWatchNames) and its digest; ok
 // false when the digest cannot be computed (logged). Read by the bins family's
 // build and by the decision rule (actableCopy), never by a heartbeat or an
-// ack (pinned by TestOwned_EveryOwnedDigestIsInABuildOrASend).
+// ack (PIN: TestOwned_EveryOwnedDigestIsInABuildOrASend).
 func (e *Engine) binWatchList() (nodes []string, digest string, ok bool) {
 	nodes = e.binWatchNames()
 	digest, err := protocol.BinWatchDigest(nodes)
@@ -326,7 +326,7 @@ func heldWatchList(h ownedHeld) []string {
 // an older Core drops the subject as one it does not handle. A send that went
 // is recorded under the resend guard, so the first ack's own publish of the
 // same list is held back while this one is in flight; a failed send records
-// nothing, and the first ack asks as it always has. Pinned by
+// nothing, and the first ack asks as it always has. PIN:
 // TestBinWatch_PublishedAtBoot.
 func (e *Engine) PublishBinWatchAtBoot(publish func(*protocol.BinWatchList) error) {
 	row, _ := ownedRowOf(protocol.OwnedBinWatch)

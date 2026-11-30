@@ -24,16 +24,11 @@ import (
 )
 
 // changeoverBlockerFor renders the operator-facing sentence for one blocking
-// order. Each status names its own remedy, because "in flight" is the same
-// sentence for four different situations and only one of them is "wait, it is
-// coming" — an operator told that about a faulted order waits for a robot that
-// is not on its way.
-//
-// A staged order of a part the changeover replaces (partChanges: the incoming
-// style's claim at the node does not take its part) is a swap of the outgoing
-// part, staged before the new one was confirmed; released, it lands the
-// outgoing part, and the changeover's own leg then takes it away again — two
-// trips per position. Its remedy is Cancel (decision 49).
+// order. Each status names its own remedy, because "in flight" covers four
+// situations and only one is "wait, it is coming". A staged order of a part
+// the changeover replaces (partChanges: the entering style's claim at the node
+// does not take its part) would land the leaving part, which the changeover's
+// own leg then takes away again, so its remedy is Cancel.
 func changeoverBlockerFor(nodeName string, orderID int64, status protocol.Status, partChanges bool) string {
 	switch status {
 	case protocol.StatusStaged:
@@ -62,35 +57,15 @@ func carrierOnItsWay(nodeName string, orderID int64, status protocol.Status) str
 		"Wait for it to land, then start the changeover", nodeName, orderID, status)
 }
 
-// blockNodeSet is every node the changeover physically ACTS ON: the CHANGED diff
-// nodes, plus the indexed_over press-index positions.
-//
-// The positions are the Hopkinsville blind spot — the removed AbortNodeOrders sweep
-// missed orders 1249/1251 "only because it walks plan.diffs (the task nodes)"
-// while they were delivering to PLN_02 and PLN_05, and the gate that replaced it
-// inherited the same walk. A robot is physically traversing those positions, so
-// they block.
-//
-// SituationUnchanged NODES ARE NOT IN THIS SET, and this is a correction. They
-// were, on the claim that "a carrier moving toward an unchanged node of this
-// process is still a carrier the changeover will collide with." That is not
-// true: at an unchanged node the changeover does nothing — no evacuation, no
-// supply leg, no claim change — so a carrier landing there collides with
-// nothing. The claim went unchallenged while the gate read runtime pointers,
-// which almost never held those orders; keying the gate on destination made it
-// see them and turned every cell's ordinary production traffic into a reason a
-// changeover elsewhere in the process could not start.
-//
-// TestScenario_ReleaseIsChangeoverIndependent is the invariant, and it is a real
-// product requirement rather than a test artefact: an operator changing over
-// node A must not be blocked by a normal order in flight to node B.
-//
-// This makes the set equal to cancelNodeSet plus the positions — but they stay two
-// functions, because the positions are exactly what must never be cancelled.
-//
-// plan.participants, not ListChangeoverParticipants: the changeover row does not
-// exist yet when the gate runs (Create is below, the gate above it), so there is
-// no changeoverID to read by. The in-memory set is built in planChangeover.
+// blockNodeSet is every node the changeover physically acts on: the changed
+// diff nodes plus the indexed_over press-index positions, which a robot
+// traverses. Unchanged nodes are not in it: the changeover does nothing there,
+// so ordinary traffic to node B does not block a changeover at node A
+// (TestScenario_ReleaseIsChangeoverIndependent). It is cancelNodeSet plus the
+// positions, kept as two functions because the positions must never be
+// cancelled. It reads plan.participants: the changeover row does not exist yet
+// when the gate runs.
+// PIN: TestStartChangeover_RefusesWhileNodeHasOrderInFlight
 func blockNodeSet(plan *changeoverPlan) []string {
 	changed := make(map[string]bool, len(plan.diffs))
 	for _, d := range plan.diffs {
@@ -108,38 +83,22 @@ func blockNodeSet(plan *changeoverPlan) []string {
 			out = append(out, p.CoreNodeName)
 		}
 	}
-	// Every keep-staged spot either style names: a refill already with the fleet
-	// refuses START. It is the half of "nothing is coming to the spot when START
-	// decides it" that the cancel below cannot give (cancelNodeSet aborts the
-	// half not yet flown). A start that let one through would build its leg as a
-	// market swap staging on a spot a refill is about to land on, and the keeper
-	// waits for a leg that drops there: the two would hold each other for good.
-	// Pinned by TestKeepStagedChangeover_AFlyingRefillRefusesStart.
+	// Every keep-staged spot either style names: a refill already with the
+	// fleet refuses START, else the leg would stage on a spot a refill is
+	// about to land on and the two would hold each other.
+	// PIN: TestKeepStagedChangeover_AFlyingRefillRefusesStart
 	return append(out, keepStagedSpotNames(plan.fromClaims, plan.toClaims)...)
 }
 
-// cancelNodeSet is the CHANGED diff nodes and the keep-staged spots — deliberately
-// narrower than blockNodeSet, and they must stay two separately named functions.
-//
-// A spot is in it whether or not its line changes: a refill not yet with the
-// fleet is cancelled here, so that when START decides the spot nothing is
-// coming to it (blockNodeSet refuses one already flown). A refill still wanted
-// by a keep-staged claim is not lost: the keeper orders it again for the claim
-// the spot is kept for (keptFor) at its next decision point after START lets go
-// of the cell's lock, at the latest the next level sweep
-// (TestKeepStagedOneOwner_AStartThatAbortsARefillLeavesTheKeeperArmed). Not as
-// START lets go: the pass the cancelled refill's end asked for is turned away by
-// START's lock, and START drops it (letGoDecided,
-// TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots). Pinned by
-// TestKeepStagedChangeover_AQueuedRefillIsCancelledAtStart.
-//
-// Widening the BLOCK to a position is safe: it says "not yet", the operator presses
-// again. Widening the CANCEL to one is the Hopkinsville deadlock — and widening
-// it to a SituationUnchanged node is a second, quieter bug: the incoming style
-// still claims that payload at that node, so the order is still wanted and
-// cancelling it would starve the cell the changeover is meant to keep running.
-//
-// One shared variable here would be one edit away from either.
+// cancelNodeSet is the changed diff nodes and the keep-staged spots, narrower
+// than blockNodeSet. A spot is in it whether or not its line changes: a refill
+// not yet with the fleet is cancelled, so nothing is coming to the spot when
+// START decides it, and the keeper orders a refill still wanted again at its
+// next decision point after START lets go (START drops the pass the cancel's
+// end asked for, letGoDecided). Widening the cancel to a position deadlocks
+// the press's index legs; widening it to an unchanged node starves a cell the
+// entering style still feeds.
+// PIN: TestKeepStagedChangeover_AQueuedRefillIsCancelledAtStart, TestKeepStagedOneOwner_AStartThatAbortsARefillLeavesTheKeeperArmed, TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots
 func cancelNodeSet(plan *changeoverPlan) []string {
 	// And the keep-staged spots: a refill not yet with the fleet is cancelled
 	// rather than left to land a spare for the outgoing style, and to be counted
@@ -176,50 +135,16 @@ func changesNode(d ChangeoverNodeDiff) bool {
 	return d.Situation != SituationUnchanged || d.AlreadyDone || d.NothingToTake
 }
 
-// cancelPreDispatchAtParticipants cancels every PRE-DISPATCH order sitting at a
-// node this changeover touches, and returns the ids it terminated.
-//
-// An operator starting a changeover is direct communication that the line is
-// going a different direction. A pre-dispatch order has no carrier assigned, so
-// leaving it alive serves nobody: it survives the cutover holding a claim on the
-// outgoing style's payload, and eventually delivers material to a cell that
-// stopped running that style hours ago.
-//
-// WHY THIS IS SAFE WHERE THE SWEEP IT RESEMBLES WAS NOT. An AbortNodeOrders
-// sweep used to run here and was removed (8553178a) because it cancelled BY
-// NODE. On a press-index swap the in-flight legs are frequently carrying the
-// very empty carriers the changeover's own index legs are about to pick up, and
-// cancelling those mid-delivery leaves the index legs waiting for bins that are
-// never coming — a permanent deadlock (HK 2026-07-28: orders 1249/1251 escaped
-// it only by accident). This cancels BY STATUS, scoped to the statuses
-// protocol.ChangeoverStartActionFor calls Cancel, none of which can hold a
-// carrier. Same operation, different rule, and the rule is the entire difference.
-//
-// THE STATUS SET COMES FROM THE SHARED CLASSIFIER, NOT FROM IsPreDispatch. It
-// used to come from IsPreDispatch and that was the SNF2 defect of 30 July: that
-// predicate answers the fulfillment scanner's question ("is this a retryable
-// acquisition state"), which excludes submitted and acknowledged, and an order
-// sitting in either when a changeover started survived it. Two styles were then
-// live against one node. The classifier answers THIS question and the block gate
-// reads the same function, so the two halves cannot disagree about a status.
-//
-// NO LOADER CARVE-OUT, AND THERE MUST NOT BE ONE. Earlier revisions of this
-// design carried a swap-mode clause to spare threshold L1s and operator
-// REQUEST EMPTY orders. It was deleted rather than written: loaders do not
-// change over. domain.Loader carries no style, no active_style_id and no swap
-// mode; plan.diffs is built from style claims, so a loader node cannot enter the
-// set in the first place. The invariant is asserted in
-// TestChangeoverPlan_ParticipantsNeverContainALoaderNode — an assertion about
-// the node set, which is where the truth lives, rather than a special case here
-// that would quietly become load-bearing.
-//
-// Best-effort per order: one failure is logged and the rest proceed. A changeover
-// half-cleared is not worse than one not cleared at all, and refusing to start
-// over a single stuck abort would put the operator back where they were.
-//
-// live is the live orders START read once (ListActiveOrders), handed to SEND
-// BACK's step and to this; sendBack is the SEND BACK orders that step found
-// unmoved at a changing press's outside, aborted here with the rest, once.
+// cancelPreDispatchAtParticipants cancels every pre-dispatch order at a node
+// the changeover touches and returns the ids it terminated: such an order has
+// no carrier, and alive it would deliver the leaving style's part after the
+// cutover. It cancels by status (protocol.ChangeoverStartActionFor's Cancel
+// set, which the block gate reads too), never by node, because an in-flight
+// leg may carry the very carrier the changeover's index legs will lift.
+// Loaders need no carve-out: they do not change over, and no loader node enters
+// the participants. Best-effort per order. live is the live orders START read
+// once; sendBack is SEND BACK's unmoved orders, aborted here with the rest.
+// PIN: TestChangeoverStart_CancelsPreDispatchAtParticipant, TestChangeoverPlan_ParticipantsNeverContainALoaderNode, TestAcknowledgedAndSubmittedAreCancelledNotBlockedAndNotIgnored
 func (e *Engine) cancelPreDispatchAtParticipants(plan *changeoverPlan, live []domain.Order, sendBack []int64) []int64 {
 	c := e.newStartCancel()
 	for _, id := range sendBack {
@@ -334,23 +259,13 @@ func (c *startCancel) abort(orderID int64, why string) {
 }
 
 // cancelHeldLiftsAtChangingNodes cancels every live order that places no bin
-// at a node the changeover acts on and still has a lift ahead of it at a
-// changing node it has not been released towards (liftHeld), at any status up
-// to that release: not yet dispatched, dispatched, in transit, staged at its
-// wait. Its bin is still on the node, and the changeover's own swap there lifts
-// it; left alive, the two would lift one bin and the second would wait for
-// good. No robot holds that bin, so the cancel strands nothing. It returns the
-// ids it terminated.
-//
-// It runs after the gate has passed, so a START the gate refuses cancels none
-// of them: a robot waiting at a wait is not sent away for a changeover that
-// did not start. An order released towards its lift, or faulted before it, is
-// the gate's (nodesWithOrdersInFlight), and one whose lift is behind it is
-// neither's.
-//
-// A linked sibling goes with it only while the sibling is itself not yet
-// dispatched (BOTH LEGS OR NEITHER, as above). A sibling that places at a node
-// the changeover acts on and is with the fleet has refused START already.
+// at a node the changeover acts on and still has a lift ahead at a changing
+// node it is not yet released towards (liftHeld), at any status up to that
+// release, and returns the ids. Its bin is still on the node, and the
+// changeover's swap there lifts it; no robot holds it, so the cancel strands
+// nothing. It runs after the gate passes, so a refused START cancels none. An
+// order released towards its lift is the gate's (nodesWithOrdersInFlight). A
+// linked sibling goes with it only while it is itself not yet dispatched.
 func (e *Engine) cancelHeldLiftsAtChangingNodes(plan *changeoverPlan) ([]int64, error) {
 	changing, bin := changingNodeSet(plan), e.binAt(plan.process.ID)
 	if len(changing) == 0 {
@@ -416,30 +331,15 @@ func (e *Engine) clearCancelledRuntimeSlots(plan *changeoverPlan, seen map[int64
 	}
 }
 
-// nodesWithOrdersInFlight returns an operator-readable blocker per participating
-// node where LIVE CHOREOGRAPHY is still running. Empty means the changeover is
-// clear to start.
-//
-// The predicate is protocol.BlocksChangeoverStart, NOT !IsTerminal. IsTerminal
-// is derived from validTransitions, so its complement is eleven statuses, and
-// nine of them are not a carrier doing anything: a queued order has no bin
-// assigned, a delivered one has already landed and is waiting on a clerical
-// confirm, and acknowledged/submitted are Edge-lifecycle words the fleet never
-// emits. Blocking on those refused changeovers the operator was standing at the
-// line to run, and in the acknowledged case refused them PERMANENTLY — nothing
-// reaps that status and this HMI exposes no operator order cancel, so the only
-// exit was an Edge restart. See protocol.BlocksChangeoverStart for the set and
-// the Hopkinsville reasoning behind it.
-//
-// Reads the same two runtime pointers the old AbortNodeOrders sweep did
-// (ActiveOrderID, StagedOrderID) — the difference is entirely what we do with
-// them: report instead of cancel. Unchanged nodes are skipped; the changeover
-// does not touch them.
-//
-// Fail-open on a read error. A flaky SQLite read must not block a changeover the
-// operator is standing at the line to run; the resource-level gates (reservations
-// and Core's dispatch-time pair rule) are the real safety net and they hold
-// regardless.
+// nodesWithOrdersInFlight returns an operator-readable blocker per
+// participating node where live choreography is still running; empty means
+// clear to start. The predicate is protocol.BlocksChangeoverStart, not
+// !IsTerminal: a queued, delivered, acknowledged or submitted order is no
+// carrier doing anything, and blocking on one could refuse a changeover for
+// good. It reads the nodes' ActiveOrderID and StagedOrderID and reports.
+// Unchanged nodes are skipped. A read error fails open: reservations and Core's
+// pair rule are the safety net.
+// PIN: TestBlocksChangeoverStartMembership
 func (e *Engine) nodesWithOrdersInFlight(plan *changeoverPlan) []string {
 	nodes := blockNodeSet(plan)
 	if len(nodes) == 0 {
@@ -469,12 +369,10 @@ func (e *Engine) nodesWithOrdersInFlight(plan *changeoverPlan) []string {
 	var blockers []string
 	for i := range live {
 		o := live[i]
-		// A row whose cancel this station sent is leaving: the cancel is ahead of
-		// this start's orders on the wire, and Core never refuses the cancel of an
-		// order still on its way (a cart it set down reads delivered, which does
-		// not block). Read as blocking, a CANCEL and redirect would be refused on
-		// the legs its own CANCEL had just asked Core to cancel. Pinned by
-		// TestCancelDoorPin_ChangeoverCancel.
+		// A row whose cancel this station sent is leaving (the cancel is
+		// ahead on the wire), so a CANCEL and redirect is not refused on
+		// the legs its own CANCEL asked Core to cancel.
+		// PIN: TestCancelDoorPin_ChangeoverCancel
 		if !protocol.BlocksChangeoverStart(o.Status) || o.CancelSent {
 			continue
 		}
@@ -533,15 +431,11 @@ func (e *Engine) StartProcessChangeover(processID, toStyleID int64, calledBy, no
 	if err != nil {
 		return nil, err
 	}
-	// The keep-staged cells and the changing presses are decided under their
-	// prime locks, taken once for the whole start (startLockedLines): from the
-	// cancel below, which clears the spots of orders not yet flown and a press's
-	// queued clear and prime, to the last spot order, so a request on one of
-	// those lines cannot add to what the start is deciding between. Every
-	// keep-staged spot either style names is the start's to decide (spots): as it
-	// lets go, on every return, it drops the keeper's marks on them
-	// (letGoDecided), so no pass a held lock turned away there orders, the moment
-	// the start returns, the refill the start leaves to the keeper.
+	// The keep-staged cells and changing presses are decided under their
+	// prime locks, taken once for the start (startLockedLines), so a request
+	// there cannot add to what the start decides between; as it lets go it
+	// drops the keeper's marks on every spot either style names
+	// (letGoDecided).
 	spots := changeoverSpots(plan.fromClaims, plan.toClaims, plan.nodes)
 	defer e.letGoDecided("start", processID, spots, e.lockCells(startLockedLines(plan)))
 	// Every keep-staged spot, read in ONE call under those locks and before
@@ -562,41 +456,11 @@ func (e *Engine) StartProcessChangeover(processID, toStyleID int64, calledBy, no
 		return nil, err
 	}
 
-	// Refuse while a participating node still has an order in flight.
-	//
-	// This replaces an AbortNodeOrders sweep that used to run just below, after
-	// the changeover row was created — it cancelled every non-terminal order on
-	// the affected nodes to clear the way. That is worse than rude on a
-	// press-index swap: those in-flight legs are often carrying the very empty
-	// carriers the new changeover's index legs will need to pick up.
-	//
-	// Hopkinsville 2026-07-28 is the proof, from the bin audit trail. Orders
-	// 1249/1251 (steady-state swaps, started 15:29) held bins 2 and 5 — the
-	// carriers bound for PLN_02 and PLN_05. The auto-armed changeover fired at
-	// 15:53:35 and its index legs could not reserve, because those carriers were
-	// still in transit. They landed at 15:56:53 and 15:58:33, and each index leg
-	// claimed its bin ONE SECOND later. The reserve loop did its job perfectly.
-	//
-	// The sweep missed 1249/1251 only because it walks plan.diffs (the task
-	// nodes, PLN_01/PLN_04) while those orders were delivering to the
-	// indexed_over nodes (PLN_02/PLN_05). Had it caught them, their carriers
-	// would have been cancelled mid-delivery and the index legs would have waited
-	// for bins that were never coming — a permanent deadlock. The changeover
-	// survived by accident.
-	//
-	// So: don't cancel the operator's work, and don't invent a changeover-level
-	// queue either. The only caller left is a human pressing a button (CATID
-	// auto-arm no longer starts changeovers, it completes them), and a human can
-	// be told "not yet" and press again. Give-up stays operator-driven, per
-	// docs/reservations.md.
-	// CANCEL FIRST, THEN GATE. Reversed, the gate would refuse on the very orders
-	// the cancel is about to remove and the fix would do nothing. Both read the
-	// plan, so both run after planChangeover.
-	// ONE READ OF THE LIVE ORDERS for SEND BACK's step and the cancel: SEND
-	// BACK's own orders at a changing press's outside refuse the start while
-	// one moves, and are cancelled with the rest while none does
-	// (sendBackAtStart). The local cancel is synchronous, so the later reads
-	// meet no live SEND BACK order.
+	// Refuse while a participating node has an order in flight, not cancel
+	// it: an in-flight leg may carry a carrier the index legs need. The cancel
+	// runs before the gate, or the gate refuses on what it removes; one read of
+	// the live orders serves both and SEND BACK's step (sendBackAtStart).
+	// PIN: TestStartChangeover_RefusesWhileNodeHasOrderInFlight
 	live, err := e.db.ListActiveOrders()
 	if err != nil {
 		return nil, err
@@ -645,12 +509,10 @@ func (e *Engine) StartProcessChangeover(processID, toStyleID int64, calledBy, no
 		}
 	}
 
-	// The keep-staged spots, decided once each across the whole plan from the read
-	// above and the rows the pre-dispatch cancel read: what it cancelled is gone,
-	// and a return already with the fleet means the spare there is leaving. Each
-	// spot's wrong or unwanted spare goes back (spotReturns), and each incoming
-	// leg takes the spare only where requestClaim says it would (legDiffs). The
-	// start orders no refill: the keeper fills the spot behind the leg's lift.
+	// The keep-staged spots, decided once each from the read above and the
+	// cancel's rows: each wrong or unwanted spare goes back (spotReturns), each
+	// entering leg takes the spare only where requestClaim would (legDiffs),
+	// and the keeper, not the start, fills the spot behind the leg's lift.
 	gone := make(map[int64]bool, len(cancelled))
 	for _, id := range cancelled {
 		gone[id] = true
@@ -665,12 +527,9 @@ func (e *Engine) StartProcessChangeover(processID, toStyleID int64, calledBy, no
 	// Create ALL robot orders up front with embedded wait steps.
 	// Operator controls flow by releasing waits, not by triggering individual orders.
 	orderPlan := BuildChangeoverPlan(legDiffs(plan.diffs, spotReads), plan.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes), tooling, plan.places)
-	// The changeover's demand episode, opened once the sourcing plan exists —
-	// its order count IS expected_orders — and before any order does. Unlike
-	// the cell kinds this is an EVENT trigger: the changeover arming is the
-	// edge, so there is no level and no hysteresis. It counts the legs and the
-	// returns; a keeper refill behind a leg's lift joins the leg's episode
-	// (liftingOrigin) without being counted here.
+	// The changeover's episode, opened once the sourcing plan exists (its
+	// order count, legs and returns, is expected_orders) and before any order;
+	// a keeper refill behind a leg's lift joins the leg's episode uncounted.
 	e.openChangeoverEpisode(changeover, orderPlan.OrderCount()+len(returns), plan.toClaims)
 	e.rearmKeptLines(plan.toClaims, plan.nodes)
 	e.applyChangeoverPlan(changeover, orderPlan)
@@ -767,55 +626,23 @@ func (e *Engine) insertStartedChangeover(plan *changeoverPlan, toStyleID int64, 
 	return changeover, err
 }
 
-// binDrainedAtCoreNode returns a closure that reports whether the physical bin
-// at a CoreNodeName has been DRAINED — its counter says no parts remain
-// (RemainingUOPCached == 0) — for nodes in the given process. The
-// reuse-compatible-bins shortcut uses it to skip press-index swaps when the next
-// style produces the same payload and reuse_compatible_bins is opted in. Errors
-// collapse to "not drained" — defensive, never auto-skip a swap on the basis of
-// a runtime read failure.
-//
-// ── DRAINED, NOT EMPTY, AND THE TWO WORDS MEAN DIFFERENT THINGS ───────────
-//
-// This was binEmptyAtCoreNode, and "empty" is Core's word for a carrier with NO
-// PAYLOAD CODE — the thing EmptyCarrierWhere selects, the thing a kanban
-// 's level counts, the thing a retrieve_empty fetches. What this reads is
-// an EDGE runtime counter: how many parts the operator (or a PLC tick) says are
-// left in a bin that still carries its payload and its manifest. A drained bin
-// is not an empty carrier; Core would refuse to call it one.
-//
-// The two are on opposite sides of the Core/Edge seam and the shortcut sits
-// exactly on it: it decides, from an Edge count, whether to skip moving a
-// physical carrier Core is tracking.
-//
-// THE ADJACENT CAVEAT WAS LIVE, AND IS WHY THIS ANSWERS THREE WAYS. A press
-// counter that is not wired reads RemainingUOPCached == 0 ALWAYS — that is the
-// case at Springfield today, and produce_plan.go's prime branch is ordered
-// around it. Asked as a bool, this predicate answered "drained" for every
-// position at such a press, and the only thing keeping that theoretical was the
-// per-claim ReuseCompatibleBins opt-in, which no plantspec key and no fixture
-// ever set. The opt-in is gone (2026-09-09), so the predicate carries its own
-// caveat instead: an unwired counter answers DrainUnknown, and unknown never
-// skips a swap.
+// binDrainedAtCoreNode returns a reader of whether the bin at a CoreNodeName
+// is drained (its Edge counter says no parts remain, RemainingUOPCached == 0)
+// for nodes of the process; the reuse-compatible-bins shortcut skips a swap
+// on it. Drained is not Core's empty (a carrier with no payload code). An
+// unwired counter reads 0 for want of ticks, so it answers DrainUnknown, and
+// unknown never skips a swap; a read error is not drained.
+// PIN: TestBinDrainState_UnwiredCounterIsUnknownNotDrained, TestApplyReuseCompatibleBinsShortcut_UnknownDrainStateNeverSkips
 func (e *Engine) binDrainedAtCoreNode(processID int64) func(coreNodeName string) DrainState {
 	state := e.nodeStateAt(processID)
 	return func(name string) DrainState { return state(name).Drain }
 }
 
-// counterWired is whether anything polls the process's counter.
-//
-// IS THERE A COUNTER AT ALL. Asked once, for the process, because that is
-// where the counter is configured: syncPrimaryPoint creates no reporting
-// point unless both names are set (and switches off the one that read a tag
-// since blanked), and leaves it disabled unless the
-// checkbox is on, so any of the three missing means nothing is polling and
-// RemainingUOPCached is 0 for want of a tick rather than for want of parts.
-//
-// This is the strongest signal Edge has, and it is not perfect: the
-// reporting-point checkbox is decoupled from what actually polls, so a
-// process whose tag is wrong still reads as counting. What it does do is
-// separate the case that exists at a plant today — a press with no counter
-// tag at all — from a genuine zero, which a bool could not do.
+// counterWired reports whether anything polls the process's counter: both
+// names set and the counter enabled (syncPrimaryPoint creates no reporting
+// point otherwise), so a 0 is for want of a tick, not of parts. A process whose
+// tag is wrong still reads as wired.
+// PIN: TestBinDrainState_CounterEnabledButNoTagIsUnknown
 func counterWired(process *processes.Process) bool {
 	return process != nil && process.CounterPLCName != "" && process.CounterTagName != "" && process.CounterEnabled
 }

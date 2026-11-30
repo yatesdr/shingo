@@ -42,7 +42,7 @@ import (
 // applyReseat) recorded one too, and that re-armed "between bins"
 // (betweenBins) on a departure that never happened. The pointer and count are
 // cleared either way, as before. A clear that fails records the departure as
-// before: the carrier physically left. Pinned by
+// before: the carrier physically left. PIN:
 // TestCarrierLeft_AnEmptySeatRecordsNoDeparture.
 //
 // nil sink (tests and off-modes): nothing is written, pointer or identity,
@@ -63,7 +63,7 @@ func (e *Engine) carrierLeft(nodeID int64, nodeName string) error {
 // hold it and clears whatever is bound: the changeover cancel's reseat, which
 // Core answered with no carrier at the node. countMu serialises every path
 // that moves a seat's count (Engine.countMu); the three callers of carrierLeft
-// that ran beside it are census E.1's, re-read at 55aa18a5. Pinned by
+// that ran beside it are census E.1's, re-read at 55aa18a5. PIN:
 // TestSeatWriters_TakeTheCountLock.
 func (e *Engine) carrierLeftLocked(nodeID int64, nodeName string) error {
 	e.countMu.Lock()
@@ -77,9 +77,9 @@ func (e *Engine) carrierLeftLocked(nodeID int64, nodeName string) error {
 // recorded only then. For a caller that saw binID bound on its own read before
 // the lock: the admin Move's Released announcement and Order B's completion. A
 // carrier that landed between that read and the lock keeps its pointer and its
-// count (owner, 2026-11-19: the check and the clear are one statement), at no
+// count, at no
 // statement of its own (TestEmptySlotGuard_CostsNoStatement). Reports whether
-// it cleared. Pinned by TestCarrierLeftIfBound_ALandingInTheWindowStands.
+// it cleared. PIN: TestCarrierLeftIfBound_ALandingInTheWindowStands.
 //
 // endedSeq is the placement stamp of the move that ended the carrier's stay
 // (the Released's PlacedSeq), 0 when the caller has none (Order B, an older
@@ -103,7 +103,7 @@ func (e *Engine) carrierLeftIfBound(nodeID int64, nodeName string, binID, endedS
 // with its new generation stamp (uop.SetClaimCountAndEpoch), under countMu:
 // a CLEAR's zero, a home clear's zero, the market pull-back's auto-clear and
 // an unfenced Record Count. Every caller is past the network call that made
-// the count and holds no lock. nil sink: nothing is written. Pinned by
+// the count and holds no lock. nil sink: nothing is written. PIN:
 // TestSeatWriters_TakeTheCountLock.
 func (e *Engine) setSeatCountLocked(nodeID int64, claimID *int64, count int, binID, deltaEpoch int64) error {
 	sink := e.deltaSink()

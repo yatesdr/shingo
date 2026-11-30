@@ -60,33 +60,16 @@ type changeoverPlan struct {
 	fromClaims, toClaims []processes.NodeClaim
 }
 
-// planChangeover assembles all data needed for a changeover without writing anything.
-// Returns an error if the changeover request is invalid (wrong style, already active, etc).
-//
-// Note: validation errors use changeover-specific messages ("process is already running
-// style %d", etc). If this is later reused for a dry-run API, the error messages will
-// still be appropriate — but callers should be aware they're changeover-flavored.
-//
 // planChangeover builds everything a changeover needs before anything is
-// written: the diffs, the node tasks, the participants and the tooling
-// decoration.
-//
-// materializePositions is the difference between the two callers. A marked press
-// position owns no style_node_claims row and therefore no process_nodes row until
-// something creates one, and the thing that used to create one was
-// ChangeoverService.Create — which runs AFTER this. So the FIRST changeover of
-// any marked press planned one position fewer than the second, silently: no
-// clearance, no hold, no order (N1-a, sim-proven on a pristine seed 2026-08-24).
-//
-// Start passes true and the rows are written here, before planning, so the
-// first changeover plans exactly like the second. Preview passes false and gets
-// the same positions as UNSAVED nodes — the operator must see the work the
-// changeover will do, and a preview that writes rows is not a preview.
-//
-// This door reads the two styles' claims from the database and hands them to
-// planChangeoverFrom, which is the planner. Nothing else lives here: the gates,
-// the post-processors and the tooling decoration all belong to the seam so a
-// draft previewed through it is judged exactly like a saved style.
+// written (the diffs, the node tasks, the participants and the tooling
+// decoration), or returns the refusal of an invalid request, in changeover
+// words. It reads the two styles' claims and hands them to planChangeoverFrom,
+// the planner. materializePositions is the difference between its callers: a
+// marked press position has no process_nodes row until something creates one,
+// so Start passes true and the rows are written here, before planning, and the
+// first changeover plans like the second; Preview passes false and gets the
+// same positions as unsaved nodes, since a preview writes nothing.
+// PIN: TestToolingFirstChangeoverPreviewsEveryPosition, TestToolingFirstChangeoverGivesEveryPositionAnOrder
 func (e *Engine) planChangeover(processID, toStyleID int64, materializePositions bool) (*changeoverPlan, error) {
 	process, err := e.db.GetProcess(processID)
 	if err != nil {
@@ -107,19 +90,12 @@ func (e *Engine) planChangeover(processID, toStyleID int64, materializePositions
 }
 
 // planChangeoverFrom is the planner seam: everything planChangeover does, with
-// the two styles' claims supplied by the caller instead of read here.
-//
-// It exists so the flow composer can plan a DRAFT — claims that exist only in
-// a request body — before anything is written. Save-as-you-go was killed
-// because a half-built style reaches Core's sourceability feed and every
-// station's picker flaps NO PARTS; the alternative is a planner that takes
-// claims. The GATES run here too, not in the reading door: a draft previewed
-// against the running style, or while a changeover is active, must be refused
-// in the same words as a saved one.
-//
-// fromClaims are the ACTIVE style's claims (nil when no style runs); toClaims
-// are the target's. TestPlanChangeoverFrom_AgreesWithPlanChangeover pins that
-// this and planChangeover build reflect.DeepEqual plans over the same rows.
+// the two styles' claims supplied by the caller, so the flow composer can plan
+// a draft that exists only in a request body without writing it. The gates run
+// here too, so a draft is refused in the same words as a saved style.
+// fromClaims are the active style's claims (nil when no style runs); toClaims
+// are the target's.
+// PIN: TestPlanChangeoverFrom_AgreesWithPlanChangeover
 func (e *Engine) planChangeoverFrom(processID, toStyleID int64, fromClaims, toClaims []processes.NodeClaim, materializePositions bool) (*changeoverPlan, error) {
 	process, err := e.db.GetProcess(processID)
 	if err != nil {
@@ -229,58 +205,20 @@ func (e *Engine) planChangeoverFrom(processID, toStyleID int64, fromClaims, toCl
 	}, nil
 }
 
-// applyChangeoverDiffPostProcessors is the changeover diff pipeline.
-// It composes every post-processor that mutates the raw diff list
-// before node-task creation, plus the Core-availability check that
-// gates the press-index fan-out.
+// applyChangeoverDiffPostProcessors is the changeover diff pipeline: every
+// post-processor that rewrites the raw diff list before node-task creation, in
+// an order that matters and is kept here:
 //
-// Order matters and is enforced here:
+//	1 the reuse-compatible-bins shortcut (ApplyReuseCompatibleBinsShortcut), first, so the rest see the reduced list
+//	2 the press-index Core-availability gate (refusePressIndexWhenCoreUnavailable)
+//	3 every press position either style names, by one rule each (PlanPressPositions)
+//	4 ApplyNodeState over the same node state as 1, after the positions so each is judged by its own seat;
+//	  then the sequential reuse shortcut, which must see an empty parked side already made Add
 //
-//  1. Reuse-compatible-bins shortcut. Rewrites Swap/Evacuate to
-//     Unchanged when a press-index claim is produce on both sides, the
-//     payloads match, and the counter says the bin is DRAINED (there is no
-//     opt-in any more; see ApplyReuseCompatibleBinsShortcut). Runs first so
-//     downstream post-processors see the reduced diff list.
-//
-//  2. Press-index Core-availability gate. Refuses the changeover when
-//     Core is unavailable and any remaining diff is a press-index
-//     swap/evacuate — without Core's bin-type catalog the per-position
-//     fan-out silently degrades to "same bin type" and would route a
-//     real different-bin-type changeover through the wrong choreography.
-//
-//  3. Every press position either style names (PlanPressPositions): one
-//     rule per position, front or back, same mode or cross mode. A cell
-//     whose carrier type changes, that is marked for a tool change, or that
-//     has a bare position is planned position by position; every position a
-//     press claim names that no diff stands on is decided by the same rule.
-//     A position only the incoming style uses is a delivery unless its seat
-//     says a bin is bound there.
-//
-//  4. ApplyNodeState, reading the same node state as step 1: a Swap whose
-//     seat says its carrier has gone becomes Add (nothing to lift, only the
-//     new bin to bring), and a one-position consume node already holding the
-//     incoming part becomes Unchanged and AlreadyDone (a restarted
-//     changeover does not swap a node the first attempt finished). After the
-//     press positions, so each one is judged by its own seat, never its
-//     front's. Then the sequential reuse shortcut, which skips a parked
-//     side's Swap and so must see an empty parked side already made Add.
-//
-// Every Swap and Drop is aimed at its outgoing claim's outbound. A node
-// holding a part of a third style sends it where its own claim does: Core holds
-// the bin and makes that choice (dispatch's by-contents choice), at the lift.
-//
-// Add new diff post-processors to this function so the ordering
-// invariants stay in one place. Any new processor needs to declare
-// where it sits in the pipeline relative to the existing four.
-//
-// TOOLING IS NOT IN THIS LIST, and that is its declaration: it is not a
-// diff post-processor at all. It runs LAST, over the FINISHED PLAN, and
-// edits the legs these passes produced (see changeover_tooling.go). It was
-// an entry here once — FanOutStagedToolingEvacuation — and the bin-type
-// fan-out silently disqualified it by rewriting the SwapMode its predicate
-// read, so a press that was both marked for tooling and changing bin type
-// got no tooling at all. A pass that cannot be reached by another pass's
-// output does not need a slot in this ordering.
+// Every Swap and Drop is aimed at its leaving claim's outbound; Core chooses
+// by contents at the lift. A new post-processor joins this list and says where
+// it sits. Tooling is no post-processor: it runs last, over the finished plan
+// (changeover_tooling.go).
 func (e *Engine) applyChangeoverDiffPostProcessors(processID int64, diffs []ChangeoverNodeDiff) ([]ChangeoverNodeDiff, error) {
 	return e.applyChangeoverDiffPostProcessorsAt(processID, e.nodeStateAt(processID), diffs)
 }
@@ -304,19 +242,12 @@ func (e *Engine) applyChangeoverDiffPostProcessorsAt(processID int64, state func
 	return diffs, nil
 }
 
-// refusePressIndexWhenCoreUnavailable returns an operator-readable error
-// when Core's catalog has not arrived (payloadBinTypesKnown: no node list from
-// Core yet) AND any diff touches a press-index claim.
-// Without Core's bin-type catalog, both fan-out passes can't detect
-// different-bin-type changeovers and silently fall back to the
-// same-bin-type choreography (wrong robots, wrong steps) or to no
-// fan-out at all (bins stranded on the press with no order and no error).
-//
-// Scoped to any non-Unchanged situation on EITHER side, not just
-// Swap/Evacuate on the from-side: PlanPressPositions reads bin types for
-// extension positions carried on Drop and Add diffs too. HK #27 produced
-// ONLY Drop and Add, so the old Swap/Evacuate-scoped gate would have
-// waved through exactly the changeover that needed it.
+// refusePressIndexWhenCoreUnavailable returns an operator-readable refusal
+// while Core's catalog has not arrived (payloadBinTypesKnown: no node list from
+// Core yet) and any diff that is not Unchanged touches a press-index claim on
+// either side: without the bin-type catalog the fan-out cannot tell a
+// different-bin-type changeover and would plan the wrong choreography.
+// PlanPressPositions reads bin types for positions on Drop and Add diffs too.
 func (e *Engine) refusePressIndexWhenCoreUnavailable(diffs []ChangeoverNodeDiff) error {
 	if e.payloadBinTypesKnown() {
 		return nil
@@ -335,21 +266,12 @@ func (e *Engine) refusePressIndexWhenCoreUnavailable(diffs []ChangeoverNodeDiff)
 	return nil
 }
 
-// PreviewChangeoverPlan returns the order plan that StartProcessChangeover would
-// execute, without writing anything. Used by the operator dry-run UI so the
-// floor can see exactly which orders will fire on each node before committing.
-//
-// Validation errors (active changeover already running, wrong style, etc.) are
-// returned verbatim — the operator should see the same gating reason a Start
-// would surface.
-//
-// THE KEEP-STAGED SPOTS ARE READ AS START READS THEM, so the legs shown are the
-// legs Start builds: the same read, the same refusal on a spot Core did not
-// answer for, and each leg's claim decided by requestClaim (legDiffs). Start
-// decides from the rows its pre-dispatch cancel read, less what it cancelled;
-// that cancel never touches a return off a spot (it places its bin at the
-// source, not at a node the changeover acts on), so the live rows read here
-// count the same spares leaving.
+// PreviewChangeoverPlan returns the order plan StartProcessChangeover would
+// execute, writing nothing, so the floor can see which orders fire on each node
+// before committing; a refusal is Start's, verbatim. The keep-staged spots are
+// read as Start reads them, so the legs shown are the legs Start builds (each
+// leg's claim by requestClaim, legDiffs); Start's pre-dispatch cancel never
+// touches a return off a spot, so the live rows here count the same spares.
 func (e *Engine) PreviewChangeoverPlan(processID, toStyleID int64) (changeover.Plan, error) {
 	plan, err := e.planChangeover(processID, toStyleID, false)
 	if err != nil {
@@ -392,23 +314,15 @@ func (e *Engine) previewSpots(plan *changeoverPlan) ([]ChangeoverNodeDiff, tooli
 	return legDiffs(plan.diffs, less), plan.tooling.withSpots(less, spotReturns(spots, less)), nil, nil
 }
 
-// binTypeSnapshot pre-resolves canonical bin type codes for every
-// payload referenced by from- or to-claims in the diff. Used by the
-// press-index different-bin-type fan-out to detect bin-type changes
-// between styles, and by the sequential reuse shortcut.
-//
-// It reads the catalog Core sends with each node list (BinTypeForPayload over
-// SetPayloadBinTypes), not Core over HTTP: planning a changeover asks Core
-// nothing. Pinned by TestBinTypeSnapshot_ReadsSyncedCatalogNotCore. The
-// catalog is ordered by payload then bin type code, so a payload with several
-// carriers resolves to its lowest code, the same pick Core's manifest
-// endpoint makes.
-//
-// Every payload of the diff is in the map; "" is unknown (no catalog row, or
-// no catalog yet). binTypesDiffer reads unknown as same-bin-type and
-// binTypesKnownSame as not-known-same. refusePressIndexWhenCoreUnavailable
-// refuses only when no Core is configured; it does not see whether the
-// catalog has arrived.
+// binTypeSnapshot pre-resolves canonical bin type codes for every payload of
+// the diff's claims, for the press-index fan-out and the sequential reuse
+// shortcut. It reads the catalog Core sends with each node list
+// (BinTypeForPayload), so planning asks Core nothing; a payload with several
+// carriers resolves to its lowest code, Core's manifest endpoint's pick. ""
+// is unknown: binTypesDiffer reads it as same-bin-type, binTypesKnownSame as
+// not known same, and refusePressIndexWhenCoreUnavailable refuses a press-index
+// changeover until the catalog has arrived.
+// PIN: TestBinTypeSnapshot_ReadsSyncedCatalogNotCore
 func (e *Engine) binTypeSnapshot(diffs []ChangeoverNodeDiff) map[string]string {
 	out := make(map[string]string)
 	collect := func(claim *processes.NodeClaim) {
@@ -458,31 +372,13 @@ func (e *Engine) activePullSnapshot(nodes []processes.Node) map[string]bool {
 	return out
 }
 
-// buildParticipants derives the changeover's participant set from the
-// POST-FAN-OUT diffs: every diff node as a task-role participant, plus every
-// press-index extension position that no diff already covers as indexed_over.
-//
-// TASK ROLE IS THE FULL DIFF SLICE, including SituationUnchanged. That is a
-// strict widening and it is deliberate: unchanged diffs mint task rows today,
-// so scoping participants to "changed only" would silently UNGATE a node the
-// current gate blocks. (The gate itself admits an unchanged participant whose
-// part both styles run — CanAcceptOrders, changesNothingAt — and START's
-// in-flight check still sees it.) loader-safe regardless — a loader that isn't in the
-// changeover produces no diff at all, so it never becomes a participant and
-// never gets gated (that regression is what forced the gate to be scoped in the
-// first place).
-//
-// INDEXED_OVER is the set this table exists for: a press-index extension position
-// is physically traversed by the index motion but mints no order and owns no
-// task, so a task-keyed view cannot see it. Same-bin-type press-index
-// changeovers never fan out (binTypesDiffer is false), so those positions appear
-// ONLY here — and without them, intake gating leaves a position open to
-// unrelated dispatch while a bin is about to be placed on it.
-//
-// Positions already covered by a diff (the different-bin-type case, where fan-out
-// gave each position its own task) stay task-role; the UNIQUE constraint would
-// reject the duplicate anyway, but skipping it keeps the roles honest rather
-// than order-dependent.
+// buildParticipants derives the changeover's participants from the post-fan-out
+// diffs: every diff node, Unchanged included, as a task-role participant (the
+// gate admits an unchanged one whose part both styles run: changesNothingAt),
+// plus every press-index extension position no diff covers, as indexed_over.
+// An indexed_over position is traversed by the index motion but mints no order
+// and owns no task, so only this set gates it. A loader produces no diff, so it
+// is never a participant.
 func buildParticipants(diffs []ChangeoverNodeDiff) []domain.ParticipantInput {
 	taskNodes := make(map[string]bool, len(diffs))
 	out := make([]domain.ParticipantInput, 0, len(diffs))
@@ -516,36 +412,13 @@ func buildParticipants(diffs []ChangeoverNodeDiff) []domain.ParticipantInput {
 	return out
 }
 
-// assertParticipantsResolve is the plan-time assertion: every participant's
-// core_node_name must resolve to a process_nodes row. Returns the names that do
-// not, in plan order.
-//
-// PURE DATA, no I/O — it reads the node list planChangeover already loaded, so
-// it costs nothing and cannot fail for its own reasons. Sited in planChangeover
-// after the fan-out post-processors, which means PreviewChangeoverPlan surfaces
-// it PRE-COMMIT for free (Preview and Start share this function), rather than
-// the operator discovering it only after the rows are written.
-//
-// Advisory by construction: it returns a list, it does not refuse. See
-// domain.Changeover.UnresolvedParticipants for why hardening is gated.
-//
-// TASK-ROLE PARTICIPANTS ARE NOT REPORTED, because their rows are not missing
-// for long: ChangeoverService.Create auto-creates a process_nodes row for every
-// node task whose name does not resolve, in the same transaction, moments after
-// this runs. Reporting them told the engineer to go and add a node the system
-// had already added itself — a no-op errand attached to the one message the
-// floor reads during a changeover. Every fanned-out press position is a task-role
-// participant, so this was the common case, not the rare one.
-//
-// What is left is the population the advisory is actually about: indexed_over
-// positions. Those own no task, Create does not create rows for them (it looks the
-// id up and stores NULL when there is none), and without a row they cannot be
-// rendered or gated. For those the advice is real.
-//
-// Scope note: this checks row EXISTENCE only. The companion check — that every
-// task-role participant resolves a release station — needs stationForRelease,
-// which ships with the affordance widening; without the affordance a named
-// station would be advice the operator cannot act on.
+// assertParticipantsResolve is the plan-time assertion: the names of
+// indexed_over participants whose core_node_name resolves to no process_nodes
+// row, in plan order. Pure, over the node list planChangeover loaded, so
+// PreviewChangeoverPlan surfaces it before commit. Advisory: it returns a list
+// and refuses nothing (domain.Changeover.UnresolvedParticipants). Task-role
+// participants are not reported: ChangeoverService.Create adds their rows in
+// the same transaction. It checks row existence only.
 func assertParticipantsResolve(participants []domain.ParticipantInput, nodes []processes.Node) []string {
 	if len(participants) == 0 {
 		return nil

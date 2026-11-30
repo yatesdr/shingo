@@ -490,7 +490,7 @@ func (e *Engine) canAcceptOrdersIn(g *guardReads, nodeID int64) (bool, string) {
 // claim stands in for claimAtNode's: a node a Core loader names is admitted
 // before the claim is asked (admitsByNode), and at any other node claimAtNode
 // is the stored claim the sweep resolved, by the same precedence
-// (store.ActiveStyleFirst). Pinned by TestLevelSweep_WhatTheAsksMint.
+// (store.ActiveStyleFirst). PIN: TestLevelSweep_WhatTheAsksMint.
 func (e *Engine) canAcceptOrdersWith(g *guardReads, node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim) (bool, string) {
 	g = readsFor(g, node)
 	if ok, reason, decided := e.admitsByNode(g, node); decided {

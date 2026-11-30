@@ -132,7 +132,7 @@ func steadyCell(claim *processes.NodeClaim) SteadyCell {
 // runs the builders on a draft, so the work list drew "no node". A blank
 // outbound destination is the builders' own refusal in every mode since round
 // 11 (requireOutboundDestination), and the cell carries it as its Error.
-// Pinned by TestPreviewFlow_SteadyIsTheRequestBuilders (sequential/no_source;
+// PIN: TestPreviewFlow_SteadyIsTheRequestBuilders (sequential/no_source;
 // the */no_destination rows are the builders' refusal; two_robot/no_source is
 // the blank Core picks, drawn as built).
 func notComplete(claim *processes.NodeClaim, legs []SteadyLeg) string {

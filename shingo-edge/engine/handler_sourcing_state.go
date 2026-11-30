@@ -40,7 +40,7 @@ func (e *Engine) HandleSourcingState(report protocol.SourcingStateReport) {
 	}
 	// Every stored report is announced, the periodic full one included: a
 	// station rebuilds when it draws a named process (its own, or a served
-	// cell's). Nothing is read to tell whether a verdict moved. Pinned by
+	// cell's). Nothing is read to tell whether a verdict moved. PIN:
 	// TestSourcingStateChanged_EveryReport.
 	var named []string
 	for _, s := range report.States {
@@ -95,7 +95,7 @@ func (e *Engine) SourcingStateForProcess(process string) ([]protocol.SourcingSta
 }
 
 // changeoverStockAdvisory is the changeover start's stock gate, and it never
-// refuses (since 2026-06-04): a changeover started without stock queues its
+// refuses: a changeover started without stock queues its
 // supply legs as Awaiting Stock and self-heals once the bins are loaded, where
 // a refusal dead-ended the operator with idle robots (Springfield NF SPOT 3,
 // 2026-06-03). Core's pair rule parks both legs of a pair together on the

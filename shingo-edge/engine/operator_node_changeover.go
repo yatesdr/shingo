@@ -229,7 +229,7 @@ func (e *Engine) SwitchNodeToTarget(processID, nodeID int64) error {
 	//
 	// The skip used to guard the count: the advance wrote one back, and once the
 	// claim was on target that clobbered the ticks counted while the robots
-	// headed home. The advance is claim-only now (DESIGN-H §9.1), so the skip
+	// headed home. The advance is claim-only now, so the skip
 	// only saves a statement.
 	runtime, runtimeErr := e.db.EnsureProcessNodeRuntime(nodeID)
 	needsClaimAdvance := runtimeErr != nil || runtime == nil ||

@@ -16,7 +16,7 @@ import (
 // carrier's part, and the last delta seq it allocated for the carrier. Core
 // compares each row against its own replica on ingest and records a
 // disagreement as a report_divergence episode. The report DECIDES NOTHING: every
-// replenishment decision reads Core's count (seat-count round 1, 2026-09-23).
+// replenishment decision reads Core's count.
 // It decided under lineside_decision_mode=edge_reports from 2026-07-24 until
 // then; the knob is deleted, and rolling back is the previous build.
 //

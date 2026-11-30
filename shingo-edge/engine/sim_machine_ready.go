@@ -120,7 +120,7 @@ func SimMachineReady(db *sql.DB, processID, styleID int64, overrun bool) bool {
 		if !activePull {
 			continue
 		}
-		// A CONSUME SEAT RUNS ON ITS PILE through the exchange (owner, 2026-10-10):
+		// A CONSUME SEAT RUNS ON ITS PILE through the exchange:
 		// the operator pulled the last parts of the old bin into the lineside
 		// bucket, and the weld draws from it while the seat's carrier is at 0 or
 		// gone. A consume tick drains the pile first (drainLinesideFirst), so the

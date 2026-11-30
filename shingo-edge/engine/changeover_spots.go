@@ -122,7 +122,7 @@ func (p changeoverPlaces) withLine(fromClaims, toClaims []processes.NodeClaim, s
 // START neither cancels it nor holds it (cancelPreDispatchAtParticipants,
 // cancelHeldLiftsAtChangingNodes). One read of the live orders, and only when
 // such a position exists; a list or a plan that cannot be read is no arrival,
-// so rule 12 still reads the position bare. Pinned by
+// so rule 12 still reads the position bare. PIN:
 // TestChangeoverRule12_AnUnchangedPositionsOwnSwapMidFlightIsNotLeftBare.
 func (e *Engine) liveArrivals(p changeoverPlaces, diffs []ChangeoverNodeDiff, toClaims []processes.NodeClaim) map[string]bool {
 	changed := map[string]bool{}

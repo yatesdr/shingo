@@ -141,7 +141,7 @@ func (e *Engine) reconcileLoaderClaims(loaders []protocol.LoaderInfo) {
 	// Silent when nothing moved — the steady state once a non-empty sync has run,
 	// because no door writes a manual_swap row after it: UpsertClaim refuses one,
 	// and the style copy (cloneStyleTx) does not select one (notLoaderClaim in
-	// store/processes/styles.go, pinned by
+	// store/processes/styles.go, PIN:
 	// TestCloneStyle_LeavesWithheldConfigurationBehind). Before it the
 	// population is NOT zero: rows survive from an upgrade from before the
 	// quarantine, or a restored old database, until the first non-empty loader

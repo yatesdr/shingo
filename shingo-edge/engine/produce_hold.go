@@ -10,7 +10,7 @@ package engine
 // sets nothing aside, carrier coming or not, until another cart binds there or
 // a person enters a count (U1); that stroke and every one after it join the
 // no-cart stretch (throwAwayPile;
-// D2/D3; pinned by TestThrowAway_ACarrierComingNoLongerGrowsThePile,
+// D2/D3; PIN: TestThrowAway_ACarrierComingNoLongerGrowsThePile,
 // TestStrictPack_PastOnePackThrowsThePileAwayAndStops). Within the pack:
 //
 //   - an UNBOUND seat holds a tick while a live order is placing a carrier at
@@ -97,7 +97,7 @@ func (e *Engine) carrierComing(node *processes.Node) bool {
 // decision reads: the strict split (splitStrict), the hold between bins
 // (betweenBins, the tick's and the sweep's), and the flip carry
 // (splitFlipCarry). How much the BIN may take is a different question, the
-// strict arm's (NodeClaim.CappedPack). Pinned by
+// strict arm's (NodeClaim.CappedPack). PIN:
 // TestHoldCap_EverySiteStopsAtTheSameNumber and
 // TestHoldLimit_PastItThePileIsThrownAwayAndTheNextCartStartsClean. Pure.
 func holdCap(claim *processes.NodeClaim) int {

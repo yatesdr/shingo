@@ -284,7 +284,7 @@ func (e *Engine) CheckStyleCATIDPin(processID, styleID int64, pin string) error 
 	return nil
 }
 
-// AddStyleCATID writes v into a style's pin: the pin becomes the style's set
+// AddStyleCATID writes v into a style's PIN: the pin becomes the style's set
 // as it stands (its pin, or the catalog-derived set) plus v — a bare {v} would
 // evict a catalog set, since a pin IS the set. Refused when v is not one value
 // that names a part, or by the typed pin's check (CheckStyleCATIDPin: another

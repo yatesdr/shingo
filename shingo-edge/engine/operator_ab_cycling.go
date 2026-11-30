@@ -12,7 +12,7 @@ import (
 
 // flipTargetReady returns "" when this position can feed the line now, or an
 // operator-readable reason why not. It is not a refusal: a RELEASE on the
-// partner still moves the line here (owner, 2026-09-30), and the reason is
+// partner still moves the line here, and the reason is
 // what the line's count waits on (commitFlip).
 //
 // ── THE INVARIANT CARRIES THE KNOWLEDGE ───────────────────────────────────

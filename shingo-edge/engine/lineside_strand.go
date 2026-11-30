@@ -12,7 +12,7 @@ import (
 
 // lineside_strand.go — a cutover strands the process's lineside piles.
 //
-// THE RULE (owner, 2026-09-25): "Cutover on pulled parts strands them as an
+// THE RULE: "Cutover on pulled parts strands them as an
 // anomaly. From there they're not counted. When that style is changed back
 // into, they don't count on the Edge either, and ticks deduct from the new
 // bin."

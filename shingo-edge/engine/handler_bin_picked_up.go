@@ -1,33 +1,12 @@
-// handler_bin_picked_up.go — Edge handler for SubjectBinPickedUp.
-//
-// HandleBinPickedUp processes Core's notification. It
-// fires when Core observes that a robot has physically picked up a
-// bin from the source location (driven by the rds.Poller's per-block
-// FINISHED transition through wiring_block_completed.go on Core).
-//
-// SEND PARTIAL BACK is the motivating flow:
-//
-//  1. Operator clicks RELEASE PARTIAL on a bin that still has UOP
-//     remaining. Edge marks the order in_transit, sets the bin's
-//     manifest to the partial count, and fires the order to the
-//     fleet.
-//  2. The cell keeps cycling — PLC ticks continue against the
-//     released bin's slot until the robot arrives. Each tick
-//     attributes to the released bin (runtime.ActiveBinID still
-//     points at it).
-//  3. Robot arrives, grabs the bin. Core's rds.Poller sees the
-//     pickup-block FINISH and publishes BinPickedUp to Edge.
-//  4. Edge flushes the inventory delta accumulator for the released
-//     bin so any in-flight ticks ship before the pointer moves, then
-//     clears ActiveBinID so subsequent ticks hold until whatever
-//     lands next binds.
-//
-// SME-accepted small bias: if Edge crashes during the pickup window,
-// a tick or two recorded after the physical pickup but before the
-// flush may attribute to a bin that's no longer at the slot. Post-flip
-// (commit 6d226d1) no reconciler exists to heal this; the miscount is
-// bounded by the pickup-to-restart window, and a Core-side delta rejection
-// it causes is recorded at Core as a refused-delta ledger row.
+// handler_bin_picked_up.go: the Edge handler for SubjectBinPickedUp, which Core
+// sends when a robot has physically lifted a bin (its fleet poller's per-block
+// FINISHED, wiring_block_completed.go on Core). SEND PARTIAL BACK is the flow
+// it exists for: after RELEASE PARTIAL the cell keeps cycling and every tick
+// still charges the released bin (runtime.ActiveBinID points at it) until the
+// robot lifts it; at the pickup the Edge flushes the bin's deltas, then clears
+// ActiveBinID, and later ticks hold until the next carrier binds. An Edge crash
+// in the pickup window can charge a tick or two to a bin already gone; no
+// reconciler heals it, and Core records any delta it then refuses on its ledger.
 package engine
 
 import (
@@ -40,11 +19,9 @@ import (
 	"shingoedge/uop"
 )
 
-// HandleBinPickedUp processes a Core BinPickedUp notification.
-// Best-effort — failures log and continue rather than rejecting the
-// envelope. Post-flip there is no reconciler to heal silent failures;
-// attribution that goes wrong shows at Core as refused-delta ledger rows,
-// not here.
+// HandleBinPickedUp processes a Core BinPickedUp notification. Best-effort:
+// failures log and continue rather than rejecting the envelope, and
+// attribution that goes wrong shows at Core as refused-delta ledger rows.
 //
 // location is the Core node name where the pickup occurred (BinPickedUp.Location
 // on the wire envelope). It decides which seat the carrier left: the seat at
@@ -71,12 +48,9 @@ func (e *Engine) HandleBinPickedUpMessage(bp protocol.BinPickedUp) {
 	// A lift anywhere is a held placer's wake (G7), before every filter below.
 	e.onPickupForIntents(order)
 
-	// === The order's own work: it reads the order and the claim ===
-	//
-	// None of these is seat work. The departure stamp is not: single_robot
-	// departs at OutboundStaging, and a press's cell pickups can be at the
-	// front or the back, so matching it to one node would stamp exactly the
-	// legs that do not need it and skip the ones that do. It
+	// The order's own work, which reads the order and the claim. The
+	// departure stamp is not seat work: single_robot departs at
+	// OutboundStaging and a press's cell pickups can be front or back, so it
 	// writes one column on the order row and touches no runtime slot.
 	e.stampDepartureIfLeftCell(order, location)
 	// And the auto_push unloader's re-pull, for the same reason it sits here: it
@@ -93,42 +67,25 @@ func (e *Engine) HandleBinPickedUpMessage(bp protocol.BinPickedUp) {
 	e.leaveSeatsAtLift(order, bp)
 }
 
-// pickupLocationIs reports whether a pickup's location names the node coreNodeName.
-// An empty location names nothing: a pickup Core could not place is not
-// matched to any node (the gate fails closed, as it always has).
-//
-// LOAD-BEARING TRIM POLICY. Core's ev.Location (wiring_block_completed.go) is
-// the un-normalized RDS vendor string; Edge's ProcessNode.CoreNodeName is
-// trimmed on write (store/processes/processes.go CreateNode, UpdateNode).
-//   - TrimSpace(location)     — LOAD-BEARING. Stray whitespace on the vendor
-//     side would otherwise silently dead-code every match.
-//   - TrimSpace(coreNodeName) — defense-in-depth, against a future write path
-//     that skips the canonical trim.
-//
-// Trim only — NOT case-fold. A case mismatch is a real config error and the
-// loud byte-mismatch is a useful failure, not noise to mask. If either side
-// ever adds case-folding, prefix-stripping or any other transform, this match
-// can flip to "never" and the pickup's seat work becomes silent dead code. Do
-// not weaken it without replacing the proof end-to-end on the wire path.
+// pickupLocationIs reports whether a pickup's location names the node
+// coreNodeName; an empty location names nothing (the gate fails closed). Core's
+// location is the fleet's un-normalized string and CoreNodeName is trimmed on
+// write, so both are trimmed (the location's trim is the one that matters), and
+// neither is case-folded: a case mismatch is a real configuration error, loud
+// on purpose. Any other transform on either side can turn this match into
+// "never", silently.
+// PIN: TestRegression_BinPickedUpWhitespaceLocationMatches, TestRegression_BinPickedUpEmptyLocationFailsClosed
 func pickupLocationIs(location, coreNodeName string) bool {
 	here := strings.TrimSpace(location)
 	return here != "" && here == strings.TrimSpace(coreNodeName)
 }
 
-// advanceEvacDropOnPickup advances a changeover evac's drop task when the evac
-// lifts its carrier at its own node. Drop tasks with the evacuate marker stay
-// non-terminal until the line is physically clear — the operator opted in to
-// "wait for this node to be evacuated before cutover." The pickup is that
-// moment; the carrier's onward trip to the supermarket is a logistics move and
-// doesn't gate cutover. Advancing the task to line_cleared (terminal for drop,
-// per IsNodeTaskStateTerminal) unblocks the cutover guard and the rollups now
-// rather than at the order's completion. Non-evac drops were stamped terminal
-// at plan time, so the terminal guard makes this a no-op for them. (The evac's
-// supply is no longer released here: the lift is a wake for the supply's own
-// intent — onPickupForIntents — S5.)
-//
-// Keyed on the ORDER, unlike the seat's work: the task belongs to this evac,
-// and the lift that clears the line is the one at the evac's own node.
+// advanceEvacDropOnPickup advances a changeover evac's drop task to line_cleared
+// (terminal for a drop) when the evac lifts its carrier at its own node: a drop
+// with the evacuate marker waits for the line to be physically clear, and the
+// pickup is that moment, so the cutover guard and the rollups unblock now, not
+// at the order's completion. A non-evac drop was stamped terminal at plan time,
+// so this is a no-op for it. Keyed on the order: the task is this evac's.
 func (e *Engine) advanceEvacDropOnPickup(order *domain.Order, location string) {
 	if order.ProcessNodeID == nil {
 		return
@@ -154,38 +111,15 @@ func (e *Engine) advanceEvacDropOnPickup(order *domain.Order, location string) {
 }
 
 // leaveSeatsAtLift is the pickup's seat work: the carrier Core lifted leaves
-// every seat at the place of the lift that holds it (leaveSeatAtLift).
-//
-// ── THE SEAT IS FOUND BY PLACE AND CARRIER, AS THE LANDING FINDS IT ───────
-//
-// The landing binds by place: a carrier is bound at the node it came to rest
-// on, whichever order brought it there (HandleBinLanded). The pickup used to
-// find its seat by ORDER instead — the order's own process node, and only when
-// the lift was there — so a carrier that landed at a stop on its way was bound
-// at the stop and never let go: the pickup there was "not our slot". The seat
-// went on naming a carrier that had left, and the changeover planner, which
-// reads the seat (nodeStateAt), planned a pickup of it. Hopkinsville
-// 2026-11-11: a swap's empties waited at PLN_02 and PLN_05, the press's back
-// positions, on their way to PLN_03 and PLN_06; both stayed recorded at both
-// places, and the changeover to the next style sent Core two orders to lift
-// carriers from PLN_02 and PLN_05 that Core knew were not there.
-//
-// ── WHAT THE OLD ORDER-AND-PLACE GATE PROTECTED STILL HOLDS ────────────────
-//
-// That gate (Springfield ALN_001, 2026-05-18) stopped a supply leg's pickup at
-// the supermarket from clearing our slot, where the old carrier still stood.
-// Place and identity together keep that: a seat is written only when it holds
-// the one carrier lifted, at the one place it was lifted from. A seat holding
-// another carrier is never written, and nor is the same carrier recorded at
-// another place — that record is ended by the lift at THAT place, which Core
-// announces in the lift's own transaction (BinService.Lift), not guessed at
-// here. A threshold-replenishment order (no process node) is no longer skipped:
-// what a seat holds is a fact about the place, not about whose order lifted it.
-//
-// Pi cost: one read for the seats holding the carrier (normally none or one,
-// on a table of a few dozen rows), then, per seat at the place, the runtime
-// read, flush and leave the old path made for the order's node. A lift at a
-// place no seat holds it costs the one read; it used to cost the node read.
+// every seat at the place of the lift that holds it (leaveSeatAtLift). The seat
+// is found by place and carrier, as the landing binds one, whichever order
+// lifted it, so a carrier set down at a stop on its way is let go at the stop.
+// A seat holding another carrier is never written, so a supply leg's pickup at
+// the supermarket leaves the line's seat alone; the same carrier recorded
+// elsewhere is ended by the lift at that place (Core's BinService.Lift). Cost:
+// one read for the seats holding the carrier, then per seat the runtime read,
+// flush and leave.
+// PIN: TestBinPickedUp_LeavesTheSeatWhereTheCarrierWasLifted, TestRegression_ASwapsStopAtTheBackPositionLeavesItEmpty, TestRegression_TwoRobotSupplyLegSupermarketPickupDoesNotFreezeCache
 func (e *Engine) leaveSeatsAtLift(order *domain.Order, bp protocol.BinPickedUp) {
 	if e.deltaSink() == nil {
 		// Nothing wired to flush or leave through (test contexts).
@@ -208,34 +142,16 @@ func (e *Engine) leaveSeatsAtLift(order *domain.Order, bp protocol.BinPickedUp) 
 	}
 }
 
-// leaveSeatAtLift lets one seat's carrier go at the lift, gated on BIN
-// IDENTITY under countMu: the seat is re-read under the lock, and a seat that
-// let the carrier go between the read and the lock is left alone. Identity,
-// not the order, because an order-gated clear missed departed carriers twice:
-// a two-robot swap's EVAC carries the old bin out but is usually the staged,
-// not the active, order; and a changeover abort (cancelProcessChangeover)
-// nulls the active-order ref before the evac's pickup lands. Springfield
-// 2026-06-02: ALN_003's bin 18 left mid-swap, active_bin_id stayed 18, and
-// consume ticks drained it while it sat in the supermarket.
-//
-// Under countMu from the read to the leave, so no tick lands between taking
-// the after-lift windows out and the seat letting the carrier go (lock order
-// countMu, then the flush lock, as everywhere):
-//
-//  1. takeTicksAfterLift takes out the windows counted after the lift (Lane H
-//     R4, D11) — it needs the generation the seat holds, so it reads first;
-//  2. the flush ships what was charged to the carrier while it was bound,
-//     before the pointer moves;
-//  3. the leave (carrierLeftAtPickup, carrier_left.go): pointer, count and
-//     identity go together, with the lift's generation stamped and a produce
-//     seat's after-lift ticks held for its next carrier, in one statement.
-//
-// ActiveOrderID IS DELIBERATELY LEFT ALONE. It is the cell-busy pointer the
-// admission guards read, and no tick, delta or UOP path has read it since the
-// bin-as-truth flip moved attribution to ActiveBinID (binAtNode,
-// wiring_counter_delta.go). Clearing it at the press pickup declared the cell
-// free five steps early (single_robot's 4→8 window); orderWorksTheCell
-// (leg_departure.go) frees the cell honestly, at terminal or departure.
+// leaveSeatAtLift lets one seat's carrier go at the lift, gated on bin identity
+// under countMu: the seat is re-read under the lock, and one that let the
+// carrier go since is left alone (an evac is usually the staged order, and a
+// changeover abort nils the active-order ref before its pickup lands). Under
+// countMu from the read to the leave (then the flush lock): takeTicksAfterLift
+// takes out the windows counted after the lift, the flush ships what the
+// carrier was charged, and carrierLeftAtPickup moves pointer, count and
+// identity together in one statement. ActiveOrderID is left alone: it is the
+// cell-busy pointer, freed at terminal or departure (orderWorksTheCell).
+// PIN: TestRegression_AbortedEvacPickupClearsActiveBinByIdentity
 func (e *Engine) leaveSeatAtLift(node *processes.Node, order *domain.Order, bp protocol.BinPickedUp) {
 	e.countMu.Lock()
 	defer e.countMu.Unlock()
@@ -255,32 +171,16 @@ func (e *Engine) leaveSeatAtLift(node *processes.Node, order *domain.Order, bp p
 		bp.BinID, node.CoreNodeName, order.UUID, order.Status)
 }
 
-// takeTicksAfterLift is the Edge half of the late-lift rule (Lane H R4,
-// DECISIONS D11 (ii)). Core ended the carrier's generation at the lift, at
-// time T = bp.PickedUpAt, and refuses every window of that generation that
-// started at or after T as after_lift. The same windows are taken out of the
-// Edge's books here, BEFORE the pickup's flush: the unflushed one is never
-// sent, and the flushed ones are summed (uop.Mutator.TakeAfterLift). That sum
-// m is what the windows charged the carrier, in its own count's unit: a
-// consume seat's draws already carry the part's pieces per cycle
-// (consumeDraw), so m is pieces and is not multiplied again. Those strokes
-// were charged to the carrier because it was still bound when they were
-// counted; they belong to what the line drew from after the robot took it.
-// So they go back the way a tick goes when no carrier takes it: on a consume
-// seat the pile first (drainLinesideFirst), then the ledger (decision 55: no
-// cart of the part stands there), against the claim's part under the PLC's
-// part as the lift reads it, one upsert on the seat as read (logNoCart); on a
-// produce seat the hold with the claim's part, which the next bin takes on
-// its first tick, riding the leave's statement (carrierLeftAtPickup, +0). The
-// pile drain is one write only when a pile has stock.
-//
-// The carrier's own count needs no correction: the leave zeroes it.
-//
-// Only for a lift Core bumped (bp.Epoch above the generation the seat holds):
-// a pickup from a Core that predates the rule, or a lift Core did not bump,
-// refuses nothing at Core, so nothing moves here. Normal latency and a long
-// outage are the same path; at normal latency m is usually 0. Caller holds
-// countMu. Returns the hold to add and its part.
+// takeTicksAfterLift is the Edge half of the late-lift rule. Core ended the
+// carrier's generation at the lift (T = bp.PickedUpAt) and refuses every window
+// of it that started at or after T as after_lift; the same windows come out of
+// the Edge's books here, before the pickup's flush (uop.Mutator.TakeAfterLift),
+// summing m, in the carrier's own unit (pieces on a consume seat). They go back
+// as a tick with no carrier goes: on a consume seat to the pile, then the
+// ledger (logNoCart); on a produce seat to the hold, which rides the leave's
+// statement. Only for a lift Core bumped (bp.Epoch above the seat's
+// generation). Caller holds countMu. It returns the hold to add and its part.
+// PIN: TestScenario_H_R4_ALateLiftsTicksAreLoggedTheNextBinLandsFresh, TestTakeTicksAfterLift_AProduceHoldCarriesTheClaimsPart
 func (e *Engine) takeTicksAfterLift(node *processes.Node, rt *processes.RuntimeState, bp protocol.BinPickedUp) (int, string) {
 	if bp.Epoch <= rt.ActiveBinEpoch || bp.PickedUpAt.IsZero() {
 		return 0, ""

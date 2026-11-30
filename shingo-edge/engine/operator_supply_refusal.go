@@ -356,7 +356,7 @@ func loaderCardClaim(node *processes.Node, claim *processes.NodeClaim) error {
 
 // announceRefusal tells the station boards the refusal table changed at a
 // card (EventSupplyRefusalChanged); blank names for Core's snapshot, which may
-// have changed any card. After the write, never before it. Pinned by
+// have changed any card. After the write, never before it. PIN:
 // TestSupplyRefusalChanged_EveryDoorThatWritesTheTable.
 func (e *Engine) announceRefusal(loaderNode, payloadCode string) {
 	e.Events.Emit(Event{

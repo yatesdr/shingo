@@ -121,7 +121,7 @@ type feedRow struct {
 	// keepRow: the feed has a feed_copy row at all (its times). The node-bins
 	// copy has none: it changes with every delivery, a row would be a SQLite
 	// write per bin movement, and after a restart the Edge quotes "" and Core
-	// sends it again. Pinned by TestNodeBins_NoSQLiteWrite.
+	// sends it again. PIN: TestNodeBins_NoSQLiteWrite.
 	keepRow bool
 	// aged is who a crossing of FeedAsOfAfter is announced to.
 	aged feedAged
@@ -269,7 +269,7 @@ func (b *feedBook) clock() time.Time {
 // proved (resend.Record.Quoted, Core's rule) the streak starts over and the
 // flag clears, because Core's answer is as old as its ack and a key whose
 // value moves on every heartbeat is not stuck. A Core frozen at one digest is
-// believed once. Pinned by TestSendDue_AQuoteOfAnOlderSendConverges and
+// believed once. PIN: TestSendDue_AQuoteOfAnOlderSendConverges and
 // TestSendDue_AFrozenQuoteStillFlags.
 func (e *Engine) sendDue(key, digest, quoted string) bool {
 	now := e.feeds.clock()
@@ -320,7 +320,7 @@ func (e *Engine) converged(key string) {
 // list it answers. It is a quote like an ack's: any copy sent since the last
 // one proved ends the streak, and when it is the last send, a Core that
 // restarts before its next ack is healed on its first one (resend.Record: a
-// held send quoted otherwise was lost). Pinned by
+// held send quoted otherwise was lost). PIN:
 // TestHeldByCore_AnOlderSendEndsTheStreak and
 // TestSendDue_ARestartedCoreIsHealedAtOnce.
 func (e *Engine) heldByCore(key, digest string) {
@@ -357,7 +357,7 @@ func (e *Engine) LastCoreAck() (local, server time.Time) {
 // (OnCoreAck): after LastCoreAck has moved, outside the book's lock, on the
 // ack's goroutine, so it must not block. It is how a reader of the Core link
 // learns the ack arrived without polling LastCoreAck; the www robot stream
-// says {available} from it. nil removes it. Pinned by
+// says {available} from it. nil removes it. PIN:
 // TestOnCoreAck_TellsTheObserverAfterTheAckMoved.
 func (e *Engine) SetCoreAckObserver(fn func()) {
 	e.feeds.mu.Lock()

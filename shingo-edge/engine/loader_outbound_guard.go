@@ -27,7 +27,7 @@ import (
 // produced 10 outbound moves, the pairs 68ms apart; again on the B3 sim,
 // 2026-09-26, PLK_X2 orders 190 and 191 in one second. The loser asked an empty
 // node for material and reported finder-node-empty, which reads as a supply
-// problem at the loader. Pinned by TestLoaderOutbound_IsFiledAtTheLoad_* and
+// problem at the loader. PIN: TestLoaderOutbound_IsFiledAtTheLoad_* and
 // TestLoaderOutbound_ConfirmAndLoadTogetherFileOne.
 //
 // THE GUARD STAYS for a second LOAD on the same bin (a double tap, or a stale
@@ -56,7 +56,7 @@ import (
 // ok is false for a blank outbound (nowhere to send it) and for one equal to the
 // node itself (a same-node move), each logged in the sentence that site has
 // always printed. LOAD used to skip the same-node check and file a move from
-// the window to itself. Pinned by TestPinOutbound_* and
+// the window to itself. PIN: TestPinOutbound_* and
 // TestLoadFallback_RefusesASameNodeL2.
 func (e *Engine) outboundFor(node *processes.Node, claim *processes.NodeClaim, role domain.LoaderRole) (string, bool) {
 	outbound := e.outboundDest(node, claim, role)

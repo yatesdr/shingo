@@ -80,7 +80,7 @@ func (e *Engine) closeNodeEpisodes(processName, coreNodeName string) error {
 		ep := &open[i]
 		// A changeover episode names its target's first produce node without being
 		// that node's demand: it ends with the changeover row
-		// (changeoverPreconditionGone). Pin:
+		// (changeoverPreconditionGone). PIN:
 		// TestKanbanPin_RetiringTheNodeAChangeoverNamesLeavesItsEpisodeOpen.
 		if ep.Kind != protocol.EpisodeKindCell || ep.CoreNodeName != coreNodeName {
 			continue

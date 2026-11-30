@@ -31,13 +31,13 @@ import (
 //     so the tap order and the minted name read as they did unmoved.
 //   - PLACE: each part goes to the node it last ran on here if that node is a
 //     slot of the moved recipe, or on a grouped recipe one of a slot's group's
-//     spots; the rest go to the free slots in picture order, in tap order
-//     (owner ruling R-M). The desktop may name a node per part.
+//     spots; the rest go to the free slots in picture order, in tap order.
+//     The desktop may name a node per part.
 //   - EXPAND: the recipe's cells with the parts on their slots, the recipe's
 //     role kept, and the minted policy: no auto-reorder, reorder point 0
 //     (R-H / R-L) — the operator reorders by hand until an engineer sets
 //     it — and over it, on a grouped recipe, each slot's group Advanced,
-//     which is the engineer setting it (SYNTH-round2 row 4).
+//     which is the engineer setting it.
 //   - CREATE: the style row and its claims in ONE transaction — SaveFlow's own
 //     body (saveFlowTx) — named per R-D, provenance stamped.
 //
@@ -52,7 +52,7 @@ type PartPick struct {
 }
 
 // MintRequest is POST /processes/{id}/flow/mint. Source and CalledBy are the
-// handler's, from the authenticated caller, never the body's (owner ruling R1).
+// handler's, from the authenticated caller, never the body's.
 type MintRequest struct {
 	PresetID  int64      `json:"preset_id"`
 	Parts     []PartPick `json:"parts"`
@@ -494,7 +494,7 @@ func placeParts(picks []PartPick, codes []string, slots []domain.Slot, groups []
 // own.
 //
 // A GROUPED RECIPE READS NO OTHER RECIPE: its groups are the whole answer and
-// nothing is lent (SYNTH-round2 row 7), so its moved mint skips the list.
+// nothing is lent, so its moved mint skips the list.
 func (e *Engine) moveSpots(plan *mintPlan, cells []domain.FlowCell, moves map[string]string, live []processes.NodeClaim) ([]domain.FlowCell, error) {
 	rules := domain.SpotRules{Positions: plan.nodes, Lanes: domain.StagingLanes(plan.routing)}
 	var used []domain.NodeClaim

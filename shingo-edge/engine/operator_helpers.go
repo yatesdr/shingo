@@ -25,19 +25,12 @@ func loadActiveNode(db *store.DB, nodeID int64) (*processes.Node, *processes.Run
 
 // loadActiveNode (Engine method) is the package loadActiveNode with the node's
 // claim resolved by claimAtNode: at a window or position of a Core loader it
-// returns the claim SYNTHESIZED from that loader, so the operator
-// load/clear/request paths treat the node as a loader without a per-style
-// style_node_claim. Core owns the loader; the edge needs no style_node_claim to
-// operate it. The synthetic claim has ID==0; callers that persist
-// active_claim_id MUST guard on ID==0.
-//
-// WHERE CORE'S LOADER SET NAMES THE NODE, THE LOADER ANSWERS (claimAtNode). A
-// stored claim at that node is not read. A stored manual_swap row can exist only
-// before the first non-empty loader sync (reconcileLoaderClaims quarantines
-// every one, and no door writes another), and at a node Core no longer calls a
-// loader it is the claim this returns until that sync moves it. After it, a node
-// whose Core loader is gone stops being a loader, and LOAD, CLEAR and the loader
-// requests refuse with "no active claim" (requireLoaderClaim).
+// returns the claim synthesized from that loader, so the operator load, clear
+// and request paths treat the node as a loader with no stored style claim. The
+// synthetic claim has ID 0; a caller that persists active_claim_id must guard
+// on it. A stored claim at a node Core's loader set names is not read; a node
+// whose Core loader is gone stops being a loader, and LOAD, CLEAR and the
+// loader requests refuse with "no active claim" (requireLoaderClaim).
 func (e *Engine) loadActiveNode(nodeID int64) (*processes.Node, *processes.RuntimeState, *processes.NodeClaim, error) {
 	node, err := e.db.GetProcessNode(nodeID)
 	if err != nil {
@@ -50,26 +43,15 @@ func (e *Engine) loadActiveNode(nodeID int64) (*processes.Node, *processes.Runti
 	return node, runtime, e.claimAtNode(node), nil
 }
 
-// claimAtNode is THE claim resolver for a node the engine acts on: the claim
+// claimAtNode is the claim resolver for a node the engine acts on: the claim
 // synthesized from the Core loader the node belongs to when Core's loader set
 // names it, otherwise the stored per-style claim, otherwise nil. The operator
 // doors (loadActiveNode) and the order-completion chain
 // (orderCompletionCtx.Claim) both read it, so a node is a loader to one exactly
-// when it is a loader to the other. The board's tile asks the same question in
-// the same order (service buildNodeTile). Pinned by
-// TestLoaderPrecedence_CoreLoaderWinsOverAStoredClaim.
-//
-// THE COMPLETION CHAIN USED TO READ STORED CLAIMS ONLY. After the claim
-// quarantine every loader window is Core-owned and has no stored row, so
-// loader_empty_in and manual_swap never matched anywhere: a LOAD that confirmed
-// its L1 filed no L2, and an L2 landing neither cleared the runtime order
-// pointer nor re-pushed the loader. Pinned by
-// TestPinD3b_ConfirmedL1AtACoreOwnedLoader_FilesOneL2 and
-// TestPinCoreOwnedLoader_L2LandingClearsAndRePushes.
-//
-// The loader arm is a lookup in the loader store's in-memory snapshot — no
-// SQLite read, no Core round trip; the stored claim is read only at a node no
-// Core loader names.
+// when it is a loader to the other; the board's tile asks in the same order
+// (service buildNodeTile). The loader arm is a lookup in the loader store's
+// in-memory snapshot, with no SQLite read and no Core round trip.
+// PIN: TestLoaderPrecedence_CoreLoaderWinsOverAStoredClaim, TestPinD3b_ConfirmedL1AtACoreOwnedLoader_FilesOneL2, TestPinCoreOwnedLoader_L2LandingClearsAndRePushes
 func (e *Engine) claimAtNode(node *processes.Node) *processes.NodeClaim {
 	if node == nil {
 		return nil
@@ -80,28 +62,13 @@ func (e *Engine) claimAtNode(node *processes.Node) *processes.NodeClaim {
 	return requestedClaimAtNode(e.db, node)
 }
 
-// requireLoaderClaim is the shared precondition of every operator action that
-// only a loader window may take: LOAD, CLEAR, push-empty-out, request-full-bin.
-// Each of those used to spell it out itself — a nil-claim check and a swap-mode
-// comparison, byte-identical in four files and refusing with the same sentence —
-// and this is that duplication collapsed to one reader.
-//
-// THE MESSAGES ARE VERBATIM WHAT THEY WERE. An operator reads these on the HMI
-// when a tap is refused, so the wording is behaviour: "not a manual_swap node"
-// still says manual_swap, because renaming what a human reads is a product
-// change and this is a refactor. The vocabulary on the floor moves when someone
-// decides it should, not as a side effect of tidying the code behind it.
-//
-// Takes an already-loaded (node, claim) rather than loading them itself: LoadBin
-// deliberately runs its paired/on-deck check BETWEEN the load and this gate, so
-// that a press's on-deck position gets the message explaining on-deck positions
-// rather than a generic refusal. A resolver that did the loading would have
-// reordered that.
-//
-// loaderCardNode (operator_supply_refusal.go) asks the same question and is NOT
-// folded in here: it answers with a different sentence that names the offending
-// mode, which is the more useful diagnostic on a dead refusal button and worth
-// keeping distinct.
+// requireLoaderClaim is the shared precondition of every operator action only a
+// loader window may take: LOAD, CLEAR, push-empty-out, request-full-bin. Its
+// sentences are what an operator reads when a tap is refused ("not a
+// manual_swap node"), so they are behaviour. It takes an already-loaded node
+// and claim because LoadBin runs its on-deck check between the load and this
+// gate. loaderCardNode (operator_supply_refusal.go) asks the same question with
+// its own sentence, naming the offending mode.
 func requireLoaderClaim(node *processes.Node, claim *processes.NodeClaim) error {
 	if claim == nil {
 		return fmt.Errorf("node %s has no active claim", node.Name)
@@ -127,52 +94,17 @@ func (e *Engine) synthLoaderClaim(coreNodeName string) *processes.NodeClaim {
 	return l.SynthClaim(domain.NodeID(coreNodeName))
 }
 
-// requestedClaimAtNode finds the node claim governing this node right now.
-// Pure function — takes db parameter instead of Engine receiver.
-//
-// Normal case (no changeover, or existing node during changeover):
-// returns the claim under process.ActiveStyleID. Until cutover fires,
-// the active style is still the from-style, and existing nodes keep
-// their from-style claim — that's the correct "right now" answer.
-//
-// Add-node fallback: an "add-node" changeover (e.g., 1 node → 2 node)
-// creates a brand-new process_node for the to-style. Before cutover,
-// that new node has NO claim on the active (from) style — it didn't
-// exist there. Without the fallback, every handler that asks "what
-// claim describes this node?" gets nil and short-circuits. Plant
-// 2026-05-12: bin arrived at the freshly-added node with the right
-// UOP in Core, but handleNodeOrderDelivered (wiring_delivered.go)
-// got claim==nil, returned early, and SetProcessNodeRuntimeForDeliveredBin
-// never ran. HMI rendered remaining_uop_cached=0 (the default) instead
-// of the bin's actual count.
-//
-// The fallback only fires when active-style lookup returns nil AND
-// a target-style is configured (i.e. a changeover is in progress).
-// After cutover, active_style_id == the prior target, and the first
-// branch succeeds — behavior reverts to identical pre-fallback.
-//
-// POST-FINALIZE DEPENDENCY, pinned by test (TestFindActiveClaim_PostCutover):
-// finalizeChangeoverRow nils target_style_id as its first step, which KILLS the
-// fallback branch — deliberately load-bearing, not a gap. Post-finalize
-// resolution is correct-or-unreachable: active_style_id already points at the
-// to-style (the flip precedes finalize), so the first branch answers for every
-// node the new style claims, and a node the new style does NOT claim (a
-// dropped node's straggler) resolves nil — which its callers treat as "no
-// active claim", the honest answer. Review rejected a defensive fallback here
-// as code for an unreachable case; if this ever fires wrong, fix the caller's
-// expectation, do not widen this resolver.
-// IT RETURNS THE REQUESTED CLAIM, AND THE NAME NOW SAYS SO. It was
-// findActiveClaim (renamed), which reads as "the claim that is active at this node" — i.e.
-// the one describing whatever is standing there. It is not that. It resolves
-// from the PROCESS's active style, so it answers "what does this node's current
-// style say should be here", and it moves the instant a changeover moves the
-// process, whether or not anything physical moved with it.
-//
-// Most of its callers want exactly that: cell geometry, pairing, staging
-// nodes, routing — all properties of the style's plan for the node, correctly
-// requested-derived. The ones that wanted the carrier's identity were reading
-// the wrong thing under a name that hid it. For those, the resident payload on
-// the runtime row is the answer.
+// requestedClaimAtNode returns the claim the node's current style says governs
+// it, from the db: the claim under process.ActiveStyleID, which until cutover
+// is the from-style; else, while a changeover targets a style
+// (target_style_id), that style's claim, for a node only the new style has
+// (an add-node changeover). It is the requested claim, not the carrier's
+// identity: it moves the instant a changeover moves the process. Most callers
+// want that (geometry, pairing, staging, routing); a reader of what stands on
+// the node reads the runtime row's resident payload. finalizeChangeoverRow
+// clears target_style_id first, so after finalize a node the new style does
+// not claim resolves nil, the honest "no active claim".
+// PIN: TestFindActiveClaim_PostCutover
 func requestedClaimAtNode(db *store.DB, node *processes.Node) *processes.NodeClaim {
 	process, err := db.GetProcess(node.ProcessID)
 	if err != nil {
@@ -181,44 +113,23 @@ func requestedClaimAtNode(db *store.DB, node *processes.Node) *processes.NodeCla
 	return requestedClaimForProcess(db, process, node)
 }
 
-// requestedClaimForProcess is requestedClaimAtNode for a caller that already holds the
-// process row.
-//
-// IT WAS SPLIT OUT FOR THE LEVEL SWEEP AND THE LEVEL SWEEP NO LONGER CALLS IT.
-// The saving it existed for — not re-reading the process once per node — was
-// the smaller half of that walk's cost, and the sweep now reads its whole
-// claim set in one query through store.NodeClaimSet instead, as do the
-// parked-ticks monitor and the counter tick. What is left here is the point
-// read for ONE node, which is the shape every other caller has: an operator
-// action, a departure stamp, an A/B flip.
-//
-// ACTIVE FIRST — store.ActiveStyleFirst. It answers "which STYLE'S claim
-// governs this node as configured now", which is what its callers want: counts,
-// releases, evacuations, cell geometry. This sentence used to say "what is
-// standing on this node now", which the resolver cannot know — it reads
-// active_style_id and target_style_id and nothing about a carrier. What is
-// standing there is the runtime row's lineside payload.
-//
-// The opposite precedence is a real and legitimate question, asked by
-// orders.Manager for an order that does not exist yet; it lives under the same
-// name with the other constant, so the two can no longer disagree without a
-// reader seeing which was chosen.
+// requestedClaimForProcess is requestedClaimAtNode for a caller that already
+// holds the process row: the point read for one node (an operator action, a
+// departure stamp, an A/B flip). Active first (store.ActiveStyleFirst): which
+// style's claim governs this node as configured now. orders.Manager asks the
+// opposite precedence, for an order that does not exist yet, under the same
+// name with the other constant.
 func requestedClaimForProcess(db *store.DB, process *processes.Process, node *processes.Node) *processes.NodeClaim {
 	return db.ResolveNodeClaim(process, node, store.ActiveStyleFirst)
 }
 
-// positionClaimForTask derives the per-position claim for a press position that owns
-// changeover work but has no style_node_claims row under its own name.
-//
-// parentClaimID selects the side, and it is the node task's own record of what
-// the position was planned from: ToClaimID for the material arriving,
-// FromClaimID for the material physically on the position. Both point at the real
-// persisted parent press-index row, because the synthesized claim the planner
-// built kept the parent's ID.
-//
-// Returns nil for anything domain.PositionClaimFromParent does not recognise as a
-// position of a press-index parent, so a caller that gets nil reports its own
-// refusal rather than acting on an invented claim.
+// positionClaimForTask derives the per-position claim for a press position that
+// owns changeover work but has no style_node_claims row of its own. parentClaimID
+// is the node task's record of which side the position was planned from
+// (ToClaimID for the material arriving, FromClaimID for the material on the
+// position), both the persisted parent press-index row. It returns nil for
+// anything domain.PositionClaimFromParent does not recognise as a position of a
+// press-index parent, so the caller refuses rather than act on an invented claim.
 func (e *Engine) positionClaimForTask(parentClaimID *int64, coreNodeName string) *processes.NodeClaim {
 	if parentClaimID == nil {
 		return nil

@@ -91,7 +91,7 @@ type askBook struct {
 }
 
 // waitsOn is the clock a tap's wait runs on: the wall clock unless a test set
-// another (pinned by TestAskWait_TheDefault). Caller holds b.mu.
+// another (PIN: TestAskWait_TheDefault). Caller holds b.mu.
 func (b *askBook) waitsOn() clock.Clock {
 	if b.waitClock == nil {
 		return clock.Real()
@@ -189,7 +189,7 @@ func (e *Engine) ask(kind string, body any, wait time.Duration, late func(*proto
 // clock and the forget time on the message clock, and they differ (in the sim
 // the forget slack is not scaled with the message clock); a long wait (Add
 // part's partCreateWait) would otherwise lose a late answer it was waiting
-// for. Pinned by TestCreatePart_AWaitingTapKeepsItsAskPastTheForgetTime.
+// for. PIN: TestCreatePart_AWaitingTapKeepsItsAskPastTheForgetTime.
 func (e *Engine) forgetExpiredLocked(now time.Time) {
 	for id, p := range e.asks.pending {
 		if now.After(p.expires) && p.done == nil {

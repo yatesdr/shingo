@@ -9,7 +9,7 @@
 // ONE check: delivered to a seat of mine whose bound carrier is not the
 // order's bin → said once, by name, with no write. It used to bind here too,
 // WHERE node only, with Core's arrival count, so a delivered arriving after
-// the line had counted wrote the ticks away (DESIGN-H §1 A7, §6).
+// the line had counted wrote the ticks away.
 //
 // WHETHER AN ORDER.DELIVERED IS BEHIND THE EVENT is the event's own fact
 // (OrderDeliveredEvent.FromNotice), set by the notice's handler whatever the

@@ -40,8 +40,8 @@ type SwapOrder struct {
 	// hardcoded to claim.CoreNodeName, which is a lie for any mode whose first
 	// order ends somewhere else: a press-index R1 ends at the paired INDEX node,
 	// and a single-robot order ends at the outbound destination. Storing the
-	// press there is what let wiring_delivered's gate bind the wrong bin (HK
-	// 2026-07-14). Blank on Order B, whose destination Core derives from its
+	// press there is what let wiring_delivered's gate bind the wrong bin.
+	// Blank on Order B, whose destination Core derives from its
 	// steps.
 	DeliveryNode string
 	// AutoConfirm is DERIVED, never positional: see confirmPolicy. An order
@@ -60,20 +60,14 @@ func (d *SwapDispatch) steps(i int) []protocol.ComplexOrderStep {
 
 // BuildSwapDispatch is the normal swap's ask of the one door (swapAt): the
 // claim swapped with itself, the Swap release, the new bin waiting where the
-// claim says (rule 6 with the claim on both sides, normalWaitsAt), and a Sequential position's bring left for its
-// take-away's release. A swap type with no swap of its own ("simple", a
-// loader's manual_swap, blank, an unknown name) is refused by name
-// (noSwapOfItsOwn; owner, 2026-11-28, brief M answer 3): there is no bare-move
-// fallback. Pure: no DB or fleet calls.
-//
+// claim says (rule 6 with the claim on both sides, normalWaitsAt), and a
+// Sequential position's bring left for its take-away's release. A swap type
+// with no swap of its own ("simple", a loader's manual_swap, blank, an unknown
+// name) is refused by name (noSwapOfItsOwn); there is no bare-move fallback.
 // Its refusals are the normal swap's own (requireOutboundDestination,
-// normalSwapNeeds), in the words REQUEST and the save preview show, asked
-// before the door so the door's refusals are never reached: the changeover
-// table's normal rows pin each.
-//
-// A produce claim's fetch (the fresh carrier from the supermarket) is an
-// EMPTY pickup, the store dual of a consume node's full retrieve: each builder
-// gets it from refillPickup, which sets the flag, so nothing here marks it.
+// normalSwapNeeds), asked before the door, in the words REQUEST and the save
+// preview show. A produce fetch is an Empty pickup, set by refillPickup. Pure:
+// no DB or fleet calls.
 func BuildSwapDispatch(node *processes.Node, claim *processes.NodeClaim) (*SwapDispatch, error) {
 	return buildSwapDispatchWith(node, claim, domain.CoreNodeKinds{})
 }
@@ -102,7 +96,7 @@ func buildSwapDispatchWith(node *processes.Node, claim *processes.NodeClaim, kin
 	switch {
 	case sw.noPlace:
 		// Rule 8's direct trip (a 1-Robot Swap with No staging, or a 2-Robot
-		// Swap with nowhere to wait; brief M answer 2): one order, the take-away
+		// Swap with nowhere to wait): one order, the take-away
 		// then the bring, chained as a changeover chains it, released by the
 		// line's Swap.
 		legs = []swapLeg{{steps: append(append([]protocol.ComplexOrderStep{}, legs[0].steps...), legs[1].steps...),
@@ -127,8 +121,8 @@ func buildSwapDispatchWith(node *processes.Node, claim *processes.NodeClaim, kin
 // (TestFacts_AgreeWithTheDoor), and none for "simple", a loader's manual_swap,
 // a blank or an unknown name. REQUEST asks it first, before a vacant line's
 // delivery too (BuildConsumePlan, BuildProducePlan), so such a row is refused
-// in one sentence whatever stands on the line (owner, 2026-11-28, brief M
-// answer 3: the bare-move fallback and its type list are gone).
+// in one sentence whatever stands on the line (the bare-move fallback and its
+// type list do not exist).
 func noSwapOfItsOwn(node *processes.Node, claim *processes.NodeClaim) error {
 	if _, ok := flowspec.FactsOf(claim.SwapMode); ok {
 		return nil
@@ -140,9 +134,9 @@ func noSwapOfItsOwn(node *processes.Node, claim *processes.NodeClaim) error {
 // on both sides (changeoverPlaces.newBinWaitsAt), the one answer a changeover
 // gives the same claim: its inbound staging; with none, on a 2-Robot Swap with
 // no kept spot, its source when that is one spot or a group by Core's list
-// (No staging, brief J; a group, brief M answer 1a); with none and no kept
-// spot, its source when that is one spot; else nowhere. A 1-Robot or 2-Robot
-// Swap with a kept spot and no staging is refused (brief M answer 1b).
+// (No staging; a group); with none and no kept spot, its source when that is
+// one spot; else nowhere. A 1-Robot or 2-Robot Swap with a kept spot and no
+// staging is refused.
 func normalWaitsAt(claim *processes.NodeClaim, kinds domain.CoreNodeKinds) (string, error) {
 	one := []processes.NodeClaim{*claim}
 	return placesFor(one, one, kinds).newBinWaitsAt(claim, claim)
@@ -175,24 +169,12 @@ func finalDropoff(steps []protocol.ComplexOrderStep) string {
 }
 
 // markInboundEmpty flags every pickup at inboundSource as an empty leg and
-// says which carrier it fetches. The inbound-source pickup is the only leg
-// that fetches a fresh carrier from the supermarket; the other pickups move
-// bins already in the swap, so they keep their contents and must not be
-// flagged. A steady swap's builders need no call: refillPickup sets the flag.
-// A changeover's legs call it for carrierFor.
-//
-// carrierFor is what this leg SAYS about the carrier it fetches, and it is
-// blank for almost every caller. Empty drops the full-bin content match, so
-// this leg no longer hunts a full bin in the empty pool — but Core still
-// resolves bin-type compatibility against a payload, and a silent step resolves
-// against the ORDER's. That is the right answer everywhere except one place: a
-// changeover swap carries the OUTGOING style's payload by necessity (its
-// opening pickup has to find the bin on the line), so its refill leg was
-// fetching a carrier of the type the cell was leaving (N1-c, sim 2026-08-24).
-//
-// Blank where the order already answers, so the wire is unchanged for every leg
-// that does not need to disagree with it. refillCarrierPayload is the one
-// function that decides.
+// says which carrier it fetches: the inbound-source pickup is the only leg that
+// fetches a fresh carrier from the supermarket, and the other pickups move bins
+// already in the swap. A steady swap's builders need no call (refillPickup sets
+// the flag); a changeover's legs call it for carrierFor, what the leg says of
+// its carrier: blank where the order's payload answers, so the wire is
+// unchanged, else the entering style's (refillCarrierPayload decides).
 func markInboundEmpty(steps []protocol.ComplexOrderStep, inboundSource, carrierFor string) {
 	for i := range steps {
 		if steps[i].Action == protocol.ActionPickup && steps[i].Node == inboundSource {
@@ -220,39 +202,16 @@ func refillCarrierPayload(fromClaim, toClaim *processes.NodeClaim) string {
 	return toClaim.PayloadCode
 }
 
-// confirmPolicy answers "does this leg need a human receipt?" the only way that
-// survives a new swap mode: a leg auto-confirms IFF it leaves no bin ON THE
-// PROCESS NODE — the press itself, not the wider cell.
-//
-// CONFIRM means "a bin is on the machine and I signed for what is in it". The
-// leg that put it there is the one the operator signs; a leg that only backfills
-// an on-deck index position, or only takes a bin away, self-confirms. That is
-// exactly one receipt per cycle in every STEADY-STATE mode and both flip states
-// — pinned by TestEverySwapLegDepartsProvablyAndConfirmsOnPlacement.
-//
-// IT DOES NOT HOLD ON THE CHANGEOVER PATH, and the doc used to say "every mode",
-// which was not true. The changeover's packaging of the swap builders
-// (assignSwap, in material_orders.go) never calls this function; it
-// declares autoConfirm: true on legs that DO place a bin on the press.
-//
-// That is not an unreconciled disagreement with this predicate — it answers a
-// different question. Steady state has no supervised moment, so the placement
-// receipt is the only one there is. A changeover has one: the cutover, plus
-// openPostCutoverVerify's live-CATID check after it. See assignSwap.
-// Its one call site is BuildSwapDispatch, and it should stay that way.
-//
-// AutoConfirmA/AutoConfirmB were positional literals, and position is not what
-// the operator signs for. The RefillBy flip (Robot 2) moves the supermarket trip
-// between R1 and R2 without moving the press pickup or the press dropoff, so
-// under the flip the leg carrying AutoConfirmA=false became the one ending at
-// the SUPERMARKET. Springfield press trial 2026-09-02: the order landed
-// `delivered` at the market and sat non-terminal until somebody at the press
-// tapped CONFIRM for a tote they could not see, and until they did the card
-// showed CONFIRM where REQUEST SWAP belonged.
-//
-// protocol.PlacesBinAt is the same predicate the supply/evac
-// classifier, the delivered gate and Core's two dispatch predicates use, so all
-// of them answer "which leg supplied the press" identically.
+// confirmPolicy answers "does this leg need a human receipt?" the way that
+// survives a new swap mode: a leg auto-confirms iff it leaves no bin on the
+// process node (the press itself), by protocol.PlacesBinAt, the predicate the
+// supply/evac classifier, the delivered gate and Core's dispatch read too.
+// CONFIRM means a bin is on the machine and the operator signed for it, so
+// exactly one receipt per cycle in every steady-state mode and both flip
+// states, whichever robot carries the trip (the RefillBy flip moves the
+// supermarket trip between the legs). The changeover does not ask it: its
+// receipt is the cutover (assignSwap). Its one call site is BuildSwapDispatch.
+// PIN: TestEverySwapLegDepartsProvablyAndConfirmsOnPlacement
 func confirmPolicy(claim *processes.NodeClaim, steps []protocol.ComplexOrderStep) bool {
 	if len(steps) == 0 {
 		return false
@@ -260,28 +219,16 @@ func confirmPolicy(claim *processes.NodeClaim, steps []protocol.ComplexOrderStep
 	return !protocol.PlacesBinAt(steps, claim.CoreNodeName)
 }
 
-// requireOutboundDestination is the ONE refusal of a swap whose old carrier
-// would leave for nowhere, for every mode whose steps drop it at the outbound
-// destination: the modes flowspec requires the field for at save, so the save
-// and the request ask the same question. Same words for every mode.
-//
-// WHY AT REQUEST, AND HERE. buildStep emits a dropoff with NO NODE for a blank
-// field, and a node-less dropoff is the legitimate deferred destination
-// reserved for dedicated-loader placement (Core's dispatch/complex_steps.go):
-// Core cannot tell a missing setting from a deliberate deferral, so this is the
-// last boundary that can. And it has to refuse the whole dispatch, not one leg:
-// applyConsumePlan / applyProducePlan ship the supply leg to Core before they
-// build the evac leg, behind a durable outbox with no compensating cancel.
-//
-// 2-Robot Swap learned it at Springfield, 2026-06-23 17:34:38: the ALN_001
-// claim had no outbound_destination, the evac leg went out as [wait ALN_001,
-// pickup ALN_001, dropoff <nowhere>] and never got a Core row, and its supply
-// leg, Core order 2217, was left unpaired while the Edge's sibling_order_id
-// said the pair was intact. Index Swap checked it since it was written.
-// Sequential A/B and 1-Robot Swap did not (round 11): one order each, so
-// nothing was stranded, but the robot was sent a dropoff with no node, a wedge
-// the system is blamed for. The save refuses all four first; this is for a
-// claim saved before that, or written around the save.
+// requireOutboundDestination is the one refusal of a swap whose old carrier
+// would leave for nowhere, in the same words for every mode whose steps drop
+// it at the outbound destination (the modes flowspec requires it for at save).
+// It is at REQUEST because buildStep emits a node-less dropoff for a blank
+// field, which Core reads as the deliberate deferred destination of a
+// dedicated-loader placement, and it refuses the whole dispatch because the
+// supply leg ships before the evac is built, behind a durable outbox with no
+// compensating cancel. The save refuses the field first; this covers a claim
+// saved before that or written around the save.
+// Scar: edge-engine-evac-to-nowhere
 func requireOutboundDestination(node *processes.Node, claim *processes.NodeClaim) error {
 	if claim.OutboundDestination != "" {
 		return nil
@@ -296,20 +243,11 @@ func requireOutboundDestination(node *processes.Node, claim *processes.NodeClaim
 // normalSwapNeeds is what a normal swap refuses beyond its destination, in the
 // words REQUEST and the save preview show: a 1-Robot Swap without both its
 // stagings, a 2-Robot Swap with nowhere for the new cart to wait (rule 6,
-// normalWaitsAt: its waitsAt and waitErr; a row with no staging and no source
-// it can wait at, or with no staging beside a keep-staged spot, has nowhere),
-// an Index Swap without its back position. With nowhere to wait (a 1-Robot
-// Swap with No staging, a 2-Robot Swap rule 6 gives no place) the swap is rule
-// 8's direct trip (brief M answer 2), which needs an inbound source: refused
-// by name without one. The save refuses each first; this is for a claim saved
-// before that, or written around the save.
-//
-// Every read of claim.OutboundDestination in the door is the evac leg's
-// dropoff, "where does the carrier leaving this cell go", aimed at the
-// requested claim's outbound whatever stands on the cell. A carrier of another
-// part is Core's to send home: Core holds the bin and sends a carrier aimed at
-// another part's outbound to its own claim's (dispatch's by-contents choice).
-// InboundSource is the supply leg's: it fetches what was asked for.
+// normalWaitsAt), an Index Swap without its back position. With nowhere to
+// wait the swap is rule 8's direct trip, which needs an inbound source. Every
+// read of claim.OutboundDestination in the door is the evac leg's dropoff,
+// aimed at the requested claim's outbound; Core sends a carrier of another part
+// to its own claim's outbound. InboundSource is the supply leg's.
 func normalSwapNeeds(node *processes.Node, claim *processes.NodeClaim, waitsAt string, waitErr error) error {
 	switch claim.SwapMode {
 	case protocol.SwapModeSingleRobot:

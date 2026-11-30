@@ -14,33 +14,24 @@ import (
 	"shingoedge/store/processes"
 )
 
-// RequestProduceSwap (formerly FinalizeProduceNode — the /finalize route
-// keeps its name) dispatches the order(s) to remove the filled bin and bring
-// the next empty. Builds a ProducePlan (pure validation + dispatch shape)
-// and then applies it. Swap-mode dispatch shape is shared with consume
-// via SwapDispatch — the robot doesn't care whether the bin is filling
-// or emptying, the choreography is the same.
-//
-// This call only REQUESTS robots, in every mode. The count splits at the
-// operator's RELEASE (owner, 2026-09-30): the manifest, the ingest and the
-// slot clear — the actual "finalize" — happen at the release of the leg that
-// takes the bin away (finalizeDepartingProduce), because every part pressed
-// between this call and RELEASE still belongs to the departing bin.
-// RequestProduceSwap is the OPERATOR entry point for the evacuate direction —
-// the mirror of RequestNodeMaterial, with the same dual-trigger shape. Tick-
-// driven callers use requestProduceSwapFor with the autoreorder trigger.
-//
-// pick is the bin the operator chose from a finish-later claim's held partials
-// (the REQUEST list): the swap's fetch names it, so Core lifts that carrier
-// to finish and no other. 0 lets Core choose, oldest held first.
+// RequestProduceSwap is the operator's entry point for the evacuate direction
+// (the route keeps the name /finalize), the mirror of RequestNodeMaterial: it
+// builds a ProducePlan and applies it, dispatching the orders that take the
+// filled bin away and bring the next empty, with the swap's shape shared with
+// consume (SwapDispatch). It only requests robots: the manifest, the ingest and
+// the slot clear happen at the release of the leg that takes the bin away
+// (finalizeDepartingProduce), since every part pressed until then belongs to
+// the departing bin. pick is the bin the operator chose from a finish-later
+// claim's held partials, which the swap's fetch names; 0 lets Core choose,
+// oldest held first. Tick-driven callers use requestProduceSwapFor.
 func (e *Engine) RequestProduceSwap(nodeID int64, pick int64) (*NodeOrderResult, error) {
 	return e.requestProduceSwapPick(nodeID, protocol.EpisodeTriggerOperator, pick)
 }
 
 // requestProduceSwapFor is the automatic produce swap, on the rows the level
 // sweep holds (the node, its runtime row and the claim it resolved, which
-// loadActiveNode would read again) and its gate's guard reads (P5). Pinned by
-// TestLevelSweep_WhatTheAsksMint.
+// loadActiveNode would read again) and its gate's guard reads.
+// PIN: TestLevelSweep_WhatTheAsksMint
 func (e *Engine) requestProduceSwapFor(g *guardReads, node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim, trigger string) (*NodeOrderResult, error) {
 	return e.produceRequest(node, runtime, claim, produceAsk{trigger: trigger, finalizes: true, reads: g})
 }
@@ -81,29 +72,26 @@ type produceAsk struct {
 // are about the parts run only for the request that finalizes (produceAsk).
 func (e *Engine) produceRequest(node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim, ask produceAsk) (*NodeOrderResult, error) {
 	// The guards read the changeover, the process, the claims and the task once
-	// for the call (guardReads, decision 48).
+	// for the call (guardReads).
 	g := readsFor(ask.reads, node)
-	// The changeover gate (A2, hop 2026-07-23, folded with the participant
-	// gate: changeoverHolds): refuse outgoing-style relief while a changeover is
-	// armed on this process — don't let a produce swap race the cutover.
+	// The changeover gate (changeoverHolds): refuse outgoing-style relief
+	// while a changeover is armed on this process, so a produce swap does not
+	// race the cutover.
 	if err := e.guardChangeover(g, node, claim); err != nil {
 		return nil, err
 	}
-	// A5 (hop 2026-07-23): refuse outgoing-style relief when the press's live
-	// CATID says the wrong part is physically on it — the ground-truth sibling
-	// of the changeover guard above.
+	// Refuse outgoing-style relief when the press's live CATID says the wrong
+	// part is physically on it, the ground-truth sibling of the changeover
+	// guard above.
 	if ask.finalizes {
 		if err := e.guardCatidMismatchIn(g, node, claim); err != nil {
 			return nil, err
 		}
 	}
 
-	// The partial-empty prime reads two things and then writes: what is
-	// physically on the cell's positions, and what empties are already on
-	// their way to them. Both reads and the create that follows sit inside one
-	// per-cell lock so a double-tap cannot fire two empties at one vacant
-	// position. Cheap: these are operator clicks and autoreorder ticks, not a
-	// hot path.
+	// The partial-empty prime reads what is on the cell's positions and what
+	// empties are on their way, then creates, all inside one per-cell lock, so
+	// a double-tap cannot send two empties to one vacant position.
 	mu := e.primeNodeLock(claim)
 	mu.Lock()
 	defer mu.Unlock()
@@ -152,23 +140,11 @@ func (e *Engine) produceRequest(node *processes.Node, runtime *processes.Runtime
 	if takeSpare && plan.SimpleMove {
 		plan.SimpleSource, plan.FromSpot = spotNode(claim), true
 	}
-	// THE COUNT IS THE FINALIZING REQUEST'S QUESTION. It finalizes the filled bin
-	// a swap takes away, so with no parts counted the swap is dropped, and the
-	// chain still goes: an empty to a vacant line and a press's clears and primes
-	// take nothing away. A cold press reads RemainingUOPCached == 0 (where the
-	// counter tag is not wired it reads 0 always), and a cold press with a vacant
-	// paired position is exactly the cell that needs priming, in one tap. With
-	// nothing to clear or prime either, the request is refused as before.
-	//
-	// THE UNWIRED COUNTER HAS A SECOND READER, and this is the place a person
-	// looking at RemainingUOPCached will be standing. binDrainedAtCoreNode asks
-	// the same field whether a press position has been drained, and the
-	// reuse-compatible-bins shortcut skips a press-index swap when it says yes.
-	// At a press whose counter is not wired that predicate answers "drained" for
-	// every position. It gates nothing today (ReuseCompatibleBins has no plantspec
-	// key and no fixture sets it, so it takes an operator flipping the Edge
-	// column AND running a changeover), but enabling that flag before wiring the
-	// counter would skip swaps that need to happen. Wire the counter first.
+	// The count is the finalizing request's question: with no parts counted
+	// the swap is dropped, and the chain still goes (an empty to a vacant
+	// line, a press's clears and primes), so a cold press (RemainingUOPCached
+	// 0, as an unwired counter always reads) is primed in one tap. With
+	// nothing to clear or prime either, the request is refused.
 	if ask.finalizes && plan.Dispatch != nil && runtime.RemainingUOPCached <= 0 {
 		if plan.Chain.Count() == 0 {
 			return nil, fmt.Errorf("node %s has no parts to finalize", node.Name)
@@ -189,22 +165,10 @@ func (e *Engine) produceRequest(node *processes.Node, runtime *processes.Runtime
 	e.goAtRequest(node, ask.trigger)
 
 	// The evacuate-direction episode, opened after the plan exists and before
-	// any order does — same ordering and same reasoning as the consume side.
-	//
-	// A round of clears and primes alone (a cold press) opens the episode HERE
-	// TOO, deliberately. A prime is a supply move and this is nominally the
-	// evacuate entry point, but the cell episode is direction-agnostic by design
-	// (see openEpisodeForProduce below): this path and RequestEmptyBin already
-	// join the ONE episode for this cell's circle rather than opening a row each.
-	// Splitting a supply episode out for such a round would re-create exactly
-	// the two-rows-for-one-cell shape that change removed. expected_orders comes
-	// from ProducePlan.OrderCount, which counts the chain, for both buttons.
-	//
-	// A produce node's level runs the OTHER WAY: it fills toward capacity
-	// rather than draining toward a reorder point, so "needs attention" is a
-	// HIGH reading. The episode still means one thing — this process needs
-	// material moved, in this direction — which is why direction is part of the
-	// episode key and not a separate kind.
+	// any order. A round of clears and primes alone opens it too: the cell
+	// episode is the cell's one circle (openEpisodeForProduce), which
+	// RequestEmptyBin joins. expected_orders is ProducePlan.OrderCount, which
+	// counts the chain, for both buttons.
 	var origin ordermgr.Origin
 	if ask.finalizes {
 		origin = e.openEpisodeForProduce(node, runtime, claim, plan, ask.trigger)
@@ -247,31 +211,16 @@ func (e *Engine) applyProduceEmptyLine(node *processes.Node, claim *processes.No
 	return &NodeOrderResult{Order: order, PrimeOrders: chain, ProcessNodeID: nodeID}, nil
 }
 
-// createClearsThenPrimes creates a press's chain (chainReadiness), in this
-// order: a clear per wrong carrier on a dependent position, then a prime per
-// position, for both roles. Its caller creates the swap's legs after it.
-//
-// THE ORDER IS LOAD-BEARING. The outbox drains by id over one partition, so
-// Core ingests these orders in the order they are created here, and the swap's
-// legs after them. A clear first: its named-bin move is what Core's index
-// pickup meets when it reserves, and it leaves that carrier to the move
-// instead of taking it onto the press (waiting_for_outside). A prime next: it
-// is the carrier coming to the position, which the pair then waits for rather
-// than fetching a second (W5's "coming"). The swap last, so Core never reserves
-// it against a position whose clear or prime it has not yet seen. The residual
-// is a lone failed publish re-sent after a later one (protocol/outbox), which
-// can invert two of them; accepted.
-//
-// A clear is a named-bin move of the carrier the bins table holds there to the
-// claim's outbound (CreateMoveOrderForBin: it lifts that bin or none, and never
-// while a leg places there, which chainReadiness already left out). A prime
-// is a carrier to a position other than the line (carrierToPosition).
-// quantity is the request's for a consume prime; an empty is one.
-//
-// Each is created on the head node, as the primes always were, so START's
-// cancel and block reach them; none is tracked in runtime slots (those belong
-// to the head's serial-order machinery for swap cycles). Both auto-confirm. No
-// re-read: every create returns the stored row.
+// createClearsThenPrimes creates a press's chain (chainReadiness), for both
+// roles: a clear per wrong carrier on a dependent position, then a prime per
+// position; its caller creates the swap's legs after. The outbox drains by id,
+// so Core ingests them as created: a clear (a named-bin move to the claim's
+// outbound, CreateMoveOrderForBin) first, so Core's index pickup leaves that
+// carrier to the move; a prime (carrierToPosition) next, so the pair waits for
+// it; the swap last (a lone failed publish re-sent later can invert two). Each
+// is created on the head node, so START's cancel and block reach it; none is
+// tracked in runtime slots; both auto-confirm. quantity is a consume prime's
+// count; an empty is one.
 func (e *Engine) createClearsThenPrimes(node *processes.Node, claim *processes.NodeClaim, chain Readiness, quantity int64, origin ordermgr.Origin) ([]*orders.Order, error) {
 	nodeID := node.ID
 	out := make([]*orders.Order, 0, chain.Count())
@@ -292,23 +241,15 @@ func (e *Engine) createClearsThenPrimes(node *processes.Node, claim *processes.N
 	return out, nil
 }
 
-// carrierToPosition is the one maker of a carrier to a position of the
-// claim's cell other than its line: a prime to an index press's position
-// behind the front, a keep-staged refill to its spot. A plain retrieve from
-// the claim's inbound source of what the cell carries (carriesEmpty): an
-// empty to a produce cell, a full of its part to a consume one (quantity, a
-// full's count; an empty is one). nodeID is the row it is made on, the line's.
-//
-// IT NAMES THE PRESS IT SERVES (the claim's node), so a strict kanban admits
-// it, and it is a carrier coming to another position (comingToAnotherPosition)
-// that works no cell.
-//
-// IT IS ALWAYS CONFIRMED BY ITS PLACEMENT, whatever the claim or the plant
-// says about receipts: no operator stands at that position to receive it, and
-// a delivered, unconfirmed order there reads as still coming, to the Edge and
-// to Core, which holds the next pair on waiting_for_outside until Core's sweep
-// confirms it (up to ten minutes a cycle). A prime was confirmed by the merged
-// auto-confirm signal; a consume prime was a move.
+// carrierToPosition is the one maker of a carrier to a position of the claim's
+// cell other than its line: a prime to an index press's position behind the
+// front, a keep-staged refill to its spot. It is a plain retrieve from the
+// claim's inbound source of what the cell carries (carriesEmpty), quantity a
+// full's count (an empty is one), made on nodeID, the line's row. It names the
+// press it serves (the claim's node), so a strict kanban admits it, and it works
+// no cell (comingToAnotherPosition). It is confirmed by its placement whatever
+// the claim says about receipts: nobody receives at that position, and an
+// unconfirmed delivery there reads as still coming and holds the next pair.
 func (e *Engine) carrierToPosition(nodeID int64, claim *processes.NodeClaim, pos string, quantity int64, origin ordermgr.Origin) (*orders.Order, error) {
 	spec := carrierSpec(claim, pos, quantity)
 	spec.Process, spec.Origin = &nodeID, origin
@@ -318,7 +259,7 @@ func (e *Engine) carrierToPosition(nodeID int64, claim *processes.NodeClaim, pos
 // carrierSpec is the retrieve carrierToPosition creates, without the row it is
 // made on or the demand it serves. Pure, so a dry run can show the follow-on
 // Robot 3's lift makes from the spec the runtime creates rather than a copy of
-// it. Pinned by TestRobot3_TheFollowOnsRetrieveSpec.
+// it. PIN: TestRobot3_TheFollowOnsRetrieveSpec.
 func carrierSpec(claim *processes.NodeClaim, pos string, quantity int64) ordermgr.RetrieveSpec {
 	empty := carriesEmpty(claim)
 	if empty {
@@ -370,30 +311,15 @@ func (c cellLock) Unlock() {
 	c.e.sectionEnds()
 }
 
-// occupancyKnownNodesOnly re-reads an "empty" telemetry answer as occupied
-// when the node it names is not one Core knows.
-//
-// Core reports an unknown node as a PRESENT entry with Occupied=false
-// (shingo-core/www/handlers_telemetry.go) — "there is no bin at a place that
-// does not exist", which is true and is the wrong sentence to prime on. A
-// typo'd or scenesync-reaped PairedCoreNode would read vacant forever and take a
-// carrier every cycle. The missing-entry default already covers a node Core
-// declined to answer about; this covers the node Core answered about and does
-// not have.
-//
-// AND IT MUST KNOW WHETHER IT HAD THE INPUT TO CHECK. An EMPTY node set is not
-// evidence that a name is wrong — a fresh Edge, a restart or a Kafka gap all
-// present that way, and Core answers node-bins over a different transport than
-// the node-list sync. So an empty set SKIPS the check and says so, rather than
-// suppressing every prime during the startup window and handing the cell back
-// the un-sourceable swap this whole path exists to prevent. Same reading as
-// coreNodeNameIsUnknown in www/handlers_process_nodes.go.
-//
-// It runs under the cell's lock on every REQUEST, and reads the names derived
-// when the list arrived (knownCoreNames): a name Core's list is keyed by, or the
-// bare name of a group child kept qualified (SetCoreNodes keeps the qualified
-// form when two children collide on one bare name). No copy of the list per
-// REQUEST: TestOccupancyKnownNodesOnly_ReadsTheListHeld.
+// occupancyKnownNodesOnly re-reads an "empty" telemetry answer as occupied when
+// the node it names is not one Core knows: Core answers an unknown node as
+// present and unoccupied, and a typo'd or reaped PairedCoreNode would read
+// vacant and take a carrier every cycle. An empty known-node set (a fresh
+// Edge, a restart) is no evidence a name is wrong, so it skips the check
+// rather than suppress every prime (as coreNodeNameIsUnknown does in
+// www/handlers_process_nodes.go). It runs under the cell's lock on every
+// REQUEST, over the names derived when the list arrived (knownCoreNames).
+// PIN: TestOccupancyKnownNodesOnly_ReadsTheListHeld
 func (e *Engine) occupancyKnownNodesOnly(occ map[string]bool, nodeName string) map[string]bool {
 	known, held := e.knownCoreNames()
 	if held == 0 {
@@ -539,26 +465,12 @@ func (e *Engine) applyProducePlan(node *processes.Node, runtime *processes.Runti
 	return &NodeOrderResult{OrderA: orderA, OrderB: orderB, PrimeOrders: chain, ProcessNodeID: nodeID}, nil
 }
 
-// dispatchComplexLeg issues a single complex order with the right auto-
-// confirm wiring. Direction-agnostic — produce passes quantity=1 (the
-// bin), consume passes the operator-requested quantity. processNodeName
-// is the line node both legs of a swap belong to (= claim.CoreNodeName);
-// threaded into ComplexOrderRequest.ProcessNode so Core picks the line
-// bin for order.BinID.
-// dispatchComplexLeg creates one leg of a swap.
-//
-// THE ORIGIN IS ON THE SIGNATURE AND PASSED BY THE CALLER, never resolved
-// inside. This function is SHARED with origin-less callers, and a lookup here
-// would have to guess which episode a leg belongs to from the node — which is
-// exactly the read-time attribution the stamp-forward rule exists to avoid.
-// The caller knows, because the caller opened the episode.
-//
-// Both legs of a pair are given the SAME origin: one fire of the plan is one
-// demand served by two rows.
-// dispatchPairedLeg is dispatchComplexLeg for a leg whose uuid was minted with
-// its partner's. Same wiring; the only difference is that the uuid arrives
-// rather than being invented inside the create.
-//
+// dispatchPairedLeg creates one leg of a swap whose uuid was minted with its
+// partner's, with its auto-confirm wiring; quantity is 1 on produce (the bin)
+// and the request's on consume, and processNodeName (the claim's
+// CoreNodeName) rides ComplexOrderRequest.ProcessNode so Core picks the line
+// bin for order.BinID. The origin is the caller's, which opened the episode,
+// never resolved here; both legs of a pair carry the same one.
 // createSwapOrders is its one caller.
 func (e *Engine) dispatchPairedLeg(nodeID int64, quantity int64, steps []protocol.ComplexOrderStep, deliveryNode, processNodeName string, autoConfirm bool, siblingUUID, orderUUID string, origin ordermgr.Origin) (*orders.Order, error) {
 	dn := deliveryNode
@@ -569,17 +481,11 @@ func (e *Engine) dispatchPairedLeg(nodeID int64, quantity int64, steps []protoco
 }
 
 // createSwapOrders creates a normal swap's orders in creation order
-// (SwapDispatch.Orders), the second naming the first as its sibling and back.
-// quantity is the consume request's, 1 on produce (the bin).
-//
-// BOTH UUIDS BEFORE EITHER CREATE, for the consume and the produce request
-// alike, as the changeover does. Each leg goes in already naming its partner,
-// so neither is ever unpaired and creation order stops being a correctness
-// input (CreateComplexOrderPaired). The consume request once minted leg A's
-// uuid inside its create, so A reached Core naming no sibling and was a solo
-// order on its own intake pass: the pair rule never saw it. Creation ORDER is
-// unchanged and still deliberate: the outbox drains strictly ORDER BY id, so A
-// is the leg Core is asked for first.
+// (SwapDispatch.Orders), each naming the other as its sibling: both uuids are
+// minted before either create (CreateComplexOrderPaired), so neither leg is
+// ever unpaired. The order is still deliberate: the outbox drains by id, so
+// the first leg is the one Core is asked for first. quantity is the consume
+// request's, 1 on produce.
 func (e *Engine) createSwapOrders(nodeID, quantity int64, d *SwapDispatch, origin ordermgr.Origin) (orderA, orderB *orders.Order, err error) {
 	if len(d.Orders) == 0 || len(d.Orders) > 2 {
 		return nil, nil, fmt.Errorf("a normal swap of %d orders: want one or a pair", len(d.Orders))
@@ -611,17 +517,10 @@ func (e *Engine) refreshOrder(orderID int64) (*orders.Order, error) {
 
 // nameRefillBin names the operator's chosen held partial on the swap's fetch:
 // the pickup at the node the claim's refill comes from (refillPickup: its
-// keep-staged spot, else its inbound source). Core lifts that bin where it
-// stands, so the carrier the operator chose is the one that comes, and no
-// other is sought.
-//
-// BY THE NODE, NOT "THE FIRST EMPTY PICKUP". When Robot 2 refills an index
-// press its leg opens by lifting the empty on deck, which is Empty-flagged and
-// no fetch, and the pick was named there, on a bin that is not at that node.
-//
-// A swap that fetches nothing in its pair (sequential: the backfill is made
-// after the removal) cannot carry the pick, and refuses it by name rather than
-// dropping it.
+// keep-staged spot, else its inbound source), found by that node, not as the
+// first Empty pickup (an index press's Robot 2 opens by lifting the empty on
+// deck). Core lifts that bin where it stands. A swap that fetches nothing in
+// its pair (sequential: the backfill comes later) refuses the pick by name.
 func nameRefillBin(d *SwapDispatch, claim *processes.NodeClaim, binID int64) error {
 	fetch := refillPickup(nil, claim).Node
 	for _, o := range d.Orders {

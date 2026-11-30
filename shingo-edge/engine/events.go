@@ -152,7 +152,7 @@ const (
 	// either the row ended here before Core's echo (an order with no versioned
 	// word of Core's, ended at the tap), or Core's word ends a row that carries
 	// the cancel it asked, which the applier does not announce (orders
-	// coreEnded, pinned by TestCoreWord_TheStationsOwnCancelIsNotCoresToast).
+	// coreEnded, PIN: TestCoreWord_TheStationsOwnCancelIsNotCoresToast).
 	EventOrderCancelledByCore
 
 	// EventChangeoverVerifyCleared fires when a standing post-cutover flag

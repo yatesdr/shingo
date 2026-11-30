@@ -88,11 +88,11 @@ const (
 type FlowPreview struct {
 	Actions []changeover.PreviewAction `json:"actions"`
 	// OrderCount is nil, and the field absent from the wire, when the target
-	// is the style the press is RUNNING: that flow is not planned (owner
-	// ruling R3, 2026-09-12), so there is no count to give. Absent and not
-	// zero, because zero is a real and different answer — "this flow fires no
-	// orders" is a blocked bar, and a running style whose saved changes land
-	// at the next changeover is not blocked.
+	// is the style the press is RUNNING: that flow is not planned, so there
+	// is no count to give. Absent and not zero, because zero is a real and
+	// different answer — "this flow fires no orders" is a blocked bar, and a
+	// running style whose saved changes land at the next changeover is not
+	// blocked.
 	OrderCount  *int                 `json:"order_count,omitempty"`
 	Findings    []domain.NodeFinding `json:"findings"`
 	Unresolved  []string             `json:"unresolved"`
@@ -134,18 +134,11 @@ type FlowSaveRequest struct {
 	ToStyleID   int64
 	Cells       []domain.FlowCell
 	Fingerprint string
-	// Source and CalledBy are the claim's authorship, and they are the
-	// HANDLER's to decide, never the body's. Both surfaces POST the same
-	// route, so until a save could say which one it came from, every claim on
-	// both plants read `hmi` with a station's name on it and the HMI's set-up
-	// card could not say where a flow came from (owner ruling R1).
-	//
-	// domain.ClaimSourceAdmin for a save made in an authenticated session —
-	// the desktop — with the session user as CalledBy; domain.ClaimSourceHMI
-	// for one made without, with the station's name. Empty Source is refused
-	// rather than defaulted: a caller that forgot is a caller writing the
-	// wrong authorship, and silently picking one for them is how the two
-	// surfaces became indistinguishable in the first place.
+	// Source and CalledBy are the claim's authorship, the handler's to
+	// decide, never the body's: domain.ClaimSourceAdmin with the session user
+	// for a save in an authenticated session (the desktop),
+	// domain.ClaimSourceHMI with the station's name for one without. An empty
+	// Source is refused, not defaulted (ErrFlowSourceUnset).
 	Source   string
 	CalledBy string
 	// SourcePresetID / SourcePresetVersion are the preset an APPLY came from
@@ -180,17 +173,12 @@ type runningOccupancy struct {
 	err  error
 }
 
-// runningMoveOccupancy reads the bins copy for every node the running
-// style's stored claims and the request's cells name: one claims read and one
-// read of the held copy (no statement, but for a miss's rebuild of the station
-// lists, binsForDecision). Only a save to the running style asks.
-//
-// A NAME THE COPY HOLDS NO ROW FOR, AND THE WATCH LIST DOES NOT HOLD, IS
-// PUT ON IT (watchAlso). It is a node only the draft names, so no rebuild of
-// the station lists would ever ask Core about it, and the refusal's "try
-// again" could never be answered (census F-85). This press is still refused;
-// the list goes to Core at once, and a retry after Core's answer is decided
-// from its row.
+// runningMoveOccupancy reads the bins copy for every node the running style's
+// stored claims and the request's cells name: one claims read and one read of
+// the held copy (no statement, but for a miss's rebuild of the station lists,
+// binsForDecision). Only a save to the running style asks. A name the copy
+// holds no row for and the watch list does not hold is put on it (watchAlso),
+// so the refusal's retry after Core's answer is decided from its row.
 func (e *Engine) runningMoveOccupancy(req FlowSaveRequest) runningOccupancy {
 	stored, err := e.db.ListStyleNodeClaims(req.ToStyleID)
 	if err != nil {
@@ -240,16 +228,9 @@ var (
 	ErrFlowComposerDisabled = errors.New("HMI setup is off for this process: an engineer sets up its styles on the desktop")
 
 	// ErrFlowSourceUnset refuses a save whose caller did not say which surface
-	// made it.
-	//
-	// IT IS REFUSED RATHER THAN DEFAULTED, and the reason is the trap this
-	// round closed: MaterializeClaim reads an empty source as
-	// domain.ClaimSourceAdmin (domain/flow.go). A caller who forgot would
-	// therefore write "a person on the desktop did this" onto every claim it
-	// touched — the exact wrong answer, silently, and the kind that only shows
-	// up months later in a caption. The handler decides the source from the
-	// authenticated caller; anything that reaches here without one is a bug in
-	// a caller, not a default to guess at.
+	// made it. Refused, not defaulted: MaterializeClaim reads an empty source
+	// as domain.ClaimSourceAdmin (domain/flow.go), so a caller that forgot
+	// would write "a person on the desktop did this" on every claim it touched.
 	ErrFlowSourceUnset = errors.New("a flow save must say which surface made it")
 )
 
@@ -421,7 +402,7 @@ func validateFlowInputs(ctx domain.ClaimContextSet, inputs []domain.NodeClaimInp
 // chip the engineer can act on, so its warning is drawn as the composer bar's
 // note and never blocks the save: SaveFlow refuses on validateFlowInputs'
 // errors only. One rides today: a Sequential A/B position with no partner, a
-// one-node line (final brief 2b, point 3). A warning about the node itself
+// one-node line. A warning about the node itself
 // (the membership warning) or the plant map (a key route not checked) is the
 // advice validateFlowInputs keeps off the composer, and stays off it.
 func flowWarnings(ctx domain.ClaimContextSet, inputs []domain.NodeClaimInput) []domain.NodeFinding {
@@ -467,20 +448,11 @@ func sortFindings(findings []domain.NodeFinding) []domain.NodeFinding {
 }
 
 // flowPreflight asks Core about the draft's parts. Core unavailable, or a
-// failed call, is UNCHECKED — the preview keeps the picture live and says
-// the inventory was not checked, rather than failing the whole preview or
-// pretending it looked.
-//
-// ASKED ONCE, AT THE CONFIRM SHEET, NOT ON THE EDIT LOOP (owner, 2026-09-13).
-// It used to run on every preview — one Core HTTP call behind a 400 ms
-// debounce, so a dragged slider was a call a keystroke — for a field only the
-// HMI's confirm sheet reads and the desktop never reads at all. Now
-// PreviewFlow takes it only when the caller asks (?preflight=1), which is the
-// one request the confirm sheet makes; every other preview returns
-// FlowPreflightUnchecked, which is the honest state and already existed.
-//
-// The context is the REQUEST's, so an operator who leaves the screen takes
-// the Core call with them instead of leaving it to time out.
+// failed call, is unchecked: the preview stays live and says the inventory was
+// not checked. PreviewFlow asks it only when the caller asks (?preflight=1),
+// the one request the HMI's confirm sheet makes, not on the edit loop; every
+// other preview returns FlowPreflightUnchecked. The context is the request's,
+// so an operator who leaves the screen takes the Core call with them.
 func (e *Engine) flowPreflight(ctx context.Context, claims []processes.NodeClaim) FlowPreflight {
 	unchecked := FlowPreflight{State: FlowPreflightUnchecked, Missing: []string{}, Absent: []string{}}
 	if e.preflightChecker == nil {
@@ -559,19 +531,10 @@ func (e *Engine) PreviewFlow(ctx context.Context, processID int64, req FlowPrevi
 	findings = append(findings, noSpotFindings(draft, steady, e.loaders())...)
 	findings = append(findings, domain.ValidateFlowPartsPlaced(stored, toClaims, req.TakenOff)...)
 
-	// THE RUNNING STYLE IS NOT PLANNED (owner ruling R3, 2026-09-12).
-	//
-	// A save to the style on the press is allowed — it lands at the next
-	// changeover — but there is no changeover to plan: planChangeoverFrom
-	// refuses a target that is already running, and rightly, because a
-	// changeover TO the running style is nonsense. So this returns what a
-	// preview of the running style CAN honestly answer — the validator's
-	// findings and the fingerprint the save will be judged against — and no
-	// count, no actions, no preflight over material nobody is about to move.
-	//
-	// The readiness check is skipped with the plan for the same reason: it
-	// answers "which node would the planner refuse", and no planner is going
-	// to be asked.
+	// The running style is not planned: a save to it lands at the next
+	// changeover, and planChangeoverFrom refuses a changeover to the running
+	// style, so the preview returns the validator's findings and the
+	// fingerprint only (no count, actions, preflight or readiness check).
 	if process.ActiveStyleID != nil && *process.ActiveStyleID == req.ToStyleID {
 		return &FlowPreview{
 			Actions:     []changeover.PreviewAction{},
@@ -732,87 +695,17 @@ func keptSpots(stored []processes.NodeClaim) []processes.KeptSpot {
 // what www's status mapping and the engine's own callers already match on.
 var ErrRunningPositionMove = domain.ErrRunningPositionMove
 
-// refuseRunningPositionMove is owner ruling R3's single gate (2026-09-12).
-//
-// SOURCES, DESTINATIONS AND ROUTES SAVE FREELY MID-RUN, and take effect on the
-// next trip. Every runtime reader of the running style's flow resolves its
-// claim at the moment it needs one, by (active_style_id, core_node_name), and
-// reads the field off that row: the refill sweep
-// (demand_reconciler.go, sweepProcessLevels -> sweepNodeLevel), the order
-// manager's payload and SEER routing (orders/manager.go,
-// Manager.resolveClaimForNode, which takes the target style first
-// mid-changeover), the PLC tick's decrement (wiring_counter_delta.go,
-// counterDeltaRows), the delivery and completion handlers, and the next
-// changeover's evacuation steps (material_orders.go, swapAt, off
-// from.OutboundDestination). None of them caches, so a changed
-// inbound_source, outbound_destination or key_route is simply what the next
-// trip uses. That is the flexibility the ruling asked for.
-//
-// A POSITION CHANGE IS NOT LIKE THE OTHERS, because every one of those readers
-// is keyed by NODE NAME. Moving the running style from PLN_01 to PLN_03 sends
-// PLN_01's stored claim through DeleteClaim (draftFlow's `removed` list) and
-// writes a new one under PLN_03, and then:
-//
-//   - PLN_01, which physically holds the bin, has no active claim. The level
-//     sweep skips it (sweepProcessLevels), so it is never refilled; the
-//     PLC tick skips it (walkTick, wiring_counter_delta.go), so the parts made off
-//     that bin stop counting; every delivered/completed/departed handler
-//     short-circuits on the same nil.
-//   - PLN_03, which holds nothing, is swept: its cached count is whatever a
-//     position that has never run carries, so it is below any reorder point
-//     and a supply order is asked for to an empty position.
-//   - The next changeover away diffs by node name (DiffStyleClaims, changeover.go), so
-//     PLN_03 is a Drop or a Swap — an evacuation trip to a position with
-//     nothing on it — and PLN_01 appears in neither map, so it is never
-//     evacuated and its bin is stranded. Where the incoming style DOES claim
-//     PLN_01 it is a SituationAdd, and new material is delivered onto a
-//     position that still has the old part's bin on it.
-//
-// SO A POSITION MAY CHANGE ONLY WHEN NO BIN IS LEFT BEHIND. Every hazard above
-// is a bin on a node the running style stops naming. With no bin there, the
-// move strands nothing, and refusing it anyway was the gap Springfield Press 6
-// fell into on 2026-10-21: its running style had to move from PLN_006/007 to
-// PLN_010/012, the screens could not do it, and the claims were moved by hand.
-//
-// THE WHOLE CLAIM, NOT ITS HEAD. A claim occupies its head, its paired
-// position, and its two staging nodes (claimPlaces). A move, a
-// delete, a changed partner or a changed staging node that stops naming one of
-// them leaves whatever stands there with no claim, and nothing ever drains it
-// (the orphaned pair: IsPairedOnDeckNode stops protecting it, and no claim
-// reads the node again). So the diff is over every node every claim names, and
-// a node that stops being named while it holds a bin is refused. That is the
-// answer to the orphaned pair too: refused here, nothing needs to clear it.
-//
-// A NODE THAT STARTS BEING NAMED MAY HOLD A BIN, AND USUALLY WILL: the bin
-// moved there in Core first, which is the order the refusal asks for. It is
-// refused only when the bin is another part's, which this position would then
-// count, finalize and evacuate as its own.
-//
-// WHY CORE FIRST IS THE SAFE ORDER (verified 2026-10-21):
-//
-//   - Core's bin move by hand (service.BinService.MoveByHand) releases the old
-//     node on the Edge and writes a landing for the new one;
-//   - with no claim on the new node, the landing still reaches the Edge (Core's
-//     last arm, shingo-core/service/bin_landing.go landingStations);
-//   - the Edge binds a landed bin by process node, claim or not
-//     (handler_bin_landed.go), so after the Core move the old position is empty
-//     here and the bin is bound, with its count, at the new one;
-//   - this save then finds the leaving position bare and the new one holding
-//     the position's own bin, and saves.
-//
-// Claims first is the unsafe order: the old node keeps a bin with no claim (no
-// refill, no PLC count, no evacuation at changeover).
-//
-// THE OCCUPANCY IS READ BEFORE THE TRANSACTION (runningMoveOccupancy, for a
-// save to the running style: one claims read and one read of the Edge's held
-// bins copy, which is no statement but for a miss's rebuild of the station
-// lists, binsForDecision) and handed in, so this stays pure. A copy that may
-// not be decided from, or a node it holds no row for, is refused with a
-// retry: a wrong "go" strands a bin, a wrong "wait" costs one more press of
-// Save. A node with no row is put on the watch list at that press
-// (runningMoveOccupancy), so the retry after Core's answer is decided from
-// its row. The store's floor (refuseStrandingARunningBin, on DeleteClaim)
-// still refuses deleting a running head the Edge has a bin bound to.
+// refuseRunningPositionMove is the one gate on a save to the running style
+// (docs/data-model.md, "Saving the running style's flow"). Sources,
+// destinations and routes save freely and take effect on the next trip:
+// every runtime reader resolves its claim when it needs one. A position may
+// change only when no bin is left behind: the diff runs over every node every
+// claim names (claimPlaces: head, paired position, stagings), and a node that
+// stops being named while it holds a bin is refused, as is a newly named node
+// holding another part's bin. The occupancy is read before the transaction
+// (runningMoveOccupancy) and handed in, so this is pure; a copy that cannot
+// answer is refused with a retry.
+// PIN: TestRunningMove_ABareLeavingPositionSaves, TestRunningMove_ALeavingPositionHoldingABinIsRefusedWithTheCoreFirstWords, TestRunningMove_AMoveOntoAnotherPartsBinIsRefused, TestRunningMove_AStagingChangeThatUnnamesACarrierIsRefused, TestRunningMove_NoCopyIsARetryNotAGuess
 func refuseRunningPositionMove(stored []processes.NodeClaim, draft flowDraft, occ runningOccupancy) error {
 	was := claimPlaces(stored)
 	now := claimPlaces(draft.claims())
@@ -891,21 +784,11 @@ func binName(r protocol.NodeBinsRow) string {
 	return "a bin"
 }
 
-// gateRefusal is the HMI setup gate.
-//
-// THE GATE IS OPERATORS-ONLY. flow_composer_enabled is the switch that opens
-// this cell's setup TO THE FLOOR ("HMI setup" on the desktop). The desktop is
-// never gated: an engineer sets a cell's styles up there whether or not
-// the floor may.
-//
-// OFF MEANS THE FLOOR WRITES NO FLOW AT ALL, a first one from a recipe
-// included. With setup off the station offers the styles an engineer
-// made and nothing else, so a write arriving from the HMI is a station that
-// should not be setting this cell up; refusing it is what keeps a cell that
-// is not set up from collecting a style per experiment.
-//
-// INSIDE THE TRANSACTION, where the save's other refusals are, so the order
-// an operator meets them in stays the same.
+// gateRefusal is the HMI setup gate, for operators only: flow_composer_enabled
+// opens this cell's setup to the floor, and the desktop is never gated. Off,
+// the floor writes no flow at all, a first one from a recipe included, so a
+// cell not set up collects no style per experiment. It runs inside the
+// transaction, with the save's other refusals, so their order stays the same.
 func gateRefusal(process *processes.Process, req FlowSaveRequest, _ []processes.NodeClaim) error {
 	if req.Source != domain.ClaimSourceHMI || process.FlowComposerEnabled {
 		return nil
@@ -913,29 +796,16 @@ func gateRefusal(process *processes.Process, req FlowSaveRequest, _ []processes.
 	return ErrFlowComposerDisabled
 }
 
-// SaveFlow writes a flow to the target style in ONE transaction.
-//
-// Refused before anything is written: a changeover is active (the seam's
-// words), the save comes from the HMI and the process's HMI setup is off
-// (ErrFlowComposerDisabled — see gateRefusal), the
-// target is the RUNNING style and the draft moves a position
-// (ErrRunningPositionMove — see refuseRunningPositionMove for the readers that
-// makes it unsafe), the recomputed fingerprint — re-read inside the
-// transaction — differs from the request's (ErrFlowStale), or any cell fails
-// ValidateNodeClaim (*FlowValidationError). A refusal has zero side effects:
-// no row, no updated_at, no outbox row.
-//
-// SAVING THE RUNNING STYLE IS ALLOWED (owner ruling R3, 2026-09-12). It writes
-// the rows and starts nothing — no changeover row, no orders, post_cutover
-// untouched — and the next trip the runtime plans reads them. What it may not
-// do is move the style off a position while its bin is on it.
-//
-// Every cell is written through UpsertClaim with the request's Source and
-// CalledBy — the desktop's session user as admin, or the station's name as hmi
-// (owner ruling R1); every stored claim the request left out goes through
-// DeleteClaim (retire semantics apply). A locked cell whose
-// claim exists is left exactly as it is. The caller publishes the process's
-// claims once after this returns.
+// SaveFlow writes a flow to the target style in one transaction. It refuses,
+// with no side effect, when a changeover is active (the seam's words), the save
+// is the HMI's and HMI setup is off (ErrFlowComposerDisabled, gateRefusal),
+// the target is the running style and the draft moves a position
+// (ErrRunningPositionMove, refuseRunningPositionMove), the fingerprint re-read
+// inside the transaction differs (ErrFlowStale), or a cell fails
+// ValidateNodeClaim (*FlowValidationError). Saving the running style writes the
+// rows and starts nothing. Every cell goes through UpsertClaim with the
+// request's Source and CalledBy, every stored claim the request left out
+// through DeleteClaim; a locked cell's claim is left as it is.
 func (e *Engine) SaveFlow(processID int64, req FlowSaveRequest) (*FlowSaveResult, error) {
 	if req.Source != domain.ClaimSourceHMI && req.Source != domain.ClaimSourceAdmin {
 		return nil, fmt.Errorf("%w: got %q", ErrFlowSourceUnset, req.Source)
@@ -970,23 +840,10 @@ func (e *Engine) SaveFlow(processID int64, req FlowSaveRequest) (*FlowSaveResult
 		req.occupancy = e.runningMoveOccupancy(req)
 	}
 
-	// WHAT THE TRANSACTION HOLDS, AND WHY ONLY THIS. The store is pinned to
-	// ONE connection, so every board's poll queues behind whatever this holds.
-	// It holds the claims reads and the writes and nothing else:
-	//
-	//   - The claims reads stay INSIDE because they are the staleness
-	//     guarantee. On a one-connection pool another goroutine can still
-	//     interleave between a read taken outside and the BEGIN that follows
-	//     it, and a fingerprint compared against rows that moved in that gap
-	//     is the check not happening.
-	//   - The ROUTING read is gone entirely: it left the fingerprint (it is an
-	//     offer list, not a flow), and it was the most expensive query in the
-	//     feature — an unindexable correlated COUNT(DISTINCT) — sitting inside
-	//     the exclusive hold, 37% of it.
-	//   - The second read of the to-side claims is gone: the fingerprint pass
-	//     had already read exactly those rows.
-	//   - The NEW fingerprint is computed from the rows the transaction holds
-	//     and returned, rather than re-reading the whole flow after commit.
+	// The transaction holds the claims reads (the staleness guarantee: a
+	// fingerprint compared with rows that moved since the read checks
+	// nothing) and the writes, nothing else, since every board's poll
+	// queues behind it. The new fingerprint comes from the rows it holds.
 	var result *FlowSaveResult
 	var cleared []processes.KeptSpot
 	err = e.db.Transaction(func(tx *sql.Tx) error {
@@ -1070,19 +927,10 @@ func (e *Engine) saveFlowTx(tx *sql.Tx, process *processes.Process, style proces
 	if err != nil {
 		return nil, nil, err
 	}
-	// The new fingerprint, computed INSIDE the transaction and returned.
-	//
-	// ONE READ, NOT FOUR. It used to be recomputed after the commit, which
-	// re-read the process, both sides' claims and the routing set on the
-	// pool the boards were queued on. Here the process and the from-side
-	// are already in hand, so only the side that was just written is read
-	// back.
-	//
-	// READ BACK RATHER THAN DERIVED FROM THE DRAFT, and this is the part
-	// that has to be a read: the fingerprint covers id and sequence, and
-	// both are assigned by the store on insert. A fingerprint built from
-	// the draft would carry id 0 for every new row, match nothing a later
-	// check computes, and turn the caller's next save into ErrFlowStale.
+	// The new fingerprint, computed inside the transaction: only the side
+	// just written is read back, because the fingerprint covers id and
+	// sequence, which the store assigns on insert; one built from the draft
+	// would carry id 0 and turn the next save into ErrFlowStale.
 	written, err := processes.ListClaims(tx, req.ToStyleID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read back to-style claims: %w", err)

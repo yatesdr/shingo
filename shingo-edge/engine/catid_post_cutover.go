@@ -158,7 +158,7 @@ func (e *Engine) ConfirmPostCutoverFlag(processID int64) error {
 }
 
 // ClearPostCutoverFlag clears the process's post-cutover verification flag
-// without writing any pin: a new changeover resolves it (the operator is acting
+// without writing any PIN: a new changeover resolves it (the operator is acting
 // on the mismatch). No-op when nothing is flagged.
 func (e *Engine) ClearPostCutoverFlag(processID int64) error {
 	co, err := e.db.LatestFlaggedChangeover(processID)

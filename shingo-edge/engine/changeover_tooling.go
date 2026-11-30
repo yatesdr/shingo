@@ -11,59 +11,17 @@ import (
 	"shingoedge/store/processes"
 )
 
-// ── TOOLING IS A DECORATOR, NOT A COMPETITOR ────────────────────────────────
-//
-// A press whose outgoing claim marks positions is going down for a tool change.
-// The rule the floor gave us is one sentence: the marked positions are cleared, the
-// new material waits at inbound staging, the operator does the tool change and
-// marks it done, and the material moves in.
-//
-// ── SHINGO DOES NOT TOUCH TOOLING, AND THERE IS NO BAY ──────────────────────
-//
-// The tool change is human work done at the asset. What shingo owes it is FLOOR
-// SPACE and TIMING: get the material off the marked positions quickly so the people
-// have room to set up the next run, and hold the incoming material out of the
-// cell until they say they are done, rather than delivering it to line nodes a
-// human is standing in. Some cells change over without evacuating anything at
-// all, because their tool change happens internally.
-//
-// So CLEARANCE IS NORMAL ROUTING. A marked position's bin goes wherever that cell's
-// bins ordinarily go — its unloader, its buffer, its market: the outgoing
-// claim's outbound, where Core sends the carrier by what it holds as it does any
-// carrier lifted off a line — and this pass leaves that leg alone. There is no
-// destination of the tool change's own: one existed (an override, and before it
-// a "tooling bay" with one slot, where the second bin of a two-position press
-// had nowhere to go and robots dwelt holding bins nothing would take away), and
-// it was a second place to answer where a carrier goes.
-//
-// WHY THIS IS A PASS OVER THE FINISHED PLAN AND NOT A FIFTH FAN-OUT.
-//
-// It used to be a fan-out — FanOutStagedToolingEvacuation — sitting in the diff
-// pipeline beside the bin-type fan-out (now PlanPressPositions), and the two competed. The
-// bin-type pass ran first and rewrote the diff's SwapMode to press_position;
-// the tooling pass's predicate required two_robot_press_index; so on a press
-// that was BOTH marked and changing bin type, tooling silently did nothing.
-// Marked positions were never cleared and new material drove into a cell with a
-// human in it. No error, no advisory. That is N1, proven on the sim
-// 2026-08-24, and the shape it broke is the common one: a press changing
-// carrier type is a press changing tooling.
-//
-// Precedence between passes is the disease. This pass has no precedence to get
-// wrong: it runs LAST, it reads the ORIGINAL claims rather than whatever an
-// earlier pass rewrote, and it edits legs the pipeline already produced. There
-// is no changeover shape it can miss, because it never has to recognise one.
-//
-// ── A MARKED PRESS NEVER INDEXES ────────────────────────────────────────────
-//
-// The whole-cell same-bin-type builder (swap.pressIndex)
-// evacuates ONLY the front position and then INDEXES the paired bin forward
-// onto it. That index motion is exactly what a tool change forbids. So the diff
-// pipeline splits a marked press position by position, as it splits a press
-// changing carrier type (shouldFanOutPressIndex), each position's situation
-// its own (domain.ChangeoverSituation): this pass then replaces the marked
-// positions' legs and leaves every unmarked position its ordinary per-position
-// changeover. It creates no node of its own; the marks only choose which
-// planned legs are the tool change's.
+// Tooling is a decorator over the changeover plan. A press whose leaving claim
+// marks positions is going down for a tool change: the marked positions are
+// cleared, the new material waits out of the cell until the operator marks the
+// tool change done, and then moves in. Shingo owes the tool change floor space
+// and timing, not a destination: a marked position's bin goes by normal routing,
+// the leaving claim's outbound. The pass runs last, over the finished plan,
+// reading the original claims rather than what an earlier pass rewrote, so no
+// changeover shape escapes it (a press both marked and changing bin type is
+// the common case). A marked press never indexes: it is planned position by
+// position, and this pass replaces the marked legs (docs/changeover-rules.md).
+// PIN: TestToolingBeatsRelabel
 
 // toolingPress is one marked press in a changeover.
 type toolingPress struct {
@@ -111,17 +69,15 @@ type toolingChangeover struct {
 	toByNode map[string]*processes.NodeClaim
 }
 
-// withSpots is t with the changeover's spot decisions (owner, third answers D
-// and fifth answers rule 1: his 2026-10-16 rule for every swap type): each
-// incoming claim that keeps a spot, decided from the spot reads as REQUEST and
-// every changeover leg decide it (requestClaim, as legDiffs asks it), so the
+// withSpots is t with the changeover's spot decisions, for every swap type:
+// each entering claim that keeps a spot, decided from the spot reads as REQUEST
+// and every changeover leg decide it (requestClaim, as legDiffs asks it), so the
 // tool change takes the entering style's kept spare as the incoming bin where
 // the spare is right; and each leaving style's spare on a hold node the
 // changeover sends back (returns, spotReturns), carried out by the leg holding
-// there before its hold. Decided from the claims rather than the plan's
-// diffs: a press's positions are synthesized for the plan with no spot
-// (domain.SynthesizePositionClaim), and the claim that stands on the node is
-// the one whose spare it is.
+// there before its hold. It decides from the claims, not the plan's diffs: a
+// press's positions are synthesized with no spot, and the claim that stands on
+// the node is the one whose spare it is.
 func (t toolingChangeover) withSpots(reads map[string]spotRead, returns []spotChange) toolingChangeover {
 	if !t.active() {
 		return t
@@ -175,20 +131,12 @@ func (t toolingChangeover) incomingAt(position string) *processes.NodeClaim {
 
 func (t toolingChangeover) active() bool { return len(t.presses) > 0 }
 
-// planToolingChangeover reads the ORIGINAL claim lists — not the diffs — and
-// answers two questions: which positions have their clearance redirected by an
-// override, and which positions hold their incoming material at staging.
-//
-// Reading the originals is the whole point. The diffs are what the earlier
-// passes rewrote, and the field the old predicate keyed on (SwapMode) is one of
-// the fields they rewrite.
-//
-// SCOPE IS THE CHANGEOVER, which is the cell. A changeover belongs to one
-// process; if that process's outgoing style marks positions, the cell is down. The
-// staging set is therefore drawn from every INCOMING press-index claim, which
-// is what makes the disjoint-node shape work at all: when style 1 runs on
-// PLN_001-002 and style 2 on PLN_005-006, nothing pairs the two sides, and the
-// only honest reading of "the press" is the cell they both belong to.
+// planToolingChangeover reads the original claim lists, not the diffs (which
+// earlier passes rewrote), and answers which positions hold their incoming
+// material at staging. Its scope is the changeover's cell: the staging set is
+// drawn from every incoming press-index claim, so a style on other nodes than
+// the leaving one's (the disjoint shape) is held too.
+// PIN: TestToolingAcrossDisjointNodes
 func planToolingChangeover(fromClaims, toClaims []processes.NodeClaim) toolingChangeover {
 	toByNode := make(map[string]*processes.NodeClaim, len(toClaims))
 	for i := range toClaims {
@@ -202,13 +150,10 @@ func planToolingChangeover(fromClaims, toClaims []processes.NodeClaim) toolingCh
 		if len(marked) == 0 {
 			continue
 		}
-		// CARRY-OVER SPLITS THE MARKED POSITIONS THREE WAYS. A position whose part the
-		// cell keeps may not need clearing at all (keep_lineside — it never
-		// appears below, so nothing in this pass touches its leg or builds one)
-		// or may only need to be out of the way (outbound_staging — the same
-		// bin walks out and comes back). Everything else is cleared, which
-		// includes every position whose part is changing: the disposition is about
-		// a bin the cell keeps and there is no such bin there.
+		// Carry-over splits the marked positions three ways: a part the cell
+		// keeps may need no clearing (keep_lineside: no leg here touches it)
+		// or only to be out of the way (outbound_staging: the same bin walks
+		// out and back); everything else, a changing part included, is cleared.
 		var positions []string
 		for _, position := range marked {
 			switch domain.ClearanceTreatmentAtNode(fc, toByNode[fc.CoreNodeName], position) {
@@ -251,24 +196,14 @@ func toolChangeStaging(p toolingPress) string {
 }
 
 // toolChangeHoldAt is where one marked position's incoming carrier waits for
-// Tooling done, in press p: the staging spot picked for the position, or ""
-// for its source, where the robot waits under the bin it fetches on the
-// release (owner, fifth answers, 2026-11-28, rules 1 and 2: the No-staging
-// rule, and the picker). It is the one answer for a marked position, every
-// swap type.
-//
-//   - The press's own node holds at the press's staging (toolChangeStaging),
-//     as before: its pick is the inbound staging.
-//   - Any other position holds at the spot picked for it (toolChangePick): by
-//     the incoming claim that stands on it as its own node (its inbound
-//     staging: an Index Swap leaving into a two-position Sequential A/B holds
-//     each position at its own entering claim's staging, the older bug of the
-//     fifth answers), else by the press's incoming claim, else by the marking
-//     claim (an Index Swap's paired position's changeover_paired_staging, read
-//     in the order the own node's inbound staging is).
-//   - Else nothing is picked for it, so its carrier waits at its source
-//     (heldAtSource), when the incoming claim names one; with none it holds as
-//     the press's own node.
+// Tooling done in press p, the one answer for every swap type: the press's own
+// node at the press's staging (toolChangeStaging); any other position at the
+// spot picked for it (toolChangePick: the incoming claim standing on it as its
+// own node, else the press's incoming claim, else the marking claim's
+// changeover_paired_staging); else, when the incoming claim names a source,
+// "" for the source, where the robot waits under the bin it fetches
+// (heldAtSource); with none, as the press's own node.
+// PIN: TestToolChange_ThePairedPositionWaitsAtItsPick
 func toolChangeHoldAt(p toolingPress, position string, toByNode map[string]*processes.NodeClaim) string {
 	if position == p.from.CoreNodeName {
 		return p.staging
@@ -309,21 +244,12 @@ func toolChangePick(c *processes.NodeClaim, position string) string {
 func heldAtSource(c *processes.NodeClaim) bool { return c != nil && c.InboundSource != "" }
 
 // toolChangeHolds is the tool change's holds: the positions whose incoming
-// carrier waits until the operator's Tooling done, mapped to where it waits
-// (toolChangeHoldAt: the spot picked for it, "" for its source). presses get
-// their staging set (toolChangeStaging).
-//
-//   - Every marked position of a press that is refilled: it is cleared at
-//     START and filled after Tooling done. A press with no incoming claim on
-//     its node and no staging is a teardown: its positions are drops and
-//     nothing is held for them.
-//   - Every position the incoming style ADDS to the process, a node no
-//     outgoing claim stands on (the disjoint shape: a press that moved). It is
-//     filled during the tool change with no Ready press to gate it, so it
-//     waits at the spot its incoming claim picks for it, else at its source.
-//
-// An unmarked position an outgoing claim stands on is NOT held: it gets its
-// ordinary changeover and its ordinary Ready press.
+// carrier waits until Tooling done, mapped to where it waits (toolChangeHoldAt,
+// "" for its source); presses get their staging set (toolChangeStaging). Every
+// marked position of a refilled press is held (a press with no incoming claim
+// on its node and no staging is a teardown: drops, nothing held), and every
+// position the incoming style adds to the process, which no Ready press gates.
+// An unmarked position an outgoing claim stands on is not held.
 func toolChangeHolds(presses []toolingPress, fromClaims, toClaims []processes.NodeClaim) map[string]string {
 	holds := map[string]string{}
 	toByNode := make(map[string]*processes.NodeClaim, len(toClaims))
@@ -372,22 +298,13 @@ func outgoingPositions(fromClaims []processes.NodeClaim) map[string]bool {
 }
 
 // resolveToolingNodes makes sure every marked position is a node this plan can
-// name, and it is the fix for N1-a.
-//
-// A marked position owns no claim row, so nothing had ever created its
-// process_nodes row except ChangeoverService.Create — which runs after the plan
-// is built. The first changeover of a press therefore planned around a position
-// that did not exist yet, and the second one worked because the first had left
-// the row behind.
-//
-// materialize splits the two callers. Start writes the rows here, BEFORE
-// planning, and re-reads so the ids are real. Preview must not write, so it
-// carries the same positions as unsaved nodes and shows the operator the work the
-// changeover will actually do.
-//
-// The refusal is LOUD, and deliberately so: a node this cannot resolve is a node
-// whose work silently does not happen, and the silent version of that sentence
-// is the whole reason N1 existed.
+// name: a marked position has no claim row, so its process_nodes row is made by
+// ChangeoverService.Create, after the plan. materialize splits the callers:
+// Start writes the rows here, before planning, and re-reads for real ids;
+// Preview writes nothing and carries the positions as unsaved nodes. A node
+// this cannot resolve is a loud refusal, since its work would otherwise not
+// happen.
+// PIN: TestToolingFirstChangeoverGivesEveryPositionAnOrder, TestToolingFirstChangeoverPreviewsEveryPosition
 func (e *Engine) resolveToolingNodes(processID int64, t toolingChangeover,
 	participants []domain.ParticipantInput, nodes []processes.Node,
 	materialize bool) ([]processes.Node, error) {
@@ -443,18 +360,10 @@ func (e *Engine) resolveToolingNodes(processID int64, t toolingChangeover,
 func (p toolingPress) expandsPositions() bool { return p.to != nil }
 
 // changeoverTouchedNodes is every node this changeover acts on, deduped: the
-// PARTICIPANTS the diffs produced, plus the marked nodes.
-//
-// BOTH HALVES, AND THE SECOND ONE WAS FOUND THE HARD WAY. Scoping this to the
-// marked nodes fixed the paired node and left the Adds exactly where they were:
-// an Add exists because PlanPressPositions synthesized it, so no mark names it,
-// and on a disjoint changeover its node has no row either. It got a task, no
-// order, and blocked the cutover — the same defect as N1-a, one branch over,
-// caught by the spot-check that was meant to confirm the fix.
-//
-// The marks are still added explicitly rather than trusted to appear among the
-// participants: a marked node is a node this pass may expand an action for
-// whatever the diffs did with it.
+// participants the diffs produced (an Add PlanPressPositions synthesized has no
+// mark and, on a disjoint changeover, no row), plus the marked nodes, added
+// explicitly because this pass may expand an action for a marked node whatever
+// the diffs did with it.
 func changeoverTouchedNodes(t toolingChangeover, participants []domain.ParticipantInput) []string {
 	var out []string
 	seen := make(map[string]bool)
@@ -476,28 +385,16 @@ func changeoverTouchedNodes(t toolingChangeover, participants []domain.Participa
 	return out
 }
 
-// applyToolingChangeover is the decorator. It runs LAST, over the finished
-// plan, in which the diff pipeline has already planned a marked press position
-// by position (shouldFanOutPressIndex) and every other marked cell node by
-// node. It makes two edits:
-//
-//   - every MARKED position whose action lifts the old carrier and brings the
-//     new one is given the tool change's leg instead (toolingPositionAction):
-//     lift at START, take it out to the outgoing claim's outbound, fetch the
-//     replacement, hold it at staging until Tooling done, set it down. A
-//     carried-over part whose cell chose outbound_staging walks out and back
-//     instead (setCarryoverRoundTrip);
-//   - every leg that delivers to a held position (toolChangeHolds) gains a wait
-//     at its staging, so the carrier stays out of the cell until the operator
-//     releases it.
-//
-// A marked position the incoming style does not use is a drop, and it is
-// cleared at START like the clearing leg (clearDropAtStart), whether the press
-// is refilled elsewhere or torn down.
-//
-// An unmarked position keeps the action the pipeline planned: its ordinary
-// changeover, released by its own Ready press. An unmarked drop still waits
-// for its Ready.
+// applyToolingChangeover is the decorator, run last over the finished plan, in
+// which a marked press is planned position by position (shouldFanOutPressIndex).
+// Every marked position whose action lifts the old carrier and brings the new
+// gets the tool change's leg (toolingPositionAction: lift at START, out to the
+// leaving claim's outbound, fetch, hold at staging until Tooling done, set
+// down), or the carry-over round trip (setCarryoverRoundTrip); every leg that
+// delivers to a held position (toolChangeHolds) gains a wait at its staging. A
+// marked position the incoming style does not use is a drop cleared at START
+// (clearDropAtStart). An unmarked position keeps its ordinary changeover.
+// PIN: TestToolingDoneReleasesEveryStagedLeg, TestToolingSameBinTypeKeepsTheProvenShape
 func applyToolingChangeover(p changeover.Plan, nodes []processes.Node, t toolingChangeover, fallbackAutoConfirm bool) changeover.Plan {
 	if !t.active() {
 		return p
@@ -558,9 +455,8 @@ func applyToolingChangeover(p changeover.Plan, nodes []processes.Node, t tooling
 // incoming carrier, it lifts the spare off the node (spotPickup of the claim
 // that kept it) and sets it down where START's return would have taken it
 // (spotChange.returnTo's inbound source), so the hold that follows lands on an
-// empty node (owner, third and fifth answers: "a spare of the leaving style is
-// moved out first"). One leg per node (carried); a leg whose hold is elsewhere
-// is left as it is.
+// empty node. One leg per node (carried); a leg whose hold is elsewhere is left
+// as it is.
 func (t toolingChangeover) carryOutFirst(a *changeover.NodeAction, carried map[string]bool) {
 	stage := t.stageAt[a.CoreNodeName]
 	ch, ok := t.carryOut[stage]
@@ -609,11 +505,11 @@ func holdsAt(steps []protocol.ComplexOrderStep, node string) bool {
 }
 
 // holdSpareInbound is holdInbound for an Add held on its own claim's kept spot:
-// the spare standing there is its incoming bin (owner, third answers D: the
-// tool change uses the entering style's kept spare), so the leg lifts it there
-// and holds it there until Tooling done, then sets it down; no second carrier
-// comes to the spot. The keeper orders the next spare once the leg has moved
-// it to the line (legHoldsOnSpot).
+// the spare standing there is its incoming bin (the tool change uses the
+// entering style's kept spare), so the leg lifts it there and holds it there
+// until Tooling done, then sets it down; no second carrier comes to the spot.
+// The keeper orders the next spare once the leg has moved it to the line
+// (legHoldsOnSpot).
 func holdSpareInbound(a *changeover.NodeAction, c *processes.NodeClaim) {
 	spot := spotNode(c)
 	steps := []protocol.ComplexOrderStep{
@@ -640,13 +536,11 @@ func liftsAndRefills(a *changeover.NodeAction) bool {
 	return a.Situation == string(SituationSwap) || a.Situation == string(SituationEvacuate)
 }
 
-// toolingPositionAction is ONE marked position's clearance: one robot lifts the bin off
-// the position, takes it wherever this cell's bins go (or to the override, if the
-// cell named one), fetches the replacement, holds it at staging until the
+// toolingPositionAction is one marked position's clearance: one robot lifts the
+// bin off the position, takes it wherever this cell's bins go (the leaving
+// claim's outbound), fetches the replacement, holds it at staging until the
 // operator marks the change done, and sets it down on the position.
-//
-// This is the shape the sim proved on the floor (2026-08-24), and it is now
-// produced HERE rather than by a builder a separate predicate selected.
+// PIN: TestToolingPositionAction_Shape
 func toolingPositionAction(press toolingPress, position string, node *processes.Node) changeover.NodeAction {
 	// A press position has no claim of its own: it is synthesized from the
 	// press's, as the per-position fan-out does. Any other mode marks its own
@@ -726,22 +620,16 @@ func pressRoundTrips(all map[string]string, positions []string) map[string]strin
 	return out
 }
 
-// setCarryoverRoundTrip rewrites one position's action into the carry-over shape: the
-// SAME bin out to staging, held there through the setup, and back on the
-// tooling-done release.
+// setCarryoverRoundTrip rewrites one position's action into the carry-over
+// shape: the same bin out to staging, held there through the setup, and back
+// on the tooling-done release.
 //
 //	pickup(position) -> dropoff(staging) -> wait(staging) -> pickup(staging) -> dropoff(position)
 //
-// It REPLACES the action's orders rather than editing them, because there is
-// nothing here to edit: no outbound destination (the bin is not leaving the
-// cell), no refill leg (the bin that comes back is the bin that left), and no
-// inbound hold to add (the wait is already the same gate). An evac order, if
-// the pipeline planned one, is dropped for the same reason — one robot makes
-// this whole trip.
-//
-// The wait is a station wait at the staging spot, which is what puts this leg
-// on the same release as every inbound leg of the press: one tooling-done, and
-// the kept bin walks back in beside the new material.
+// It replaces the action's orders (no outbound, no refill, no extra hold), and
+// drops any evac order: one robot makes the whole trip. The wait is a station
+// wait at the staging spot, on the same release as every inbound leg of the
+// press.
 func setCarryoverRoundTrip(a *changeover.NodeAction, staging string) {
 	if a == nil || staging == "" {
 		return

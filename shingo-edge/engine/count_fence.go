@@ -207,7 +207,7 @@ func (e *Engine) writeReleaseCount(node *processes.Node, rt *processes.RuntimeSt
 		if write {
 			// Under the count lock, as every seat write. It is never held
 			// here: the fenced arm below takes it and drops it before this
-			// runs. Pinned by TestSeatWriters_TakeTheCountLock.
+			// runs. PIN: TestSeatWriters_TakeTheCountLock.
 			e.countMu.Lock()
 			err := e.db.SetProcessNodeReleaseCount(node.ID, count, clock.Now())
 			e.countMu.Unlock()

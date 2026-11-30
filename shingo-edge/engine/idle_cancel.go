@@ -13,82 +13,17 @@ import (
 	"shingoedge/store/processes"
 )
 
-// idle_cancel.go — the one cancel rule.
-//
-// WHEN A LINE HAS COUNTED NO PART FOR ITS IDLE HOUR, the Edge sends back the
-// robots parked at that line waiting on a person, tells Core, and the
-// positions they were parked at go off until the line counts a part after the
-// stop or someone gives a go. On a running line nothing is cancelled. Core
-// keeps no clock of its own for this: the Edge is the one with the counter.
-//
-// THE LINE'S CLOCK is reporting_points.last_poll_at, the engine's clock at the
-// last read that counted (plc pollReportingPoint). It is stamped by the
-// reporting point's UPDATE before the stroke is handed to the engine, so a
-// stroke the strict-pack hold sets aside at a full cart still moves it. A read
-// that counts nothing writes nothing. One reporting point per process
-// (counters.ListPolledReportingPoints), so a line is a process with a counter
-// the poll reads; a process with none is outside the rule.
-//
-// THE HOUR STARTS at the latest of four things: the line's last counted part,
-// the end of its last changeover, the position's last go (a REQUEST, or
-// Processes turning its auto-reorder on: runtime reorder_go_at), and when the
-// group's robots parked (the latest orders.staged_at among its legs, the
-// engine's clock, stamped by the staged mirror's own UPDATE). Measured from
-// the part alone, a REQUEST at a line quiet since last shift would be sent
-// back on the next pass, and a pair that parks at a line stopped for three
-// hours, waiting for exactly that swap, as it arrives. orders.created_at is
-// never read: it is SQLite's wall clock, and the line's is the engine's.
-//
-// IT STANDS DOWN, WITH NO LIMIT, while a changeover is open, and while the
-// counter has not read a number since this Edge started or has failed since
-// (stationHealthTracker.readSinceBoot): a silence it cannot hear is not a
-// stopped line.
-//
-// WHAT IT SENDS BACK is a parked group: a lone order, or a swap pair, every
-// live leg of which is staged at a wait Core named the station's (a person's
-// RELEASE) and was authored by this Edge (parkedLeg). Never an order no robot
-// has reached, never one moving, never one Core released (Core releases only
-// its own waits), never a leg Core made: cancelling a leg makes Core cancel its
-// partner (shingo-core/dispatch/swap_peer.go), so a pair is sent back only
-// whole.
-//
-// WITHIN A PASS it runs first (reconcileDemand), and for each group writes off
-// at its position before it cancels: the level pass after it reads the off and
-// asks for nothing. The cancels go through the one cancel door
-// (orders.Manager.AskCancel), with protocol.CancelReasonLineIdle and
-// protocol.CancelActorEdge, so Core files them as the Edge's and not a
-// person's; the cancel never expires. A leg whose cancel asks Core stays as
-// Core holds it until Core's word ends it, so the keep-staged keeper later in
-// the pass reads it still there, and decides again when that word lands (the
-// completion's kick); the next pass does not send it back twice (parkedLeg).
-//
-// A PART AFTER A STOP ENDS AN OFF. The rule's own off (domain.IsIdleOff, by
-// its note) was written at a line that had counted nothing for its hour, so
-// any part the line counts after it is a restart: it ends when the line's last
-// counted part (reporting_points.last_part_at) passes the off's
-// reorder_hold_at, read from the database, so a restart while the Edge was
-// down, or ten minutes after it booted, ends it all the same. last_part_at is
-// not last_poll_at: a reading with no part (a counter reset to 0, a point's
-// first read) moves the hour's clock and not this one. Memory (idleOffs)
-// decides only when to look, so a line that holds none costs nothing.
-//
-// An off an older Core wrote ("abandoned: ..." for an order that waited) may
-// have been written at a running line, so a part after it is not a restart:
-// the rule remembers, per line, whether the line was stopped (silent for its
-// hour) at the last pass, and the first part after that ends it (lineStops).
-// That one is memory only, as before: it is the interim, for a Core that still
-// gives up on its own; a go still ends it.
-//
-// COST per pass: one statement (the polled points). Per line silent for its
-// hour with a counter it trusts: one more (ChangeoverBounds), and one more
-// (its live orders) when no changeover is open. Only when a group is parked
-// past its hour: the line's nodes, and under the locks a re-read of the group
-// and the position before the writes. Ending the rule's offs: one UPDATE per
-// line on the first pass after a start, then one per line only where an off
-// of the rule's may still wait and the line has counted a part since the last
-// look (idleOffWatch). Per restart an older Core's off is waiting on: one
-// UPDATE. Nothing per PLC tick: the poll's own UPDATE stamps last_part_at, and
-// the staged mirror's own UPDATE staged_at.
+// idle_cancel.go: the one cancel rule. When a line has counted no part for its
+// idle hour, the Edge sends back the robots parked at that line waiting on a
+// person (a lone order or a whole swap pair, every live leg staged at a station
+// wait this Edge authored: parkedLeg), tells Core, and switches the positions
+// off until the line counts a part after the stop or someone gives a go. The
+// hour starts at the latest of the last counted part, the last changeover's
+// end, the position's last go and when the group parked; the rule stands down
+// while a changeover is open or the counter has not read since boot. It runs
+// first in reconcileDemand, writes the off before it cancels, and cancels
+// through orders.Manager.AskCancel. See docs/sweeps-and-monitors.md, "Edge — the idle cancel rule".
+// PIN: TestIdleCancel_TheHourSendsBackAParkedPairAndSwitchesOff, TestIdleCancel_WhatItLeavesAlone, TestIdleCancel_APartAfterTheStopEndsTheOff, TestIdleCancel_APairThatParksAtALineIdleForHours
 
 // lineStop is what the rule remembers of a line between passes (lineStops).
 type lineStop struct {
@@ -357,27 +292,13 @@ func stagedAt(o *storeorders.Order) time.Time {
 
 // parkedLeg reports whether an order is a robot parked at a station wait for a
 // person's RELEASE, on a row this Edge authored: staged, at a wait Core named
-// the station's, not held at a lane gate Core owns, and not released already. A
-// release pressed for this wait leaves an intent on the row until Core stages
-// the leg at a later station wait (orders.release_intent): a leg whose release
-// is held, waiting for Core, is the system's wait, not a person's (sim,
-// 2026-11-14: a pair the sim operator released, held at G3 after an Edge
-// restart, was sent back).
-//
-// THE STATION'S WAIT, IN CORE'S WORD. Core releases only a wait it owns; a
-// Core that versions its orders tells the station in_transit when it does, and
-// an older one tells it nothing, so the row reads staged while the robot drives
-// on. Either way its order.staged names the owner, so a leg at Core's wait reads
-// lane, vacate or turn. A blank kind is not the station's here, though the
-// board reads it so (protocol.IsStationWaitKind): it is a leg no order.staged
-// placed, staged by the boot reconcile, whose snapshot names no wait, after an
-// outage longer than the notice's 10 minutes. That leg may be at Core's lane
-// wait or past it, so it waits for a person.
-//
-// A LEG WHOSE CANCEL IS SENT is not parked: the rule (or a person) has asked
-// Core to send it back, and the row keeps Core's status until Core's word ends
-// it (orders.Manager.AskCancel). Read as parked, every pass until then would
-// write the off and log "sent back" again. Pinned by TestCancelDoorPin_IdleRule.
+// the station's, not held at a lane gate Core owns, and not released already (a
+// release intent on the row is the system's wait, not a person's). A blank wait
+// kind is not the station's here, though the board reads it so: it is a leg the
+// boot reconcile staged with no wait named, which may be at Core's lane wait. A
+// leg whose cancel is sent is not parked, or every pass until Core's word would
+// write the off again.
+// PIN: TestCancelDoorPin_IdleRule, TestIdleCancel_ARobotCoreReleasedIsNotSentBack
 func parkedLeg(o *storeorders.Order) bool {
 	return o != nil && o.Status == protocol.StatusStaged && o.WaitKind == protocol.WaitKindStation &&
 		!o.LaneHeld && o.AuthoredBy == storeorders.AuthoredByEdge && o.ReleaseIntent == "" && !o.CancelSent

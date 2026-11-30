@@ -10,33 +10,16 @@ import (
 	"shingoedge/store/processes"
 )
 
-// demand_reconciler.go — the correctness floor under Edge's close paths.
-//
-// DON'T RELY SOLELY ON BEING TOLD — ALSO BE ABLE TO NOTICE. Every site that
-// closes an episode today is a NOTIFICATION path: something happened, so
-// something fires. That works right up until nothing fires. A claim can be
-// deleted, a style swapped, a changeover row cancelled by a path that never
-// learned episodes exist — and an absence cannot be wired up. There is no hook
-// to add to a thing that does not happen.
-//
-// So this sweep closes any open episode whose PRECONDITION no longer holds,
-// regardless of how it stopped holding. The notification sites keep their job
-// and become latency optimisations — they close promptly. This is the
-// guarantee: it closes eventually. A close path nobody thought of degrades to
-// "closed one sweep late" instead of "stranded forever", and an episode that
-// never closes is the loudest row on the demand surface — a permanent alarm
-// for a demand that ended, which is worse than no surface at all.
-//
-// IT CANNOT BE ONE SWEEP ACROSS BOTH SERVICES, and that is why this is the
-// Edge half. Preconditions are owned by whoever holds the state behind them:
-// a cell episode's level lives in Edge's claims and a changeover's terminal
-// state lives in Edge's process_changeovers, neither of which Core has. Core
-// runs its own sweep for threshold episodes plus the ownerless cases — orphan
-// aging and childless auto-close — which need child counts only Core has.
-//
-// COST IS BOUNDED BY OPEN-EPISODE COUNT, which is small by construction: one
-// per place that currently needs material. That is what makes a per-episode
-// query affordable here where it would not be on a tick path.
+// demand_reconciler.go: the correctness floor under the Edge's close paths and
+// its level asks. Every site that closes an episode is a notification path, and
+// an absence (a claim deleted, a style swapped, a changeover cancelled by a
+// path that knows nothing of episodes) fires nothing. So this sweep closes any
+// open episode whose precondition no longer holds, however it stopped holding:
+// the notification sites close promptly, and this closes eventually. It is the
+// Edge half because the preconditions live in the Edge's claims and
+// process_changeovers; Core sweeps its threshold episodes and the ownerless
+// cases. Its cost is bounded by the open-episode count, one per place that
+// needs material. See docs/sweeps-and-monitors.md, "Edge — background loops".
 
 // demandReconcileInterval is how long an episode can stay open after its
 // precondition stops holding. Not a hot path — this is the floor under the
@@ -51,7 +34,7 @@ func (e *Engine) startDemandReconciler() {
 // reconcilerClock is the clock the reconciler's loop takes its ticker from:
 // Config.DemandReconcileClock when set, else the process default, read now and
 // not at construction, because sim startup installs its clock during boot
-// (clock.Default). Pinned by TestDemandReconciler_TheDefaultClock.
+// (clock.Default). PIN: TestDemandReconciler_TheDefaultClock.
 func (e *Engine) reconcilerClock() clock.Clock {
 	if e.reconcileClock != nil {
 		return e.reconcileClock
@@ -89,32 +72,14 @@ func (e *Engine) reconcileDemand() {
 	e.reconcileDemandEpisodes()
 }
 
-// ── THE LEVEL KEEPER ──────────────────────────────────────────────────────
-//
-// A LEVEL EVALUATED ONLY ON ITS NORMAL DATA PATH GOES BLIND EXACTLY WHEN THAT
-// PATH STOPS, and for replenishment the two coincide precisely. A consume cell
-// that has run out produces no consume ticks — the PLC gate stops the counter
-// because a real machine cannot cycle an empty input — so the moment the demand
-// becomes certain is the moment its only evaluator falls silent. The produce
-// side is the same shape from the other end: a press at capacity stops
-// pressing. Whichever ask happened to be taken at the crossing was the only ask
-// that would ever be taken, and if it was refused the cell sat starved with
-// nothing left to speak for it.
-//
-// So the level moves here, beside the close pass, for the reason in this file's
-// header: an absence cannot be wired up. Both halves now walk state rather than
-// wait to be told, and the tick goes back to being an accumulator.
-//
-// THE ASK IS DERIVED FROM THE COUNT, NEVER FROM below_reorder_since. That
-// column is written on transition only, so it records where the level was when
-// something last looked — which, off the tick, can be any length of line
-// stoppage ago. Keying an ask on it orders parts for a cell holding a full bin,
-// once per period, all weekend. remaining_uop_cached is written by the tick AND
-// by the delivery handler, and needs no tick to read.
-//
-// COST IS ONE PASS OVER THE NODE TABLE per period — larger than the close
-// pass's open-episode walk, and still nothing at a minute's cadence against a
-// table the operator HMI reads on every page load.
+// The level keeper. A level read only on its data path goes blind when that
+// path stops: a consume cell that has run out produces no ticks (the PLC stops
+// a machine with an empty input), and a press at capacity stops pressing. So
+// the level is walked here, beside the close pass, and the tick is an
+// accumulator. The ask is derived from the count (remaining_uop_cached, written
+// by the tick and the delivery handler), never from below_reorder_since, which
+// records where the level was when something last looked. One pass over the
+// node table per period.
 
 // sweepCellLevels evaluates every cell's level and asks for the ones that are
 // breached with nothing already coming.
@@ -140,19 +105,11 @@ func (e *Engine) sweepProcessLevels(process *processes.Process) {
 	if len(nodes) == 0 {
 		return
 	}
-	// THE CLAIMS AND THE RUNTIME ROWS COME BACK IN TWO QUERIES, NOT TWO PER
-	// NODE. This loop used to resolve the claim and read the runtime row one
-	// node at a time — 2N+1 statements per process per period, on a store
-	// pinned to one SQLite connection on a Pi, multiplied by the process count
-	// because sweepCellLevels runs this for every process. The board's next
-	// poll waits behind all of them.
-	//
-	// SAME ROWS, SAME ORDER, SAME DECISIONS. NodeClaimSet.Resolve applies the
-	// same precedence the per-node resolver applies (store.claimStyleOrder is
-	// shared by both) against rows carrying the same liveClaims predicate, and
-	// ProcessNodeRuntimes leaves a node with no runtime row absent from the map
-	// exactly as GetProcessNodeRuntime returned sql.ErrNoRows for it. The walk
-	// is still ListProcessNodesByProcess's order.
+	// The claims and the runtime rows come back in two queries, not two per
+	// node, on the path the board's next poll waits behind. Same rows, same
+	// order, same decisions: NodeClaimSet.Resolve applies the per-node
+	// resolver's precedence (store.claimStyleOrder), and a node with no
+	// runtime row is absent from the map.
 	claims, err := e.db.NodeClaimsForStyles(store.ClaimStyleIDs(process))
 	if err != nil {
 		// Fails to inaction, like every other arm in this file: a pass that
@@ -215,56 +172,29 @@ func nodeIDsOf(nodes []processes.Node) []int64 {
 }
 
 // sweepNodeLevel is the whole decision for one claim: record where the level
-// is, then ask if it is breached and nothing is already on its way.
-//
-// EVERY ARM FAILS TO INACTION. A check that cannot see its input asks for
-// nothing and closes nothing, and the next pass re-decides — the same posture
-// the close pass takes above, for the same reason.
-//
-// PARKED A/B SIDES ARE NOT SKIPPED, and that is what makes the flip tail
-// removable. The tick skips them because they are not consuming; the level does
-// not care. A parked side drained before the flip is exactly the cell the old
-// tail existed to reorder for, and it is asked for here on the same terms as
-// every other node — with the reorder_point opt-out honoured, a bin already
-// inbound seen, and the falling edge recorded, none of which the tail did.
+// is, then ask if it is breached and nothing is already on its way. Every arm
+// fails to inaction: a check that cannot see its input asks for nothing and
+// closes nothing, and the next pass re-decides. A parked A/B side is not
+// skipped: a side drained before the flip is asked for on the same terms as
+// any node, the reorder_point opt-out honoured and a bin inbound seen.
 func (e *Engine) sweepNodeLevel(node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim) {
 	if node == nil || runtime == nil || claim == nil {
 		return
 	}
-	// manual_swap nodes (loader/unloader) are forklift-managed staging points,
-	// not production cells. No PLC tag is tied to their contents, so the cached
-	// count there is an operator declaration rather than a measurement, and a
-	// level read off it would be ordering against a number nobody maintains.
-	// Loader replenishment is Core-owned. The tick skips them for the same
-	// reason. The guard sits with the decision rather than with the walk
-	// because there are two callers of it now.
+	// manual_swap nodes (loaders, unloaders) have no PLC tag on their
+	// contents, so their count is a declaration, not a measurement; loader
+	// replenishment is Core's. The guard sits with the decision, which has
+	// two callers.
 	if claim.IsLoaderNode() {
 		return
 	}
 	remaining := runtime.RemainingUOPCached
 
-	// The evaluators are unmoved and unchanged; only the caller is new. They
-	// stamp and clear below_reorder_since, and with the tick blocks gone they
-	// are reached ONLY from here — so this pass is what keeps that column
-	// alive, and cellPreconditionGone above reads it.
-	//
-	// EVALUATED REGARDLESS OF auto_reorder, which is a change and a deliberate
-	// one. The whole evaluation used to sit inside `if claim.AutoReorder`, so a
-	// plant that has not armed ordering yet never stamped a falling edge and
-	// held no record that a cell had ever run short — precisely the evidence it
-	// needs to decide whether it is ready to arm. The flag governs whether we
-	// ACT, not whether it happened.
-	// ONE LEVEL, READ ONCE, FOR BOTH THE EVALUATOR AND THE ORDER DECISION.
-	//
-	// The two used to be derived separately here — reorder_point for consume,
-	// UOPCapacity for produce — which is how a produce claim could breach in
-	// the evaluator and still not be asked for. Only the DIRECTION of the
-	// comparison is per role now; the number is the claim's own answer.
-	//
-	// A level of 0 is the opt-out on either side and returns before anything is
-	// evaluated: on a consume claim it is the legacy reorder_point default, and
-	// on a produce one it is a payload whose capacity the catalog does not know
-	// yet, which is a denominator we will not order against.
+	// The evaluators stamp and clear below_reorder_since, reached only from
+	// here, and run whatever auto_reorder says: the flag governs whether the
+	// Edge acts, not whether a shortfall is recorded. One level (DemandLevel)
+	// serves the evaluator and the order decision; only the comparison's
+	// direction is per role. A level of 0 is the opt-out on either side.
 	level := claim.DemandLevel()
 	if level <= 0 {
 		return
@@ -298,20 +228,11 @@ func (e *Engine) sweepNodeLevel(node *processes.Node, runtime *processes.Runtime
 		return
 	}
 
-	// THE DEDUP IS THE NODE — not the episode, and not the origin.
-	//
-	// process_node_id is a column Edge writes itself at create time, so this
-	// sees an order this same pass made a moment ago with no Core round trip,
-	// no projection and no outbox drain. An origin count could not: on Edge,
-	// origin_id is written only by Core's projection upsert, so it reads zero
-	// for an order seconds old — the 2026-08-03 duplicate shape one level down.
-	//
-	// Node grain is the right question independent of that. It sees a bin
-	// already inbound from a changeover, an operator push or a swap's return
-	// leg, which is the two-bins-on-one-node family; and the episode key is
-	// process-grain, so an episode-scoped count would let two nodes on one
-	// process sharing a payload shadow each other — one served, the other
-	// suppressed indefinitely.
+	// The dedup is the node: process_node_id is written by the Edge at create
+	// time, so this sees an order this pass made a moment ago (origin_id is
+	// written only by Core's projection), and a bin already inbound from any
+	// path; an episode-grain count would let two nodes of one process
+	// sharing a payload shadow each other.
 	rows, err := e.db.ListActiveOrdersByProcessNode(node.ID)
 	if err != nil {
 		e.logFn("demand_sweep: node %s is below its level but its in-flight orders cannot be read (%v) "+
@@ -335,16 +256,10 @@ func (e *Engine) sweepNodeLevel(node *processes.Node, runtime *processes.Runtime
 		return
 	}
 	// One door call's guard reads, shared by the participant gate and the
-	// request's guards (decision 48).
-	//
-	// THE GATE AND THE ASK TAKE THE ROWS THIS PASS HOLDS (P5): the node, its
-	// runtime row and the claim, which each used to read again by id, two reads
-	// apiece. Same rows, same scans: the walk's node list and runtime read use
-	// GetProcessNode's and GetProcessNodeRuntime's columns, and the claim set
-	// resolves by loadActiveNode's precedence. Nothing this pass writes reaches
-	// them first: an ask writes its own node's runtime row and orders on its own
-	// row, and the evaluators' stamp is on this claim already. Pinned by
-	// TestLevelSweep_WhatTheAsksMint.
+	// request's guards, over the rows this pass holds (the node, its runtime
+	// row and the claim: same columns, same precedence); nothing this pass
+	// writes reaches them first.
+	// PIN: TestLevelSweep_WhatTheAsksMint
 	g := newGuardReads(node)
 	if canAccept, reason := e.canAcceptOrdersWith(g, node, runtime, claim); !canAccept {
 		e.debugFn("demand_sweep: node %s below its level but not accepting orders: %s", node.Name, reason)
@@ -425,17 +340,8 @@ func (e *Engine) episodePreconditionGone(ep *store.OpenOrigin) (reason string, g
 // cellPreconditionGone: is any claim on this process still below its level for
 // this payload and direction?
 func (e *Engine) cellPreconditionGone(ep *store.OpenOrigin) (string, bool, error) {
-	// THE TRANSLATION TABLE IS GONE. This read
-	//
-	//	role := string(protocol.ClaimRoleConsume)
-	//	if ep.Direction == protocol.EpisodeDirectionEvacuate { role = ... } // removed
-	//
-	// — a hand-written 1:1 dictionary from the episode's vocabulary back into
-	// the claim's, which is where the value came from in the first place. The
-	// episode now stores the role itself, so there is nothing to translate and
-	// nothing to get backwards. Defaulting to consume on an unrecognised word,
-	// which is what the old shape did silently, was the hazard: a key written by
-	// a site that picked the wrong spelling swept the wrong role's claims.
+	// The episode stores the claim's role (ep.Direction), so the sweep reads
+	// it as is, with no translation that could pick the wrong role.
 	role := string(ep.Direction)
 	breached, err := e.db.CellLevelStillBreached(ep.ProcessID, ep.PayloadCode, role)
 	if err != nil {

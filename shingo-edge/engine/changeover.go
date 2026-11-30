@@ -89,65 +89,23 @@ func DiffStyleClaims(fromClaims, toClaims []processes.NodeClaim) []ChangeoverNod
 }
 
 // pressPositionSwapMode is the planner's local name for
-// domain.SwapModePressPosition — the marker stamped on every synthesized
-// per-position claim so the planner routes it to the simple per-position
-// builder rather than back into the press-index branch.
-//
-// The definition moved to domain (2026-08-05) because the station view has
-// to derive the same claim: a fanned-out position owns a task and an order but
-// has no style_node_claims row, so the view must synthesize one to render it
-// as claimed. See domain.SynthesizePositionClaim for that scar.
-//
-// Still never persisted — UpsertClaim rejects it — so steady-state DB rows
-// never carry this value. What changed is that VIEW code now does need to
-// know it exists; the old comment here claimed it never would.
+// domain.SwapModePressPosition, the marker on every synthesized per-position
+// claim, so the planner routes it to the per-position builder rather than the
+// press-index branch. The station view derives the same claim
+// (domain.SynthesizePositionClaim). It is never persisted: UpsertClaim rejects it.
 const pressPositionSwapMode = domain.SwapModePressPosition
 
 // PlanPressPositions is the one pass that decides every press position either
-// style names: outgoing or incoming, front or back, same mode or cross mode. A
-// press position is a node a press-index claim names (NodeClaim.Positions), and
-// each gets at most one diff, decided by one rule over its two claims
-// (pressPosition), the situation domain.ChangeoverSituation's over the position
-// claims:
-//
-//   - both styles use it: its marked tool-change treatment when the outgoing
-//     claim marks it; its own swap when the carrier type changes
-//     (binTypesDiffer) or the bin standing there is not right for the incoming
-//     style (binsRight); else, when the cell is planned position by position,
-//     its own situation (the same part is unchanged); else nothing, because
-//     the index handles it: the press's own swap indexes the position, or,
-//     across a front that moves, the incoming press indexes the empty of its
-//     own type standing there;
-//   - only the outgoing style uses it: a drop;
-//   - only the incoming style uses it: an add, a plain delivery, unless a bin
-//     is there (enteringOnlyBin), when it is the per-position swap, both claims
-//     the incoming claim's: whatever stands there goes to the incoming claim's
-//     outbound and the new carrier comes.
-//
-// A cell is planned position by position (splitsPerPosition) when one diff
-// holds both styles' claims of the press and the press's own swap cannot carry
-// it: the press does not shift (rule 9, pressShifts), the outgoing claim marks
-// positions (a tool change never indexes), or a position the outgoing style
-// stands on holds no bin (vacantPositions, the answer REQUEST's planVacantLine
-// reads). A press's back that the other style's own claim stands on (a style
-// one position behind or ahead of the press, a Sequential pair on its
-// positions) is one position too: DiffStyleClaims, keyed on each claim's own
-// node, saw only the one style there, a drop or an add, and the position is
-// decided with both styles' claims at it (rule 2: once, swapped). Otherwise the
-// diff stays whole, and every position a claim names that no diff stands on (a
-// press dropped, added, moved or changed to another mode) is decided by the
-// same rule, appended in name order.
-//
-// AN INCOMING-ONLY POSITION THE EDGE CANNOT ANSWER FOR IS AN ADD, unless its
-// seat binds a bin (enteringOnlyBin). A swap there lifts before it sets down,
-// and at Core a lift at a node with nothing on it holds the swap's reserve with
-// no limit (reserve-holding), which held a changeover's cutover until its leg
-// was aborted. A carrier standing there that the Edge does not know of is
-// Core's to see: the delivery's drop meets Core's capacity check for the node.
-//
-// ApplyNodeState, which runs next with the same node state, keeps the done rule
-// and the vacant-seat rule for a position an outgoing claim stands on. state
-// nil reads nothing: every position cannot answer, its seat unknown.
+// style names (NodeClaim.Positions), outgoing or incoming, front or back, same
+// mode or cross mode: at most one diff each, by one rule over its two claims
+// (pressPosition), the situation domain.ChangeoverSituation's. A position both
+// styles use gets its tool-change treatment when marked, its own swap when the
+// carrier type changes (binTypesDiffer) or the bin is wrong for the entering
+// style (binsRight), else the index handles it; one only the leaving style
+// uses is a drop; one only the entering style uses is an add, or the
+// per-position swap when a bin is there (enteringOnlyBin). The rules, with
+// position-by-position planning (splitsPerPosition), are docs/changeover-rules.md, rules 1, 2 and 9.
+// PIN: TestChangeoverRules_9_TheIndexShiftsOnlyIntoAnIndexOnItsPositions, TestChangeoverRules_2_APressBackTheOtherStyleUsesIsSwapped, TestPressPositions_ANewPositionReadsCoresRecord
 func PlanPressPositions(diffs []ChangeoverNodeDiff, binTypes map[string]string, state func(coreNode string) NodeState) []ChangeoverNodeDiff {
 	bin := func(n string) bool { return enteringOnlyBin(state, n) }
 	ownFrom, ownTo := ownClaims(diffs)
@@ -203,11 +161,9 @@ func PlanPressPositions(diffs []ChangeoverNodeDiff, binTypes map[string]string, 
 // through state) at a position only the entering style uses: Core's record
 // reading a bin plans the per-position swap, reading none the plain delivery.
 // Where the Edge's copy of Core's record cannot answer, this one caller plans
-// what it planned before (the owner, 2026-11-28, brief M second answers 3b),
-// from the seat: the swap only when a bin is bound there, else the delivery.
-// Every other asker reads "cannot answer" as a bin. Pinned by
-// TestPressPositions_ANewBackPositionIsDeliveredToUnlessABinIsBound and
-// TestPressPositions_ANewPositionReadsCoresRecord.
+// what it planned before, from the seat: the swap only when a bin is bound
+// there, else the delivery. Every other asker reads "cannot answer" as a bin.
+// PIN: TestPressPositions_ANewBackPositionIsDeliveredToUnlessABinIsBound, TestPressPositions_ANewPositionReadsCoresRecord
 func enteringOnlyBin(state func(string) NodeState, n string) bool {
 	if state == nil {
 		return false
@@ -291,22 +247,12 @@ func pressHasVacantPosition(d ChangeoverNodeDiff, state func(coreNode string) No
 }
 
 // binTypesDiffer reports whether two claims' payloads resolve to different bin
-// type codes. The press's index motion can only shift bins across positions when
-// the geometry matches, so this is the predicate that decides whether a position
-// can ride the index or must be independently evac+refilled.
-//
-// An unresolved code on either side ("" — the Edge's synced bin-type catalog
-// has no row for the payload) is an UNKNOWN signal, not a mismatch: press
-// geometry rarely changes between styles, so missing catalog data is far more
-// likely than an actual change. Callers treat unknown as "same" and leave the
-// position alone. refusePressIndexWhenCoreUnavailable refuses a press-index
-// changeover only before Core's catalog has arrived; once it has, a payload
-// the catalog has no row for reads as "same", and if its carrier really changes
-// at the index the position keeps the old carrier type. That is the known
-// exposure of reading bin types from the catalog rather than asking Core.
-//
-// Both fan-out passes share this predicate; it must not be reimplemented at
-// either call site.
+// type codes: the index can shift bins across positions only when the geometry
+// matches, so it decides whether a position rides the index or is evacuated
+// and refilled by itself. An unresolved code ("", no catalog row) is unknown,
+// read as same: a carrier that really changes keeps the old type at the index,
+// the exposure of reading bin types from the catalog. Both fan-out passes call
+// this one predicate.
 func binTypesDiffer(from, to *processes.NodeClaim, binTypes map[string]string) bool {
 	if from == nil || to == nil {
 		return false
@@ -318,24 +264,11 @@ func binTypesDiffer(from, to *processes.NodeClaim, binTypes map[string]string) b
 	return fromBT != toBT
 }
 
-// binTypesKnownSame is binTypesDiffer's POSITIVE twin: both codes resolved AND
-// equal. It reads the same map, computed by the same binTypeSnapshot call, so
-// the sequential reuse-skip and the press-index fan-out can never disagree about
-// what a style rides.
-//
-// ── IT IS NOT !binTypesDiffer, AND THE UNKNOWN CASE IS WHY ────────────────
-//
-// binTypesDiffer answers "same" when either code is unresolved. Nothing refuses
-// that case once Core's catalog has arrived (refusePressIndexWhenCoreUnavailable
-// refuses only before it has), so for press-index unknown is read as "same" and
-// the position is left alone: the lesser error there.
-//
-// The sequential skip has the opposite exposure. It has no such gate, and acting
-// on unknown means SKIPPING a side — not swapping a carrier that may be wrong.
-// So it demands a positive answer: no catalog, no skip, build both orders. The
-// degraded direction is a redundant carrier swap, which is still a swap: on a
-// parked side whose seat is unknown and that turns out empty, its lift holds at
-// Core (see ApplyNodeState's done rule).
+// binTypesKnownSame is binTypesDiffer's positive twin: both codes resolved and
+// equal, from the same map. It is not !binTypesDiffer: the sequential reuse
+// skip acts on it by skipping a side, so it demands a positive answer (no
+// catalog, no skip); the degraded direction is a redundant swap.
+// PIN: TestSequentialReuseSkip_NoCatalogAnswerBuildsBothOrders
 func binTypesKnownSame(from, to *processes.NodeClaim, binTypes map[string]string) bool {
 	if from == nil || to == nil {
 		return false
@@ -347,33 +280,14 @@ func binTypesKnownSame(from, to *processes.NodeClaim, binTypes map[string]string
 	return fromBT == toBT
 }
 
-// ApplySequentialReuseShortcut turns a produce sequential press's PARKED-side
-// Swap into SituationUnchanged when the two styles ride the SAME carrier.
-//
-// ── THE INVARIANT CARRIES THE KNOWLEDGE, NOT AN INVENTORY READ ────────────
-//
-// This is press-index's answer to the identical question. A same-carrier
-// press-index produce changeover never asks the floor what is on deck: it asks
-// the CATALOG and leans on the mode's steady-state invariant — on-deck positions
-// hold empties of the running style's carrier, because steady state put them
-// there. Sequential has that invariant exactly: a produce press's parked side
-// holds an empty of the running style's carrier.
-//
-// So if the carrier does not change, the empty already standing on the parked
-// side is the empty the new style wants. Swapping it out and fetching an
-// identical one back is a robot trip that moves nothing. No order, no button,
-// no release for that side.
-//
-// PRODUCE ONLY, ON BOTH SIDES (owner ruling 2026-08-28; the entering side's
-// role since brief M, 2026-11-28). A consume press's parked side holds a FULL
-// standby of the OUTGOING style — material, not an empty carrier — and material
-// is material: it has to leave and be replaced whatever the carrier does.
-// Consume always changes over. And an entering style that consumes there wants
-// a full of its part, so a produce pair's parked empty is not it either.
-//
-// Keyed on bin-type fit and never on same-payload: empties have no style, so a
-// payload compare would answer "different" for two styles that ride one carrier,
-// which is the whole population this skips.
+// ApplySequentialReuseShortcut turns a produce sequential press's parked-side
+// Swap into Unchanged when the two styles ride the same carrier: the parked
+// side holds an empty of the running style's carrier, which is the empty the
+// entering style wants, so swapping it is a trip that moves nothing. Produce on
+// both sides only: a consume parked side holds the leaving style's material,
+// and an entering consume style wants a full. It keys on bin-type fit
+// (binTypesKnownSame), never on payload, since empties have no style.
+// PIN: TestSequentialReuseSkip_SameCarrierProduceSkipsTheParkedSide, TestSequentialReuseSkip_NeverSkipsConsume, TestSequentialReuseSkip_ARoleChangeSwapsTheParkedSide
 func ApplySequentialReuseShortcut(
 	diffs []ChangeoverNodeDiff, binTypes map[string]string, activePull map[string]bool,
 ) []ChangeoverNodeDiff {
@@ -401,8 +315,8 @@ func sequentialParkedSideReuses(
 	}
 	if d.FromClaim.Role != protocol.ClaimRoleProduce || d.ToClaim.Role != protocol.ClaimRoleProduce {
 		// Consume always changes over; and the empty standing there is the one
-		// the entering style wants only when it too produces there (brief M,
-		// M6.1: TestSequentialReuseSkip_ARoleChangeSwapsTheParkedSide).
+		// the entering style wants only when it too produces there
+		// (TestSequentialReuseSkip_ARoleChangeSwapsTheParkedSide).
 		return false
 	}
 	if !binTypesKnownSame(d.FromClaim, d.ToClaim, binTypes) {
@@ -536,9 +450,8 @@ func incomingSwap(to *processes.NodeClaim, pos string) ChangeoverNodeDiff {
 }
 
 // synthesizePressPositionClaim is the planner's local name for
-// domain.SynthesizePositionClaim. The body moved to domain so the
-// station view derives per-position claims through the SAME function —
-// see that doc comment for why (Hopkinsville 2026-08-05).
+// domain.SynthesizePositionClaim; the station view derives per-position claims
+// through the same function.
 func synthesizePressPositionClaim(parent *processes.NodeClaim, coreNodeName string) *processes.NodeClaim {
 	return domain.SynthesizePositionClaim(parent, coreNodeName)
 }
@@ -548,9 +461,9 @@ func synthesizePressPositionClaim(parent *processes.NodeClaim, coreNodeName stri
 // stands on: the extension positions of a press dropped, added, resized, moved
 // to another front or changed to another mode, which DiffStyleClaims, keyed on
 // each claim's own node, never sees. It is the only place the two sides of a
-// back shared across a front that moves meet (Hopkinsville #27, 2026-07-16: the
-// tote-to-knockdown changeover stranded both back positions when nothing
-// planned them). In name order, so a plan built twice reads the same.
+// back shared across a front that moves meet (a press changing to another
+// carrier type left both back positions unplanned before it). In name order,
+// so a plan built twice reads the same.
 func unplannedPositions(planned, diffs []ChangeoverNodeDiff, binTypes map[string]string, bin func(string) bool) []ChangeoverNodeDiff {
 	covered := make(map[string]bool, len(planned))
 	for _, d := range planned {
@@ -587,21 +500,11 @@ func unplannedPositions(planned, diffs []ChangeoverNodeDiff, binTypes map[string
 	return out
 }
 
-// DrainState is what the runtime can say about the bin at a position, and it
-// has THREE answers rather than two.
-//
-// The predicate behind it used to be a bool, so "the counter says no parts
-// remain" and "there is no counter to ask" were the same answer — and at a
-// press whose counter is not wired, RemainingUOPCached reads 0 forever, so that
-// answer was "drained" at every position of that press. The shortcut below
-// would then skip every same-part swap there and leave a partly-full bin at the
-// line, silently. The opt-in flag was what stopped that from happening in
-// practice, which made a per-claim policy switch the only thing standing
-// between an unwired counter and a missed swap.
-//
-// DrainUnknown IS THE ZERO VALUE, deliberately: a closure that falls through a
-// case, or a caller that has not wired one, answers "I do not know", and the
-// shortcut never skips on that.
+// DrainState is what the runtime can say about the bin at a position: drained,
+// not drained, or unknown, the zero value. An unwired press counter reads 0
+// forever, so a bool would say drained at every position of that press; a
+// caller with no reader, or a case that falls through, answers unknown, and the
+// shortcut never skips on unknown.
 type DrainState int
 
 const (
@@ -615,34 +518,14 @@ const (
 	NotDrained
 )
 
-// ApplyReuseCompatibleBinsShortcut rewrites Swap / Evacuate diffs to
-// Unchanged when the from-claim is press-index, both claims are PRODUCE, the
-// to-claim shares the same payload, AND the physical bin at the node is
-// DRAINED (per the runtime check).
-//
-// Press-index hardware can keep the same bin between styles when the
-// next style produces the same payload — no robot trip needed. Lives
-// as a post-processor over DiffStyleClaims so the planner stays pure
-// (no runtime-state dependency leaking into pure step builders).
-//
-// THERE IS NO PER-CLAIM OPT-IN. It used to also require the from-claim's
-// ReuseCompatibleBins flag. Ruled 2026-09-09: the plant's part counters are
-// trusted, so the shortcut is the behaviour rather than a switch. The seven
-// live Hopkinsville claims that had it set are all produce positions on P400's
-// PLN_01, and Springfield had none, so no cell at either plant loses a skip —
-// what changes is that the other same-part press-index changeovers stop making
-// a robot trip that takes a drained bin out and puts an equivalent one back.
-//
-// What the flag was really standing in front of is guarded properly now.
-// drainState answers three ways, not two: an unwired press counter reads zero
-// forever and used to be indistinguishable from a genuinely drained bin, so
-// removing the opt-in without that would have skipped every same-part swap at
-// such a press, silently. Unknown never skips, and a nil drainState
-// short-circuits to no shortcut at all.
-//
-// DRAINED IS NOT EMPTY. Core's "empty" means a carrier with no payload code;
-// this reads an Edge counter on a bin that still carries its payload and its
-// manifest. See binDrainedAtCoreNode.
+// ApplyReuseCompatibleBinsShortcut rewrites Swap and Evacuate diffs to
+// Unchanged when the from-claim is press-index, both claims are produce, the
+// to-claim shares the payload, and the bin at the node is drained (drainState):
+// the press keeps the same bin, with no robot trip. It is a post-processor over
+// DiffStyleClaims, so the planner stays pure, with no opt-in. Unknown never
+// skips, and a nil drainState makes no shortcut. Drained is not Core's empty
+// (binDrainedAtCoreNode).
+// PIN: TestApplyReuseCompatibleBinsShortcut_SkipsWhenAllConditionsMet, TestApplyReuseCompatibleBinsShortcut_SkipsWithoutAnOptIn, TestApplyReuseCompatibleBinsShortcut_UnknownDrainStateNeverSkips
 func ApplyReuseCompatibleBinsShortcut(diffs []ChangeoverNodeDiff, drainState func(coreNodeName string) DrainState) []ChangeoverNodeDiff {
 	if drainState == nil {
 		return diffs
@@ -658,14 +541,10 @@ func ApplyReuseCompatibleBinsShortcut(diffs []ChangeoverNodeDiff, drainState fun
 		if !d.FromClaim.IsPressIndex() {
 			continue
 		}
-		// PRODUCE ONLY. Empty is the desired state at a produce position — the
-		// press is what fills it — so a drained bin there is one the next style
-		// can go on filling. At a CONSUME position a drained bin is a starved
-		// line: the changeover swap is what puts a full bin there for the start
-		// of the new style, and nothing automatic would catch the miss: most
-		// positions have auto-reorder off, and one that has it cannot ask while
-		// the changeover holds its cell. Ruled 2026-09-09, the same answer the
-		// owner gave for the sequential reuse-skip on 2026-08-28.
+		// Produce only: a drained produce bin is one the next style goes on
+		// filling, a drained consume bin is a starved line that the
+		// changeover's swap is there to feed.
+		// PIN: TestApplyReuseCompatibleBinsShortcut_ConsumeNeverSkips
 		if d.FromClaim.Role != protocol.ClaimRoleProduce || d.ToClaim.Role != protocol.ClaimRoleProduce {
 			continue
 		}
@@ -714,55 +593,15 @@ func (s NodeState) answer() binAnswer {
 	return binUnanswered
 }
 
-// ApplyNodeState plans each changing node from what stands on it. Two rules,
-// one pass, one reader:
-//
-//   - EMPTY IS ADD. A Swap whose seat says its carrier has gone becomes
-//     SituationAdd. A swap's legs lift the node's bin before they set the new
-//     one down, and a leg that lifts at an empty node waits at Core for a bin
-//     that is not coming (the allocator holds it, with no limit). There is
-//     nothing to take away, so the new style's bin is simply brought. A
-//     position no outgoing claim stands on never reaches this rule as a Swap
-//     with an empty seat: PlanPressPositions planned it from its seat already.
-//     The same holds for ONE press position's tooling Evacuate (a split
-//     press's per-position diff): its clearance lifts first too, and an empty
-//     position is already clear (SEND BACK dry, then START, left the outside so:
-//     the press tranche's sim, 2026-10-23). The tooling decorator holds the
-//     Add's carrier at staging until the tooling is done, as it holds every
-//     inbound leg of the cell, and gives it no carry-over round trip.
-//
-//   - ALREADY THE NEW PART IS DONE. A Swap or Add whose node already holds the
-//     incoming style's part is planned Unchanged and marked AlreadyDone. The
-//     style only flips at cutover, so a changeover planned again before it —
-//     the restart after a cancel — used to swap again every node the first
-//     attempt finished, pulling a carrier that had just been delivered (SPR
-//     2026-10-14, ALN_003, a 767D2 carrier 42 minutes on the line).
-//
-// THE DONE RULE IS NARROW ON PURPOSE, and every arm of it is a reason:
-//
-//   - CONSUME ON BOTH SIDES. A consume carrier is labelled with its part on
-//     delivery, so "holds the new part" is a fact. A produce position holds an
-//     empty, and an empty is not the new style's more than the old one's.
-//   - ONE POSITION. A claim with paired positions (sequential A/B, an unsplit
-//     indexing press) is decided for the cell, and one node's carrier says
-//     nothing about the others; those plan exactly as before. A split press
-//     is one-position claims, each judged by its own seat.
-//   - THERE. The one answer reads a bin on the node (NodeState.Empty false,
-//     binOnNode); a seat still naming the part where Core reads no bin, with
-//     no landing just now, is a carrier moved off by hand or in Core, and the
-//     node gets the incoming style's bin. Unsure reads a bin, as before.
-//   - KNOWN, AND NOT DRAINED. An unknown carrier plans the swap. That is not
-//     free: on a node that turns out to be empty, the swap's lift finds no bin
-//     at Core and the order holds its reserve there with no limit
-//     (reserve-holding) until someone clears it, holding the changeover's
-//     cutover with it. It is kept because a done node wrongly left Unchanged
-//     would keep the old part on the line. A drained consume carrier is a
-//     starved line, the same ruling as the reuse shortcut's.
-//
-// Evacuate is the tooling choreography, whose clearance does not depend on
-// what the carrier is: the done rule never touches it, and a whole press's
-// Evacuate is left as it is (PlanPressPositions has already split one with a
-// vacant position). A nil state changes nothing.
+// ApplyNodeState plans each changing node from what stands on it, in one pass
+// over one reader (docs/changeover-rules.md, "Reading the line"). A Swap whose
+// seat says its carrier has gone becomes Add, as does one press position's
+// tooling Evacuate: a lift at an empty node holds at Core. A Swap or Add whose
+// one-position consume node already holds the entering style's known, undrained
+// part, by the one answer (binOnNode), is planned Unchanged and AlreadyDone, so
+// a changeover planned again after a cancel does not swap a finished node.
+// Every other Evacuate is left as it is; a nil state changes nothing.
+// PIN: TestApplyNodeState, TestApplyNodeState_EmptyIsAdd_ThreeAnswers
 func ApplyNodeState(diffs []ChangeoverNodeDiff, state func(coreNodeName string) NodeState) []ChangeoverNodeDiff {
 	if state == nil {
 		return diffs

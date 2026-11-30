@@ -23,7 +23,7 @@ import (
 // its station wait, it hard-claimed the incoming part's mouth bin for a pickup
 // it could not reach until the partner delivered. When the partner's own bin
 // of that part sat behind that mouth bin, the partner queued on a dig Core
-// would not plan, and neither moved (FINDINGS-ab-strand-press10-2026-10-20).
+// would not plan, and neither moved.
 //
 // So the pulling side's leg is created when the partner's leg delivers, the
 // order the gate already enforces. Its

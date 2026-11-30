@@ -1,21 +1,12 @@
-// wiring_completion.go — Order-completion chain and node-failure handling.
-//
+// wiring_completion.go: the order-completion chain and node-failure handling.
 // Subscribed via wireEventHandlers (wiring.go) on EventOrderCompleted and
-// EventOrderFailed. handleNodeOrderCompleted walks completionChain (see
-// completion_table.go) and dispatches the first matching row's Apply.
-//
-// Layout:
-//   loadOrderCompletionCtx                       – shared lookup for order/node/runtime/changeover
-//   orderCompletionCtx + Claim() / ToClaim()     – cascade-scope cache for expensive lookups
-//   handleNodeOrderCompleted                     – table-driven dispatcher
-//   match* / apply* per cascade row              – the table rows (see completion_table.go)
-//   handleNormalReplenishment                    – terminal-row handler (void; adapted via applyNormalReplenishmentTerminal)
-//   handleOrphanedTaskOrderCompleted             – non-success terminal path (cancelled / failed)
-//   handleNodeOrderFailed                        – EventOrderFailed counterpart (lives here because
-//                                                  it reads the same node-task context the completion
-//                                                  rows do; folding the two negative- and positive-path
-//                                                  counterparts together keeps changeover orchestration
-//                                                  in one place rather than in a standalone wiring_failed.go).
+// EventOrderFailed. handleNodeOrderCompleted walks completionChain
+// (completion_table.go) and runs the first matching row's Apply, with
+// loadOrderCompletionCtx's shared lookup and orderCompletionCtx's cached
+// Claim and ToClaim; handleNormalReplenishment is the terminal row,
+// handleOrphanedTaskOrderCompleted the non-success path, and
+// handleNodeOrderFailed the EventOrderFailed counterpart, here because it
+// reads the same node-task context the completion rows do.
 
 package engine
 
@@ -150,65 +141,36 @@ func (e *Engine) handleNodeOrderCompleted(completed OrderCompletedEvent) {
 	if ctx == nil {
 		return
 	}
-	// Any order of a keep-staged line going terminal re-runs the spot's keeper
-	// once the cascade below has settled the line's slots (kickKeepSpot).
-	//
-	// BUT NOT A CANCEL A DECIDING FLOW ASKED (completed.CancelBy ==
-	// domain.CancelByDecided: a changeover's START or CANCEL, which decides the
-	// order's spot itself). Its pass is the flow's: under the flow's cell locks
-	// a pass is turned away, and the flow drops it as it lets go (letGoDecided),
-	// so the spot waits for the keeper's next decision point. The cancel asked
-	// of Core ends by Core's word after the flow has let go, where its kick
-	// would order the refill the flow left to the keeper at once (docket B6,
-	// R77). Pinned by TestCancelDoorPin_KeepStagedSpotCancels.
+	// Any order of a keep-staged line going terminal re-runs the spot's
+	// keeper once the cascade below has settled the line's slots
+	// (kickKeepSpot), except a cancel a deciding flow asked
+	// (domain.CancelByDecided: a changeover's START or CANCEL, which decides
+	// the spot itself and drops the pass as it lets go, letGoDecided).
+	// PIN: TestCancelDoorPin_KeepStagedSpotCancels
 	if completed.CancelBy != domain.CancelByDecided {
 		defer e.kickKeepSpot(ctx)
 	}
 
-	// EmitOrderCompleted fires for any terminal status (confirmed, cancelled,
-	// failed) — it's the engine bus's "order reached terminal" signal. Every
-	// success-path handler below assumes a delivered bin: UOP reset, runtime
-	// turnover, side-cycle L2 dispatch, changeover state advancement,
-	// keep-staged pre-stage. Running them on a cancel or fail leaks state
-	// forward as if the bin had arrived. Plant 2026-04-28: a cancelled L1
-	// retrieve_empty fired the L2 side-cycle move, evicting the empty already
-	// parked at the loader (incident orders #483 → #484).
-	//
-	// Non-success terminal (cancelled or failed) on an order linked to a
-	// changeover_node_task takes a separate path so the linked task is
-	// stamped to a final disposition instead of being left at
-	// staging_requested. Failure cleanup also flows through the existing
-	// EventOrderFailed → handleNodeOrderFailed; the orphan handler
-	// composes with that for the StatusCancelled gap, where
-	// EventOrderFailed does not fire.
+	// EmitOrderCompleted fires for any terminal status, and the success-path
+	// handlers below assume a delivered bin, so a cancel or a fail skips them;
+	// one linked to a changeover task takes its own path, which stamps the
+	// task (EventOrderFailed does not fire for a cancel).
+	// Scar: edge-engine-cancelled-l1-filed-its-l2
 	if ctx.order.Status != orders.StatusConfirmed {
 		if ctx.order.Status == orders.StatusCancelled || ctx.order.Status == orders.StatusFailed {
 			e.handleOrphanedTaskOrderCompleted(ctx.order)
-			// A plain abort leaves the node's active-bin pointer stale: the
-			// bin may still be present (cancel-before-pickup) or already gone
-			// (post-pickup). Reconcile against Core's physical truth — the
-			// same tri-state rebind/clear/retain the changeover-cancel path
-			// uses. Best-effort; never blocks the bail. The nodeTask==nil case
-			// is vacuous here, so the only guard is a process-node-linked order.
+			// A plain abort leaves the active-bin pointer stale (the bin
+			// may be there or gone), so reconcile it against Core's word,
+			// as the changeover cancel does. Best-effort.
 			if ctx.order.ProcessNodeID != nil {
 				e.reconcileActiveBinAfterCancel(*ctx.order.ProcessNodeID)
 			}
 		}
-		// Release the node's order slot for ANY non-success terminal status.
-		// Until this ran, only the boot migration (migrations.go v25b) ever
-		// cleared these pointers: a skipped order fell straight through the
-		// branch above with no cleanup at all, and a cancelled one reconciled
-		// the BIN pointer but never the ORDER pointer. Either way the slot
-		// kept a dead order id until the next edge restart, and the operator
-		// screen renders [REP] "Order in progress" off a bare non-nil pointer
-		// without consulting the order's status (isReplenishing in
-		// operator-state.js). SPR ALN_005/ALN_006 2026-07-21: active=skipped,
-		// staged=cancelled, no live order on Core or Edge, badge stuck on.
-		//
-		// Skipped is included here while deliberately staying out of the
-		// task/bin reconcile above — that path answers "where did the
-		// physical bin end up after an abort", which a skip never asks: the
-		// work was determined unnecessary before a bin was ever committed.
+		// Release the node's order slot for any non-success terminal status,
+		// skipped included: the operator screen shows "Order in progress" off a
+		// bare non-nil pointer (isReplenishing in operator-state.js). A skip
+		// stays out of the bin reconcile above: no bin was committed.
+		// Scar: edge-engine-dead-order-pointer-badge
 		if err := e.db.ClearProcessNodeRuntimeOrderRefs(ctx.order.ID); err != nil {
 			log.Printf("clear runtime order refs for order %d: %v", ctx.order.ID, err)
 		}
@@ -260,7 +222,7 @@ func applyOrderBComplex(e *Engine, ctx *orderCompletionCtx) bool {
 	// single-robot changeover is one order that fetches the incoming carrier
 	// (or takes a keep-staged right spare) and sets it down on the line, so no
 	// other completion advances the claim (applyChangeoverRelease). Left alone, the node stayed on the outgoing claim after the
-	// swap: the ALN_007 stale pointer. Pinned by TestChangeover_Phase3SwapLifecycle.
+	// swap: the ALN_007 stale pointer. PIN: TestChangeover_Phase3SwapLifecycle.
 	if ctx.nodeTask.NextMaterialOrderID == nil {
 		if steps, err := e.storedStepsOf(ctx.order.ID); err == nil && protocol.PlacesBinAt(steps, ctx.node.CoreNodeName) {
 			advanceClaimOnRelease(e, ctx)
@@ -294,22 +256,14 @@ func matchOrderBSimple(ctx *orderCompletionCtx) bool {
 	return false
 }
 
-// applyOrderBSimple executes the simple-move Order B side effects:
-// clear active_bin_id at the slot (the bin physically left) and stamp
-// the task to line_cleared unless the task is already terminal at plan
-// time (drop tasks without the evacuate marker land at line_cleared
-// during planning — skip the redundant state write to avoid churning
-// updated_at).
-//
-// ONLY THE CARRIER ORDER B TOOK LEAVES. Order B's completion arrives after the
-// robot has driven away, and by then the next carrier may already have landed
-// on the seat; clearing whatever is bound would unbind it and zero its count.
-// So the seat clears only when the bound carrier is the order's bin. Both are
-// already in hand from loadOrderCompletionCtx, so the check costs no
-// statement. When the order names no bin, or another carrier is bound, the
-// seat is left alone and the skip is logged: the pickup (HandleBinPickedUp,
-// which checks the same identity) is the departure's other door. (DESIGN-H
-// §9.2; pin TestPinH_OrderBSimpleCompletionLeavesADifferentCarrier.)
+// applyOrderBSimple runs the simple-move Order B's side effects: the seat
+// clears (the bin left) and the task is stamped line_cleared unless it is
+// already terminal at plan time. Only the carrier Order B took leaves: the
+// next carrier may have landed by the time its completion arrives, so the
+// seat clears only when the bound carrier is the order's bin (both in hand
+// from loadOrderCompletionCtx, no statement). Otherwise the skip is logged,
+// and the pickup (HandleBinPickedUp) is the departure's other door.
+// PIN: TestPinH_OrderBSimpleCompletionLeavesADifferentCarrier
 func applyOrderBSimple(e *Engine, ctx *orderCompletionCtx) bool {
 	rt, ob := ctx.runtime.ActiveBinID, ctx.order.BinID
 	if rt != nil && ob != nil && *rt == *ob {
@@ -342,29 +296,12 @@ func binIDText(id *int64) string {
 	return fmt.Sprintf("%d", *id)
 }
 
-// matchChangeoverRelease matches Order A, the node task's linked
-// next-material order, completing: the changeover's new cart is on the line.
-//
-// It used to exclude an order delivering to the to-claim's inbound staging,
-// which the staged_delivery row took. Only the hand-walked stage door and the
-// planner's fallback made that order, and both went with brief J J2; no START
-// leg makes it (TestNoChangeoverLegBringsItsCartToInboundStaging), so the row
-// and the exclusion went with them.
-//
-// UOP reset runs on delivery completion (not at release click). Release
-// only flips the node task to "released"; the runtime turnover is bound
-// to the arrival event so a fault between release and delivery doesn't
-// leave the line UI showing capacity for a bin that hasn't landed.
-//
-// Sequential SWAP ships as a single complex order with a mid-sequence
-// cutover wait. Its terminal step is the ACTIVE-side dropoff: by then,
-// both physical positions (CoreNodeName and PairedCoreNode) hold new
-// bins. Per-slot resets fire from handleNodeOrderDelivered for each leg.
-//
-// RELEASE ALSO ADVANCES THE CLAIM POINTER, and this comment used to say it
-// did not -- "release here only advances the task state machine", which was
-// true and was the defect. See applyChangeoverRelease for what the delivery
-// left behind and why this is where the intent catches up with it.
+// matchChangeoverRelease matches Order A, the node task's linked next-material
+// order, completing: the changeover's new cart is on the line. The UOP turnover
+// runs on this arrival, not at the release, so a fault between the two does
+// not show capacity for a bin that has not landed. It also advances the claim
+// pointer (applyChangeoverRelease). No START leg delivers to the to-claim's
+// inbound staging (TestNoChangeoverLegBringsItsCartToInboundStaging).
 func matchChangeoverRelease(ctx *orderCompletionCtx) bool {
 	if ctx.nodeTask == nil ||
 		ctx.nodeTask.NextMaterialOrderID == nil ||
@@ -374,50 +311,16 @@ func matchChangeoverRelease(ctx *orderCompletionCtx) bool {
 	return true
 }
 
-// applyChangeoverRelease advances the node task to `released` and points the
-// node's claim at the incoming style's claim.
-//
-// -- THE MISSING LINE, AND WHAT IT COST -----------------------------------
-//
-// The delivery that lands the incoming style's material binds active_claim_id
-// through requestedClaimAtNode (wiring_delivered.go), which resolves from the
-// process's ACTIVE style -- and during a changeover that is still the OUTGOING
-// one. 82% of consume-node changeovers at Springfield take their material
-// before the changeover completes, median 18 minutes ahead of it, so this is
-// the ordinary case and not a race.
-//
-// Nothing on the direct-delivery path then re-pointed the claim.
-// finalizeChangeoverRow writes the style flip, the production state, the
-// counter sync and the changeover row, and never the claim; the staging shape
-// (the hand-walked stage door's, since gone) got its advance and the direct
-// shape got none. The
-// pointer stayed on the outgoing style's claim until some later delivery
-// happened to land while the right style was active. At ALN_007 that was two
-// days and six hours, during which the R1 lineside report joined on that claim
-// and told Core the node was running a part of which zero existed plant-wide
-// -- suppressing replenishment of the part it WAS running.
-//
-// -- WHY DELIVERY-COMPLETION IS THE RIGHT PLACE ---------------------------
-//
-// The predicate above fires only for the changeover's OWN planned material
-// (nodeTask.NextMaterialOrderID == this order). So this is not a physical
-// event overwriting intent: it is the intent catching up with the delivery it
-// asked for. A sweep at cutover would leave the pointer wrong for the whole
-// gap; a changeover-aware resolver would change the answer for every caller
-// that legitimately wants the requested one, which is most of them.
-//
-// -- NIL IS AN ANSWER -----------------------------------------------------
-//
-// When the incoming style does not claim this node at all, the pointer is
-// CLEARED rather than left on the outgoing claim. requestedClaimAtNode's own
-// doc already rules nil the honest answer for a node the new style does not
-// claim, and a stale pointer is the failure this function exists to end. A
-// FAILED lookup is a different thing and changes nothing -- see
-// ToStyleClaimsNothingHere.
-//
-// The count is written back unchanged: this advance is about whose claim the
-// node is on, and the delivery that just completed already wrote the count
-// from Core's envelope.
+// applyChangeoverRelease advances the node task to released and points the
+// node's claim at the entering style's claim. The delivery that landed the
+// entering material bound active_claim_id through requestedClaimAtNode, which
+// resolves from the process's active style, still the leaving one mid-change,
+// and a consume node commonly takes its material before the changeover
+// completes. The row fires only for the changeover's own planned material, so
+// it is intent catching up with its delivery. When the entering style claims
+// nothing here the pointer is cleared; a failed lookup changes nothing
+// (ToStyleClaimsNothingHere). The count is written back unchanged.
+// PIN: TestApplyChangeoverRelease_AdvancesTheClaimToTheIncomingStyle, TestApplyChangeoverRelease_ClearsWhenTheIncomingStyleClaimsNothingHere, TestApplyChangeoverRelease_LeavesThePointerAloneWhenTheLookupFails
 func applyChangeoverRelease(e *Engine, ctx *orderCompletionCtx) bool {
 	advanceClaimOnRelease(e, ctx)
 	if err := e.db.UpdateChangeoverNodeTaskState(ctx.nodeTask.ID, domain.NodeTaskReleased); err != nil {
@@ -450,7 +353,7 @@ func advanceClaimOnRelease(e *Engine, ctx *orderCompletionCtx) {
 			"leaving the claim pointer as it stands", ctx.node.CoreNodeName)
 		return
 	}
-	// The claim only, never the count read with ctx (DESIGN-H §9.1).
+	// The claim only, never the count read with ctx.
 	if err := sink.SetClaim(ctx.node.ID, claimID); err != nil {
 		log.Printf("changeover release: advance claim for node %d: %v", ctx.node.ID, err)
 	}
@@ -469,27 +372,15 @@ func matchLoaderEmptyIn(ctx *orderCompletionCtx) bool {
 		claim.Role == protocol.ClaimRoleProduce
 }
 
-// applyLoaderEmptyIn is the L1's bookkeeping and nothing else: no runtime
-// pointer keeps naming a confirmed order. It files NO outbound move. The L2 is
-// the operator's LOAD's (fileLoadedOutbound), the act that knows what the
-// carrier holds; a confirm is not a load — Core confirms a Core-born empty 5 to
-// 10 minutes after it lands whether or not anyone has filled it. See
-// loader_outbound_guard.go.
-//
-// WHEN LOAD IS THE CONFIRMER it moves the pointer itself, onto the L2 it files
-// next (or off the L1 when it files none), so this writes nothing: LoadBin
-// records the part it loaded on this runtime row immediately before it confirms,
-// and a carrier's identity leaves with the carrier (handler_bin_picked_up
-// records it unknown at departure), so a known part here is LOAD's hand. Any
-// other confirmer (the window's CONFIRM, Core's auto-confirm) clears the
-// pointer here, and only when it names the L1 — a Core-born empty's mirror row
-// is usually named by no pointer at all.
-//
-// Handled here rather than left to normal_replenishment: that row reads the
-// Edge's spelling of the type only, and an echoed L1 is `retrieve_empty`, so a
-// fall-through would leave the window's runtime pointing at a terminal L1.
-// Pinned by TestPinEcho_SharedWindowL1ToASiblingWindow and
-// TestHandleLoaderEmptyInCompletion_FilesNoL2.
+// applyLoaderEmptyIn is the L1's bookkeeping: no runtime pointer keeps naming
+// a confirmed order, and no outbound move is filed. The L2 is the operator's
+// LOAD's (fileLoadedOutbound), which knows what the carrier holds; Core
+// confirms a Core-born empty minutes after it lands, filled or not. When LOAD
+// is the confirmer it moves the pointer itself, so a known part on the row
+// (LOAD's hand) writes nothing here; any other confirmer clears the pointer
+// when it names the L1. It is its own row because normal_replenishment reads
+// the Edge's spelling of the type only, and an echoed L1 is retrieve_empty.
+// PIN: TestPinEcho_SharedWindowL1ToASiblingWindow, TestHandleLoaderEmptyInCompletion_FilesNoL2
 func applyLoaderEmptyIn(e *Engine, ctx *orderCompletionCtx) bool {
 	rt := ctx.runtime
 	if rt == nil || (rt.LinesidePayloadKnown && rt.LinesidePayloadCode != "") {
@@ -516,37 +407,25 @@ func matchManualSwap(ctx *orderCompletionCtx) bool {
 }
 
 func applyManualSwap(e *Engine, ctx *orderCompletionCtx) bool {
-	// L2/U2 move arrived at the supermarket — the bin physically left
-	// the loader/unloader some time ago (HandleBinPickedUp already
-	// nulled active_bin_id at pickup). Confirm here only clears the
-	// runtime order pointers so CanAcceptOrders and the multi-order
-	// queue don't see stale IDs. Cache state stays as last set by the
-	// delivered handler / release click; the next L1/U1 cycle's
-	// delivery rebinds it.
+	// The L2 or U2 reached the supermarket; the bin left the window at its
+	// pickup (HandleBinPickedUp nulled active_bin_id). Confirm clears only
+	// the runtime order pointers, so CanAcceptOrders sees no stale id; the
+	// next L1 or U1 delivery rebinds the cache.
 	if err := e.db.ClearProcessNodeRuntimeOrders(ctx.node.ID); err != nil {
 		log.Printf("update runtime orders for node %d: %v", ctx.node.ID, err)
 	}
-	// tryAutoRequest call removed in side-cycle refactor (commit 4f9212b
-	// + this one). Loader empties are now driven by line REQUESTs through
-	// the loader replenishment path, not by post-completion threshold auto-requests.
-	//
-	// Push-driven unloader: the U2 just landed. The re-pull normally already
-	// happened at its PICKUP (rePullOnEmptyOutPickup), when Core freed the window;
-	// this is the fallback for a pickup the Edge never heard of, or whose re-pull
-	// ask was not answered. See rePushOwnUnloaderIfUncovered for the local check
-	// that keeps the normal cycle's ask off Core here.
+	// Push-driven unloader: the U2 just landed. The re-pull normally
+	// happened at its pickup (rePullOnEmptyOutPickup); this is the fallback
+	// for a pickup the Edge never heard of, or whose ask went unanswered,
+	// behind rePushOwnUnloaderIfUncovered's local check.
 	claim := ctx.Claim() // cached on first access in Match
 	if claim.Role == protocol.ClaimRoleConsume && claim.AutoPush {
 		e.rePushOwnUnloaderIfUncovered(ctx.node, "")
 	}
-	// Push-driven loader (operator-staged): L2 just landed at the market, so the
-	// loader window is confirmed free — stage the next empty at THE LOADER THIS
-	// NODE BELONGS TO, and only that one. The walk over every operator-staged
-	// produce loader this replaced read Core once per loader, and one loader's
-	// landing frees only its own window, so it was that many GETs for one fact.
-	// Threshold loaders are Core's to feed and are skipped, and so is a stage 2.
-	// Every other loader's own landing re-pushes it —
-	// TestLanding_RePushesOnlyItsOwnLoader.
+	// Push-driven loader (operator-staged): the L2 landed, so the window is
+	// free; stage the next empty at the loader this node belongs to only.
+	// Threshold loaders are Core's to feed, and a stage 2 is skipped.
+	// PIN: TestLanding_RePushesOnlyItsOwnLoader
 	if claim.Role == protocol.ClaimRoleProduce {
 		e.rePushOwnLoader(ctx.node)
 	}
@@ -558,7 +437,7 @@ func applyManualSwap(e *Engine, ctx *orderCompletionCtx) bool {
 // counts and places. A node that belongs to no loader, to a threshold one, or to a
 // stage 2 (TakesBare: stage 1 or Core's stage-2 pull brings its carts) stages
 // nothing. It is the produce CLEAR's push and the L2-landed push; the startup
-// sweep is SweepPushLoaders. Pinned by TestProduceClear_RePushesOnlyItsOwnLoader,
+// sweep is SweepPushLoaders. PIN: TestProduceClear_RePushesOnlyItsOwnLoader,
 // TestLanding_RePushesOnlyItsOwnLoader and the stage-2 pins
 // (TestStageTwoPin_G2Prime_..., _G7_..., _G8_...).
 func (e *Engine) rePushOwnLoader(node *processes.Node) {
@@ -572,19 +451,14 @@ func (e *Engine) rePushOwnLoader(node *processes.Node) {
 	e.maybeStageLoaderEmpty(l)
 }
 
-// rePushOwnUnloader offers the next full-in (U1) at the consume loader that owns
-// node, and only that one: one loader retrieve ask naming the parts it serves,
-// not waited for (offerUnloaderFulls; none when the unloader has no inbound source
-// or no payloads). It is what the
-// re-pull gates call — CLEAR, PUSH EMPTY, the U2's pickup, and (behind a local
-// check) the U2's landing — each behind its own AutoPush condition.
-//
-// ONE UNLOADER, NOT THE WALK. The gates used to call the all-unloader sweep, which
-// asked once per auto-pulling consume loader on this Edge for a tap that frees
-// exactly one window, and pulled a full into any OTHER unloader that happened to
-// have a free window. Each unloader's own taps, the lineside-release event and the
-// startup SweepPushUnloaders are its re-pull triggers; nothing depends on another
-// unloader's tap. Pinned by TestPinUnloaderGate_*.
+// rePushOwnUnloader offers the next full-in (U1) at the consume loader that
+// owns node, and only that one: one loader retrieve ask naming the parts it
+// serves, not waited for (offerUnloaderFulls; none when the unloader has no
+// inbound source or no payloads). The re-pull gates call it (CLEAR, PUSH
+// EMPTY, the U2's pickup and, behind a local check, the U2's landing), each
+// behind its own AutoPush condition; each unloader's own taps, the
+// lineside-release event and the startup SweepPushUnloaders re-pull it.
+// PIN: TestPinUnloaderGate_Clear, TestPinUnloaderGate_PushEmpty, TestPinUnloaderGate_U2Landed
 func (e *Engine) rePushOwnUnloader(node *processes.Node) {
 	l, err := e.loaders().LoaderForNode(domain.NodeID(node.CoreNodeName))
 	if err != nil || l == nil {
@@ -596,28 +470,15 @@ func (e *Engine) rePushOwnUnloader(node *processes.Node) {
 	e.offerUnloaderFulls(l, l.PayloadSet())
 }
 
-// rePushOwnUnloaderIfUncovered is rePushOwnUnloader behind a LOCAL check: if the
-// order table already shows that Core would order nothing, it returns without
-// asking. held names a window that still holds its carrier although no order
-// says so ("" for none).
-//
-// THREE GATES USE IT, and each knows something the order table does not:
-//
-//   - CLEAR and PUSH EMPTY (held = the tapped window): the carrier is still on the
-//     window — it leaves at the U2's pickup — and Core would count it resident.
-//     A single-window unloader is therefore always covered at the tap, so the
-//     tap asks nothing; the pickup gate pulls the next full once the carrier
-//     leaves. A two-window unloader with a free peer is not covered, and the gate
-//     asks Core (TestPinAutoPushGate_ClearIsTheOnlyTriggerWhileAPeerFullIsUnconfirmed,
-//     TestPinAutoPushGate_PushEmptyFillsASiblingNothingElseTriggered).
-//   - U2-landed (held = ""): the fallback for a pickup the Edge never heard of, or
-//     whose re-pull ask was not answered. In the normal cycle the pickup's pull is in flight
-//     and this returns locally. Without the fallback that window idles until the
-//     next restart: no full arrives, so no CLEAR comes to re-pull
-//     (TestAutoPushLanding_PullsWhenNoPickupWasReported).
-//
-// The pickup gate itself calls rePushOwnUnloader directly: the window is free
-// there, and Core is the only side that can see it.
+// rePushOwnUnloaderIfUncovered is rePushOwnUnloader behind a local check: when
+// the order table already shows Core would order nothing, it does not ask. held
+// names a window that still holds its carrier although no order says so ("" for
+// none). CLEAR and PUSH EMPTY pass the tapped window, whose carrier leaves at
+// the U2's pickup, so a one-window unloader asks nothing at the tap and a
+// two-window one with a free peer asks Core. The U2's landing passes "": the
+// fallback for a pickup never reported. The pickup gate calls
+// rePushOwnUnloader directly, since the window is free there.
+// PIN: TestPinAutoPushGate_ClearIsTheOnlyTriggerWhileAPeerFullIsUnconfirmed, TestPinAutoPushGate_PushEmptyFillsASiblingNothingElseTriggered, TestAutoPushLanding_PullsWhenNoPickupWasReported
 func (e *Engine) rePushOwnUnloaderIfUncovered(node *processes.Node, held string) {
 	l, err := e.loaders().LoaderForNode(domain.NodeID(node.CoreNodeName))
 	if err != nil || l == nil {
@@ -635,17 +496,13 @@ func (e *Engine) rePushOwnUnloaderIfUncovered(node *processes.Node, held string)
 }
 
 // unloaderPullsCovered reports, from the order table alone (one SQLite read, no
-// ask), whether Core would order nothing for these payloads. A release's full-in
-// wants ONE per payload and one bin per window, so it is covered when every
-// payload already has a non-terminal full-in in the unloader's delivery set, or
-// when those full-ins — plus the held window, if no full-in already delivers to
-// it — number the windows. EXACT in that direction: covered means Core's answer
-// orders nothing (dispatch.ReplenishLoader's side-cycle origin subtracts the
-// part's live fulls across every window of the unloader, and a window with a
-// full coming or a carrier standing is held), because the rows here are a
-// subset of Core's. The other direction is only a read: a carrier the order
-// table cannot see (one set down by hand) makes this answer "uncovered", and
-// Core then decides. An unreadable order list is "uncovered" too.
+// ask), whether Core would order nothing for these payloads: every payload has
+// a non-terminal full-in in the unloader's delivery set, or those full-ins,
+// plus the held window if none delivers to it, number the windows. Covered is
+// exact (the rows are a subset of Core's, and dispatch.ReplenishLoader
+// subtracts the part's live fulls across the unloader's windows); uncovered is
+// only a read (a carrier set down by hand is invisible here), and Core then
+// decides. An unreadable order list is uncovered.
 func (e *Engine) unloaderPullsCovered(l *domain.Loader, payloads []domain.PayloadCode, held string) bool {
 	windows := l.DeliveryNodes()
 	active, err := e.db.ListActiveOrdersByDeliveryNodeSet(nodeIDStrings(windows))
@@ -714,21 +571,13 @@ func (e *Engine) handleNormalReplenishment(ctx *orderCompletionCtx) {
 	}
 }
 
-// handleOrphanedTaskOrderCompleted reconciles a changeover_node_task
-// whose linked order reached cancelled/failed outside
-// cancelProcessChangeoverInternal — for example the operator's per-order
-// cancel button at apiCancelOrder, or a Core-side cancellation. Without
-// this handler the task is left at its prior non-terminal state
-// (staging_requested, release_requested, …) because the success-path
-// handler bails on Status != Confirmed and EventOrderFailed only fires
-// for StatusFailed.
-//
-// Direct order-ID lookup (FindChangeoverNodeTaskByOrderID) bypasses
-// GetActiveProcessChangeover so historical orphans whose changeover
-// already finalized are still reconcilable. The completed/cancelled
-// changeover-state guard (B.6 in the v2 plan) lives here rather than on
-// handleNodeOrderFailed, where GetActiveProcessChangeover would already
-// have filtered finalized rows.
+// handleOrphanedTaskOrderCompleted reconciles a changeover_node_task whose
+// linked order reached cancelled or failed outside
+// cancelProcessChangeoverInternal (the per-order cancel, a Core-side cancel):
+// the success path bails on a non-confirmed status, and EventOrderFailed fires
+// only for a failure. It looks the task up by order id
+// (FindChangeoverNodeTaskByOrderID), so a task whose changeover already
+// finalized is still reconciled, and the finalized-changeover guard is here.
 func (e *Engine) handleOrphanedTaskOrderCompleted(order *storeorders.Order) {
 	task, changeoverState, err := e.db.FindChangeoverNodeTaskByOrderID(order.ID)
 	if err != nil {
@@ -744,38 +593,11 @@ func (e *Engine) handleOrphanedTaskOrderCompleted(order *storeorders.Order) {
 	if task.State == domain.NodeTaskCancelled {
 		return
 	}
-	// An operator-cancelled order lands the task ABANDONED, not CANCELLED.
-	//
-	// NodeTaskCancelled is documented (changeover_node_state.go) as
-	// "only set by cancelProcessChangeoverInternal, which moves the changeover
-	// row to cancelled rather than completed, so the completion gate never
-	// reaches a row with cancelled tasks" — and that is exactly why cancelled is
-	// excluded from IsTerminal. This handler broke that invariant: it stamps a
-	// task from the operator's PER-ORDER cancel button while the changeover
-	// stays ACTIVE, so the gate does reach it, sees a non-terminal state, and
-	// blocks cutover permanently with no operator route out. Hopkinsville
-	// 2026-07-28: two evac orders cancelled at 19:39:15 to free robots that had
-	// been parked an hour, and the changeover became impossible to finish.
-	//
-	// Abandoned is the state that already means this: "the changeover completes
-	// without this node's work, skip_note carries the operator-facing story" —
-	// the same landing AbandonChangeoverSupply uses for the operator's other
-	// give-up route. Fixing it here rather than by making cancelled terminal
-	// keeps that shared predicate (five consumers, single source of truth) and
-	// its documented reasoning intact.
-	//
-	// A FAILED order still lands NodeTaskError, which stays non-terminal on
-	// purpose — "operator retry is expected" — a different situation from a
-	// deliberate cancel.
-	//
-	// THE NOTE SAYS WHO, NOT "BY OPERATOR". This read "cancelled by operator"
-	// for every cancel — a fleet stop, a Core terminate, a swap partner's death,
-	// the stuck sweep — so the chip contradicted the toast that carried the real
-	// reason (2026-11-05). It is the order's own cancel reason as mirrored from
-	// Core, one line, behind the chip's "Auto-skipped:".
-	//
-	// A failed leg keeps no note: the chip reads "Auto-skipped", and a failed
-	// leg is not skipped — it waits on a retry.
+	// An operator-cancelled order lands the task abandoned, not cancelled: the
+	// changeover stays active and a cancelled task is not terminal, so cutover
+	// would block with no way out. A failed order lands NodeTaskError (it waits
+	// on a retry). The note is the order's own cancel reason from Core.
+	// PIN: TestChangeover_OrphanCancelStampsTask
 	newState := domain.NodeTaskAbandoned
 	note := fmt.Sprintf("order %d cancelled", order.ID)
 	if why := e.orderEndReason(order.ID, orders.StatusCancelled); why != "" {
@@ -785,13 +607,10 @@ func (e *Engine) handleOrphanedTaskOrderCompleted(order *storeorders.Order) {
 		newState = domain.NodeTaskError
 		note = ""
 	}
-	// ABANDON'S OWN SUPPLY, ENDED: the task is already abandoned, with the
-	// note ABANDON wrote for this order (AbandonChangeoverSupply). Its cancel
-	// asks Core, so Core's word ends the supply after ABANDON has stamped the
-	// task; the note stays ABANDON's, as it did when the supply ended inside
-	// ABANDON's call and ABANDON wrote last. Any other order of the task (the
-	// evac Core cancels with it) is stamped as before. Pinned by
-	// TestCancelDoorPin_Abandon.
+	// Abandon's own supply, ended by Core's word after ABANDON stamped the
+	// task (AbandonChangeoverSupply): the note stays ABANDON's. Any other
+	// order of the task is stamped as above.
+	// PIN: TestCancelDoorPin_Abandon
 	if task.State == domain.NodeTaskAbandoned && order.Status == orders.StatusCancelled &&
 		task.NextMaterialOrderID != nil && *task.NextMaterialOrderID == order.ID {
 		note = ""
@@ -854,13 +673,10 @@ func (e *Engine) handleNodeOrderFailed(failed OrderFailedEvent) {
 		return
 	}
 
-	// The failed order is left in runtime tracking, and NOT because it holds
-	// anything back. That is what the note here used to claim, and it was never
-	// true: "failed" is terminal, and CanAcceptOrders walks past a terminal
-	// order in the runtime pointer, so the pointer gates nothing. Replenishment
-	// is now bounded at its own grain — the level sweep asks only when no
-	// non-terminal order points at the node — which is where a bound belongs.
-	// The operator clears and retries from the material page.
+	// The failed order stays in runtime tracking: it gates nothing
+	// (CanAcceptOrders walks past a terminal order), the level sweep asks
+	// only when no live order points at the node, and the operator clears
+	// and retries from the material page.
 
 	// If this order was part of a changeover, mark node task as failed (requires manual retry)
 	changeover, err := e.db.GetActiveProcessChangeover(node.ProcessID)
@@ -883,27 +699,12 @@ func (e *Engine) handleNodeOrderFailed(failed OrderFailedEvent) {
 	if (nodeTask.NextMaterialOrderID != nil && *nodeTask.NextMaterialOrderID == order.ID) ||
 		(nodeTask.OldMaterialReleaseOrderID != nil && *nodeTask.OldMaterialReleaseOrderID == order.ID) {
 		newState := domain.NodeTaskError
-		// A DROP WHOSE REMOVAL CORE FAILED FOR WANT OF A BIN IS CLEARED. A
-		// drop's intent is a clear line, and a removal with no bin to take has
-		// nothing left to do, so the task ends line_cleared with a note rather
-		// than at an error tile someone has to clear from the changeover page.
-		// Core says so by its code, never by a wording (failed.Code, from the
-		// failed tell's protocol.OrderUpdate.ErrorCode): TermNoBin or
-		// TermNoSourceBin. A failure with no code, which is every v0.18.0
-		// Core's, is an error, as is every other code. A removal whose line
-		// Core finds empty is skipped, not failed, and the skip clears its task
-		// (orders.Manager.HandleSkipped). A swap's evac that fails stays an
-		// error: the new bin cannot move in until the old one leaves.
-		// PIN: TestScenario_ChangeoverDrop_CoresNoBinFailureClearsTheLine,
-		// TestHandleNodeOrderFailed_DropNoBinAutoClears.
-		//
-		// Dropoff-side capacity exhaustion (destination full, NGRP saturated)
-		// is operationally distinct: the changeover hasn't failed, the system
-		// is waiting for storage space to open up. Those are read from the
-		// reason's wording (isCapacityBlocked), after the code, and tagged
-		// NodeTaskCapacityBlocked so the HMI renders amber rather than red,
-		// and so a downstream consumer can distinguish "retry when capacity
-		// opens" from "operator must intervene."
+		// A drop whose removal Core failed for want of a bin is cleared:
+		// its intent is a clear line. Core says so by its code
+		// (failed.Code: TermNoBin, TermNoSourceBin), never by wording; no
+		// code, or any other, is an error, and a swap's failed evac too.
+		// Dropoff capacity (isCapacityBlocked, after the code) is amber.
+		// PIN: TestScenario_ChangeoverDrop_CoresNoBinFailureClearsTheLine, TestHandleNodeOrderFailed_DropNoBinAutoClears
 		if nodeTask.Situation == "drop" {
 			switch code := protocol.TermCode(failed.Code); {
 			case code == protocol.TermNoBin || code == protocol.TermNoSourceBin:
@@ -940,22 +741,16 @@ func (e *Engine) handleNodeOrderFailed(failed OrderFailedEvent) {
 	}
 }
 
-// isCapacityBlocked recognizes Core's DROPOFF-side capacity failure
-// shapes — destination occupied, NGRP saturated, no slot available.
-// These are operationally retriable: the changeover hasn't failed,
-// the system is waiting for storage capacity to open up. The HMI
-// renders these as amber tiles (NodeTaskCapacityBlocked), distinct
-// from green (NodeTaskLineCleared/NodeTaskSwitched) and red (NodeTaskError).
+// isCapacityBlocked recognizes Core's dropoff-side capacity failures
+// (destination occupied, NGRP saturated, no slot): retriable, so the HMI shows
+// them amber (NodeTaskCapacityBlocked), apart from green and red (NodeTaskError).
+// The substrings are the wordings of Core's dispatch errors:
 //
-// Substrings match the wordings of Core's dispatch errors:
-//   - "no available slot in node group %s": binresolver.GroupResolver's
-//     store resolvers, and the dispatch slot and lane choices
-//   - "no bin of requested payload in node group %s": GroupResolver's
-//     classifyEmptyGroup
-//   - "no available bin at %s": no Core at or above v0.17.2 writes it
+//	"no available slot in node group %s"           binresolver.GroupResolver's store resolvers, the slot and lane choices
+//	"no bin of requested payload in node group %s"  GroupResolver's classifyEmptyGroup
+//	"no available bin at %s"                        a Core before v0.17.2
 //
-// The caller asks it after Core's code: a drop's failure coded TermNoBin
-// or TermNoSourceBin is cleared whatever its wording.
+// The caller asks it after Core's code (TermNoBin, TermNoSourceBin clear first).
 func isCapacityBlocked(reason string) bool {
 	return strings.Contains(reason, "no available slot in node group") ||
 		strings.Contains(reason, "no available bin at ") ||
@@ -963,16 +758,11 @@ func isCapacityBlocked(reason string) bool {
 }
 
 // stampStragglerFailure records the disposition of an order that reached a
-// non-success terminal AFTER its changeover finalized. State-unfiltered lookup
-// by ORDER id (the active-changeover walk above cannot see a completed
-// changeover's task), one loud STRAGGLER log, the task stamped to error with a
-// note — and NEVER a completion re-run: the changeover row is closed and no
-// code path expects it to advance again.
-//
-// The stamp is for the record, not for gating — a finalized changeover's tasks
-// gate nothing. Without it the task sits forever in whatever non-terminal
-// state it died in, with no trace of why, which is exactly the archaeology
-// this exists to prevent.
+// non-success terminal after its changeover finalized: looked up by order id
+// (the active-changeover walk cannot see a completed changeover's task), one
+// STRAGGLER log, the task stamped to error with a note, and no completion
+// re-run, since the changeover row is closed. The stamp is the record of why
+// the task ended; a finalized changeover's tasks gate nothing.
 func (e *Engine) stampStragglerFailure(orderID int64) {
 	task, coState, err := e.db.FindChangeoverNodeTaskByOrderID(orderID)
 	if err != nil || task == nil {

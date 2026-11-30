@@ -121,7 +121,7 @@ type Engine struct {
 	nodeBins atomic.Pointer[nodeBinsCopy]
 	// stationName is this station's name for people as Core last sent it on
 	// a heartbeat ack (StationName, takeStationName); nil until one carries
-	// it. Memory only (owner ruling): the Edge runs on its uid and the name is
+	// it. Memory only: the Edge runs on its uid and the name is
 	// for people, so after a restart the screens show the uid alone until
 	// Core's first ack.
 	stationName atomic.Pointer[string]
@@ -271,12 +271,12 @@ type Engine struct {
 	// cache, so a station board knows its bin list (buffer spots, outbound
 	// groups) may have moved. In memory: the list is rebuilt after a restart.
 	loaderGeneration atomic.Uint64
-	// The hooks main.go sets after Start (docket D31): each is set on main or
+	// The hooks main.go sets after Start: each is set on main or
 	// on the kafka-connect-retry goroutine while a web handler, the
 	// heartbeater or one of the engine's own loops may read it, so each is an
 	// atomic.Pointer, set with Store and read through loaded. PIN:
 	// TestEngine_HooksAreSetAndReadOnTwoGoroutines. The two syncs are the Sync
-	// buttons' asks, and each says whether its ask was sent (docket R72).
+	// buttons' asks, and each says whether its ask was sent.
 	nodeSyncFn    atomic.Pointer[func() error]
 	catalogSyncFn atomic.Pointer[func() error]
 	sendFn        atomic.Pointer[func(*protocol.Envelope) error]
@@ -428,7 +428,7 @@ type Config struct {
 	// DemandReconcileClock, when non-nil, is the clock the demand reconciler's
 	// loop takes its ticker from. Production leaves it nil: the loop reads
 	// clock.Default() when it starts, so a sim clock installed at boot paces it
-	// (pinned by TestDemandReconciler_TheDefaultClock). A test sets one to fire
+	// (PIN: TestDemandReconciler_TheDefaultClock). A test sets one to fire
 	// the level keeper's pass itself instead of waiting a period out.
 	DemandReconcileClock clock.Clock
 	// PollClock and StrandedClock are the same for the PLC poll loop and the
@@ -442,7 +442,7 @@ type Config struct {
 	// watch keeps one clock with the monitor beside it (runSlotWatch).
 	SlotWatchClock clock.Clock
 	// CatidStableWindow, when set, is the CATID monitor's stability window in
-	// place of its 60 s. Production leaves it zero (pinned by
+	// place of its 60 s. Production leaves it zero (PIN:
 	// TestCatidWindow_SixtySecondsOnEveryTracker). A duration and not a clock:
 	// the confirm is compared with the changeover's started_at, so both stay
 	// on the process clock (forceHolds).
@@ -819,7 +819,7 @@ func (e *Engine) CountDeadLetterOutbox() (int, error) {
 // Kafka client and the database close after the engine and outside this
 // limit, and 20 s leaves them 15. The unit (shingo-edge/deploy/
 // shingo-edge.service) sets no TimeoutStopSec, so systemd's own limit is its
-// default, 90 s unless the host changes it. Pinned by
+// default, 90 s unless the host changes it. PIN:
 // TestEngineStop_OneDeadlineOverEveryWait.
 const engineStopLimit = 20 * time.Second
 
@@ -892,7 +892,7 @@ func (p *goGroup[R]) stop() { p.g.Stop() }
 // begun is still handled, outside the wait, as before: the Kafka client goes
 // on reading until main closes it, after the engine, and commits each offset
 // as it reads (messaging.Client.readLoop), so a message refused here would be
-// lost. Pinned by TestEngineStop_WaitsForAnInboundHandler.
+// lost. PIN: TestEngineStop_WaitsForAnInboundHandler.
 func (e *Engine) Inbound(fn func()) {
 	if !e.loops.run(fn) {
 		fn()
@@ -905,7 +905,7 @@ func (e *Engine) Inbound(fn func()) {
 // until a write ends it; a restart used to lose it whole (two deploys at a
 // plant lost 1,262 and 970 strokes so). The row goes to the outbox, which drains after
 // the restart. Best effort: a node that cannot be read or a write that fails
-// is logged. Pinned by TestShutdown_AnOpenNoCartStretchIsWritten.
+// is logged. PIN: TestShutdown_AnOpenNoCartStretchIsWritten.
 func (e *Engine) sendNoCartStretches() {
 	e.countMu.Lock()
 	defer e.countMu.Unlock()
@@ -1143,7 +1143,7 @@ var errSyncNotWired = errors.New("the heartbeater is not running (messaging not 
 
 // RequestNodeSync hands a node list request to the heartbeater and returns
 // whether it was sent: errSyncNotWired when none is wired, else the hook's
-// answer, given after its one send (docket R72). PIN:
+// answer, given after its one send. PIN:
 // messaging TestHeartbeater_ASyncPressSendsOnceAndAnswersWhetherKafkaTookIt.
 func (e *Engine) RequestNodeSync() error {
 	fn := loaded(&e.nodeSyncFn)

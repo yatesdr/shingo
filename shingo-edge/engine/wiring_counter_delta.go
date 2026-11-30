@@ -1,17 +1,11 @@
-// wiring_counter_delta.go — counter-delta UOP tracking, A/B paired-node
-// cycling, and the lineside drain that consume ticks run before touching
-// the node counter.
-//
-// IT DECIDES NOTHING ABOUT REPLENISHMENT, and that is the point of the
-// shape. A tick is an accumulator: it moves the count, records the bin
-// delta, and marks each drained lineside pile's level dirty. Whether a level has been breached, and whether to ask for
-// material, is read off that count once a period by the demand
-// reconciler's level sweep (demand_reconciler.go). The evaluation used to
-// live here, on the edge, which meant it went blind at exactly the moment
-// a cell ran dry and stopped ticking.
-//
-// Subscribed via wireEventHandlers (wiring.go) on EventCounterDelta;
-// dispatches to consume / produce / fallback handlers via handleCounterDelta.
+// wiring_counter_delta.go: counter-delta UOP tracking, A/B paired-node cycling,
+// and the lineside drain consume ticks run before touching the node counter.
+// A tick is an accumulator: it moves the count, records the bin delta and marks
+// each drained pile's level dirty. Whether a level is breached, and whether to
+// ask for material, is the demand reconciler's level sweep
+// (demand_reconciler.go), which still runs when a cell runs dry and stops
+// ticking. Subscribed via wireEventHandlers (wiring.go) on EventCounterDelta;
+// handleCounterDelta dispatches to the consume, produce and fallback handlers.
 
 package engine
 
@@ -32,31 +26,13 @@ import (
 	"shingoedge/uop"
 )
 
-// counterDeltaRows reads, once per tick, the three things the walk below needs
-// for every node: the process, the claims of its styles, and the nodes' runtime
-// rows.
-//
-// THE WALK'S READS ARE THREE STATEMENTS, NOT THREE PER NODE. The walk used to
-// read each node's runtime row, then resolve its claim — which re-read the same
-// process for every node — so a tick cost 3N+1 statements before it moved a
-// single count, on a store pinned to one SQLite connection and on the hottest
-// path Edge has: this fires on every PLC count.
-//
-// EACH FAILURE IS CARRIED, NOT RETURNED, so the skip ladder answers exactly what
-// it answered before. A process that cannot be read left every node with no
-// claim (requestedClaimAtNode swallowed the error and returned nil), so a nil
-// process here produces an empty claim set and the same no_claim for every node.
-// A claims read that fails does the same. A runtimes read that fails leaves
-// every node absent from the map, which is the no_runtime the per-node read
-// gave. In all three cases the walk still runs and the caller's unattributed
-// line still names what happened.
-//
-// It returns bare values rather than an error precisely because there is nothing
-// for a caller to do with one: the tick is already here and the ladder already
-// has an honest answer for each absence.
-//
-// The claims are the active, the target and the tick's own style's, in the
-// one query: the walk resolves each node under the tick's style.
+// counterDeltaRows reads, once per tick, what the walk needs for every node:
+// the process, the claims of its styles (the active, the target and the tick's
+// own, in one query) and the nodes' runtime rows: three statements, not three
+// per node, on the path every PLC count takes. Each failure is carried, not
+// returned, so the skip ladder still answers for each node: an unreadable
+// process or claims read gives every node no_claim, an unreadable runtimes read
+// gives every node no_runtime, and the caller's unattributed line names it.
 func (e *Engine) counterDeltaRows(processID, tickStyleID int64, nodes []processes.Node) (*processes.Process, *store.NodeClaimSet, map[int64]*processes.RuntimeState) {
 	process, err := e.db.GetProcess(processID)
 	if err != nil {
@@ -79,15 +55,12 @@ func (e *Engine) counterDeltaRows(processID, tickStyleID int64, nodes []processe
 
 // handleCounterDelta processes a production counter tick: a consume node's
 // cart of the tick's part is drawn down, a produce node's bin is filled (up to
-// its pack when the claim's strict_pack applies; NodeClaim.StrictPackApplies).
-// A consume stroke with no cart of its part standing there is logged in the
-// ledger (chargeOrLog, decision 55); a produce stroke with no bin is held for
-// the next (applyHoldAndReplay).
-//
-// This walk validates the tick, resolves each node's claim against the tick's
-// style, skips the A/B inactive side, and hands each node to its role's
-// handler: handleConsumeTick (the lineside drain first), handleProduceTick, or
-// the A/B safety net handleABFallthrough.
+// its pack when NodeClaim.StrictPackApplies). A consume stroke with no cart of
+// its part is logged in the ledger (chargeOrLog); a produce stroke with no bin
+// is held for the next (applyHoldAndReplay). The walk validates the tick,
+// resolves each node's claim under the tick's style, skips the A/B inactive
+// side, and hands each node to handleConsumeTick, handleProduceTick or the A/B
+// safety net handleABFallthrough.
 func (e *Engine) handleCounterDelta(delta CounterDeltaEvent) {
 	if delta.ProcessID == 0 || delta.StyleID == 0 || delta.Delta <= 0 {
 		// A malformed tick is not a quiet no-op: the PLC path only
@@ -174,7 +147,7 @@ func (t tickScope) consumeDraw(claim *processes.NodeClaim, ratio int) int {
 // (NodeClaim.PiecesPerCycle) when it is, when nothing is bound, or when the
 // copy has no row for the bin's part. Brief step 6: a seat with an empty
 // payload code drew 1 per cycle from any bin, and a seat holding another
-// allowed part drew at the claim's part's ratio. Pinned by
+// allowed part drew at the claim's part's ratio. PIN:
 // TestConsume_DrawsAtTheBinsPart.
 func (e *Engine) seatRatio(runtime *processes.RuntimeState, claim *processes.NodeClaim) int {
 	part := runtime.SeatPart(claim.PayloadCode)
@@ -196,25 +169,19 @@ func (e *Engine) seatRatio(runtime *processes.RuntimeState, claim *processes.Nod
 // walk's account.
 func (e *Engine) walkTick(process *processes.Process, nodes []processes.Node, claims *store.NodeClaimSet,
 	runtimes map[int64]*processes.RuntimeState, tick tickScope) tickAttribution {
-	// Why this tick did or did not land. A counter tick that matches no
-	// node used to fall off the end of this function in silence: the
-	// consume path has the A/B fallthrough net below, produce has none,
-	// so a produce tick against an unclaimed or mis-styled node moved a
-	// PLC count that nothing in this system ever recorded or mentioned.
-	// Diagnosing that took a database. It should take a log line.
+	// Why this tick did or did not land: a tick that matches no node (a
+	// produce node has no fallthrough net) gets a log line, not silence.
 	attr := tickAttribution{nodesWalked: len(nodes)}
 	if tick.kind == plc.TickHeld {
 		e.holdHeldTick(process, nodes, claims, tick, &attr)
 		e.logUnattributed(tick, attr)
 		return attr
 	}
-	// THE A/B PAIRS, EACH ON ITS OWN. A pair is two claims that name each other
-	// (abPairOf); a claim naming a partner that does not name it back is no
-	// pair. Per pair, per tick: one lit side is charged — a second lit side is
-	// skipped, as a new pair is lit on both until its first release — and when
-	// no side is lit, the first dark side is the safety net ("count to lineside
-	// storage"). A press-index front names its back position in the same field
-	// and is never a pair, so it neither arms nor disarms one.
+	// The A/B pairs, each on its own (abPairOf: two claims that name each
+	// other). Per pair, per tick, one lit side is charged (a second lit side
+	// is skipped: a new pair is lit on both until its first release); with no
+	// side lit, the first dark side is the safety net. A press-index front
+	// names its back in the same field and is never a pair.
 	ab := newABPairs(nodes)
 	// THE PRODUCE SPOTS OF ONE PART SHARE THE STEP. A counter steps by how
 	// many of a part one hit made, so two spots of the tick's style running
@@ -242,12 +209,9 @@ func (e *Engine) walkTick(process *processes.Process, nodes []processes.Node, cl
 			continue
 		}
 
-		// manual_swap nodes (loader/unloader) are forklift-managed
-		// staging points, not production cells. They have no PLC tags
-		// directly tied to their bin contents — the line's PLC counts
-		// the parts. Skip cache decrement and Core-side bin delta
-		// emission for these nodes so a forklift-loaded bin's manifest
-		// doesn't drift from the operator-declared count.
+		// manual_swap nodes (loaders, unloaders) have no PLC tags tied to
+		// their bins (the line's PLC counts the parts), so they take no
+		// decrement and no bin delta, and a hand-loaded bin keeps its count.
 		if claim.IsLoaderNode() {
 			attr.manualSwap++
 			continue
@@ -366,7 +330,7 @@ func (e *Engine) heldForItsPart(tick tickScope, qty int, process *processes.Proc
 // payload code) split the step between them in node order (shareStep); a
 // spot alone, and a spot whose claim names no part, takes the whole step.
 // Spots of different parts are untouched: an LH/RH die's two parts each take
-// the whole step. Pure. Pinned by TestProduce_TwoSpotsOfOnePartShareTheStep.
+// the whole step. Pure. PIN: TestProduce_TwoSpotsOfOnePartShareTheStep.
 func produceShares(process *processes.Process, nodes []processes.Node, claims *store.NodeClaimSet,
 	runtimes map[int64]*processes.RuntimeState, tick tickScope, byCore map[string]*processes.Node) (map[int64]int, []string) {
 	byPart := map[string][]int64{}
@@ -417,7 +381,7 @@ func produceShares(process *processes.Process, nodes []processes.Node, claims *s
 // step%n spots in node order one more, so the shares sum to the step for every
 // step and spot count, and the same step always splits the same way. The
 // owner has not ruled which cavity an odd piece is (a counter cannot say);
-// this is the safety net so no piece is lost. Pure. Pinned by
+// this is the safety net so no piece is lost. Pure. PIN:
 // TestShareStep_SumsToTheStepFloorFirst.
 func shareStep(step, n int) []int {
 	if n <= 0 {
@@ -646,9 +610,9 @@ func (a *abPairs) of(key string) *abPairTick {
 // neither side lit and both holding a cart of the tick's part, the stroke
 // therefore charges the side the walk meets first, the process's node order
 // (sequence, then name), and leaves the other cart alone: there is no
-// active-pull side to prefer. The choice is the one from before decision 55;
-// what happens at that side is the consume rule (handleABFallthrough).
-// Pinned by TestFallthrough_NeitherLitChargesTheFirstSideInTheProcessOrder.
+// active-pull side to prefer; what happens at that side is the consume rule
+// (handleABFallthrough).
+// PIN: TestFallthrough_NeitherLitChargesTheFirstSideInTheProcessOrder
 func (a *abPairs) noteDark(key string, node processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim) {
 	if p := a.of(key); p.fallback == nil {
 		p.fallback = &abFallback{node: &node, runtime: runtime, claim: claim}
@@ -726,73 +690,16 @@ func (e *Engine) secondLitSide(tick tickScope, p *abPairTick, node *processes.No
 }
 
 // applyHoldAndReplay applies one produce tick to a seat's cached counter
-// (handleProduceTick). A consume stroke never holds (chargeOrLog, decision 55).
-//
-// When a bin is bound (active_bin_id set) it charges the bin this tick PLUS
-// any counts held while the slot was empty (pending_uop_delta), writes the new
-// cached value, and clears the hold. When no bin is bound (the
-// finalize→new-empty gap) it holds `input` in pending so the parts land on the
-// next empty bin instead of being lost.
-//
-// sign is +1 (fill). Returns the seat the tick was applied to, whether a bin
-// was charged, and binAttributed (the amount charged to the bin this tick,
-// including any replayed pending; 0 when nothing was charged, so no bin delta
-// is recorded). The caller records its bin delta against the returned seat.
-//
-// ── THE SEAT IS WRITTEN AS IT WAS READ ───────────────────────────────────
-//
-// The caller read the runtime row before it took countMu (counterDeltaRows,
-// once per tick for every node). A release's count, a pickup's leave, an
-// operator's count or a landing can be written under countMu in between. The
-// tick's write therefore names the seat it read in its WHERE (carrier,
-// generation, released-empty, hold: processes.SeatAsRead) and moves the count
-// by a delta, never to a value computed from the old row. A seat that changed
-// refuses the write; the tick re-reads it once, under the lock, and applies
-// itself to the seat as it now is. The re-read runs only on a refusal: +0
-// statements on every other tick. partsOf gives the tick's parts for a seat.
-//
-// ── THE HOLD HAS A PART (Lane H R2/R3, DECISIONS D12) ────────────────────
-//
-// The hold records the part of the ticks it holds (pending_uop_payload, in
-// the hold's own statement) and replays only onto a bound bin of that part.
-// A bound bin of another part than the hold's takes the tick alone; the hold
-// is kept for its own part's bin. With nothing chargeable, the tick is held
-// when the hold is empty or already of its part; when the seat holds ANOTHER
-// part's ticks, that hold is kept and the tick is neither held nor charged,
-// logged once per episode, by part (noteUnheldTick). A hold written before the
-// part existed reads "" and replays as it always did.
-//
-// ── AN UNBOUND PRODUCE SEAT HOLDS ONLY WHILE A CARRIER IS COMING ─────────
-//
-// With nothing chargeable, a tick asks one question first: is a live order
-// placing a carrier at the node (carrierComing, store.DB.LiveOrderPlacing)? If
-// one is, the rules above hold it. If none is, nothing will take the hold: the
-// tick is logged and not held, and a standing pile at the seat is dropped with
-// a hold_dropped row (dropPileAndLogTick). The strokes logged are counted in
-// memory and sent as one hold_dropped (no_bin) row when the stretch ends, in
-// the transaction of the write that ends it. The one exception is a seat
-// between bins (betweenBins): its last carrier departed through Shingo, so the
-// tick is held with none coming. The stranded monitor's produce arm
-// (sweepProduceHold) drops such a pile between ticks and at boot, except a
-// hold between bins, and ends a stretch whose seat has since bound.
-//
-// ── NEVER MORE THAN ONE PACK, CARRIER COMING OR NOT (D1-D3) ─────────────
-//
-// Every arm holds at most holdCap (the claim's UOPCapacity). The stroke that
-// would take the pile past it throws the whole pile away and stops the seat
-// (throwAwayPile, hold_stopped); a stopped seat sets nothing aside until
-// another cart binds or a person enters a count (U1), and its strokes join the
-// no-cart stretch. A carrier "coming"
-// does not lift the cap: on 2026-11-11/12 at SPR ALN_011 a stuck supply leg
-// kept one coming all night and the hold reached 794.
-//
-// ── A STRICT PRODUCE SEAT STOPS AT THE PACK (NodeClaim.StrictPackApplies) ─
-//
-// When the tick's claim carries strict_pack (parts.pack > 0), a bound bin
-// takes only what fits under the pack and the rest stays in the hold for the
-// next bin of the part, which it replays onto as room allows. chargeStrict and
-// splitStrict say how; nothing is ever written down, and a hold or a tick that
-// fits nowhere is dropped with a hold_dropped row, never in silence.
+// (handleProduceTick): with a bin bound it charges the tick plus any hold and
+// clears the hold, with none it holds the tick (docs/uop-architecture.md,
+// "Process semantics": a hold's part, a carrier coming, one pack at most, the
+// strict seat). sign is +1 (fill). It returns the seat the tick was applied to,
+// whether a bin was charged, and binAttributed (what the bin took, replayed
+// hold included; 0 records no delta). The write names the seat as read
+// (processes.SeatAsRead) and moves the count by a delta; a seat that changed
+// refuses it and the tick re-reads once under countMu. partsOf gives a seat's
+// tick parts.
+// PIN: TestHoldCap_EverySiteStopsAtTheSameNumber, TestThrowAway_ACarrierComingNoLongerGrowsThePile
 func (e *Engine) applyHoldAndReplay(node *processes.Node, runtime *processes.RuntimeState, input, sign int,
 	partsOf func(*processes.RuntimeState) tickParts) (rt *processes.RuntimeState, bound bool, binAttributed int) {
 	rt = runtime
@@ -861,8 +768,8 @@ func (e *Engine) chargeOrHold(node *processes.Node, rt *processes.RuntimeState, 
 		return false, 0, true
 	}
 	if rt.HoldStopped {
-		// D3: after a throw-away the seat sets nothing aside, carrier coming or
-		// not, until another cart binds here or a person enters a count (U1).
+		// After a throw-away the seat sets nothing aside, carrier coming or
+		// not, until another cart binds here or a person enters a count.
 		// The stroke joins the no-cart stretch.
 		e.noteCarrier(node, holdNoteStopped, fmt.Sprintf("%d of part %s not set aside -- the seat threw away a pile "+
 			"past one pack and holds nothing until another cart binds here or a person counts", input, parts.tick))
@@ -880,7 +787,7 @@ func (e *Engine) chargeOrHold(node *processes.Node, rt *processes.RuntimeState, 
 	}
 	if held == 0 || holdIsOf(rt.PendingUOPPayload, parts.hold) {
 		if parts.holdCap > 0 && held+input > parts.holdCap {
-			// D1/D2 with a carrier coming: the pile never grows past one pack.
+			// With a carrier coming the pile never grows past one pack.
 			return e.throwAwayUnbound(node, rt, input, parts.tick, false)
 		}
 		noBin := e.noBinRows(node.ID)
@@ -901,7 +808,7 @@ func (e *Engine) chargeOrHold(node *processes.Node, rt *processes.RuntimeState, 
 	return false, 0, true
 }
 
-// tickParts is what applyHoldAndReplay compares for one produce tick (D12).
+// tickParts is what applyHoldAndReplay compares for one produce tick.
 type tickParts struct {
 	// tick is the part the tick is of: the matched claim's part, for the
 	// log line.
@@ -923,7 +830,7 @@ type tickParts struct {
 }
 
 // carrierIsPart reports whether the node's bound carrier is the claim's part:
-// the part the seat records (known, or assumed at its bind, decision 57), else
+// the part the seat records (known, or assumed at its bind), else
 // the ACTIVE style's claim's part there (never the tick's own claim's, which
 // would always match). A seat records no part only where its bind had no claim
 // part to assume, so the fallback is today's. An empty seat has no carrier of
@@ -969,7 +876,7 @@ func holdIsOf(heldPart, part string) bool {
 }
 
 // noteUnheldTick logs, once per episode, a tick neither charged nor held
-// because the seat holds another part's ticks (D12). The episode is the pair
+// because the seat holds another part's ticks. The episode is the pair
 // of parts at this node; it ends when the hold clears. Caller holds countMu.
 func (e *Engine) noteUnheldTick(node *processes.Node, heldPart, tickPart string, held, input int) {
 	key := heldPart + "|" + tickPart
@@ -994,42 +901,22 @@ func (e *Engine) endUnheldEpisode(nodeID int64) {
 }
 
 // handleConsumeTick applies a stroke to one active-pull consume node: drain
-// lineside first, then charge the cart of the stroke's part standing there,
-// or log the stroke with no such cart (chargeOrLog, decision 55). Caller is
-// responsible for the A/B inactive-pair check; this is invoked only on the
-// active side. The level that count feeds is evaluated by the demand
-// reconciler's sweep, not here.
-//
-// Post-May-4 (commit 6d226d1) Edge is authoritative for the count of
-// any bin physically at one of its nodes. The local count write
-// write is the durable truth for at-node bins, not a write-through
-// cache — there is no reconciler healing back from Core. Core mirrors
-// the bin via the deltas published below and the piles via their levels.
-// If a bin delta is rejected at Core (e.g., payload_code mismatch), Core
-// records the refusal on its ledger; nothing on the Edge heals it.
-//
-// Per SME lock (open-items.md §"Process semantics"): bins can go
-// negative. A real bin nominally rated 1000 might overpack to 1005
-// (operator runs an extra cycle before noticing); the next bin
-// underpacks to 995. Over time these wash out at the inventory
-// aggregate level. Tracking the actual count — including signed
-// values — is the whole point of bin-as-truth. The runtime cache
-// must mirror this; clamping at zero would force a permanent drift
-// against Core (which doesn't clamp) and noisy reconciliation logs
-// as the heal/clamp/heal/clamp loop ping-pongs forever. The release
-// records what the cart reads, below 0 included.
+// lineside first, then charge the cart of the stroke's part standing there, or
+// log the stroke with no such cart (chargeOrLog). The caller does the A/B
+// inactive-pair check. The Edge's count is the durable truth for a bin at its
+// nodes, mirrored to Core by the deltas published here; a delta Core rejects
+// is recorded on Core's ledger and not healed here. A count may go below zero
+// (an overpack) and is not clamped: Core does not clamp, and the release
+// records what the cart reads.
 func (e *Engine) handleConsumeTick(node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim, tick tickScope) {
 	// The drain, the count write and the record are one change to the seat;
 	// the lineside report must see all of it or none (countMu).
 	e.countMu.Lock()
 	defer e.countMu.Unlock()
-	// The draw is pieces: the step times the part's pieces per cycle
-	// (tickScope.consumeDraw), taken before the pile and the cart see it.
-	// Lineside first: drain the active pile of this node's primary part
-	// before touching the node counter. The pile is parts the operator
-	// pulled to lineside at the release, which physically leave the station
-	// before the new bin is tapped, until the cutover strands it. Remainder
-	// flows to the cart, or to the ledger.
+	// The draw is pieces (tickScope.consumeDraw). Lineside first: the active
+	// pile of the node's primary part is parts pulled at the release, which
+	// leave the station before the new bin is tapped; the remainder goes to
+	// the cart, or to the ledger.
 	drains, binRemainder := e.drainLinesideFirst(node.ID, claim, tick.consumeDraw(claim, e.seatRatio(runtime, claim)))
 	runtime, binAttributed := e.chargeOrLog(node, runtime, claim, tick, binRemainder)
 
@@ -1039,26 +926,18 @@ func (e *Engine) handleConsumeTick(node *processes.Node, runtime *processes.Runt
 	e.emitConsumeTickDeltas(node, runtime, claim, drains, binAttributed)
 }
 
-// handleProduceTick applies a delta to one active-pull produce node:
-// increment node UOP. Caller is responsible for the A/B inactive-pair
-// check. Asking for the next bin is the demand reconciler's sweep, not this
-// function's. A press does not stop at the pack: it keeps making parts until
-// someone swaps the bin, and those ticks arrive here. Without strict_pack they
-// count on past the pack; with it (NodeClaim.StrictPackApplies) the bin stops at the pack
-// and the rest is held for the next bin of the part.
-//
-// Emits BinUOPDelta(produce_tick) for what the bin was charged: the tick plus
-// any replayed hold, or under strict_pack only the part of those that fit
-// (0 charged, nothing emitted). No pile is touched — produce nodes don't drain
-// lineside; they fill bins directly via the PLC.
+// handleProduceTick applies a delta to one active-pull produce node; the
+// caller does the A/B inactive-pair check, and asking for the next bin is the
+// demand reconciler's sweep. A press keeps making parts until someone swaps the
+// bin: without strict_pack the count passes the pack, with it
+// (NodeClaim.StrictPackApplies) the bin stops at the pack and the rest is held
+// for the next bin of the part. It emits BinUOPDelta(produce_tick) for what
+// the bin was charged (nothing at 0). No pile is touched.
 func (e *Engine) handleProduceTick(node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim, delta int) {
-	// Hold-and-replay, mirror of consume. Increment the bin physically at
-	// the slot; when none is bound (finalize→new-empty gap) hold the
-	// produced parts in pending and replay onto the next empty bin when it
-	// binds.
-	//
-	// The count write and the record are one change to the seat; the lineside
-	// report must see both or neither (countMu).
+	// Hold-and-replay: increment the bin at the slot, or hold the parts for
+	// the next bin when none is bound. The count write and the record are one
+	// change to the seat, so the lineside report sees both or neither
+	// (countMu).
 	e.countMu.Lock()
 	// A fill's carrier is the part it is being filled with, the claim's
 	// (producedPayload): an empty arrives known-empty, so its resident part
@@ -1084,16 +963,12 @@ func (e *Engine) handleProduceTick(node *processes.Node, runtime *processes.Runt
 }
 
 // producedPayload is the part a produce tick is stamped with: the part of the
-// claim the tick was matched to (handleCounterDelta's claim.StyleID ==
-// delta.StyleID guard), which is the part the press just made.
-//
-// NOT binAtNode's resident payload. That is the right answer for a consume
-// tick, which draws down what the carrier already holds. A produce node is
-// delivered an EMPTY, which Core reports as a known-empty carrier, so the
-// resident payload is "" for the whole fill and Core's first-delta bind
-// (uop/applier.go), which needs a part on the wire, never labels the bin.
-// That was the state from 69df3870 (2026-09-06) until this: HK press bins
-// labelled only at release, the SPR FG bin never.
+// claim the tick was matched to (the claim.StyleID == delta.StyleID guard in
+// handleCounterDelta), the part the press just made. Not binAtNode's resident
+// payload: a produce node is delivered a known-empty carrier, so the resident
+// payload is "" for the whole fill, and Core's first-delta bind
+// (shingo-core/uop/applier.go), which needs a part on the wire, would never
+// label the bin.
 func producedPayload(claim *processes.NodeClaim) string {
 	if claim == nil {
 		return ""
@@ -1127,25 +1002,14 @@ type strictSplit struct {
 }
 
 // splitStrict divides one tick on a bound strict seat, from the seat as read:
-// count is the bin's count, held / heldPart the hold, part the tick's part,
-// pack the bin's cap (strictPackFor) and capN the hold's (holdCap; on a strict
-// claim the same number). Pure. The bin takes MAX(0, MIN(avail, pack -
-// count)), so a count already at or past the pack (a person's, a bin bound
-// before the setting, a pack lowered mid-bin) takes 0 and is never written
-// down.
-//
-//   - A hold of ANOTHER part (held != 0, !holdIsOf) is not offered and not
-//     relabelled (foreign): the tick charges to room, and the rest is the
-//     caller's (chargeStrict drops it as foreign_hold). The hold stays for its
-//     own part's bin.
-//   - A hold of the part LARGER THAN THE PACK is the backstop, kept as
-//     insurance for a pack lowered mid-hold: it is offered nothing and dropped
-//     whole (backstop), and the tick charges to room alone.
-//   - Otherwise the hold is offered with the tick, the pile first: the bin
-//     takes what fits, hold is what is left of the pile and rest what is left
-//     of the stroke. past reports that the two together would pass one pack,
-//     which chargeStrict answers by throwing the pile away (throwAwayPile);
-//     otherwise they are held together, their part the tick's.
+// count is the bin's count, held and heldPart the hold, part the tick's part,
+// pack the bin's cap (strictPackFor) and capN the hold's (holdCap). Pure. The
+// bin takes max(0, min(avail, pack-count)), so a count at or past the pack
+// takes 0. A hold of another part is not offered (foreign; chargeStrict drops
+// the rest as foreign_hold). A hold of the part larger than the pack is dropped
+// whole (backstop). Otherwise the hold is offered with the tick, pile first;
+// past reports that together they would pass one pack (chargeStrict throws the
+// pile away), else they are held together under the tick's part.
 func splitStrict(count, held int, heldPart, part string, input, pack, capN int) strictSplit {
 	room := max(0, pack-count)
 	if held != 0 && !holdIsOf(heldPart, part) {
@@ -1171,26 +1035,14 @@ func splitStrict(count, held int, heldPart, part string, input, pack, capN int) 
 }
 
 // chargeStrict is chargeOrHold's arm for a bound bin under strict_pack: one
-// guarded statement (processes.ChargeSeatUOPStrict, the count pinned with the
-// seat) and, only when something fits nowhere, its hold_dropped rows in the
-// same transaction (writeSeatWithDrops). It returns the CHARGED amount as
-// binAttributed, so handleProduceTick emits what the bin took and the held
-// ticks are emitted once, on the bin that takes them. A refused write (the
-// seat or its count changed) returns written false and applyHoldAndReplay
-// re-reads once. A failed write is logged and emits nothing: the count did
-// not move.
-//
-// What the bin does not take of the stroke (splitStrict's rest):
-//
-//   - on a stopped seat (hold_stopped, D3) it joins the no-cart stretch, and
-//     nothing more is set aside;
-//   - beside another part's hold it is dropped (foreign_hold);
-//   - when it would take the pile past one pack the pile is thrown away whole
-//     and the seat stops (throwAwayPile, D2); the bin still takes what fits;
-//   - otherwise it is held with the pile for the next bin of the part.
-//
-// The open no-cart stretch rides the write that ends it: a bound tick none of
-// whose stroke joins the stretch.
+// guarded statement (processes.ChargeSeatUOPStrict) and, when something fits
+// nowhere, its hold_dropped rows in the same transaction (writeSeatWithDrops).
+// It returns the charged amount as binAttributed. A refused write returns
+// written false and applyHoldAndReplay re-reads once; a failed write is logged
+// and emits nothing. What the bin does not take of the stroke joins the
+// no-cart stretch on a stopped seat, is dropped beside another part's hold
+// (foreign_hold), throws the pile away and stops the seat when it would pass
+// one pack (throwAwayPile), and is otherwise held for the next bin of the part.
 func (e *Engine) chargeStrict(node *processes.Node, rt *processes.RuntimeState, input int, parts tickParts) (bound bool, binAttributed int, written bool) {
 	s := splitStrict(rt.RemainingUOPCached, int(rt.PendingUOPDelta), rt.PendingUOPPayload, parts.tick, input, parts.pack, parts.holdCap)
 	seat := processes.SeatAsReadOf(rt)
@@ -1250,21 +1102,14 @@ func (e *Engine) chargeStrict(node *processes.Node, rt *processes.RuntimeState, 
 var errSeatRefused = errors.New("seat changed since it was read")
 
 // writeSeatWithDrops writes one change to a produce seat and, when it lands,
-// one hold_dropped message per drop (protocol.SubjectHoldDropped, built by
-// orders.Manager.HoldDroppedEnvelope), in ONE SQLite transaction: a crash
-// leaves both or neither. write is the seat's guarded statement, run on the
-// transaction; it reports whether the seat was still as read, and a refusal
-// writes no message. Each drop is stamped with the node, the time and, when it
-// names none, the tick as its actor, and logged once after the commit.
-//
-// With no drop it is write alone on the store, outside any transaction: the
-// one statement a tick always ran.
-//
-// The drops' one writer: the tick's and the sweep's (sweepProduceHold) go
-// through it, the flip carry (carryFlipBucket) through writeSeatsInTx, and
-// the cutover clear (cutoverClears), which rides the strand's transaction,
-// through its halves (holdDrops, writeSeatAndDropsIn on that transaction,
-// dropsQueued after the commit). Caller holds countMu.
+// one hold_dropped message per drop (protocol.SubjectHoldDropped) in one SQLite
+// transaction: a crash leaves both or neither. write is the seat's guarded
+// statement; a refusal writes no message. Each drop is stamped with the node,
+// the time and, when it names none, the tick as its actor, and logged after
+// the commit. With no drop it is write alone, outside a transaction. The
+// sweep (sweepProduceHold) writes its drops here too; the flip carry
+// (carryFlipBucket) and the cutover clear (cutoverClears) use its halves
+// (holdDrops, writeSeatAndDropsIn, dropsQueued). Caller holds countMu.
 func (e *Engine) writeSeatWithDrops(node *processes.Node, drops []protocol.HoldDropped, write func(processes.DBTX) (bool, error)) (bool, error) {
 	if len(drops) == 0 {
 		return write(e.db.DB)
@@ -1356,18 +1201,13 @@ func dropsQueued(q queuedDrops) {
 	}
 }
 
-// handleABFallthrough is the safety-net path when no active-pull consume node
-// existed for a process tick but at least one inactive paired consume node
-// was visible. It draws the first such fallback node so the count flows to
-// lineside storage instead of being dropped on the floor: the pile first,
-// then the cart of the stroke's part there, or the ledger when none stands
-// there (chargeOrLog), as a consume stroke anywhere.
-//
-// Phase 1: emits BinUOPDelta(ab_fallthrough, ...) against the
-// inactive-paired node's bin and marks its drained active piles. The plan
-// (B5 fix) singles this path out — it's the case where neither
-// operator action nor active-pull state surfaces a flush trigger, so
-// the periodic flush is the only signal that captures the change.
+// handleABFallthrough is the safety net when no active-pull consume node took a
+// process tick but an inactive paired consume node is visible: it draws the
+// first such node so the count flows to lineside storage rather than being
+// dropped (the pile first, then the cart of the stroke's part, or the ledger:
+// chargeOrLog). It emits BinUOPDelta(ab_fallthrough) against that node's bin
+// and marks its drained piles; no operator action or active-pull state
+// surfaces a flush trigger here, so the periodic flush carries the change.
 func (e *Engine) handleABFallthrough(tick tickScope, node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim) {
 	log.Printf("A/B fallthrough: no active-pull node for process %d, decrementing fallback node %s",
 		tick.processID, node.Name)
@@ -1377,12 +1217,10 @@ func (e *Engine) handleABFallthrough(tick tickScope, node *processes.Node, runti
 	e.countMu.Lock() // one change to the seat, as in handleConsumeTick
 	defer e.countMu.Unlock()
 
-	// claim is the one captured in handleCounterDelta's loop, which
-	// already passed the claim.StyleID == delta.StyleID guard. Do NOT
-	// re-derive via requestedClaimAtNode here: it prefers the process
-	// ActiveStyleID claim, which during a changeover can differ from the
-	// tick's style and mis-attribute the lineside drain and bin delta
-	// (R43-1). The draw is pieces, as at any consume spot (consumeDraw).
+	// claim is the one captured in handleCounterDelta's loop, past the
+	// claim.StyleID == delta.StyleID guard; requestedClaimAtNode would prefer
+	// the active style's claim, which mid-changeover mis-attributes the drain
+	// and the bin delta. The draw is pieces (consumeDraw).
 	drains, binRemainder := e.drainLinesideFirst(node.ID, claim, tick.consumeDraw(claim, e.seatRatio(runtime, claim)))
 	runtime, binAttributed := e.chargeOrLog(node, runtime, claim, tick, binRemainder)
 	e.emitFallthroughDeltas(node, runtime, claim, drains, binAttributed)
@@ -1431,50 +1269,16 @@ func (e *Engine) emitFallthroughDeltas(node *processes.Node, runtime *processes.
 	})
 }
 
-// binAtNode resolves the bin attribution for an emitted delta:
-// (binID, payloadCode, epoch). epoch is the bin's load-lifecycle
-// epoch — used to stamp the outgoing BinUOPDelta so Core's
-// epoch-aware dedup accepts it. Returns (0, "", 0) when no bin is
-// at the slot (gap window with active_bin_id nil); caller skips
-// bin delta emission in that case.
-//
-// runtime.ActiveBinID is the canonical "bin physically at this slot"
-// pointer. Set on delivery completion (when the bin arrives at the
-// node), cleared on pickup (when the bin physically leaves). Edge
-// owns this pointer; no order walk is needed. PLC ticks attribute to
-// whatever bin is at the slot regardless of which order delivered it
-// — covering the gap between order completion and the next order's
-// delivery, manual loads, and any other path where a bin is present
-// without a tracking order.
-//
-// payload is what Core validates the wire envelope against, so it has to be
-// what the BIN is, not what the cell was asked for.
-//
-// IT USED TO BE THE CLAIM'S, AND THAT IS THE MISMATCH ITSELF. The claim is the
-// requested identity: it follows the process's active style, so a changeover
-// over a node that still holds the outgoing carrier moves it while the bin
-// stays put. Every tick then arrived at Core stamped with the incoming part
-// against a bin holding the outgoing one, Core refused the deltas as
-// payload_mismatch_dropped, and the count went nowhere — which is the 36-minute
-// warning on the SMN_029 carrier, logged from the wrong end of the wire.
-//
-// The resident payload is Core's own answer about this bin, sent on the
-// delivery envelope. Falls back to the claim when nothing has been recorded —
-// an older Core, or a node not delivered to since the upgrade — which is
-// exactly today's behaviour and the same value it would have sent anyway.
-//
-// THE FALLBACK ASKS THE KNOWN BIT, NOT THE EMPTY STRING. A carrier known to be
-// carrying nothing spells itself "" and so does a carrier nobody could read,
-// and only the second one wants the claim. Reading emptiness as absence puts
-// the claim's part number back on a carrier the operator has just cleared —
-// the cross product this pair was split to end. Rows written before the known
-// bit existed read as not-established and take the fallback, which is the
-// behaviour they already had.
-//
-// AN ASSUMED PART IS RECORDED, so it is sent (decision 57): a cart no source
-// named carries the part its bind assumed (CarrierAssumed) for its whole stay,
-// and a style flip does not re-point it at the next style's part. A seat that
-// records no part falls back to the claim, as before.
+// binAtNode resolves a delta's bin attribution (binID, payloadCode, epoch), the
+// epoch being the bin's load-lifecycle epoch that Core's dedup reads; (0, "", 0)
+// when no bin is bound (active_bin_id nil), and the caller emits no bin delta.
+// runtime.ActiveBinID is the bin physically at the slot, whatever order put it
+// there. payloadCode is what the bin holds, since Core validates the delta
+// against it: the resident payload Core sent on the delivery envelope, or the
+// part a bind assumed (CarrierAssumed). It falls back to the claim only when no
+// part is known (the known bit, not ""), so a known-empty carrier never takes
+// the claim's part.
+// PIN: TestBinAtNode_KnownEmptyCarrierDoesNotFallBackToTheClaim, TestBinAtNode_UnestablishedCarrierStillFallsBackToTheClaim
 func (e *Engine) binAtNode(runtime *processes.RuntimeState, claim *processes.NodeClaim) (int64, string, int64) {
 	if runtime == nil || runtime.ActiveBinID == nil {
 		return 0, "", 0
@@ -1486,34 +1290,16 @@ func (e *Engine) binAtNode(runtime *processes.RuntimeState, claim *processes.Nod
 	return *runtime.ActiveBinID, runtime.SeatPart(claimPart), runtime.ActiveBinEpoch
 }
 
-// drainLinesideFirst decrements the node's active lineside pile(s) for the
-// claim's parts by delta, the stroke's draw in pieces (consumeDraw), and
-// returns:
-//
-//   - drains: per-part qty actually drained from each pile. Empty map (not
-//     nil-valued — the caller iterates safely) means no pile drained.
-//   - binRemainder: the pieces that should flow to the node counter
-//     after the primary-part drain. The primary's drain reduces
-//     binRemainder; secondary drains do not (they keep the UI
-//     honest; the node counter is the primary part's cart).
-//
-// The caller hands the drains to the mutator, which marks each pile's level
-// dirty with its drain, and the binRemainder becomes a BinUOPDelta
-// (consume_tick).
-//
-// Only ACTIVE piles drain; a pile stranded at a cutover never does. The tick's
-// style is not consulted: a pile captured at the release keeps draining
-// through the changeover window until the cutover strands it.
-//
-// Multi-part claims (claims with more than one entry in
-// AllowedPayloads) drain each part by up to delta independently: the
-// primary's draw, its pieces per cycle included, since only the claim's own
-// part's ratio is resolved. The rationale: the node counter is a single
-// integer (the primary part's cart, in pieces), and staging/reorder
-// thresholds key off that value; secondary part piles drain so the UI stays
-// honest, even though their draining doesn't affect the node counter
-// arithmetic. If a plant ever ships a claim where secondary parts can deplete
-// independently (e.g. consumables), or at a ratio of their own, revisit this.
+// drainLinesideFirst decrements the node's active lineside piles for the
+// claim's parts by delta (the stroke's draw in pieces) and returns drains, the
+// quantity drained per part (an empty map when none), and binRemainder, the
+// pieces left for the node counter after the primary part's drain (secondary
+// drains do not reduce it). The caller hands drains to the mutator, which
+// marks each pile's level dirty, and binRemainder becomes a BinUOPDelta. Only
+// active piles drain, whatever the tick's style, until the cutover strands
+// them. A multi-part claim drains each part by up to delta: the node counter
+// is the primary part's cart, and the secondary piles drain to keep the board
+// honest.
 func (e *Engine) drainLinesideFirst(nodeID int64, claim *processes.NodeClaim, delta int) (drains map[string]int, binRemainder int) {
 	drains = make(map[string]int)
 	binRemainder = delta

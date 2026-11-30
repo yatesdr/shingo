@@ -64,7 +64,7 @@ func (e *Engine) orderPlacesBinAtAny(o *orders.Order, nodes []string) bool {
 // answers from drifting: a builder that starts or stops refilling its own node
 // changes this predicate's answer on the same commit that changes the plan.
 //
-// Pinned by TestSequentialChangeover_OnePositionGetsOneCarrier and its mirror
+// PIN: TestSequentialChangeover_OnePositionGetsOneCarrier and its mirror
 // TestSequentialSteadyState_RemovalStillMintsTheBackfill.
 //
 // A sequential Order A is always complex, so its steps answer;

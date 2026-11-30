@@ -39,7 +39,7 @@ import (
 // already receives every answer inside the ask's life does all of that with no
 // new state and no statement. The cost is one held request per open form, for
 // at most this long; the Edge's HTTP server sets no write timeout.
-// Pinned by TestCreatePart_AYesAfterAskWaitCarriesOn.
+// PIN: TestCreatePart_AYesAfterAskWaitCarriesOn.
 const partCreateWait = protocol.AskTTL + askForgetSlack
 
 // ErrPartCreateNoAnswer is Add part with no answer from Core in the ask's

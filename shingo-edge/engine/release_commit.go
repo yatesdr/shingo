@@ -429,7 +429,7 @@ func (e *Engine) logCapture(orderID int64, requested, applied ReleaseDisposition
 
 // finalizeDepartingProduce is the one finalize of a produce bin, run at the
 // operator's RELEASE of the leg that takes the bin away, in every mode and at
-// every door. The count splits at that press (owner, 2026-09-30): parts made
+// every door. The count splits at that press: parts made
 // before it belong to the departing bin, parts made after it to the next one.
 // It is the operator's declaration, so it stands through a Core refusal.
 //
