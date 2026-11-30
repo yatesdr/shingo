@@ -653,6 +653,9 @@ func TestScenario_TwoRobotLine_ThroughItsHome_OneRobotFree(t *testing.T) {
 // (here a person moves the spare off it), and the pair then runs to A's home.
 // B's home, which the supply empties, is never offered: it is pinned to B and
 // the cart reads A (loader_place.go homeAcceptsCarrier).
+//
+// cost: six leaves (three home layouts by two carts), each its own Core, Edge
+// and databases driven through a changeover.
 func TestScenario_TwoRobotLine_ThroughItsHome_PartChange(t *testing.T) {
 	t.Parallel()
 	for _, hc := range []struct {
