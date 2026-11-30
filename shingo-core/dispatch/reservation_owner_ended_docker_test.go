@@ -15,14 +15,12 @@ import (
 	"shingocore/store/reservations"
 )
 
-// NOTHING IS HELD FOR AN ORDER THAT HAS ENDED.
-//
-// The scanner reserves for an order from the row it read; a cancel can land in
-// between. TerminalizeOrder deletes the order's reservations in its own
-// transaction, so a reservation written after that, or alongside it, outlives
-// the order: the next order on the same bin and slots waits behind holds nobody
-// will ever use (the recovery scenario, single-robot case c: three pending
-// reservations written 14-36 ms after the order was cancelled).
+// Nothing is held for an order that has ended. The scanner reserves from the
+// row it read, and a cancel can land in between; TerminalizeOrder deletes the
+// order's reservations in its own transaction, so a reservation written after
+// that, or alongside it, would outlive the order and the next order on the
+// same bin and slots would wait behind holds nobody will use. In the recovery
+// scenario three pending reservations were written 14-36 ms after a cancel.
 
 type endedOwnerFixture struct {
 	db      *store.DB
@@ -87,8 +85,8 @@ func TestReservations_NoneWrittenForAnOrderEndedBeforeThePass(t *testing.T) {
 	t.Parallel()
 	f := seedEndedOwner(t, "ROE1")
 	// The source bin is taken by another order, so the pass reserves the slot,
-	// finds its bin missing and HOLDS its partial set: the shape of case c, and
-	// the one no fail path cleans up after.
+	// finds its bin missing and holds its partial set, the shape no fail path
+	// cleans up after.
 	bins, err := f.db.ListBinsByNode(f.src.ID)
 	testutil.MustNoErr(t, err, "bins")
 	holder := testdb.CreateOrder(t, f.db)

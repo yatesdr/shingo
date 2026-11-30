@@ -9,33 +9,14 @@ import (
 	"shingocore/store/bins"
 )
 
-// source_finder_unreadable_test.go — MG3-1a. A SEARCH THAT DID NOT RUN IS NOT
-// AN ANSWER, at every call site in the cascade.
-//
-// ── THE LESSON THIS ENCODES ─────────────────────────────────────────────────
-//
-// The MG2 campaign shipped an exclusion query naming a CTE that did not exist.
-// It threw on every call. Every finder call site read `err != nil || bin == nil`
-// as one condition, so the throw became "no empty found", the ask parked on a
-// plausible cause, the group's carriers went untouched — and the observable
-// behaviour was indistinguishable from the exclusion working. fmt, vet, lint,
-// unit, race and all three docker suites came back clean on it
-// (SIM-CAMPAIGN-mg2 §2).
-//
-// Phase 3 opens four query bodies and adds two new arms. This audit is what
-// stops the same class of mistake from hiding in them.
-//
-// ── WHY IT IS A CAUSE AND NOT A LOG LINE ────────────────────────────────────
-//
-// "The plant is out of material" and "Core could not ask" have opposite
-// remedies — one sends someone to the floor, the other resolves itself — and a
-// queue-cause histogram is where that difference is read. Collapsing them makes
-// an outage look like a shortage for as long as it lasts.
-//
-// WAIT, NEVER FAIL. A read that did not answer is not a fact about the plant,
-// so the order holds and the ordinary scanner retry is the releaser. The
-// alternative — treating an unreadable search as "none" and terminalising —
-// kills orders on a Postgres blip.
+// A search that did not run is not an answer, at every call site in the
+// cascade. A finder call site that reads `err != nil || bin == nil` as one
+// condition turns a query that throws into "none found", and the ask parks on
+// a plausible cause, indistinguishable from the search working. "The plant is
+// out of material" and "Core could not ask" have opposite remedies, so the
+// unreadable search is a cause of its own, read on the queue-cause histogram.
+// Wait, never fail: a read that did not answer is not a fact about the plant,
+// so the order holds and the scanner's retry is the releaser.
 
 // TestUnreadableSearch_ParksRatherThanAnswering drives a real error through
 // each tier that runs a finder, and requires the SAME disposition every time.
@@ -65,9 +46,8 @@ func TestUnreadableSearch_ParksRatherThanAnswering(t *testing.T) {
 			noneFoundCause: CauseFinderGroupEmpty,
 		},
 		{
-			// TIER 4 DISCARDED ITS ERROR ENTIRELY — `candidates, _ :=` — which is
-			// the same collapse in a shape that cannot even be misread: it states
-			// that the outcome does not depend on whether the read worked.
+			// Tier 4 once discarded its error (`candidates, _ :=`), stating that the
+			// outcome does not depend on whether the read worked.
 			name: "tier 4 — node-local candidates",
 			build: func() (*SourceFinder, SourceNeed) {
 				db := newFakeFinderDB()
@@ -149,13 +129,9 @@ func TestUnreadableSearch_ParksRatherThanAnswering(t *testing.T) {
 	}
 }
 
-// AND sql.ErrNoRows STILL MEANS NONE-FOUND, which is the other half.
-//
-// An audit that made every empty result unreadable would be just as wrong in
-// the opposite direction, and far more visible: every dry group in the plant
-// would report as a Core outage. This is the arm that keeps the fix honest, and
-// it is why the fakes in this package return sql.ErrNoRows rather than a
-// hand-rolled error — they now say what the store says.
+// And sql.ErrNoRows still means none-found: an audit that made every empty
+// result unreadable would report every dry group as a Core outage. The fakes
+// in this package return sql.ErrNoRows, as the store does.
 func TestNoneFoundIsStillNoneFound(t *testing.T) {
 	t.Parallel()
 	db := newFakeFinderDB()
@@ -195,16 +171,12 @@ func TestUnreadableAudit_LeavesTheFoundPathAlone(t *testing.T) {
 	}
 }
 
-// ── MG3-1: the fence reaches the query, with both rules on it ───────────────
+// ── the fence reaches the query, with both rules on it ──────────────────────
 
-// The finder BUILDS the fence from the need and HANDS IT DOWN. The rules
-// themselves are tested at the query (store/bins/fence_test.go); what is
-// asserted here is the wire — that the two inputs travel, unaltered, from the
-// order to the search.
-//
-// It replaces the MG2-11-era assertion that recorded a subtree id. Same
-// property, one layer up: the argument is the behaviour, so a finder that
-// dropped it would let the fence be removed with every query test still green.
+// The finder builds the fence from the need and hands it down; the rules are
+// tested at the query (store/bins/fence_test.go), and this asserts the wire:
+// the two inputs travel unaltered from the order to the search, so a finder
+// that dropped the argument fails here.
 func TestEmptyFence_ReachesThePlantWideSearch(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -252,12 +224,9 @@ func TestEmptyFence_ReachesThePlantWideSearch(t *testing.T) {
 	}
 }
 
-// A READ FAILURE FENCES NOTHING rather than fencing everything.
-//
-// The direction is chosen, not incidental. What an unreadable episode costs
-// here is one carrier taken from a fenced group, which the next tick corrects.
-// The alternative — read failure means "fence everything" — turns one bad read
-// into every empty pull in the plant parking at once.
+// A read failure fences nothing rather than everything: an unreadable episode
+// costs one carrier from a fenced group, corrected next tick, where "fence
+// everything" would park every empty pull in the plant at once.
 func TestEmptyFence_ReadFailureDoesNotFenceEverything(t *testing.T) {
 	t.Parallel()
 	db := newFakeFinderDB()

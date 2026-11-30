@@ -16,12 +16,10 @@ import (
 
 // twoLegCompound builds a parent with two pending children, both working the
 // same lane: leg one lifts the mouth slot, leg two the slot behind it. It
-// returns the parent, the children in sequence order, and the lane.
-//
-// The lane and its slots are REAL nodes and the children are REAL orders. The
-// scenario is driven through AdvanceCompoundOrder and the production occupancy
-// release, never by writing the state a test wants to see — a fixture that sets
-// its own answer proves nothing, which this branch has already paid for twice.
+// returns the parent, the children in sequence order, and the lane. The lane,
+// slots and children are real rows, and the scenario is driven through
+// AdvanceCompoundOrder and the production occupancy release, never by writing
+// the state a test wants to see.
 func twoLegCompound(t *testing.T, db *store.DB, prefix string) (*orders.Order, []*orders.Order, int64, []*nodes.Node) {
 	t.Helper()
 	sd := testdb.SetupStandardData(t, db)
@@ -60,34 +58,16 @@ func inFlight(t *testing.T, db *store.DB, id int64) bool {
 	return o.VendorOrderID != "" && !protocol.IsTerminal(o.Status)
 }
 
-// TestCompound_TwoChildrenInFlightAtOnce is the positive proof for retiring the
-// sibling-in-flight guard, and it asserts the property rather than inferring it
-// from a green suite.
+// TestCompound_TwoChildrenInFlightAtOnce asserts the overlap itself: two
+// children of one reshuffle, both carrying vendor order ids, neither terminal,
+// at the same moment. A run in which no two children ever overlap passes
+// whether or not a sibling rule exists, so only the positive assertion holds
+// it. The sequence: leg one dispatches and takes the lane; leg two is refused
+// while leg one is inside (the lane gate); leg one places its bin, releasing
+// occupancy while still non-terminal; leg two dispatches into that window.
 //
-// Removing a constraint proves nothing on its own. A run in which no two
-// children were ever dispatched together passes identically whether the guard is
-// there or not, which is exactly how three cases in the scenesim harness came to
-// be vacuous. So this asserts the thing the step exists to make possible: TWO
-// CHILDREN OF ONE RESHUFFLE, BOTH CARRYING VENDOR ORDER IDS, NEITHER TERMINAL,
-// AT THE SAME MOMENT.
-//
-// The sequence is the real one:
-//
-//  1. leg one dispatches and takes the lane (Hold B)
-//  2. leg two is refused while leg one is inside — the lane gate, not the
-//     sibling rule
-//  3. leg one PLACES its bin: occupancy released, leg one still non-terminal
-//     because whole-order FINISHED has not arrived
-//  4. leg two dispatches into that window
-//
-// Step 3 is where the old guard and the new rule differ. The guard asked "is any
-// sibling non-terminal" and leg one still is; the lane gate asks "is anyone
-// inside the lane" and nobody is.
-//
-// MUTATION (verified): restore the sibling-in-flight loop at the top of
-// AdvanceCompoundOrder. Step 4 then leaves leg two pending and this test's own
-// assertion fails with "only one child is in flight" — no checker involved,
-// because this is the dispatcher and there are none.
+// MUTATION: refuse a child at the top of AdvanceCompoundOrder while any sibling
+// is non-terminal; step 4 leaves leg two pending and this test fails.
 func TestCompound_TwoChildrenInFlightAtOnce(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -145,13 +125,13 @@ func TestCompound_TwoChildrenInFlightAtOnce(t *testing.T) {
 }
 
 // TestCompound_LaneGateHoldsWhileOccupied is the other half: overlap is allowed
-// only when the lane is clear. It is the assertion that replaces the retired
-// cascade guard, stated as a property of the LANE rather than of the sibling set.
+// only when the lane is clear, a property of the lane rather than of the
+// sibling set.
 //
-// MUTATION (verified): delete admission's occupancy arm -- the OccupantsOf
-// refusal in admitLane (admission.go), which is the check AdvanceCompoundOrder
-// now asks for. Leg two then dispatches straight into the occupied lane and
-// this test's own "entered a lane leg one is still inside" assertion fires.
+// MUTATION: delete admission's occupancy arm (the OccupantsOf refusal in
+// admitLane, which AdvanceCompoundOrder asks); leg two dispatches into the
+// occupied lane and the "entered a lane leg one is still inside" assertion
+// fires.
 func TestCompound_LaneGateHoldsWhileOccupied(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

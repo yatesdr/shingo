@@ -16,22 +16,15 @@ import (
 	"shingocore/store/reservations"
 )
 
-// A HAND WITH LANES AND A HANDOFF TO THE SAME PICKER, AT THE SAME MOMENT.
-//
-// HandOffLaneToPicker takes the lane's advisory lock first and then, in its
-// INSERT, OwnerLiveSQL's share lock on the picker's row. The hand takes the
-// same two in the same order: its lanes' advisory locks are its first
-// statements, before the order row (its status CAS). So the hand waits on the
-// lane before it touches the picker's row, the handoff's INSERT takes its share
-// lock unopposed and commits, and the hand then proceeds and commits too.
-// Neither side aborts. Before the hand took its lanes first, it took the row and
-// then the lane, a meeting was a cycle, and Postgres ended one side with 40P01.
-//
-// The handoff's side is its lock sequence spelt out on a transaction of the
-// test's own, so the meeting is forced without a hook in the handoff. Its DELETE
-// finds no dig row here: the lane is free, and the DELETE takes no lock the hand
-// wants. The hand finds the handoff's outbound row for the picker already there
-// and keeps it as its own: one row.
+// TestHandMeetsHandOff_NeitherSideAborts: a hand with lanes and a handoff to
+// the same picker, at the same moment. HandOffLaneToPicker takes the lane's
+// advisory lock, then OwnerLiveSQL's share lock on the picker's row; the hand
+// takes the same two in the same order (LockLanesTx first, then the order
+// row). So the hand waits on the lane, the handoff's INSERT takes its share
+// lock unopposed and commits, then the hand commits: neither aborts with 40P01.
+// The handoff's lock sequence is spelt out on a transaction of the test's own;
+// the hand finds the handoff's outbound row for the picker and keeps it: one
+// row.
 func TestHandMeetsHandOff_NeitherSideAborts(t *testing.T) {
 	t.Parallel()
 	testdb.ExpectAskLeftOpen(t, "the test takes a hand and stops before the fleet is asked")
@@ -55,7 +48,7 @@ func TestHandMeetsHandOff_NeitherSideAborts(t *testing.T) {
 		digOwner.ID, laneID, string(reservations.ModeDig))
 	testutil.MustNoErr(t, err, "the handoff's dig-row delete")
 
-	// 2. The picker's hand takes its row and blocks on the lane.
+	// 2. The picker's hand blocks on the lane, its first lock, before its row.
 	handDone := make(chan error, 1)
 	go func() {
 		handDone <- d.acquireHand(picker, Hand{
@@ -66,7 +59,7 @@ func TestHandMeetsHandOff_NeitherSideAborts(t *testing.T) {
 	waitForAdvisoryWaiter(t, db.DB, laneID)
 
 	// 3. The handoff asks for the picker's row, as its INSERT does, with the tag
-	// it writes (C1.5: a dig handoff's row is a dig lock, not a hold at rest).
+	// it writes (a dig handoff's row is a dig lock, not a hold at rest).
 	insertDone := make(chan error, 1)
 	go func() {
 		_, err := handoff.Exec(

@@ -14,26 +14,12 @@ import (
 	"shingocore/store/orders"
 )
 
-// compound_leg_missing_node_docker_test.go — an ORDER that names a node which is
-// not there, and what the demand behind it is told.
-//
-// The wording of plan.ConfigFailure is pinned in read_vs_missing_test.go and the
-// finder's arm is driven there too. Neither is this: those are a formatter and a
-// SOURCE SELECTION, and a finder that declines a source has not yet decided
-// anything about the order. The two sites here are the order-level ones —
-// compound.go's two node reads for a leg about to be dispatched — and they are
-// where a name nobody configured actually ends a demand.
-//
-// It matters more here than anywhere else in the family for the reason the
-// production comment gives: a failed leg fails the whole dig, and the dig is
-// what a retrieve is waiting behind. So the arm must be exactly right in BOTH
-// directions — terminal for a name that is not there (no retry invents a node),
-// and never terminal for a read that merely did not answer.
-//
-// The existing coverage stops short of the disposition. dispatcher_test.go's
-// TestHandleOrderRequest_Retrieve_InvalidDeliveryNode asserts only that no order
-// was created; engine_concurrent_test.go's asserts only "not dispatched". Both
-// are true of a parked order too.
+// An order that names a node which is not there, and what the demand behind it
+// is told, at compound.go's two node reads for a leg about to be dispatched
+// (read_vs_missing_test.go pins plan.ConfigFailure's wording and the finder's
+// arm). A failed leg fails the whole dig, which a retrieve waits behind, so
+// the arm must be right both ways: terminal for a name that is not there, never
+// terminal for a read that did not answer.
 
 // legWithNodeNames builds a reshuffling parent with ONE pending leg carrying the
 // given endpoint names, which is the state AdvanceCompoundOrder is entered in
@@ -81,14 +67,12 @@ func engineReDrive(t *testing.T, d *Dispatcher, emitter *mockEmitter, parent, le
 }
 
 // TestCompoundLeg_SourceNodeDoesNotExist_TerminalWithTheConfigMessage is
-// compound.go's first node read.
+// compound.go's first node read: the leg and its demand end, and error_detail
+// carries the config message.
 //
-// MUTATION (verified): replace dplan.ConfigFailure("source node", next.SourceNode) in
-// compound.go with a bare string — "invalid source node", say, or the
-// reshuffle_error the sites used to carry. The status assertions stay green
-// because the disposition is unchanged; the error_detail assertions fire. That
-// is the point of the test: the disposition here was never the bug, the message
-// was, and a message is invisible to every assertion about status.
+// MUTATION: replace dplan.ConfigFailure("source node", next.SourceNode) in
+// compound.go with a bare string; the status assertions stay green and the
+// error_detail assertions fire.
 func TestCompoundLeg_SourceNodeDoesNotExist_TerminalWithTheConfigMessage(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -119,10 +103,8 @@ func TestCompoundLeg_SourceNodeDoesNotExist_TerminalWithTheConfigMessage(t *test
 
 	engineReDrive(t, d, emitter, parent, child)
 
-	// AND THE DEMAND ENDS WITH IT, which is the correct outcome and worth pinning
-	// alongside the wait-not-fail tests rather than apart from them: a real fault
-	// MAY fail, and a name nobody configured is as real as faults get. A dig left
-	// half-run in `reshuffling` with a dead leg is the failure mode this replaces.
+	// And the demand ends with it: a name nobody configured is a real fault,
+	// and a dig left half-run in `reshuffling` with a dead leg is worse.
 	parentAfter, err := db.GetOrder(parent.ID)
 	testutil.MustNoErr(t, err, "read the parent back")
 	if !protocol.IsTerminal(parentAfter.Status) {
@@ -132,15 +114,12 @@ func TestCompoundLeg_SourceNodeDoesNotExist_TerminalWithTheConfigMessage(t *test
 }
 
 // TestCompoundLeg_DeliveryNodeDoesNotExist_TerminalWithTheConfigMessage is the
-// second read, and a separate test because the two arms are separate code that
-// differs in the one word an engineer navigates by. A leg has two endpoints and
-// "config failure: node X does not exist" would not say which end.
+// second read, separate because the two arms are separate code differing in
+// the one word an engineer navigates by.
 //
-// MUTATION (verified): change compound.go's delivery arm to
-// dplan.ConfigFailure("source node", next.DeliveryNode) — a copy-paste of its
-// neighbour, and the likeliest way this actually breaks. Only the "delivery
-// node" assertion fires; every other assertion here, and every existing test
-// over this path, stays green.
+// MUTATION: change compound.go's delivery arm to
+// dplan.ConfigFailure("source node", next.DeliveryNode); only the "delivery
+// node" assertion fires.
 func TestCompoundLeg_DeliveryNodeDoesNotExist_TerminalWithTheConfigMessage(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -179,21 +158,13 @@ func TestCompoundLeg_DeliveryNodeDoesNotExist_TerminalWithTheConfigMessage(t *te
 	}
 }
 
-// TestCompoundLeg_UnreadableNode_HoldsTheLegInsteadOfFailingIt is the arm the
-// two above are only half of.
+// TestCompoundLeg_UnreadableNode_HoldsTheLegInsteadOfFailingIt: a node read
+// that does not answer holds the leg `pending` rather than failing it, since
+// the terminal costs the whole dig and the retrieve behind it. The two
+// dispositions are one `readFailed` call apart in the source.
 //
-// Both sites read a node and both used to fail the leg on ANY error, so the
-// terminal that was right for an absent node was also being handed to a database
-// that did not answer — and that terminal costs the whole dig and the retrieve
-// behind it. The two dispositions are one `readFailed` call apart in the source
-// and could not be further apart in what they do to demand, which is why this
-// sits in the same file as the terminal arms rather than in the read-failure one.
-//
-// MUTATION (verified): delete the `if readFailed(err)` block above compound.go's
-// source-node read. The leg falls into the arm below it and comes back `failed`
-// — the status assertion stops the test there, and the log line the run emits
-// says the rest of the cost out loud: "compound order 1 has failed/cancelled
-// children — marking parent failed".
+// MUTATION: delete the `if readFailed(err)` block above compound.go's
+// source-node read; the leg comes back `failed`.
 func TestCompoundLeg_UnreadableNode_HoldsTheLegInsteadOfFailingIt(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

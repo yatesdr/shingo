@@ -9,19 +9,15 @@ import (
 	"shingocore/store/orders"
 )
 
-// THE EMPTY-OUT (U2) AND THE PART IT JUST CLEARED.
-//
-// A U2 is a move of whatever carrier is standing on the unloader window, to the
-// empties destination. Tier 4 takes the resident of the named source node.
-//
-// Since a9a0eb78 (Hopkinsville orders 2233/2234) tier 4 judges an EMPTY
-// carrier with the unrestricted rule, so a part-tagged move of an empty no
-// longer parks on the carrier rule: both shared-window shapes below find the
-// carrier. What the tag still does wrong is pinned further down. At a
-// home-location unloader it turns the move into a pool Drain selection that
-// drives the wrong bin out, and at the destination it gates the store on the
-// stale part (binresolver TestU2Destination_StalePartIsGatedByTheDestinationRule).
-// The Edge side of D2 drops the part from the U2 (createUnloaderEmptyOut).
+// The empty-out (U2) and the part it just cleared. A U2 is a move of whatever
+// carrier stands on the unloader window, to the empties destination; tier 4
+// takes the resident of the named source node, and judges an empty carrier
+// with the unrestricted rule, so a part-tagged move of an empty finds it at a
+// shared window. The tag still misleads elsewhere: at a home-location unloader
+// it turns the move into a pool Drain selection, and at the destination it
+// gates the store on the stale part
+// (TestU2Destination_StalePartIsGatedByTheDestinationRule). The Edge's U2
+// (createUnloaderEmptyOut) names no part.
 
 // u2Fixture is an unloader window holding an EMPTY carrier of bin type 7, where
 // payload_bin_types says PART-X travels only in type 5.
@@ -58,9 +54,9 @@ func TestPayloadlessEmptyOut_SourcesAResidentThePartCouldNotCarry(t *testing.T) 
 	}
 }
 
-// Main's ruling (a9a0eb78): an EMPTY carrier is judged with the unrestricted
-// rule even when the move names a part, so the part-tagged U2 at a shared
-// window finds its own carrier too.
+// An empty carrier is judged with the unrestricted rule even when the move
+// names a part, so the part-tagged U2 at a shared window finds its own
+// carrier.
 func TestEmptyOutNamingThePart_FindsItsEmptyCarrier(t *testing.T) {
 	t.Parallel()
 	db := u2Fixture()
@@ -71,13 +67,12 @@ func TestEmptyOutNamingThePart_FindsItsEmptyCarrier(t *testing.T) {
 	}
 }
 
-// ── WHAT D2 STILL FIXES: THE HOME-LOCATION UNLOADER ─────────────────────────
+// ── the home-location unloader ───────────────────────────────────────────────
 //
-// A dedicated_positions consume loader with two homes pinned to PART-X. Home A
-// holds the carrier the operator just cleared (empty); home B holds a partial
-// of PART-X with stock left. A U2 from A that names PART-X enters tier 2, the
-// pool Drain selection over the loader's whole pool, and drives B's partial out
-// instead of A's empty. The payload-less U2 skips the pool (tier 2 gates on a
+// A dedicated_positions consume loader with two homes pinned to PART-X: home A
+// holds the carrier the operator just cleared (empty), home B a partial of
+// PART-X. A U2 from A naming PART-X enters tier 2's pool Drain selection and
+// drives B's partial out; the payload-less U2 skips the pool (tier 2 gates on a
 // payload) and takes A's resident at tier 4.
 
 func homeUnloaderFixture() *fakeFinderDB {

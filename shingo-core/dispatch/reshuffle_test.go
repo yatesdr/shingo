@@ -18,16 +18,10 @@ import (
 
 // --- Helper: setup node group with direct children for shuffle ---
 
-// THE ERRORS ARE CHECKED, and that is not tidiness. These two lookups used to
-// discard their error and then dereference the result, so a transient database
-// failure — a Postgres connect timeout under the gate's parallel per-test clone
-// databases — arrived as `invalid memory address or nil pointer dereference` on
-// the next line. A panic aborts the whole package binary, so it also took down
-// every unrelated test running in parallel with it, and the report a reader got
-// was a stack trace pointing at a fixture rather than "the database was not
-// reachable". Diagnosed as the best-evidenced of three candidates for the docker
-// intermittent (PLAN §R.38); this is the amplifier, not the root, and the root
-// (the connect timeout itself) is still open.
+// The errors are checked: a lookup that discarded its error and dereferenced
+// the result turned a transient database failure (a connect timeout under the
+// gate's parallel clone databases) into a nil-pointer panic, which aborts the
+// whole package binary and every test running beside it.
 func setupNodeGroupWithShuffle(t *testing.T, db *store.DB) (grp, lane *nodes.Node, slots []*nodes.Node, shuffleSlots []*nodes.Node, bp *payloads.Payload) {
 	t.Helper()
 	grpType, err := db.GetNodeTypeByCode("NGRP")
@@ -287,18 +281,10 @@ func TestCompoundOrderCreation(t *testing.T) {
 	// Verify source/delivery nodes on child orders
 	for _, child := range children {
 		if child.Sequence == 1 {
-			// Unbury: pickup from the lane slot, and NO delivery node.
-			//
-			// RE-POINTED, NOT RELAXED. This used to require a delivery node here,
-			// which was the plan-time shuffle slot. Under the outbound dwell the
-			// blocker's destination is chosen when the robot is standing ready to
-			// drive, so an unbury child is WRITTEN with none — and asserting the
-			// absence is a stronger statement than asserting a presence was: a
-			// non-empty value here means something bound a destination at plan time
-			// again, which is the commitment the dwell exists to remove.
-			//
-			// Where the blocker actually goes is pinned at the moment it is chosen,
-			// by TestDwell_OpenDestinationReleasesOnArrival and the two D83a tests.
+			// Unbury: pickup from the lane slot, and no delivery node: a blocker's
+			// destination is chosen when the robot stands ready to drive, so a value
+			// here means something bound it at plan time. Where it goes is pinned at
+			// the choice (TestDwell_OpenDestinationReleasesOnArrival).
 			if child.SourceNode == "" {
 				t.Error("child seq 1 (unbury) has empty source node")
 			}
@@ -394,34 +380,29 @@ func TestHandleChildOrderFailure(t *testing.T) {
 			child3Got.ErrorDetail)
 	}
 
-	// THE DISPOSITION IS A SECOND STEP, and it is called explicitly here because
-	// this is a unit test with no engine wiring under it. In the plant the cancel
-	// above emits EventOrderCancelled, the chapter-end arm in engine/wiring.go
-	// sees the marker, and this call happens on another goroutine. Splitting the
-	// two is forced, not stylistic: {Reshuffling → Queued} fires the SYNCHRONOUS
-	// fulfillment scanner and the cancel path is reachable from inside it.
+	// The disposition is a second step, called explicitly with no engine
+	// wiring: in the plant the cancel emits EventOrderCancelled, the chapter-end
+	// arm (engine/wiring.go) sees the marker and calls this on another
+	// goroutine. {Reshuffling → Queued} fires the synchronous fulfillment
+	// scanner, and the cancel path is reachable from inside it.
 	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parentOrder.ID), "dispose of the closed chapter")
 
-	// ── GATE 1 (§R.91): THE DEMAND SURVIVES ITS DIG'S FAILURE ────────────────
-	//
-	// This block used to read `want StatusFailed` and `failed events = 1`, under
-	// the 2026-07-09 decision that a stopped reshuffle leg fails the compound.
-	// A dig failing is congestion; the chapter closes and the demand goes back to
-	// be re-planned against the lane as it now stands. Only the demand's own work
+	// ── the demand survives its dig's failure ───────────────────────────────────
+	// A dig failing is congestion: the chapter closes and the demand goes back to
+	// be re-planned against the lane as it stands. Only the demand's own work
 	// failing fails the demand.
 	parentGot, err := db.GetOrder(parentOrder.ID)
 	if err != nil {
 		t.Fatalf("get parent: %v", err)
 	}
-	// (C1: the dissolved parent resumes `reshuffling → pending`; no acquirer is wired here.)
+	// The dissolved parent resumes `reshuffling → pending`; no acquirer is wired here.
 	if parentGot.Status != StatusPending {
 		t.Errorf("parent status = %q, want %q — a robot breaking down mid-dig must not take the "+
 			"demand out of the plant with it", parentGot.Status, StatusPending)
 	}
 
-	// AND NOTHING WAS FAILED AT ALL. The emit is asserted rather than assumed
-	// absent: a demand that re-plans but still announces a failure tells the
-	// station the opposite of what happened.
+	// And nothing was failed: a demand that re-plans but announces a failure
+	// tells the station the opposite of what happened.
 	if len(emitter.failed) != 0 {
 		t.Errorf("failed events = %d, want 0 — the demand re-plans, so there is no failure to "+
 			"announce", len(emitter.failed))
@@ -436,19 +417,17 @@ func TestHandleChildOrderFailure(t *testing.T) {
 		t.Errorf("bin claimed_by = %v, want nil (should be unclaimed after cancel)", binGot.ClaimedBy)
 	}
 
-	// Verify lane lock is released. It is dropped by the DISPOSITION now, not by
-	// HandleChildOrderFailure: the corridor is still the parent's while a
-	// cancelled-but-still-moving leg could be inside it.
+	// The lane lock is released by the disposition, not by
+	// HandleChildOrderFailure: the corridor stays the parent's while a
+	// cancelled, still-moving leg could be inside it.
 	if d.laneLock.IsLocked(lane.ID) {
 		t.Error("lane lock is still held after the chapter closed, want released")
 	}
 }
 
-// TestHandleChildOrderFailure_InFlightSibling verifies that HandleChildOrderFailure
-// cancels ALL remaining non-terminal children — including in-flight ones (dispatched,
-// in_transit, staged) — not just pending/sourcing ones. This was Bug 2: the original
-// implementation only cancelled StatusPending/StatusSourcing siblings, leaving
-// in-flight children as orphan robots with claimed bins.
+// TestHandleChildOrderFailure_InFlightSibling: HandleChildOrderFailure cancels
+// every remaining non-terminal child, in-flight ones (dispatched, in_transit,
+// staged) included, so none is left an orphan robot with a claimed bin.
 func TestHandleChildOrderFailure_InFlightSibling(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -489,8 +468,8 @@ func TestHandleChildOrderFailure_InFlightSibling(t *testing.T) {
 	}
 	testutil.MustNoErr(t, db.CreateOrder(child2), "create child2")
 
-	// Child 3: IN-FLIGHT (in_transit) — the key test case.
-	// Old code would skip this, leaving orphan robot and claimed bin.
+	// Child 3: in flight (in_transit), the key case: left alone it would be an
+	// orphan robot holding a claimed bin.
 	binC3 := createTestBinAtNode(t, db, bp.Code, slots[2].ID, "BIN-C3-INFLIGHT")
 	child3 := &orders.Order{
 		EdgeUUID:      "uuid-inflight-step-3",
@@ -571,14 +550,12 @@ func TestHandleChildOrderFailure_InFlightSibling(t *testing.T) {
 		}
 	}
 
-	// VERIFY: the demand survives (gate 1, §R.91). This block used to read
-	// `want failed`; the cancelled siblings above are still the subject of this
-	// test, and what changes is only what happens to the DEMAND behind them.
-	// The disposition is called explicitly because there is no engine wiring in
-	// a unit test — see TestHandleChildOrderFailure for why the two are split.
+	// The demand survives: the cancelled siblings are this test's subject, and
+	// the demand behind them re-plans. The disposition is called explicitly (no
+	// engine wiring; see TestHandleChildOrderFailure).
 	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parentOrder.ID), "dispose of the closed chapter")
 	parentGot, _ := db.GetOrder(parentOrder.ID)
-	// (C1: the dissolved parent resumes `reshuffling → pending`.)
+	// The dissolved parent resumes `reshuffling → pending`.
 	if parentGot.Status != StatusPending {
 		t.Errorf("parent status = %q, want %q — the legs stopped, the demand re-plans",
 			parentGot.Status, StatusPending)
@@ -590,27 +567,13 @@ func TestHandleChildOrderFailure_InFlightSibling(t *testing.T) {
 	}
 }
 
-// TestAdvanceCompoundOrder_FailedParentEmitsOrderFailed regression-tests the
-// fix for the bug where AdvanceCompoundOrder's hasFailed branch (compound.go)
-// emitted EmitOrderCompleted for a parent order whose status was StatusFailed.
-//
-// The wrong event type previously routed failed compound parents through the
-// completion handler instead of the failure handler — no auto-return logic
-// fired, no edge notification, and the audit trail showed "completed" for a
-// failed order.
-//
-// ── THE FIXTURE MOVED TO THE ONE PATH THAT STILL FAILS ───────────────────
-//
-// It used to be a plain failed child. Under gate 1 (§R.91) that is congestion:
-// the chapter closes, the demand re-queues, and there is no failure to emit —
-// so the regression this guards would have had nowhere left to happen.
-//
-// It has one place left. A leg that failed because somebody configured a node
-// that does not exist is NOT congestion (§R.45), the demand fails with the
-// instruction as its detail, and the wrong event type there would be the exact
-// bug this test was written for. So the fixture is a CONFIG-failed child, and
-// the gate-1 case is asserted underneath it as its own arm — a demand that
-// re-plans must emit neither.
+// TestAdvanceCompoundOrder_FailedParentEmitsOrderFailed: a compound parent that
+// fails emits OrderFailed, not OrderCompleted, from AdvanceCompoundOrder's
+// hasFailed branch, so the failure handler runs (auto-return, the Edge's
+// notice, the audit). The one path that still fails a demand is a leg that
+// failed on configuration (a node that does not exist), so the fixture is a
+// config-failed child; a plain leg failure re-plans and emits neither, the
+// second arm.
 func TestAdvanceCompoundOrder_FailedParentEmitsOrderFailed(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -671,7 +634,7 @@ func TestAdvanceCompoundOrder_FailedParentEmitsOrderFailed(t *testing.T) {
 		t.Errorf("EmitOrderFailed did not fire for parent %d (got: %+v)", parent.ID, emitter.failed)
 	}
 
-	// Assert: parent completion was NOT emitted (the bug we're regression-guarding)
+	// Assert: parent completion was not emitted.
 	for _, c := range emitter.completed {
 		if c.orderID == parent.ID {
 			t.Errorf("BUG REGRESSION: parent %d emitted EmitOrderCompleted for a failed compound — "+
@@ -686,12 +649,10 @@ func TestAdvanceCompoundOrder_FailedParentEmitsOrderFailed(t *testing.T) {
 		t.Errorf("parent status = %q, want %q", got.Status, StatusFailed)
 	}
 
-	// ── AND THE OTHER SIDE OF THE LINE: A PLAIN LEG FAILURE EMITS NEITHER ────
-	//
-	// Same shape, one difference — the leg died of something a re-plan can fix.
-	// Gate 1 sends the demand back to the acquiring set, so a `failed` event
-	// here would tell the station the opposite of what happened, and a
-	// `completed` one would be the original bug.
+	// ── a plain leg failure emits neither ───────────────────────────────────────
+	// Same shape, one difference: the leg died of something a re-plan can fix,
+	// so the demand goes back to the acquiring set and emits neither `failed`
+	// nor `completed`.
 	emitter.failed = nil
 	emitter.completed = nil
 
@@ -733,7 +694,7 @@ func TestAdvanceCompoundOrder_FailedParentEmitsOrderFailed(t *testing.T) {
 		}
 	}
 	liveGot, _ := db.GetOrder(live.ID)
-	// (C1: resumed to `pending`.)
+	// Resumed to `pending`.
 	if liveGot.Status != StatusPending {
 		t.Errorf("parent status = %q, want %q", liveGot.Status, StatusPending)
 	}
@@ -795,9 +756,7 @@ func TestCreateCompoundOrder_StillCallsBeginReshuffle(t *testing.T) {
 	}
 }
 
-// ────────────────────────────────────────────────────────────────────────
-// §12.2 Surface 10: restore-blockers listener (toggle ON).
-// ────────────────────────────────────────────────────────────────────────
+// ── the retrieve step's delivery node ───────────────────────────────────────
 
 // TestCreateCompoundOrder_RetrieveInheritsParentDeliveryNode is the
 // belt-and-suspenders companion to the test above. Simple-retrieve

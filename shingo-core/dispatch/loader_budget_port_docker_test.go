@@ -20,31 +20,13 @@ import (
 	"shingocore/store/orders"
 )
 
-// loader_budget_port_docker_test.go — the Edge's never-2N seam, asserted on
-// Core.
-//
-// The Edge decided fulls to a consume loader, the unloader's U1 and the manual
-// retrieve at a loader window under its own per-loader lock
-// (withLoaderBudget, createUnloaderFullIns) until those writers asked Core;
-// that code and the Edge pins below are gone. Before it moved, what its pins
-// asserted was restated here against ReplenishLoader, the one door it moved
-// to. Each test names the Edge pin it ports (shingo-edge/engine:
-// loader_reservation_seam_test, loader_budget_lock_pin_test,
-// unloader_sweep_characterization_test, side_cycle_pins_test,
-// loader_push_characterization_test; side_cycle_pins_test stays, its pins
-// being the Edge's triggers).
-//
-// PREDICTIONS. What Core could not do when these were written was written
-// before the source that makes it true, and skipped until then: a full pulled
-// by a release (lifted when ReplenishLoader took the side-cycle origin), and
-// one decision at a time per loader, with the consume set's burst case (lifted
-// when the per-loader lock moved into ReplenishLoader). With that lock taken
-// out, eight concurrent asks left four live empties at one window.
-//
-// side_cycle_pins_test's assertions are the Edge's triggers (LOAD, CLEAR, an
-// L2's landing re-pushing its own loader); the triggers stay on the Edge and
-// ask, so what lands here is the outcome they rely on: a second push with an
-// empty in flight orders nothing (TestReplenishLoader_AnOperatorAsksForAsManyAsTheyNamed).
+// The loader budget (never two empties for one window), asserted on Core:
+// consume loaders, the unloader's U1 and a manual retrieve at a loader window
+// ask ReplenishLoader, which decides one at a time per loader. Each test names
+// the Edge pin it ports. The Edge's triggers (LOAD, CLEAR, an L2's landing
+// re-pushing its own loader) stay on the Edge and ask, so what lands here is
+// the outcome they rely on: a second push with an empty in flight orders
+// nothing (TestReplenishLoader_AnOperatorAsksForAsManyAsTheyNamed).
 
 // liveAt counts the live orders of one order type delivering to node.
 func liveAt(t *testing.T, db *store.DB, node string, typ protocol.OrderType) int {
@@ -188,10 +170,9 @@ func TestPortedBudget_PropOccupancyLive(t *testing.T) {
 }
 
 // TestPortedBudget_AResidentEmptyHoldsTheOnlyWindow ports
-// TestWithLoaderBudget_SuppressesWhenWindowHasResidentEmpty (Springfield
-// SMN_014, 2026-07-23) and its control _FiresWhenWindowEmpty: an empty standing
-// on a one-window loader's window holds it, by name, with no order in flight;
-// the same ask at the free window orders one.
+// TestWithLoaderBudget_SuppressesWhenWindowHasResidentEmpty and its control:
+// an empty standing on a one-window loader's window holds it, by name, with no
+// order in flight; the same ask at the free window orders one.
 func TestPortedBudget_AResidentEmptyHoldsTheOnlyWindow(t *testing.T) {
 	t.Parallel()
 	for _, resident := range []bool{true, false} {
@@ -432,12 +413,11 @@ func TestPortedBudget_SideCycleFailsClosed(t *testing.T) {
 	}
 }
 
-// TestPortedBudget_OneDecisionAtATimePerLoader ports the lock the Edge's seam
-// tests pinned. It ports TestUnloaderSweep_LockHeldAtDecisionPerLoader, and the
-// serial count->fire of what was TestWithLoaderBudget_PropNeverExceedsBudget:
-// eight asks for three empties each, all at once, at a three-window loader, make
-// three orders, one per window. Without one decision at a time per loader each ask
-// reads three free windows before any inserts.
+// TestPortedBudget_OneDecisionAtATimePerLoader ports
+// TestUnloaderSweep_LockHeldAtDecisionPerLoader: eight asks for three empties
+// each, all at once, at a three-window loader, make three orders, one per
+// window. Without one decision at a time per loader each ask reads three free
+// windows before any inserts.
 func TestPortedBudget_OneDecisionAtATimePerLoader(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

@@ -13,14 +13,8 @@ import (
 	"shingocore/store/orders"
 )
 
-// dissolve_lifted_docker_test.go — what a dissolve may not take back.
-//
-// The specimen (lane-stress 2026-09-25, dig-starvation SYNTH #34): leg 212 lifted
-// bin 59 at 08:05:27.630 and dig 211 was dissolved in the same second. The
-// dissolve cancelled every non-terminal child, 212 with them, so a robot stood
-// holding a bin that no order owned, and the stranded sweep declined it for its
-// whole two-hour window. The same second shows the other half: DISSOLVING dig 211
-// was decided twice, and the second pass was stopped only by a child's CAS.
+// What a dissolve may not take back: a leg carrying its bin, and a second
+// decision on a dig already dissolving.
 
 // planDigToDissolve plans a dig over `blockers` blockers in a 4-deep lane with
 // parking beside it, returning the parent, the lane, its slots and the legs in
@@ -58,9 +52,12 @@ func planDigToDissolve(t *testing.T, db *store.DB, d *Dispatcher, prefix string,
 // chapter stays open until it lands, and only then does the lane go and the
 // demand return to the acquiring set.
 //
-// MUTATION: drop the lifted skip in dissolveCompound. Leg 1 is cancelled under
-// the dissolve marker with its bin at _TRANSIT, which is the specimen, and the
-// first assertion fires.
+// MUTATION: drop the lifted skip in dissolveCompound; leg 1 is cancelled under
+// the dissolve marker with its bin at _TRANSIT and the first assertion fires.
+//
+// Scar: on the lane-stress rig a dig was dissolved in the second its leg lifted
+// a bin; the leg was cancelled, a robot stood holding a bin no order owned, and
+// the stranded sweep declined it for its whole two-hour window.
 func TestDissolve_NeverCancelsALiftedLeg(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -91,7 +88,7 @@ func TestDissolve_NeverCancelsALiftedLeg(t *testing.T) {
 			"is still stale", rest.Status, rest.ErrorDetail)
 	}
 
-	// SOAKSTAT'S MID-LIFT RULE, over the fixture: no child cancelled under the
+	// Soakstat's mid-lift rule, over the fixture: no child cancelled under the
 	// dissolve marker is carrying a lifted bin.
 	for _, c := range legsOf(t, db, parent.ID) {
 		if c.Status != protocol.StatusCancelled || c.ErrorDetail != reshuffleDissolveDetail || testdb.OnlyCart(t, c) == nil {
@@ -104,7 +101,7 @@ func TestDissolve_NeverCancelsALiftedLeg(t *testing.T) {
 		}
 	}
 
-	// THE CHAPTER IS STILL OPEN AND THE LANE STILL HELD: a robot is in it.
+	// The chapter is still open and the lane still held: a robot is in it.
 	if !d.hasOpenDigChapter(parent.ID) {
 		t.Error("hasOpenDigChapter is false with a leg still carrying its bin")
 	}
@@ -117,7 +114,7 @@ func TestDissolve_NeverCancelsALiftedLeg(t *testing.T) {
 		t.Fatal("the chapter-end arm released the lane before the kept leg landed")
 	}
 
-	// THE KEPT LEG IS PLACED THROUGH THE DWELL, LANDS, AND THEN THE CHAPTER CLOSES.
+	// The kept leg is placed through the dwell, lands, and then the chapter closes.
 	landLeg(t, d, db, lifted)
 	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent.ID), "the landing's re-drive")
 	if d.laneLock.IsLocked(lane.ID) {
@@ -147,12 +144,11 @@ func (e *secondPassEmitter) EmitOrderCancelled(orderID int64, edgeUUID, stationI
 }
 
 // TestDissolve_ASecondPassDuringADissolveDecidesNothing: one dissolve is one
-// decision. A pass that arrives while another is dissolving the same dig cancels
-// nothing; the first pass finishes the job.
+// decision. A pass that arrives while another is dissolving the same dig
+// cancels nothing; the first pass finishes the job.
 //
-// MUTATION: drop the per-parent guard in dissolveCompound. The second pass
-// re-reads the children, finds legs 2 and 3 still pending, and cancels them
-// itself; the first pass's own cancels then lose the CAS. That is S19.
+// MUTATION: drop the per-parent guard in dissolveCompound; the second pass
+// cancels legs 2 and 3 itself and the first pass's own cancels lose the CAS.
 func TestDissolve_ASecondPassDuringADissolveDecidesNothing(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

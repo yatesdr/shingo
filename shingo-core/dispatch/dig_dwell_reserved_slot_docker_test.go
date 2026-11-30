@@ -16,23 +16,13 @@ import (
 	"shingocore/store/payloads"
 )
 
-// dig_dwell_reserved_slot_docker_test.go — a dweller and a slot somebody else has
-// reserved.
-//
-// THE SPECIMEN (scripted sim, 2026-10-03, F6). Nine dig first-legs from nine
-// different lanes stood staged, each robot holding a blocker, for between eight
-// and twelve minutes. Every twelve seconds each one re-asked, each one was offered
-// SMN_004, and each one lost the claim: "dig dwell: leg N lost SMN_004 between
-// choosing it and claiming it (store slot contended: ... resource already
-// reserved (race)) — re-asking". SMN_004 was held by a PENDING slot reservation
-// of an unrelated complex swap that was reserve-holding (waiting for material, no
-// claimed bin), and eighteen market slots stood free. It cleared only when a
-// person terminated the swap.
-//
-// The walk tested availability with CheckDropoffCapacity, which counts bins and
-// orders BRINGING a bin. A reserve-holding order brings nothing, so its slot read
-// free to the walk and taken to the claim door, on every ask, for as long as the
-// order held it.
+// A dweller and a slot somebody else has reserved. A reserve-holding order
+// (waiting for material, no claimed bin) brings nothing to its slot, so
+// CheckDropoffCapacity reads the slot free while the claim door refuses it; the
+// dweller's walk asks whether a slot is takeable, as the claim does. In the sim,
+// nine dig first-legs from nine lanes stood holding blockers for eight to
+// twelve minutes, each offered and losing the same slot every twelve seconds
+// while eighteen market slots stood free, until a person ended the swap.
 
 // reservedSlotGroup builds:
 //
@@ -110,8 +100,8 @@ func digFrom(t *testing.T, db *store.DB, d *Dispatcher, g *reservedSlotGroup, la
 	return legs[0]
 }
 
-// reserveHoldingSwap is the F6 holder: a complex order that has reserved a slot
-// as its destination and is waiting for material, holding no bin.
+// reserveHoldingSwap is a complex order that has reserved a slot as its
+// destination and is waiting for material, holding no bin.
 func reserveHoldingSwap(t *testing.T, db *store.DB, uuid string, slot *nodes.Node) *orders.Order {
 	t.Helper()
 	o := testdb.CreateOrder(t, db, func(o *orders.Order) {
@@ -125,7 +115,7 @@ func reserveHoldingSwap(t *testing.T, db *store.DB, uuid string, slot *nodes.Nod
 	return o
 }
 
-// askOnce runs ONE release pass for a dweller and returns it reloaded.
+// askOnce runs one release pass for a dweller and returns it reloaded.
 func askOnce(t *testing.T, d *Dispatcher, db *store.DB, leg *orders.Order) *orders.Order {
 	t.Helper()
 	arriveAtDwell(t, db, d, leg)
@@ -133,28 +123,23 @@ func askOnce(t *testing.T, d *Dispatcher, db *store.DB, leg *orders.Order) *orde
 	return testutil.Must(t, fresh, err, "reload the dweller")
 }
 
-// TestDwell_AStrangersPendingSlotReservationIsNotOffered is F6 in a fixture: a
-// reserve-holding swap's pending slot reservation on the walk's first candidate,
-// two dwellers from different lanes, and free slots behind it. Each dweller must
-// bind a different free slot on its FIRST ask.
+// TestDwell_AStrangersPendingSlotReservationIsNotOffered: a reserve-holding
+// swap's pending slot reservation on the walk's first candidate, two dwellers
+// from different lanes, and free slots behind it. The walk never offers the
+// reserved slot (Core does not pick a slot it cannot claim), and each dweller
+// binds a different free slot on its first ask; either alone frees them.
 //
-// Two things are pinned, because either alone frees these dwellers: the walk
-// never OFFERS the reserved slot (Core does not pick a slot it cannot claim),
-// and each dweller is bound on its first ask.
-//
-// MUTATION: drop the takeable test from shuffleSlotsFrom. Both dwellers are
-// offered PARK first; the lost claim walks on, so they are still bound, and the
-// "offered" assertion fires. Drop the walk-on as well and both stand with no
-// destination, which was F6.
+// MUTATION: drop the takeable test from shuffleSlotsFrom; both dwellers are
+// offered PARK first and the "offered" assertion fires.
 func TestDwell_AStrangersPendingSlotReservationIsNotOffered(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 	g := setupReservedSlotGroup(t, db, "F6R")
 
-	// The swap held its slot before the dwellers existed, as in the specimen.
-	// Since the dig-parking ruling a dig pencils its parking at birth, so a swap
-	// reserving PARK after the digs would collide with a dig's own paper.
+	// The swap held its slot before the dwellers existed: a dig pencils its
+	// parking at birth, so a swap reserving PARK after the digs would collide
+	// with a dig's own paper.
 	swap := reserveHoldingSwap(t, db, "f6r-swap", g.park)
 	legA := digFrom(t, db, d, g, g.dugA, g.dugASlots, "f6r-a")
 	legB := digFrom(t, db, d, g, g.dugB, g.dugBSlots, "f6r-b")
@@ -217,11 +202,10 @@ func TestDwell_ALostClaimWalksOnInTheSamePass(t *testing.T) {
 	db := testDBShared(t)
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 	g := setupReservedSlotGroup(t, db, "LCW")
-	// The leg pencils its parking at birth (dig-parking ruling), and a slot the
-	// leg holds cannot be lost in a race. So PARK, the walk's first candidate, is
-	// a swap's before the dig, the leg pencils a lane slot, and a better slot
-	// frees after the birth: the walk offers it first, and that is the slot the
-	// race takes.
+	// The leg pencils its parking at birth, and a slot the leg holds cannot be
+	// lost in a race. So PARK, the walk's first candidate, is a swap's before the
+	// dig, the leg pencils a lane slot, and a better slot frees after the birth:
+	// the walk offers it first, and that is the slot the race takes.
 	reserveHoldingSwap(t, db, "lcw-swap", g.park)
 	leg := digFrom(t, db, d, g, g.dugA, g.dugASlots, "lcw-a")
 	better := &nodes.Node{Name: "LCW-BETTER", ParentID: &g.grp.ID, Enabled: true}
@@ -273,14 +257,11 @@ func TestDwell_TwoDwellersRacingForOneSlotBindTwo(t *testing.T) {
 	legA := digFrom(t, db, d, g, g.dugA, g.dugASlots, "tdr-a")
 	legB := digFrom(t, db, d, g, g.dugB, g.dugBSlots, "tdr-b")
 
-	// B IS RELEASED IN A's WINDOW, BUT NOT THROUGH A SECOND GATE PASS. Since C2c
-	// the gate's mutex is the GROUP's (ruling 4; D13 H1), so two passes over one
-	// group's dwellers are serialized and cannot interleave in-process: driving
-	// B through EvaluateWaitLaneForStagedOrder from inside A's pass re-enters the
-	// group's mutex on the same goroutine. What this pins is the slot claim's
-	// arbitration, which still matters against every other chooser, so B's
-	// release body runs directly in the window (its lift, then
-	// releaseDwellingDigLeg), as another chooser's would.
+	// B is released in A's window, but not through a second gate pass: the
+	// gate's mutex is the group's, so two passes over one group's dwellers are
+	// serialized. B's release body (its lift, then releaseDwellingDigLeg) runs
+	// directly in the window, as another chooser's would, since the slot claim's
+	// arbitration matters against every chooser.
 	var b *orders.Order
 	d.dwellChoiceHook = func(legID int64, dest *nodes.Node) {
 		if legID != legA.ID || b != nil {

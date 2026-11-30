@@ -15,14 +15,9 @@ import (
 	"shingocore/store/orders"
 )
 
-// c2b_gate_pins_docker_test.go — C2b A.4: the lane gate serves its waiters on
-// their own events, and a refusal says who it is waiting behind.
-//
-// Source: unification-C2a-2026-10-06/STUDY-floor-and-gate.md §2 (F2, F5); the
-// run's order 484 (s1-after-660fd228-20m, 23:47:16.514-18.024): a gated store
-// created at lane wait 0, refused at the create's valve under
-// lane-deeper-pending, freed by the floor 1.5 s later with the row reading
-// "(none)", and no blocker named anywhere to find the missed event by.
+// The lane gate's valve records its refusal on the row and names whom the
+// order waits behind, and stagedAtMarkByLane counts only orders standing
+// outside the lane.
 
 // c2bDeeperPending builds a marked lane with a deeper store still owed and a
 // shallow store about to be dispatched into the same lane, so the shallow one is
@@ -62,14 +57,13 @@ func c2bDeeperPending(t *testing.T, prefix string) (*Dispatcher, *orders.Order, 
 	return d, deep, shallow, line, s0
 }
 
-// F2 + F5 — a create the gate's valve refuses at lane wait 0 records that
-// refusal on the row, naming the order it is waiting behind.
+// TestC2bPin_AGatedCreateTheValveRefusesSaysWhoItWaitsBehind: a create the
+// gate's valve refuses at lane wait 0 records the refusal on the row through
+// the evaluator's own write (recordLaneWait), naming the deeper store.
 //
-// It was red at the base: the valve asked gateEntryVerdict, logged "staged at
-// <mark> … - awaiting release", and wrote nothing, so the row carried no cause,
-// nothing named the deeper store, and the next evaluation of that lane was
-// whichever event or floor tick came first. The valve now writes the refusal
-// through the evaluator's own write (recordLaneWait).
+// Scar: the valve once logged "awaiting release" and wrote nothing: the row
+// carried no cause, nothing named the deeper store, and the floor freed the
+// order 1.5 s later with no blocker on record to find the missed event by.
 func TestC2bPin_AGatedCreateTheValveRefusesSaysWhoItWaitsBehind(t *testing.T) {
 	t.Parallel()
 	d, deep, shallow, line, s0 := c2bDeeperPending(t, "C2BG1")
@@ -97,20 +91,14 @@ func TestC2bPin_AGatedCreateTheValveRefusesSaysWhoItWaitsBehind(t *testing.T) {
 	}
 }
 
-// stagedAtMarkByLane — "who is standing outside" has one spelling.
-//
-// A DWELLING dig leg ([pickup, wait]: it lifts its blocker and stands in the
-// lane while Core chooses where the blocker goes) is parked at its lane wait
-// from dispatch (IsGateStaged reads the plan, not the robot), but until it lifts
-// its robot is driving to the blocker INSIDE the lane. waitingAtLane leaves such
-// a leg out (digLegNotYetLifted). A leg whose wait comes BEFORE its pickup
-// stands at the mark, outside, and is counted, rightly.
-// stagedAtMarkByLane, which exempts the orders standing at a group's marks from
-// refusing a dig-mode acquire, does not ask: it counts the unlifted leg as
-// standing outside, so a dig on a sibling lane is told the leg's robot is out of
-// the way when it is not.
-//
-// It was red at the base; stagedAtMarkByLane now asks waitingAtLane.
+// TestC2bPin_AnUnliftedDigLegIsNotStandingOutside: "who is standing outside"
+// has one spelling, waitingAtLane, which stagedAtMarkByLane asks. A dwelling dig
+// leg ([pickup, wait]) is gate-staged from dispatch (IsGateStaged reads the
+// plan, not the robot), but until it lifts, its robot is driving to the blocker
+// inside the lane, so waitingAtLane leaves it out (digLegNotYetLifted). A leg
+// whose wait comes before its pickup stands at the mark and is counted.
+// Counting the unlifted leg would tell a dig on a sibling lane that its robot
+// is out of the way when it is not.
 func TestC2bPin_AnUnliftedDigLegIsNotStandingOutside(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

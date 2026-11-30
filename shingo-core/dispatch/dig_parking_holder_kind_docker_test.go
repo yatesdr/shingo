@@ -11,33 +11,17 @@ import (
 	"shingocore/store/reservations"
 )
 
-// dig_parking_holder_kind_docker_test.go — §R.61's right of way, and the two
-// kinds of holder §R.101 put behind it.
+// TestRightOfWay_NamesTheKindOfHolderItWasRefusedBy: a dig must not plan into a
+// lane another dig holds, and a demand's source lock removes the lane the same
+// way. The refusal is unchanged for both kinds (both sub-tests assert the dig
+// is refused), and DigParkingHeldError names them apart by their releaser: a
+// reshuffle finishes; a demand's dispatched robot carries one bin out.
 //
-// ── WHY THIS SITE WAS NOT ON THE BRIEF, AND HOW IT WAS FOUND ──────────────
+// MUTATION: hardcode HolderIsExcavation to true in digHeldParking; the
+// source-lock sub-test fails on the rendered sentence.
 //
-// The unit-5 brief named four readers that ask "is a dig here" and get §R.101's
-// source lock. This is a fifth, and it turned up while measuring whether one of
-// the four was worth changing: an experiment planting a source lock on a sibling
-// lane produced, verbatim,
-//
-//	"lane PROBE2-SIB is held by dig 2"
-//
-// out of DigParkingHeldError — naming an excavation that had never been planned,
-// on the message that goes into the wait and the recovery row. §R.61's rule is
-// written about digs ("a dig must not plan into a lane another dig holds") and
-// §R.101 widened the population it removes without widening the words.
-//
-// ── WHAT IS PINNED ────────────────────────────────────────────────────────
-//
-//  1. The refusal is UNCHANGED for both kinds. Right of way removes the lane
-//     either way; §R.101 rules that a demand owns the lane it sources from, and
-//     nothing here relaxes that. Both sub-tests assert the dig is still refused.
-//  2. The two are named apart, and they split on the RELEASER: a reshuffle
-//     finishes, a demand's already-dispatched robot carries one bin out.
-//
-// MUTATION (driven this session, fires): hardcode HolderIsExcavation to true in
-// digParkingHeld. The source-lock sub-test fails on the rendered sentence.
+// Scar: the sentence once named a source lock as "held by dig N", an
+// excavation never planned, in the wait and the recovery row.
 func TestRightOfWay_NamesTheKindOfHolderItWasRefusedBy(t *testing.T) {
 	t.Parallel()
 

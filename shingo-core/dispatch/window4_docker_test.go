@@ -14,33 +14,20 @@ import (
 	"shingocore/store/payloads"
 )
 
-// window4_docker_test.go — a complex order's reserved bin gets buried, and the
-// order stops waiting forever on something it can no longer reach.
-//
-// Window 2 wired this for the PLAIN held-bin path (3326c1bb): the scanner asks
-// reachability, a buried verdict becomes a dig, the order resumes. The complex
-// path never had it, and three separate things kept anyone from noticing:
-//
-//   - the burial guard permits it. Hard claims only, by ruling — a soft hold is a
-//     plan, and plans recalculate.
-//   - widenSupplyPickups SKIPS a need the order already holds. Rightly: the
-//     finder is owner-blind and would park the order on its own bin. But "I hold
-//     it" and "I can still get it" are different questions.
-//   - admitComplexLanes deliberately skips reachability, because a buried refusal
-//     there has no dig wired to it.
-//
-// So the swap waited on a bin behind a wall. The recalculation is the fix: the
-// reserve is a plan, and a plan that is out of date gets redone.
+// A complex order's reserved bin gets buried, and the order recalculates
+// rather than waiting on a bin behind a wall. Nothing else catches it: the
+// burial guard permits burying a soft hold (hard claims only; a plan
+// recalculates); widenSupplyPickups skips a need the order already holds (the
+// finder is owner-blind and would park it on its own bin); and
+// admitComplexLanes skips reachability. The reserve is a plan, and a plan out
+// of date is redone: a substitute if the group's policy offers one, else the
+// buried-bin dig the plain held-bin path uses.
 
-// window4Dispatcher wires a REAL resolver, which newTestDispatcher does not.
-//
-// It matters here and nowhere else in this file's setup: a fungible substitute
-// for a group-anchored need is found through the finder's NGRP tier, and that
-// tier self-guards on `f.resolver != nil`. With a nil resolver the group falls
-// through to the node-local tier, which reads the group node itself, finds no
-// bins on it, and reports finder-node-empty — so every recalculation would look
-// like "no substitute" and dig, and the substitute arm would be untestable while
-// appearing to pass its dig sibling.
+// window4Dispatcher wires a real resolver, which newTestDispatcher does not: a
+// fungible substitute for a group-anchored need is found through the finder's
+// NGRP tier, which needs `f.resolver != nil`; without it the group falls to the
+// node-local tier, reads no bins on the group node, and every recalculation
+// would look like "no substitute" and dig.
 func window4Dispatcher(t *testing.T, db *store.DB) *Dispatcher {
 	t.Helper()
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
@@ -86,23 +73,14 @@ func window4Lane(t *testing.T, db *store.DB, prefix string) (grp, lane *nodes.No
 	return grp, lane, slots, spare, bp
 }
 
-// TestWindow4_FungibleNeedBuried_SourcesASubstitute is the cheap arm, and the
-// reason the ruling is "recalculate first, dig only if you must".
+// TestWindow4_FungibleNeedBuried_SourcesASubstitute: the order softly holds a
+// bin now walled in, and another bin of the same payload stands in the open,
+// so the recalculation shops it. The group is set to COST ("oldest accessible
+// bin, reshuffle only when none is"): the recalculation re-asks the policy the
+// plant configured, and FIFO's different answer is the sibling test's.
 //
-// The order softly holds a bin that is now walled in. Another bin of the same
-// payload is sitting in the open. Shopping it is faster than excavating, and the
-// reserve was only ever a plan.
-//
-// THE GROUP IS SET TO COST, and that is the substance rather than fixture
-// convenience: the recalculation does not invent a second sourcing policy, it
-// re-asks the one the plant configured. COST means "oldest ACCESSIBLE bin,
-// reshuffle only when none is accessible", so under it an available substitute
-// wins. FIFO answers differently on purpose, and its answer is pinned in the
-// sibling test below.
-//
-// MUTATION (verified): make heldNeedUnreachable always return (nil, nil). The
-// step is never rewritten and the order keeps a hold on the buried bin — the
-// assertion on the rewritten node fires.
+// MUTATION: make heldNeedUnreachable always return (nil, nil); the step is
+// never rewritten and the rewritten-node assertion fires.
 func TestWindow4_FungibleNeedBuried_SourcesASubstitute(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -138,9 +116,8 @@ func TestWindow4_FungibleNeedBuried_SourcesASubstitute(t *testing.T) {
 			out[0].Node, spare.Name)
 	}
 
-	// THE STALE HOLD IS GONE. Leaving it would mean the order holds two bins for
-	// one need — the second reserved by the re-resolve, the first still on the
-	// books pointing at something walled in.
+	// The stale hold is gone: leaving it would hold two bins for one need, the
+	// first still on the books pointing at something walled in.
 	rows, err := db.ListReservationsByOrder(order.ID)
 	testutil.MustNoErr(t, err, "list reservations")
 	for _, r := range rows {
@@ -151,16 +128,12 @@ func TestWindow4_FungibleNeedBuried_SourcesASubstitute(t *testing.T) {
 	_ = substitute
 }
 
-// TestWindow4_NoSubstitute_TriggersTheDig is the arm that had no answer at all.
+// TestWindow4_NoSubstitute_TriggersTheDig: nothing else of the payload exists,
+// so the buried bin is the one needed; it gets the buried-bin planner the
+// plain path uses, and the parent resumes after.
 //
-// Nothing else of the payload exists, so recalculating cannot help: the bin the
-// order needs is the buried one. It gets the same buried-bin planner the plain
-// path uses, and the parent resumes after — which is exactly what window 2 does,
-// reached from the path that never reached it.
-//
-// MUTATION (verified): return (false, nil) instead of the reshuffle result. The
-// order neither digs nor re-sources; the hold assertion fires and the swap is
-// back to waiting on a walled bin forever.
+// MUTATION: return (false, nil) instead of the reshuffle result; the order
+// neither digs nor re-sources and the hold assertion fires.
 func TestWindow4_NoSubstitute_TriggersTheDig(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -198,21 +171,17 @@ func TestWindow4_NoSubstitute_TriggersTheDig(t *testing.T) {
 		t.Errorf("dig lane = %d, want %d", hold.Buried.LaneID, lane.ID)
 	}
 
-	// AND THE PLANNER ACCEPTS IT. A reshuffle result the planner then refuses
-	// would be a wait wearing a dig's clothes.
+	// And the planner accepts it: a reshuffle result the planner refuses would
+	// be a wait wearing a dig's clothes.
 	if _, pe := d.planner.planBuriedReshuffle(order, hold.Buried); pe != nil {
 		t.Fatalf("the dig this window asks for cannot be planned (%s: %s)", pe.Code, pe.Detail)
 	}
 }
 
-// TestWindow4_ReachableHeldNeedIsUntouched is the narrowness assertion, and it
-// guards the skip the fix is built on top of.
-//
-// The own-hold skip exists because the finder is owner-blind: re-resolving a need
-// the order already holds would reject its own bin and park it on the resource it
-// is holding, a self-park with no exit. The reachability question must therefore
-// change NOTHING when the answer is "still reachable" — no release, no re-resolve,
-// no rewrite.
+// TestWindow4_ReachableHeldNeedIsUntouched guards the own-hold skip the fix is
+// built on: the finder is owner-blind, so re-resolving a held need would reject
+// its own bin and self-park. When the answer is "still reachable" nothing
+// changes: no release, no re-resolve, no rewrite.
 func TestWindow4_ReachableHeldNeedIsUntouched(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -251,19 +220,12 @@ func TestWindow4_ReachableHeldNeedIsUntouched(t *testing.T) {
 	}
 }
 
-// TestWindow4_FIFOStillDigsForTheOlderBin is the other half of "recalculate", and
-// it is a property rather than a limitation.
-//
-// The recalculation does not decide which bin to source — it re-asks the group,
-// and the group answers with whatever policy the plant configured. Under FIFO
-// that policy is oldest-first INCLUDING buried ones: a buried bin older than
-// every accessible one is worth digging for, which is exactly what FIFO means and
-// is why it clears skipBuriedIfAccessible.
-//
-// So a fungible substitute does NOT automatically win. It wins when the group
-// says it should. Pinned because the tempting "fix" — prefer any reachable bin
-// here — would be a second sourcing policy living in the recalculation, silently
-// overriding the configured one for exactly the orders that had bad luck.
+// TestWindow4_FIFOStillDigsForTheOlderBin: the recalculation re-asks the
+// group, which answers with its configured policy; under FIFO that is
+// oldest-first including buried bins (skipBuriedIfAccessible is clear), so a
+// buried bin older than every accessible one is dug for, and a reachable
+// substitute does not automatically win. Preferring any reachable bin here
+// would be a second sourcing policy overriding the configured one.
 func TestWindow4_FIFOStillDigsForTheOlderBin(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

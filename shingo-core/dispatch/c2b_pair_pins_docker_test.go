@@ -11,11 +11,8 @@ import (
 	"shingocore/internal/testdb"
 )
 
-// c2b_pair_pins_docker_test.go — C2b A.2, Q7: a pair whose second create fails
-// after the first was accepted.
-//
-// Source: RULINGS-C2b-P0-2026-10-06.md §3 Q7 (a). The lifter is with the fleet
-// and is never preempted (v4 §2.7 ⚖); the return demotes alone to
+// A pair whose second create fails after the first was accepted. The lifter is
+// with the fleet and is not preempted; the return demotes alone to
 // `queued`/fleet_unavailable holding nothing, bound to its sibling, and
 // re-acquires through the hand. "Both or neither" is the hand's rule, not the
 // fleet's.
@@ -36,19 +33,16 @@ func (f *failCreateOnce) CreateOrder(req fleet.CreateOrderRequest) (fleet.Transp
 	return f.MockTrackingBackend.CreateOrder(req)
 }
 
-// At the base the return's refused create terminal-failed it as `fleet_failed`
-// (dispatchComplexToFleet → failOrderInternal), and in the engine the death rule
-// then cancelled the lifter (HandleSwapPeerTerminal): a robot already sent was
+// TestC2bPin_APairWhoseReturnIsRefusedKeepsItsLifter: the return's refused
+// create goes through the one door (DemoteAfterFleetRefusal), holding nothing
+// in the hand's sense (no claim, no confirmed row, no lane) while its paper
+// stays as pending reservations, which the retry re-confirms in its hand. The
+// lifter is never touched. Only the leader's pass runs the pair (the lower id,
+// the supply here); a second call for the return is its own retry.
+//
+// Scar: the refused create once terminal-failed the return as fleet_failed, and
+// HandleSwapPeerTerminal then cancelled the lifter: a robot already sent was
 // called back for a blip.
-//
-// WHAT "HOLDING NOTHING" MEANS HERE is the hand's: no claim, no confirmed row,
-// no lane. The return goes through the one door (DemoteAfterFleetRefusal), which
-// keeps its paper as pending reservations, a wait's soft holds (v4 §2.6); the
-// retry re-confirms them in its hand.
-//
-// THE LEADER'S PASS ONLY. The pair runs on its leader's call (the lower id, the
-// supply here); a second call for the return is the return's own retry, as a
-// solo order bound to a committed sibling.
 func TestC2bPin_APairWhoseReturnIsRefusedKeepsItsLifter(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

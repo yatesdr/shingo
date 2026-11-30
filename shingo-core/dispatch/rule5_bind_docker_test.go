@@ -15,44 +15,16 @@ import (
 	"shingocore/store/plantclaims"
 )
 
-// rule5_bind_docker_test.go — ground rule 5: a pickup takes a carrier that
-// answers what its step names; the same rule for produce and consume.
-//
-// THE SEAM IS THE BIND, findAvailableForNeed. The reserve pass
-// (reserveComplexPlan) asks it for every pickup the order holds no carrier for
-// yet, and it is the one place the pass judges what a carrier is: matchHeldToNeed
-// keeps what an earlier bind took, reservePickup refuses a carrier a live move
-// names, missPickup answers a pickup that bound nothing. Each pickup here is
-// built as the pass builds it: complexPickups over the leg's steps at the cell's
-// press, the step's part over the order's (resolvedStepPayload).
-//
-// THE THREE STEP KINDS:
-//
-//   - Lift: a pickup at the order's own process node (a removal). Whatever
-//     stands there.
-//   - Empty: an Empty-flagged pickup. A carrier with no part that is not the
-//     bare marker, which the height wanted where it is set down admits
-//     (binresolver.BindableEmpties). On a cell's own position tops & bottoms binds
-//     whatever that height (the house rule; the height's other arm is
-//     TestTopsAndBottoms_AConcreteSupplyNodeHoldingOnlyIt's).
-//   - Stock: a pickup naming the part. A carrier loaded with that part, its
-//     manifest confirmed and counted above 0 (the stock fragment's rule,
-//     helpers.BinCarriesSourceableStockSQL).
-//
-// THE ROLE IS THE CLAIM'S, AND IT CHANGES NO STEP. The bind reads no role: the
-// Edge decides which kind a role's pickup is (its steady-state on-deck pickup is
-// Empty on a produce press and names the part on a consume press; a changeover's
-// names the outgoing part on both). Both roles are asked every kind, so a bind
-// keyed on the role (a consume-only refusal) leaves the produce rows red.
-//
-// A STOCK PICKUP BINDS STOCK OF ITS PART ALONE (binresolver.StockOnly): a
-// carrier counted out, one with no part, tops & bottoms and the bare marker
-// hold it, on either role's press. It bound all four while the part-supply arm
-// judged by BinUnavailableReasonFor, which asks no count and refuses only
-// ANOTHER part: a consume press's on-deck set a part-less carrier on the press
-// while a produce pair held. The part here states no carrier rule (the zero
-// rule permits every type), so the carrier-rule arm is out of play and the
-// marker is refused as no stock, not by its type.
+// Ground rule 5 (docs/ground-rules.md, "The order layer"): a pickup takes a
+// carrier that answers what its step names, the same rule for produce and
+// consume. The seam is the bind, findAvailableForNeed, which reserveComplexPlan
+// asks for every pickup the order holds no carrier for yet (matchHeldToNeed
+// keeps an earlier bind, reservePickup refuses a carrier a live move names,
+// missPickup answers a pickup that bound nothing). Three step kinds: a lift
+// (whatever stands at the order's own process node), an empty
+// (binresolver.BindableEmpties), and stock of the part (binresolver.StockOnly:
+// loaded, confirmed, counted above 0). The bind reads no role, and both roles
+// are asked every kind, so a bind keyed on the role leaves rows red.
 func TestRule5_EveryStepKindAgainstEveryCarrierState(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

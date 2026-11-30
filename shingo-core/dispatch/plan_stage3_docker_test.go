@@ -27,11 +27,10 @@ func mkPlainOrder(t *testing.T, db interface {
 	return o
 }
 
-// TestStage3_IsStorageDropoff pins the corrected reserve predicate: it must be
-// TRUE for a standalone STOR node (the store's own destination, frequently
-// top-level and so false to a LANE/NGRP-parent test — that bare predicate would have
-// regressed C2) AND for a deep-lane LANE-child slot, and FALSE for a line/consume
-// node.
+// TestStage3_IsStorageDropoff pins the reserve predicate: true for a standalone
+// STOR node (a store's own destination, often top-level, which a LANE/NGRP
+// parent test would miss) and for a deep-lane slot, false for a line or
+// consume node.
 func TestStage3_IsStorageDropoff(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -159,11 +158,9 @@ func TestAttemptNodes_AnswerAsTheStoreDoes(t *testing.T) {
 	}
 }
 
-// TestStage3_MoveToStorageRace_ExactlyOneWins pins the ★ fix: two concurrent
-// moves to the same empty storage node now go through the node-driven reserve —
-// exactly one wins, the other must requeue. Pre-Stage-3 a move had only a
-// CheckDropoffCapacity read, so both would have dropped (the #115/#117 race the
-// store had before C2).
+// TestStage3_MoveToStorageRace_ExactlyOneWins: two concurrent moves to the same
+// empty storage node go through the node-driven reserve; exactly one wins and
+// the other requeues. A CheckDropoffCapacity read alone would let both drop.
 func TestStage3_MoveToStorageRace_ExactlyOneWins(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -191,9 +188,9 @@ func TestStage3_MoveToStorageRace_ExactlyOneWins(t *testing.T) {
 	}
 }
 
-// TestStage3_MoveVsStore_ExactlyOneWins proves the reserve is NODE-driven, not
-// type-driven: a move and a store racing for the same empty storage node — exactly
-// one wins, regardless of which type it is.
+// TestStage3_MoveVsStore_ExactlyOneWins: the reserve is node-driven, not
+// type-driven: a move and a store racing for the same empty storage node,
+// exactly one wins, whichever type it is.
 func TestStage3_MoveVsStore_ExactlyOneWins(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -224,13 +221,13 @@ func TestStage3_MoveVsStore_ExactlyOneWins(t *testing.T) {
 	}
 }
 
-// TestStage3_ALoaderWindowIsHeldAtAcquire: a loader's window is one carrier's at
-// a time, so a plain order delivering to it holds it at its acquire
+// TestStage3_ALoaderWindowIsHeldAtAcquire: a loader's window is one carrier's
+// at a time, so a plain order delivering to it holds it at its acquire
 // (holdPosition: the storage question or the loader-home read), as a storage
-// slot is held: the first of two moves to the window holds its pending slot row
-// and the second waits on the slot. A line holds nothing, as before. The window
-// is a plain node (no STOR type, no group parent), so only its home row says it
-// is a window.
+// slot is held: the first of two moves to the window holds its pending slot
+// row and the second waits on the slot. A line holds nothing. The window is a
+// plain node (no STOR type, no group parent), so only its home row says it is
+// a window.
 func TestStage3_ALoaderWindowIsHeldAtAcquire(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

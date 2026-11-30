@@ -16,36 +16,21 @@ import (
 	"shingocore/store/orders"
 )
 
-// lane_gate_fence_docker_test.go — one decider for every append.
-//
-// A gate wait's precondition is INTERNAL to Core (lane claim, robot inside, slot
-// reachable) and only the evaluator can know when it is satisfied. A station wait's
-// precondition is PHYSICAL at a station (a bin loaded, a manifest known) and only
-// the station can know. HandleOrderRelease was built for the second and predates
-// lane gating entirely; nobody scoped it when the gate arrived, so it would append
-// either.
+// One decider for every append. A gate wait's precondition is internal to Core
+// (lane claim, robot inside, slot reachable) and only the evaluator knows when
+// it holds; a station wait's precondition is physical at a station (a bin
+// loaded, a manifest known) and only the station knows. HandleOrderRelease
+// appends a station wait only.
 
-// TestGateWait_StationReleaseIsRefused drives the whole invitation and then the
-// click, because the invitation is the part that makes this reachable at all.
+// TestGateWait_StationReleaseIsRefused drives the invitation and then the
+// click: RDS reports WAITING, MapState makes it staged, Core writes it and
+// tells the station, the board renders RELEASE, and the station's OrderRelease
+// passes the `staged` precondition. The staged transition (lifecycle.MarkStaged,
+// as handleVendorStatusChange calls it) is asserted before the release is
+// sent, so a refusal on the status precondition cannot pass for the fence.
 //
-// Core does not merely fail to mark the wait — it ADVERTISES a gate wait as
-// release-ready. The robot parks on its Wait block, RDS reports WAITING, MapState
-// turns that into StatusStaged, Core writes it and pushes TypeOrderStaged to the
-// station, the board renders RELEASE, and the click comes back as an OrderRelease
-// whose `staged` precondition passes BECAUSE CORE ITSELF JUST WROTE IT. Every link
-// below is the production one; MapState is called rather than assumed so the
-// WAITING → staged step is pinned here rather than trusted.
-//
-// Vacuity (DESIGN §16 rule 7): an assertion that a station cannot pop this wait
-// also passes if the order never reached `staged` at all — the release would bounce
-// on the status precondition and prove nothing about the fence. So the staged
-// transition is asserted as a PRECONDITION before the release is sent, and it goes
-// through lifecycle.MarkStaged, which is what handleVendorStatusChange calls.
-//
-// MUTATION (verified): delete the IsGateStaged refusal in HandleOrderRelease. The
-// release then appends the [pickup, dropoff] tail and this test's own "append
-// calls = 0" assertion fires. The status precondition does not shield it — the
-// order is genuinely staged, which is the whole point of driving the invitation.
+// MUTATION: delete the IsGateStaged refusal in HandleOrderRelease; the release
+// appends the [pickup, dropoff] tail and "append calls = 0" fires.
 func TestGateWait_StationReleaseIsRefused(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -84,12 +69,10 @@ func TestGateWait_StationReleaseIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reload before staging: %v", err)
 	}
-	// BOTH transitions, because `staged` is not reachable from `dispatched`
-	// (protocol/types.go: dispatched → in_transit → staged). The robot DRIVES to
-	// the wait point — RDS RUNNING, in_transit — before it parks on the Wait block
-	// and RDS turns WAITING. Skipping the drive leaves the order in `dispatched`,
-	// where HandleOrderRelease bounces on its own status check and this test would
-	// pass without the fence existing.
+	// Both transitions: `staged` is not reachable from `dispatched`
+	// (protocol/types.go). The robot drives to the wait point (in_transit)
+	// before it parks on the Wait block; skipping the drive would let the
+	// release bounce on its own status check.
 	if err := d.lifecycle.MarkInTransit(parked, "ROBOT-1", "fleet", protocol.OrderUpdate{}); err != nil {
 		t.Fatalf("mark in_transit (the robot driving to the wait point): %v", err)
 	}
@@ -97,8 +80,8 @@ func TestGateWait_StationReleaseIsRefused(t *testing.T) {
 		t.Fatalf("mark staged (the transition handleVendorStatusChange makes): %v", err)
 	}
 
-	// PRECONDITION, not an assertion about the fence: the release must arrive at an
-	// order Core genuinely advertised, or the refusal below proves nothing.
+	// Precondition, not an assertion about the fence: the release must arrive
+	// at an order Core advertised.
 	advertised, err := db.GetOrder(order.ID)
 	if err != nil {
 		t.Fatalf("reload after staging: %v", err)
@@ -118,7 +101,7 @@ func TestGateWait_StationReleaseIsRefused(t *testing.T) {
 	env := d.syntheticEnvelope(advertised.StationUID)
 	d.HandleOrderRelease(env, &protocol.OrderRelease{OrderUUID: advertised.EdgeUUID})
 
-	// THE ASSERTION. Nobody but the evaluator advances a gate wait.
+	// The assertion: nobody but the evaluator advances a gate wait.
 	if n := len(backend.ReleaseCalls()); n != 0 {
 		t.Fatalf("append calls after the station release = %d, want 0 — a station popped a wait whose "+
 			"precondition is a lane it cannot see. The robot enters a lane Core has not cleared", n)
@@ -144,24 +127,14 @@ func TestGateWait_StationReleaseIsRefused(t *testing.T) {
 	}
 }
 
-// TestStationWait_ReleaseStillWorks is the other half, and it is what stops the
-// fence from being "HandleOrderRelease never appends".
+// TestStationWait_ReleaseStillWorks is the other half: a coordinated order's
+// waits are station waits (its plan is Edge-authored and its preconditions are
+// physical at the station), so the fence does not touch it. IsGateStaged reads
+// the wait, which is unstamped on an Edge-authored plan
+// (lane_gate_wait_kind_docker_test.go holds a plan with both).
 //
-// A coordinated order's waits are STATION waits — its plan is Edge-authored and its
-// preconditions are physical at the station, so the fence must not touch it.
-//
-// It used to say IsGateStaged returns false here "by its first clause
-// (`!order.Coordinated`)". That clause is gone: the answer now comes from the WAIT,
-// which is unstamped on an Edge-authored plan and therefore an operator wait. The
-// assertion is unchanged and the reason is better — this order is not exempt
-// because of what KIND of order it is, but because of whose wait it is parked at.
-// See lane_gate_wait_kind_docker_test.go for the plan that holds both.
-//
-// MUTATION (verified): widen the fence from IsGateStaged(order) to
-// `order.StepsJSON != ""`. This test's "append calls = 1" assertion fires, because
-// every coordinated order carries steps — which is exactly the over-broad predicate
-// worth guarding against, since steps-presence has been mistaken for provenance in
-// this codebase before (the v46 coordinated backfill).
+// MUTATION: widen the fence from IsGateStaged(order) to `order.StepsJSON != ""`;
+// "append calls = 1" fires, since every coordinated order carries steps.
 func TestStationWait_ReleaseStillWorks(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -208,30 +181,14 @@ func TestStationWait_ReleaseStillWorks(t *testing.T) {
 }
 
 // TestGateTail_StaleStructDoesNotDoubleAppend pins the durable half of the
-// valve/evaluator guard.
+// valve/evaluator guard: the two serialize on one per-lane key, and the one
+// that waited learns what the other did only by a reload. An in-memory order
+// says wait_index 0 while the row says 1; appending on the stale struct is a
+// duplicate tail (SEER rejects duplicate block ids). It is not raced: the
+// per-lane mutex is not reentrant, so a deterministic red would deadlock.
 //
-// The valve and the evaluator are the same decision at two moments, and they now
-// serialize on one per-lane key. The mutex alone does not close the window:
-// whichever of the two waits on it still has to notice what the other did WHILE it
-// waited, and only a reload can tell it. The evaluator's callers reload; the valve
-// held the struct it had just built and never looked again.
-//
-// This drives that state directly rather than racing for it. An in-memory order
-// says wait_index 0 — exactly what the valve carries — while the durable row says
-// 1, which is what an evaluator pass that won the race would have left behind.
-// Appending on the strength of the stale struct is a duplicate tail, and duplicate
-// block ids are the one thing SEER rejects outright.
-//
-// WHAT THIS DOES NOT PROVE, stated plainly: that the interleaving is reachable in
-// production. A deterministic red for that would have to re-enter the evaluator
-// from inside the valve's own append, which the per-lane mutex — not reentrant —
-// turns into a deadlock rather than a double append, so the test would hang rather
-// than fail. The window was closed on the structural argument (both writers, one
-// key, one reload) and this pins the reload half of it.
-//
-// MUTATION (verified): delete the reload guard at the top of appendGateTail. The
-// append then goes out on the stale struct and this test's own append-count
-// assertion fires.
+// MUTATION: delete the reload guard at the top of appendGateTail; the append
+// goes out on the stale struct and the append-count assertion fires.
 func TestGateTail_StaleStructDoesNotDoubleAppend(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -290,10 +247,9 @@ func TestGateTail_StaleStructDoesNotDoubleAppend(t *testing.T) {
 }
 
 // onlyOrderError pulls the single order.error reply out of the outbox and
-// returns its payload. Fatal on none or more than one, because both are answers
-// this file cares about: the refusal must SPEAK (a silent drop leaves the Edge
-// row staged forever with no chip and no retry affordance), and it must speak
-// once.
+// returns its payload. Fatal on none or more than one: the refusal must
+// speak (a silent drop leaves the Edge row staged with no chip and no
+// retry), and speak once.
 func onlyOrderError(t *testing.T, db *store.DB) protocol.OrderError {
 	t.Helper()
 	msgs, err := db.ListPendingOutbox(50)
@@ -322,49 +278,15 @@ func onlyOrderError(t *testing.T, db *store.DB) protocol.OrderError {
 	return found[0]
 }
 
-// TestGateWait_StationReleaseIsRefusedAsInvalidState pins the WIRE half of the
-// fence, which is a different property from the append half above and fails
-// independently of it.
+// TestGateWait_StationReleaseIsRefusedAsInvalidState pins the wire half: the
+// refusal is an order.error coded "invalid_state", one of the Edge
+// HandleOrderError's two non-terminal arms (with `manifest_sync_failed`); any
+// other code terminalizes the Edge row while Core holds a robot at a gate. The
+// code is a literal on both sides, so this test holds it; the detail, shown to
+// the operator, is asserted loosely ("waiting on a lane").
 //
-// TestGateWait_StationReleaseIsRefused proves Core does not append. It says
-// nothing about what Core says back, and the reply is load-bearing: Edge routes
-// an order.error BY CODE (shingo-edge/messaging/edge_handler.go HandleOrderError)
-// and there are exactly two non-terminal arms — `manifest_sync_failed` and
-// `invalid_state`. Everything else falls through to HandleDispatchReply with
-// ReplyError, which terminalizes the Edge row.
-//
-// So the two halves of a correct refusal are independent, and the second one is
-// the one with a floor incident behind it:
-//
-//   - Core must not append          — the lane stays safe
-//   - Edge must not terminalize     — the operator's row survives, gets a
-//     "release error" chip, and the evaluator's later release still lands on a
-//     live mirror
-//
-// Swap the code here for anything terminal and the append assertions above stay
-// green while the Edge row dies: Core's order sails on holding a robot at a
-// gate, Edge shows it failed, and the two disagree until the next Edge restart.
-// That is the ALN_003 divergence (Springfield 2026-06-12) arriving through a
-// different door — which is why complex_release.go's fence carries a paragraph
-// about the code and why this test exists to hold it there.
-//
-// THE CODE IS MATCHED AS A LITERAL ON BOTH SIDES. There is no shared constant
-// for it — Core writes "invalid_state" and Edge compares against
-// "invalid_state" — so a rename cannot be caught by the compiler, and a test
-// that asserts the literal is the only thing standing where a type would be.
-// Stated rather than fixed: minting the constant is a protocol change and a
-// wider blast radius than this row.
-//
-// The wording is asserted too, loosely (a substring), because the detail is what
-// Edge prefixes with "Core rejected the release: " and shows the operator. A
-// refusal that says only "invalid state" tells them nothing about why their
-// button did nothing; "waiting on a lane" tells them to stop pressing it.
-//
-// MUTATION (verified): change the fence's sendError code in complex_release.go
-// from "invalid_state" to any other string ("gate_refused"). This test's code
-// assertion fires. TestGateWait_StationReleaseIsRefused stays GREEN — it counts
-// appends, and the mutation does not add one — which is exactly the gap this
-// test fills.
+// MUTATION: change the fence's sendError code in complex_release.go from
+// "invalid_state"; the code assertion fires and the append test stays green.
 func TestGateWait_StationReleaseIsRefusedAsInvalidState(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -407,10 +329,9 @@ func TestGateWait_StationReleaseIsRefusedAsInvalidState(t *testing.T) {
 		t.Fatalf("reload after staging: %v", err)
 	}
 
-	// PRECONDITION. Without a genuinely staged, genuinely gate-staged order the
-	// release bounces on the STATUS precondition further up HandleOrderRelease —
-	// which also replies invalid_state, so this test would pass on the wrong
-	// refusal and prove nothing about the fence.
+	// Precondition: without a staged, gate-staged order the release bounces on
+	// the status precondition, which also replies invalid_state, and this test
+	// would pass on the wrong refusal.
 	if advertised.Status != protocol.StatusStaged {
 		t.Fatalf("order status = %s, want staged", advertised.Status)
 	}

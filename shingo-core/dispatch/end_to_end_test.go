@@ -1,21 +1,11 @@
 //go:build docker
 
-// End-to-end dispatch tests.
-//
-// This file was previously integration_test.go. Renamed because
-// "integration" suggested these tests only verified multi-component
-// wiring, when in fact most of them drive the dispatcher through a
-// complete order lifecycle against a live Postgres (via testdb) and
-// validate behavior that is the single system's responsibility:
-// retrieve/move/store/cancel/redirect lifecycles, synthetic-node
-// resolution (NGRP + dot notation), buried-bin reshuffle planning,
-// fleet-failure recovery, priority handling, bin tracking, ingest,
-// same-node guards. These exercise the dispatch state machine end-
-// to-end — not two subsystems interacting — hence the rename.
-//
-// All tests in this file require a live Postgres. They are gated by
-// the //go:build docker tag on the test files in this package; run
-// with: go test -tags=docker ./shingo-core/dispatch/...
+// End-to-end dispatch tests: each drives the dispatcher through a complete
+// order lifecycle against a live Postgres (testdb): retrieve, move, store,
+// cancel and redirect lifecycles, synthetic-node resolution (NGRP and dot
+// notation), buried-bin reshuffle planning, fleet-failure recovery, priority,
+// bin tracking, ingest and same-node guards. Every test here needs the docker
+// tag: go test -tags=docker ./shingo-core/dispatch/...
 package dispatch
 
 import (
@@ -107,9 +97,8 @@ func TestDispatcher_RetrieveOrder_FullLifecycle(t *testing.T) {
 		t.Error("completed at should be set")
 	}
 
-	// After the order completes, the claim is RELEASED (TerminalizeOrder on the
-	// confirmed transition / the delivery-release rule). A claim persisting here was the
-	// leak the terminal chokepoint closed — so assert it's gone, not held.
+	// After the order completes, the claim is released (TerminalizeOrder on the
+	// confirmed transition), so assert it is gone, not held.
 	completedBin, err := db.GetBin(bin.ID)
 	if err != nil {
 		t.Fatalf("get bin: %v", err)
@@ -165,20 +154,15 @@ func TestDispatcher_MoveOrder_FullLifecycle(t *testing.T) {
 	}
 }
 
-// TestDispatcher_MoveOrder_QueuesOnSaturatedNGRP pins the loader/unloader
-// outbound fix. When a manual_swap loader finishes its cycle, the L2
-// "filled bin → outbound supermarket" move targets a node group. If every
-// slot in that group is full, intake (CreateInboundOrder) used to eagerly
-// resolve the group and hard-fail with "cannot resolve synthetic node ...:
-// no available slot in node group X" — surfacing as a red error toast on the
-// Market Bin Loader HMI (plant SNF2 / SMN_001 / AMR Supermarket #1427). The
-// order was never created at Core, so nothing retried when a slot freed.
+// TestDispatcher_MoveOrder_QueuesOnSaturatedNGRP: a loader's filled-bin move to
+// an outbound node group whose every slot is full is created against the group
+// and parked `queued` by CheckDropoffCapacity, and the scanner replays it when a
+// slot opens (PlanMove resolves a concrete child at dispatch). The operator's
+// action does not fail. The complex twin is
+// TestDispatcher_ComplexOrder_QueuesOnSaturatedNGRP.
 //
-// With the fix, a capacity-shaped resolution failure no longer fails the
-// operator's action: the order is created against the group and parked in
-// `queued` by CheckDropoffCapacity; the scanner replays it when a slot opens
-// (planMove resolves a concrete child at dispatch time). Mirrors the
-// complex-order contract pinned by TestDispatcher_ComplexOrder_QueuesOnSaturatedNGRP.
+// Scar: intake once resolved the group eagerly and hard-failed, a red toast on
+// the Market Bin Loader HMI, with no order at Core to retry.
 func TestDispatcher_MoveOrder_QueuesOnSaturatedNGRP(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -208,10 +192,9 @@ func TestDispatcher_MoveOrder_QueuesOnSaturatedNGRP(t *testing.T) {
 
 	backend := testdb.NewTrackingBackend()
 	d, emitter := newTestDispatcher(t, db, backend)
-	// The freed-slot re-submit below relies on planMove resolving the synthetic
-	// dest NGRP to a concrete child. That gate is `s.resolver != nil`, but
-	// newTestDispatcher wires resolver=nil — leaving the delivery node stuck at
-	// the group name. Wire a real resolver, mirroring TestDispatcher_MoveOrder_NGRPSource.
+	// The freed-slot re-submit relies on PlanMove resolving the group to a
+	// concrete child, which needs a resolver; newTestDispatcher wires none, so
+	// wire a real one, as TestDispatcher_MoveOrder_NGRPSource does.
 	resolver := &DefaultResolver{DB: db, DebugLog: d.dbg}
 	d = NewDispatcher(db, backend, emitter, "core", "shingo.dispatch", resolver)
 	env := testEnvelope()
@@ -267,20 +250,14 @@ func TestDispatcher_MoveOrder_QueuesOnSaturatedNGRP(t *testing.T) {
 	}
 }
 
-// TestDispatcher_ComplexOrder_QueuesOnSaturatedNGRP pins the
-// Round-3 follow-up to Item C. Two-robot swap pairs construct each
-// leg as a complex order with multi-step pickup/dropoff. Pre-fix,
-// when the dropoff NGRP was saturated at intake the resolver
-// returned "no available slot in node group X" and
-// HandleComplexOrderRequest sent a resolution_failed error to Edge
-// — the order was never created at Core, no retry path. Stephen's
-// reproducer: two-robot swap supply dispatched, supermarket full,
-// evac leg failed at intake instead of queueing.
+// TestDispatcher_ComplexOrder_QueuesOnSaturatedNGRP: a two-robot swap leg whose
+// dropoff node group is saturated at intake is created `queued` with the
+// resolver's message as its cause, and dispatches once a slot opens, since
+// DispatchPreparedComplex re-resolves on each scanner tick.
 //
-// With this fix, the order is created with status=queued and
-// queue_reason=the resolver message. DispatchPreparedComplex
-// re-resolves on each scanner tick; when a slot opens up the order
-// dispatches cleanly.
+// Scar: intake once sent a resolution_failed error to the Edge with no order
+// at Core and no retry: a supply dispatched, the supermarket was full, and the
+// evac leg failed at intake instead of queueing.
 func TestDispatcher_ComplexOrder_QueuesOnSaturatedNGRP(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -326,8 +303,7 @@ func TestDispatcher_ComplexOrder_QueuesOnSaturatedNGRP(t *testing.T) {
 		},
 	})
 
-	// Round-3 follow-up: the order must exist at Core in queued state,
-	// not have been rejected via sendError.
+	// The order exists at Core, queued, not rejected via sendError.
 	if len(emitter.failed) > 0 {
 		t.Fatalf("complex order should not have hit failed path; got: %+v", emitter.failed)
 	}
@@ -335,8 +311,8 @@ func TestDispatcher_ComplexOrder_QueuesOnSaturatedNGRP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get order: %v — capacity-shaped resolution failure should create the order waiting, not reject it", err)
 	}
-	// Parked at the door: the intake already knows it waits, so it is `queued`
-	// with its cause (C1).
+	// Parked at the door: the intake knows it waits, so it is `queued` with its
+	// cause.
 	if order.Status != StatusQueued {
 		t.Errorf("status = %q, want %q (capacity-blocked complex order must wait, not fail)", order.Status, StatusQueued)
 	}
@@ -353,10 +329,9 @@ func TestDispatcher_ComplexOrder_QueuesOnSaturatedNGRP(t *testing.T) {
 	if !strings.Contains(order.QueueReason, "Waiting for a slot at") {
 		t.Errorf("queue_reason = %q, want the generated slot-wait sentence", order.QueueReason)
 	}
-	// Field-notes Note 8 regression: complex orders historically persisted
-	// payload_code="" because complex_dispatch.go didn't assign PayloadCode
-	// in the order struct literal. Downstream this disabled the payload-
-	// mismatch guard in binresolver and let wrong-family bins be claimed.
+	// Complex orders persist their payload_code: an empty one disables the
+	// payload-mismatch guard in binresolver and lets wrong-family bins be
+	// claimed.
 	if order.PayloadCode != bp.Code {
 		t.Errorf("payload_code = %q, want %q (Note 8 regression: complex order PayloadCode must persist)", order.PayloadCode, bp.Code)
 	}
@@ -902,8 +877,8 @@ func TestRetrieveEmpty_BuriedTriggersReshuffle(t *testing.T) {
 
 	o := testdb.RequireOrder(t, db, "tc41-empty-1")
 
-	// Before the fix: order would go to "dispatched" targeting an unreachable slot.
-	// After the fix: order should go to "reshuffling" (compound reshuffle planned).
+	// The order goes to "reshuffling" (a compound reshuffle planned), not to
+	// "dispatched" at an unreachable slot.
 	if o.Status == StatusDispatched {
 		t.Errorf("order dispatched directly — buried empty was NOT detected (pre-fix behavior)")
 	}
@@ -924,18 +899,12 @@ func TestRetrieveEmpty_BuriedTriggersReshuffle(t *testing.T) {
 	}
 }
 
-// TestComplex_BuriedSourceTriggersReshuffle exercises the full
-// complex-order buried-bin reshuffle path: an intake with an NGRP
-// pickup that resolves to a buried bin should create the parent at
-// Reshuffling, schedule a compound, and arrange for the parent to
-// resume to Queued once the compound completes.
-//
-// Mirrors TestRetrieveEmpty_BuriedTriggersReshuffle but routes
-// through HandleComplexOrderRequest instead of HandleOrderRequest.
-// The test stops short of running the compound to completion (which
-// would require simulating the full fleet pipeline) — it asserts the
-// invariants up to and including the compound being scheduled with
-// the right shape.
+// TestComplex_BuriedSourceTriggersReshuffle exercises the complex-order
+// buried-bin path: an intake with an NGRP pickup that resolves to a buried bin
+// creates the parent at Reshuffling, schedules a compound, and arranges for
+// the parent to resume once the compound completes. It mirrors
+// TestRetrieveEmpty_BuriedTriggersReshuffle through HandleComplexOrderRequest
+// and asserts up to the compound being scheduled with the right shape.
 func TestComplex_BuriedSourceTriggersReshuffle(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1020,40 +989,26 @@ func TestComplex_BuriedSourceTriggersReshuffle(t *testing.T) {
 	if o.Status == StatusFailed {
 		t.Fatalf("complex order terminal-failed at intake — pre-fix behavior (expected to be waiting)")
 	}
-	// THE DEMAND BECOMES THE DIG (§R.91), and this assertion has been written both
-	// ways round. Its previous text: "THE DEMAND DOES NOT MOVE, and that inversion
-	// is the A batch. This used to assert `reshuffling`, because the demand WAS
-	// the dig ... Under the two-shape ruling a dig is a service to the lane, so
-	// the demand never leaves the acquiring set — it stays `queued`, carrying the
-	// cause, and is re-driven by the ordinary scanner when the lane opens."
-	//
-	// The excursion is restored: demand that creates a dig becomes its parent. It
-	// comes back through ResumeCompound — the path that was never deleted —
-	// because it carries StepsJSON and still owes its own pickup.
+	// The demand that creates a dig becomes its parent, and comes back through
+	// ResumeCompound, because it carries StepsJSON and still owes its own pickup.
 	if o.Status != StatusReshuffling {
 		t.Errorf("parent status = %q, want %q — the demand owns the excavation it caused",
 			o.Status, StatusReshuffling)
 	}
-	// Field-notes Note 8 regression: the buried-intake path used to construct
-	// its own complex order struct literal, and had to persist PayloadCode the
-	// same as the main path. It no longer builds its own — complex intake makes
-	// the row for both — so this now guards that the buried arm still REACHES
-	// the shared create rather than that a second literal was kept in step.
+	// The buried arm reaches complex intake's shared create, which persists
+	// PayloadCode for both paths.
 	if o.PayloadCode != bp.Code {
 		t.Errorf("payload_code = %q, want %q (buried parent must carry the request's payload)", o.PayloadCode, bp.Code)
 	}
-	// Same guard, on the demand grain. A complex order that happens to arrive on
-	// a buried bin must not lose its origin — that bucket would fill in
-	// proportion to how full the lanes are, i.e. worst exactly when the demand
-	// surface matters most. This is the front-door half of the claim; the
-	// derivative half (children inherit) is in demand_origin_stamp_docker_test.
+	// Same guard, on the demand grain: a complex order arriving on a buried bin
+	// keeps its origin (demand_origin_stamp_docker_test.go holds the children's
+	// half).
 	if o.OriginID != "6ba7b810-9dad-11d1-80b4-00c04fd430c8" || o.OriginClass != protocol.OriginClassAttached {
 		t.Errorf("buried parent origin = (%q, %q), want (%q, %q)",
 			o.OriginID, o.OriginClass, "6ba7b810-9dad-11d1-80b4-00c04fd430c8", protocol.OriginClassAttached)
 	}
-	// A parent parked because its bin is buried has to say so. The reshuffle
-	// dispatched here, so none of the contention arms fired — this is the
-	// ordinary burial, which is exactly the case that used to record nothing.
+	// A parent parked because its bin is buried says so, though the reshuffle
+	// dispatched here and no contention arm fired.
 	if o.QueueCode != string(protocol.QueueStorageRearranging) {
 		t.Errorf("queue_code = %q, want %q — the blank does not stay on the row, it is copied into order history on the resume",
 			o.QueueCode, protocol.QueueStorageRearranging)
@@ -1070,9 +1025,8 @@ func TestComplex_BuriedSourceTriggersReshuffle(t *testing.T) {
 	if len(children) != 2 {
 		t.Errorf("compound children = %d, want 2 (two blockers, expose mode)", len(children))
 	}
-	// EVERY LEG HANGS OFF THE DIG, AND NONE OFF THE DEMAND. The second half is the
-	// one worth asserting: it is what "the demand was not consumed" looks like in
-	// the orders table, and it is the shape a regression would break first.
+	// Every leg hangs off the dig and none off the demand: the second half is
+	// what "the demand was not consumed" looks like in the orders table.
 	dig := laneClearFor(t, db, o)
 	for _, c := range children {
 		if c.ParentOrderID == nil || *c.ParentOrderID != dig.ID {
@@ -1085,8 +1039,8 @@ func TestComplex_BuriedSourceTriggersReshuffle(t *testing.T) {
 		t.Error("the demand owns no children — it did not take the excavation, so nothing is digging " +
 			"for it")
 	}
-	// And the dig carries the demand's episode, which is the whole link between
-	// them now that there is no requester pointer (PLAN §R.40).
+	// And the dig carries the demand's episode, the whole link between them
+	// (there is no requester pointer).
 	if dig.OriginID != o.OriginID || dig.OriginClass != o.OriginClass {
 		t.Errorf("dig origin = (%q, %q), want the demand's (%q, %q) — the cost of digging belongs to "+
 			"the episode that caused it", dig.OriginID, dig.OriginClass, o.OriginID, o.OriginClass)
@@ -1173,13 +1127,8 @@ func TestDispatcher_FleetFailure(t *testing.T) {
 	})
 	dispatchSimpleViaScanner(t, d, db, "fleet-fail-1")
 
-	// Received, then PARKED — not failed.
-	//
-	// This asserted a fleet_failed terminal for as long as DispatchDirect
-	// terminalized on a refused create. It cannot: the fleet being unavailable is
-	// congestion, the scanner's rollback exists to wait it out, and that rollback
-	// was unreachable while the order was already terminal. What the plant sees
-	// now is an order holding its place until the robot system answers.
+	// Received, then parked, not failed: the fleet being unavailable is
+	// congestion, and the order holds its place until the robot system answers.
 	if len(emitter.received) != 1 {
 		t.Fatalf("received events = %d, want 1", len(emitter.received))
 	}
@@ -1187,7 +1136,7 @@ func TestDispatcher_FleetFailure(t *testing.T) {
 		t.Fatalf("failed events = %d, want 0 — a fleet refusal must not terminate demand", len(emitter.failed))
 	}
 
-	// (C1: the scanner parks a refusal `dispatched → queued` under fleet_unavailable.)
+	// The scanner parks a refusal `dispatched → queued` under fleet_unavailable.
 	testdb.AssertOrderStatus(t, db, "fleet-fail-1", StatusQueued)
 
 	// The bin is released either way, and that half is unchanged: the robot never
@@ -1538,12 +1487,11 @@ func TestDispatcher_MoveOrder_NGRPSource_NoBin(t *testing.T) {
 // with an NGRP source where the only matching bin is buried behind blockers
 // takes the reshuffle path rather than silently dispatching without a bin claim.
 //
-// Two halves, because the reshuffle is planned in two places' worth of code now:
-// intake names the burial and queues (planning_service.go parkBuried), and the
-// fulfillment scanner plans the dig behind its own dropoff gate under scanMu
-// (Dispatcher.PlanBuriedReshuffle, the arm tryFulfill takes). This package has
-// no scanner, so the second half calls that arm directly — exactly what a scan
-// does with the finder's OutcomeReshuffle.
+// Two halves: intake names the burial and queues (planning_service.go), and
+// the fulfillment scanner plans the dig behind its own dropoff gate under
+// scanMu (Dispatcher.PlanBuriedReshuffle, the arm tryFulfill takes). This
+// package has no scanner, so the second half calls that arm directly, as a
+// scan does with the finder's OutcomeReshuffle.
 func TestDispatcher_MoveOrder_NGRPSource_BuriedBin(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1569,8 +1517,8 @@ func TestDispatcher_MoveOrder_NGRPSource_BuriedBin(t *testing.T) {
 		Quantity:     1.0,
 	})
 
-	// The door hands a buried pick to its one acquire, which plans the dig (C1).
-	// No acquirer is wired here, so the order stays `pending` with no cause, in the
+	// The door hands a buried pick to its one acquire, which plans the dig. No
+	// acquirer is wired here, so the order stays `pending` with no cause, in the
 	// scanner's population, and the dig is planned below by hand.
 	order := testdb.RequireOrder(t, db, "move-buried-1")
 	if order.Status != StatusPending || order.QueueCause != "" {
@@ -1597,8 +1545,9 @@ func TestDispatcher_MoveOrder_NGRPSource_BuriedBin(t *testing.T) {
 	}
 }
 
-// Bug: 2026-04-13 — planMove() (since replaced by planTransport) did not guard against same-node moves,
-// which would dispatch a physically impossible fleet transport.
+// TestDispatcher_MoveOrder_SameNode: a move whose source and destination are
+// the same node is refused (codeSameNode), never dispatched as a physically
+// impossible fleet transport.
 func TestDispatcher_MoveOrder_SameNode(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1629,19 +1578,15 @@ func TestDispatcher_MoveOrder_SameNode(t *testing.T) {
 	}
 }
 
-// TestDispatcher_ComplexOrder_AWaitAtAGroupHoldsWhereItsPickupLifts pins the
-// owner's ruling of 2026-11-28 (a 2-Robot Swap with No staging fed from a
-// group): a station wait at a node group followed by a pickup at the same group
-// takes the pickup's slot, found once by the pickup's own rules, so the robot
-// waits at the member it then lifts at: on a produce line an empty, on a
-// consume line stock of the part the pickup names. A wait at a plain node, a
-// wait whose pickup is elsewhere and a pickup at a group with no wait before it
-// keep their answers.
-//
-// Each row is a supply leg sent through complex intake and one scan pass, then
-// read three ways: the plan Core stores, the blocks the fleet is first sent
-// (the wait's block is where the robot stands until the release) and the bin
-// the order claims.
+// TestDispatcher_ComplexOrder_AWaitAtAGroupHoldsWhereItsPickupLifts: a station
+// wait at a node group followed by a pickup at the same group takes the
+// pickup's slot, found once by the pickup's own rules, so the robot waits at
+// the member it then lifts at (on a produce line an empty, on a consume line
+// stock of the pickup's part); a 2-Robot Swap with no staging fed from a group
+// is the shape. A wait at a plain node, a wait whose pickup is elsewhere and a
+// pickup at a group with no wait before it keep their answers. Each row is
+// read three ways: the stored plan, the blocks the fleet is first sent, and
+// the bin the order claims.
 func TestDispatcher_ComplexOrder_AWaitAtAGroupHoldsWhereItsPickupLifts(t *testing.T) {
 	t.Parallel()
 	wait, pick, drop := gwWait, prPick, prDrop
@@ -1744,12 +1689,10 @@ func TestDispatcher_ComplexOrder_AWaitAtAGroupHoldsWhereItsPickupLifts(t *testin
 // one.
 //
 //   - produce: no empty in the market at intake. The order waits for what its
-//     pickup waits for, an empty (it used to wait for a full of its part, which
-//     an empties market never holds); when one comes, both steps go to it.
+//     pickup waits for, an empty; when one comes, both steps go to it.
 //   - consume: a pair's supply chose the oldest full while it waited for its
 //     partner, and that bin leaves. The pass that makes the pickup's choice
-//     again (asIntent) moves the wait with it; it used to send the robot to
-//     stand where the bin had been and lift at the next one.
+//     again (asIntent) moves the wait with it.
 func TestDispatcher_ComplexOrder_AWaitAtAGroupMovesWithItsPickup(t *testing.T) {
 	t.Parallel()
 	t.Run("produce: an empty comes to a market that had none", func(t *testing.T) {
@@ -1811,19 +1754,16 @@ func TestDispatcher_ComplexOrder_AWaitAtAGroupMovesWithItsPickup(t *testing.T) {
 	})
 }
 
-// TestDispatcher_ComplexOrder_AWaitInALaneIsGatedAsItsEntry is the owner's rule
-// for a wait at a group whose bin stands in a lane (2026-11-28, "I want lanes
-// to work"): the wait goes under the bin it is to take to the line, and a
-// station wait followed by a pickup at the same slot is ONE lane entry. So the
-// lane's gate goes in front of the station wait: the robot stands at the
-// group's waiting spot until the lane is clear, then drives in and waits under
-// the bin for the operator's release, then lifts and leaves.
-//
-// Read end to end, both roles, the bin at the lane's mouth: the plan as stored
-// (gate, station wait, pickup, line), the create (the waiting spot only, so it
-// declares no lane and the send goes), the gate's append (the station wait in
-// the lane, with the lane's row taken), the release's append (the pickup and the
-// line), and the lift giving the lane back.
+// TestDispatcher_ComplexOrder_AWaitInALaneIsGatedAsItsEntry: a wait at a group
+// whose bin stands in a lane goes under the bin it is to take to the line, and
+// a station wait followed by a pickup at the same slot is one lane entry, so
+// the lane's gate goes in front of the station wait: the robot stands at the
+// group's waiting spot until the lane is clear, drives in, waits under the bin
+// for the operator's release, then lifts and leaves. Read end to end, both
+// roles, the bin at the lane's mouth: the stored plan, the create (the waiting
+// spot only), the gate's append (the station wait in the lane, the lane's row
+// taken), the release's append (the pickup and the line), and the lift giving
+// the lane back.
 func TestDispatcher_ComplexOrder_AWaitInALaneIsGatedAsItsEntry(t *testing.T) {
 	t.Parallel()
 	for i, r := range []struct {

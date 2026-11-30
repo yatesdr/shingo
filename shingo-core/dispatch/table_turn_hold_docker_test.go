@@ -20,10 +20,10 @@ import (
 	"shingocore/store/orders"
 )
 
-// table_turn_hold_docker_test.go — the table turn's hold on a swap's lift
-// (PLAN §5 phase 3), against a real database. The fleet is the mock backend
-// (its turner records each TurnTable) and the robot is a fake status reader
-// the test turns by hand, which is what the robot poll hands the re-driver.
+// The table turn's hold on a swap's lift, against a real database. The fleet is
+// the mock backend (its turner records each TurnTable) and the robot is a fake
+// status reader the test turns by hand, which is what the robot poll hands the
+// re-driver.
 
 const (
 	ttVehicle = "AMR-05"

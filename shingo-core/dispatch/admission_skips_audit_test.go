@@ -7,33 +7,19 @@ import (
 	"testing"
 )
 
-// admission_skips_audit_test.go — C4's standing guard on the skip set.
-//
-// The audit rule in admission.go: a caller may skip a physical question ONLY IF
-// that question is answered elsewhere on its path, AT A NAMED SYMBOL, and only
-// if the refusal it would otherwise make has a named releaser. A skip that names
-// none dies.
-//
-// That rule is enforced by review, which is exactly the kind of enforcement that
-// stops happening. These two tests make the cheap half structural: the SHAPE of
-// the set, and the presence of a justification beside every value that sets a
-// skip. Whether a cited symbol really answers the question is still a human call —
-// no test can make that one — but a skip added without any citation at all now
-// fails the build.
+// A caller may skip a physical admission question only if it is answered
+// elsewhere on the caller's path, named in the skip set's doc, and the refusal
+// it would otherwise make has a named releaser (admission.go). These tests
+// make the cheap half structural: the shape of admissionSkips, and a
+// justification beside every skip set. Whether a cited site really answers the
+// question is a reviewer's call.
 
-// TestAdmissionSkips_OnlyConditionalSkipIsOccupancyWhenGated pins C4's
-// conclusion.
-//
-// Two fields, and they are different KINDS of thing. reachability is a claim
-// about what the CALLER already knows (the finder answered it). entryWhenGated
-// is a claim about the LANE — the only skip whose effect depends on state read at
-// decision time, which is why it is the only one that may be conditional.
-//
-// A third field is the thing to think twice about: the unconditional occupancy
-// skip had a field and no setter for a whole branch, which meant the one skip the
-// unification exists to make unavailable was still on offer to the next caller,
-// with no audit line for them to write. Adding a field here means adding a way to
-// not ask a physical question; the test says so out loud.
+// TestAdmissionSkips_OnlyConditionalSkipIsOccupancyWhenGated pins admissionSkips'
+// fields to reachability and entryWhenGated. reachability is a claim about what
+// the caller knows (the finder answered it); entryWhenGated is a claim about
+// the lane, the only skip whose effect depends on state read at decision time,
+// so the only conditional one. A new field is a new way not to ask a physical
+// question, so changing this list is deliberate.
 func TestAdmissionSkips_OnlyConditionalSkipIsOccupancyWhenGated(t *testing.T) {
 	t.Parallel()
 
@@ -59,13 +45,10 @@ func TestAdmissionSkips_OnlyConditionalSkipIsOccupancyWhenGated(t *testing.T) {
 	}
 }
 
-// TestAdmissionSkips_EverySetHasItsJustification checks that each declared skip
-// set carries prose naming what answers the questions it does not ask.
-//
-// It reads the source rather than the values, because the thing under audit IS
-// the prose: the values are three words and the justification is the work. A set
-// declared with no comment block above it is the failure mode — a skip nobody
-// had to explain.
+// TestAdmissionSkips_EverySetHasItsJustification reads admission.go's source:
+// each declared skip set's contiguous // doc block names the question it skips
+// and cites where it is answered (a file or a function). The prose is what is
+// audited; a set with no doc block is a skip nobody had to explain.
 func TestAdmissionSkips_EverySetHasItsJustification(t *testing.T) {
 	t.Parallel()
 
@@ -98,8 +81,8 @@ func TestAdmissionSkips_EverySetHasItsJustification(t *testing.T) {
 			t.Errorf("%s's justification never mentions %q, which is the question it turns off",
 				name, mustMention)
 		}
-		// A justification that cites nothing is a claim, not an answer. Every real
-		// one in this file points at a file, a function, or both.
+		// A justification cites where the question is answered: a file (".go") or
+		// a function ("()").
 		if !strings.Contains(doc, ".go") && !strings.Contains(doc, "()") {
 			t.Errorf("%s's justification cites no file or function — it has to name WHERE the skipped question "+
 				"is answered, not assert that it is", name)

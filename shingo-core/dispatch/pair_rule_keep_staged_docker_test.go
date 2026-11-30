@@ -12,46 +12,24 @@ import (
 	"shingocore/store/payloads"
 )
 
-// pair_rule_keep_staged_docker_test.go — census 31: a supply that empties a
-// staging node and refills it, the shape the step-aware occupancy fix is pinned
-// on (binsAtStep). Helpers are pair_rule_helpers_docker_test.go's.
+// A supply that empties a staging node and refills it, the shape the
+// step-aware occupancy (binsAtStep) is pinned on. Helpers are
+// pair_rule_helpers_docker_test.go's.
 
-// ── census 31: the clear-and-restage pair ────────────────────────────────────
+// ── the clear-and-restage pair ───────────────────────────────────────────────
 
-// TestPairRule_KeepStagedCombinedPairIsOneJob is census 31: a supply that
-// collects the bin standing on inbound staging, returns it to the market, fetches
-// a new carrier, stages it, waits and delivers, and its evac, go together or not
-// at all.
+// TestPairRule_KeepStagedCombinedPairIsOneJob: a supply that collects the bin
+// standing on inbound staging, returns it to the market, fetches a new carrier,
+// stages it, waits and delivers, and its evac, go together or not at all. It
+// pins binsAtStep for any plan that empties a node and refills it (the steps
+// are literals): the relay rule and the slot claim judge staging as it will
+// stand at the step, not as it stands now. "new carrier dry" is coverage
+// (neither goes, neither holds anything); "both source, two payloads" makes a
+// step that judged the wrong bin by payload fail.
 //
-// THIS IS A binsAtStep PIN, NOT A KEEP-STAGED PIN. The shape was the old
-// keep-staged combined changeover (BuildKeepStagedCombinedSteps, deleted). The
-// keep-staged that shipped never drops a complex leg on its spot: a wrong spare
-// goes out by a plain move and the new one comes in by a plain retrieve. The
-// steps here are literals, so they pin what Core does with ANY plan that empties
-// a node and refills it, whoever writes one.
-//
-// DEFECT PIN, "both source". Fails at bcbde0d2, and would have at origin/main,
-// behind two walls that ask one question the wrong way — what is on inbound
-// staging NOW, when the plan needs to know what is on it at the step it gets
-// there:
-//
-//   - the relay rule: the supply's last pickup re-collects its own staged
-//     carrier, but the node holds the kept bin the supply's FIRST pickup takes
-//     away, so the re-collect read as a real source and missed on every pass;
-//   - the slot claim: past the reserve, ConfirmSlotClaim refused the staging slot
-//     because the kept bin was on it.
-//
-// The destination gate already answered it by steps alone. binsAtStep is now the
-// one answer all three ask. At origin/main the supply wedged on its own with its
-// evac held behind it by swap_hold; under the pair rule both legs park.
-//
-// "new carrier dry" is COVERAGE: neither goes and neither holds anything.
-//
-// "both source, two payloads" is the twin the single-payload rows could not be:
-// with one payload the bin collected first and the bin staged later are the
-// same part, so a step that judged the wrong one by payload would still pass.
-// Here the standing bin is the order's (outgoing) part and the new carrier is
-// another, named on its own pickup, as a changeover's refill names it.
+// Scar: the relay rule once read the kept bin as a real source and missed every
+// pass, and ConfirmSlotClaim refused the slot the kept bin stood on; the supply
+// wedged on its own with its evac held behind it.
 func TestPairRule_KeepStagedCombinedPairIsOneJob(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -78,9 +56,9 @@ func TestPairRule_KeepStagedCombinedPairIsOneJob(t *testing.T) {
 			newPay, newAt := sd.Payload.Code, newSrc
 			fetch := prPick(newSrc.Name)
 			if tc.twoPay {
-				// The new carrier is another part, named on its own pickup, and it
-				// comes from a node group, as a market is. (A concrete source is
-				// TestWiden_AsksASupplyPickupForItsOwnPart.)
+				// The new carrier is another part, named on its own pickup, from a node
+				// group, as a market is (a concrete source is
+				// TestWiden_AsksASupplyPickupForItsOwnPart's).
 				newPay = tc.prefix + "-NEWPART"
 				testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: newPay, UOPCapacity: 100}), "new payload")
 				grpType, err := db.GetNodeTypeByCode("NGRP")

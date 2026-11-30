@@ -12,26 +12,16 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestCompoundChild_PersistsEveryFieldSetOnIt pins a property that sounds too
-// obvious to test: a field you set on an order is a field that comes back when
-// you read it.
+// TestCompoundChild_PersistsEveryFieldSetOnIt: every field set on a compound
+// child comes back when it is read, the five a shorter column list once dropped
+// included (payload_code, skip_auto_confirm, sibling_order_uuid,
+// source_intent, coordinated). The child is a persistence fixture, not a valid
+// dispatch shape: a plain Move marked coordinated would trip
+// AssertSimpleNotCoordinated at the scanner, so do not copy it into a test that
+// dispatches.
 //
-// It did not hold for compound children. They were written by a second, separate
-// INSERT statement carrying a shorter column list than the shared one, so five
-// fields — payload_code, skip_auto_confirm, sibling_order_uuid, source_intent,
-// coordinated — were silently dropped on the floor. No error, no warning; the
-// assignment simply did nothing.
-//
-// Nothing was losing data in practice, because the one place that builds compound
-// children happens to set none of those five. That is luck, not design: the next
-// person to set one would have found out the hard way, and the file carried a
-// comment saying as much.
-//
-// NOTE ON THE FIXTURE: this child is a persistence fixture, not a valid dispatch
-// shape. A plain Move order marked coordinated would trip
-// AssertSimpleNotCoordinated if it ever reached the scanner. It never does here —
-// the test writes a row and reads it back. Do not copy this shape into a test
-// that dispatches.
+// Scar: compound children were written by a second INSERT with a shorter column
+// list, and those five fields were dropped with no error.
 func TestCompoundChild_PersistsEveryFieldSetOnIt(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -53,9 +43,8 @@ func TestCompoundChild_PersistsEveryFieldSetOnIt(t *testing.T) {
 		SourceNode: src.Name, DeliveryNode: lineNode.Name,
 		ParentOrderID: &parent.ID, Sequence: 1,
 
-		// The five the short INSERT dropped. Each is set to a value that is
-		// distinguishable from the column default, so a dropped write reads back
-		// as the zero value and fails loudly rather than looking plausible.
+		// The five the short INSERT dropped, each set to a value distinguishable
+		// from the column default, so a dropped write reads back as the zero value.
 		PayloadCode:      bp.Code,
 		SkipAutoConfirm:  true,
 		SiblingOrderUUID: "ccc-sibling-uuid",

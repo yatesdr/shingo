@@ -12,15 +12,9 @@ import (
 	"shingocore/store/reservations"
 )
 
-// demand_origin_stamp_docker_test.go — the demand grain's Core half, against a
-// real Postgres.
-//
-// EVERY ASSERTION HERE NAMES A SPECIFIC ID, and that is the whole point of the
-// file. The naturally-written propagation test builds a parent with an origin
-// and checks the child "has one" — which stays green when the child mints its
-// own, when it inherits from the wrong parent, and when a default leaks in from
-// the DDL. Verified red by replacing the inheritance with a fresh uuid: the
-// presence-shaped assertion passed, these fail naming both ids.
+// The demand grain's Core half. Every assertion names a specific id: a
+// presence check ("the child has one") stays green when the child mints its
+// own, inherits from the wrong parent, or takes a default from the DDL.
 
 const (
 	// A fixed, valid UUID rather than uuid.NewString(): the failure message has
@@ -40,11 +34,9 @@ func wantOrigin(t *testing.T, o *orders.Order, what, wantID, wantClass string) {
 	}
 }
 
-// TestOriginStamp_SurvivesTheRoundTrip is the floor everything else stands on:
-// the columns are in the INSERT column list AND in SelectCols. orders had TWO
-// independent INSERT statements (orders.Create and the compound writer's), so a
-// column named in one and not the other was silently dropped on exactly one path;
-// both are exercised, here and in the compound test below.
+// TestOriginStamp_SurvivesTheRoundTrip: the origin columns are in the orders
+// INSERT column lists and in SelectCols. Both writers, the plain one and
+// writeCompoundChildren, are exercised, here and in the compound tests below.
 func TestOriginStamp_SurvivesTheRoundTrip(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -146,19 +138,11 @@ func TestOriginIntake_ComplexOrderStampsFromTheEnvelope(t *testing.T) {
 	}
 }
 
-// TestOriginPropagation_ReshuffleChildrenInheritFromTheBuriedParent is the
-// derivative half of the buried path: the unbury moves exist only because this
-// demand needed a bin that was behind another one, so they are part of what the
-// demand cost and belong in its child count.
-//
-// The front-door half — that a complex order arriving on a buried bin still
-// gets its origin stamped at all — moved to
-// TestComplex_BuriedSourceTriggersReshuffle, which drives a real burial through
-// HandleComplexOrderRequest. It belongs there now: the buried arm stopped
-// building its own parent, so "the buried parent is stamped" is a claim about
-// whether the arm REACHES the shared create, and only the front door shows that.
-// What is left here is what happens below the parent, so the parent is seeded
-// directly — the same row complex intake writes.
+// TestOriginPropagation_ReshuffleChildrenInheritFromTheBuriedParent: the
+// unbury moves exist only because this demand needed a buried bin, so they are
+// part of what it cost and carry its origin. The parent is seeded directly, as
+// complex intake writes it; that a buried complex order is stamped at the
+// front door is TestComplex_BuriedSourceTriggersReshuffle's.
 func TestOriginPropagation_ReshuffleChildrenInheritFromTheBuriedParent(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -187,13 +171,8 @@ func TestOriginPropagation_ReshuffleChildrenInheritFromTheBuriedParent(t *testin
 	testutil.MustNoErr(t, err, "read back buried complex parent")
 	wantOrigin(t, parent, "buried complex parent", testOriginID, protocol.OriginClassAttached)
 
-	// And the reshuffle compound it scheduled IS derivative — the unbury moves
-	// exist only because this demand needed a buried bin, so they are part of
-	// what the demand cost and belong in its child count.
-	// THE LEGS MOVED HOUSE, THE ASSERTION DID NOT. They used to hang off the
-	// demand, which was its own dig's parent; a complex demand is now a customer
-	// of a lane-clear dig and the legs hang off THAT. What this test is about —
-	// what a reshuffle leg carries — is unchanged, so it follows the legs.
+	// The reshuffle compound it scheduled is derivative; its legs hang off the
+	// lane-clear dig the demand is a customer of.
 	children := laneClearChildren(t, db, parent)
 	for _, c := range children {
 		wantOrigin(t, c, "reshuffle child of the buried parent", testOriginID, protocol.OriginClassAttached)
@@ -201,14 +180,10 @@ func TestOriginPropagation_ReshuffleChildrenInheritFromTheBuriedParent(t *testin
 }
 
 // TestOriginPropagation_CompoundChildrenCarryTHEPARENTSOriginID covers the
-// derivative site through its ordinary caller, and the assertion is on the
-// SPECIFIC id. (There was a second derivative site — the synthetic restore
-// parent — until cb74bfdc deleted that subsystem; see
-// TestOriginPropagation_DigChildrenStampAtTheSeamNotTheCaller.)
-//
-// The parent here carries testOriginID and a second, unrelated order carries
-// testOriginIDAlt, so a child that inherited from the wrong row — or minted its
-// own — fails on the value rather than sliding past a presence check.
+// derivative site through its ordinary caller, asserting the specific id: the
+// parent carries testOriginID and an unrelated order testOriginIDAlt, so a
+// child that inherited from the wrong row, or minted its own, fails on the
+// value.
 func TestOriginPropagation_CompoundChildrenCarryTHEPARENTSOriginID(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -294,31 +269,12 @@ func TestOriginPropagation_CompoundChildrenInheritNoDemandToo(t *testing.T) {
 }
 
 // TestOriginPropagation_DigChildrenStampAtTheSeamNotTheCaller pins the stamp on
-// writeCompoundChildren ITSELF — the single orders INSERT every derivative order
-// is born from — rather than on CreateCompoundOrder, which merely calls it.
-//
-// It used to enter through CreateCompoundChildrenOnly, which was a wrapper over
-// this same seam for parents already at Reshuffling. That method is deleted (one
-// compound-creation path), and entering at writeCompoundChildren is what the
-// test wanted all along: the seam, not a caller of it.
-//
-// THIS TEST REPLACED THE RESTORE-SYNTHETIC PROOF, and the substitution is not
-// like-for-like. The original was derivative site 2 of 2: the synthetic restore
-// parent set NO ParentOrderID at all, so a read-time walk from it reached
-// nothing, which made it the sharpest available argument that the origin has to
-// be carried forward at creation. That subsystem was deleted (cb74bfdc) and the
-// argument lost its live example — every surviving derivative order DOES set a
-// parent. The rule did not change; only the demonstration did.
-//
-// So this asserts what still has teeth on the surviving dig path. Site 1
-// (TestOriginPropagation_CompoundChildrenCarryTHEPARENTSOriginID) enters through
-// CreateCompoundOrder, which means the stamp could in principle be moved up into
-// that wrapper and site 1 would stay green while the seam underneath it silently
-// stopped stamping — leaving every future caller of writeCompoundChildren to
-// inherit the gap. Entering at the seam is what closes that.
-//
-// The decoy carries a DIFFERENT origin so a child inheriting from the wrong row
-// fails on the value, not on a presence check.
+// writeCompoundChildren itself, the single INSERT every derivative order is
+// born from, rather than on CreateCompoundOrder, which calls it:
+// TestOriginPropagation_CompoundChildrenCarryTHEPARENTSOriginID enters through
+// CreateCompoundOrder and would stay green if the stamp moved up into it while
+// the seam stopped stamping. The decoy carries a different origin, so a child
+// inheriting from the wrong row fails on the value.
 func TestOriginPropagation_DigChildrenStampAtTheSeamNotTheCaller(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

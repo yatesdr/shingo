@@ -8,23 +8,14 @@ import (
 )
 
 // TestClassifyLaneHoldCause_SplitsExcavationFromSourceLock pins the four-row
-// precedence table classifyLaneHoldCause's header states, after §R.101 added the
-// middle row.
+// precedence table in classifyLaneHoldCause's doc: a demand's source hold is
+// dig mode too, so lane-held-dig is reserved for an excavation
+// (reservations.IsExcavation) and a source lock gets its own row; otherwise
+// lane-held-traffic is nearly unreachable on any lane a demand resolved onto.
+// The classifier is pure, so the unreadable case can be handed to it.
 //
-// The old table had three rows and "a dig" in it meant mode='dig' — the same set
-// of rows as "an excavation" until §R.101 gave every demand's source hold that
-// mode. After it, lane-held-dig was written for ordinary retrieves and
-// lane-held-traffic became nearly unreachable, because a source lock outranked it
-// on any lane a demand had resolved onto.
-//
-// A pure test because the classifier is pure, which is why it was split out from
-// the gathering loop in the first place: the unreadable case cannot be built in a
-// shared test database (there is no way to make one lane's SELECT fail), and a
-// classifier handed its reads directly can simply be given the failure.
-//
-// MUTATION (driven this session, fires): drop the IsExcavation check and return
-// CauseLaneHeldDig for any foreign dig-mode row, as the arm read before. The
-// source-lock and precedence sub-tests fail.
+// MUTATION: drop the IsExcavation check and return CauseLaneHeldDig for any
+// foreign dig-mode row; the source-lock and precedence sub-tests fail.
 func TestClassifyLaneHoldCause_SplitsExcavationFromSourceLock(t *testing.T) {
 	t.Parallel()
 

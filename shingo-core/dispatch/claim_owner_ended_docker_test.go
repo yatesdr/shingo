@@ -16,15 +16,13 @@ import (
 	"shingocore/store/reservations"
 )
 
-// NOTHING IS CLAIMED, AND NO JUNCTION ROW WRITTEN, FOR AN ORDER THAT HAS ENDED.
-//
+// Nothing is claimed, and no junction row written, for an order that has ended.
 // The claim writers (bins.claimed_by through the three bin claim statements,
 // nodes.claimed_by through ClaimSlotTx) and the order_bins writers run from a
-// row read before a cancel. A claim checked only that the owner holds a
-// reservation; with a terminalize open, that reservation is still visible, so
-// the claim landed after the terminalize had released the order's claims. The
-// junction is written by its own transaction after the claims, so a terminalize
-// that commits between them left rows on an ended order.
+// row read before a cancel, and a reservation is still visible inside an open
+// terminalize, so each writer asks whether its owner is live; the junction is
+// its own transaction after the claims, so a terminalize can commit between
+// them.
 
 // openTerminalize begins a transaction that does what TerminalizeOrder does, in
 // its order: the order row, then the order's claims, junction rows and

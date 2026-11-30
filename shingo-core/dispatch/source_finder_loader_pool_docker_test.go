@@ -43,12 +43,11 @@ func TestFinderPin_LoaderPoolFillTakesAnEmptyOnItsOwnHome(t *testing.T) {
 	}
 }
 
-// TIER 3, the Springfield 2026-09-24 shape: the supermarket IS a dedicated
-// loader. Its home and buffer both stand in the group it sources from, and a
-// home's refill is a retrieve_empty whose SOURCE is the group and whose
-// DELIVERY is the home — so tier 2 (keyed on the source node) never sees it and
-// the group-scoped empty search answers. That search must hand the home the
-// empty on its own loader's buffer; it queued "Waiting for an empty bin" instead.
+// TIER 3: the supermarket is a dedicated loader, its home and buffer both in
+// the group it sources from. A home's refill is a retrieve_empty whose source
+// is the group and whose delivery is the home, so tier 2 (keyed on the source
+// node) never sees it and the group-scoped empty search hands the home the
+// empty on its own loader's buffer.
 func TestFinderPin_HomeRefillFromGroupTakesItsLoadersBufferEmpty(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

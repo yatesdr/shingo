@@ -14,28 +14,15 @@ import (
 	"shingocore/store/reservations"
 )
 
-// acceptance_dig_walled_blocker_docker_test.go — a dig does not accuse the order
-// its OWN lock is holding.
+// A dig does not accuse the order its own lock is holding. claimantStopped is
+// an age test on updated_at, and an order refused at a lane gate is never
+// touched, so it ages into "stopped" however healthy it is. When the refusal
+// is this dig's own exclusive hold, a CauseDigBlockerStopped alarm would send
+// an engineer to a healthy holder; what has to move is the dig.
 //
-// ── THE FALSE ALARM THIS REMOVES ──────────────────────────────────────────
-//
-// claimantStopped is a pure age test on updated_at. An order refused at a lane
-// gate is never touched, so its updated_at freezes and it ages into "stopped" no
-// matter how healthy it is — and if the thing refusing it is THIS dig's own
-// exclusive hold, the dig then files a stopped-blocker alarm against an order
-// that is behaving correctly. dig-blocker-order-stopped sends an engineer to
-// resolve the holder. There is nothing to resolve; the thing that has to move is
-// the dig.
-//
-// ── WHY THE STALL IS PART OF THE FIXTURE AND NOT AN EXTRA ─────────────────
-//
-// The suppression is only worth anything on a claimant the stall window WOULD
-// have accused. So every case here walks the claimant's updated_at back past the
-// window first: without the walled check these orders get CauseDigBlockerStopped
-// and an alarm row, which is exactly what the mutation below produces.
-//
-// The fixture is synthetic — it builds its own group, lane, bins and orders and
-// never loads a plant spec.
+// Every case walks the claimant's updated_at back past the stall window first,
+// so without the walled check each would be accused. The fixture builds its
+// own group, lane, bins and orders.
 
 // walledClaimant puts a claimant in the state the predicate reads: refused at a
 // lane gate by an exclusive mouth hold, and stalled long enough that the age test
@@ -48,18 +35,16 @@ func walledClaimant(t *testing.T, db *store.DB, claimantID int64, cause QueueCau
 	stallClaimant(t, db, claimantID)
 }
 
-// TestSummonOwnDigs_AWalledBlockerIsNotAccused is the split §R.115a named in
-// advance.
+// TestSummonOwnDigs_AWalledBlockerIsNotAccused holds blockerIsWalledByThisDig's
+// fork in parkOnClaimedBlocker: a stalled claimant refused by this dig's own
+// lock gets CauseDigBlockerWaitsOnThisDig and no stopped-blocker alarm.
 //
-// MUTATION (run 2026-08-31, WALL): delete the blockerIsWalledByThisDig fork from
-// parkOnClaimedBlocker. Every sub-test below flips to CauseDigBlockerStopped and
-// files one stopped-blocker alarm against a healthy order — the false alarm,
-// reproduced.
+// MUTATION: delete the blockerIsWalledByThisDig fork from parkOnClaimedBlocker;
+// every case gets CauseDigBlockerStopped and an alarm against a healthy order.
 func TestSummonOwnDigs_AWalledBlockerIsNotAccused(t *testing.T) {
 	t.Parallel()
 
-	// BOTH REFUSAL SPELLINGS, because the predicate accepts either and a reader
-	// should not have to check which one the fixture happened to pick.
+	// Both refusal causes the predicate accepts.
 	for _, cause := range []QueueCause{CauseLaneDigActive, CauseLaneHeldSource} {
 		t.Run(string(cause), func(t *testing.T) {
 			t.Parallel()
@@ -74,9 +59,8 @@ func TestSummonOwnDigs_AWalledBlockerIsNotAccused(t *testing.T) {
 			})
 			walledClaimant(t, db, claimant.ID, cause)
 
-			// THE DIG'S OWN LOCK IS THE WALL. This is the fact that separates this
-			// population from a genuinely stopped holder: the excavation refusing
-			// the claimant is the one being planned here.
+			// The dig's own lock is the wall: the excavation refusing the claimant is
+			// the one being planned here.
 			testutil.MustNoErr(t, reservations.AcquireLanes(db.DB, dweller.ID, reservations.ModeDig,
 				reservations.ByExcavation, lane.ID), "take the excavation for the dweller")
 
@@ -84,10 +68,8 @@ func TestSummonOwnDigs_AWalledBlockerIsNotAccused(t *testing.T) {
 
 			after := reloadOrder(t, db, dweller.ID)
 
-			// (a) THE CAUSE NAMES THE DEADLOCK, not a stalled holder. The two
-			// causes carry different ACTIONS — one sends an engineer to the
-			// holder, this one says the lane has to be released — so writing the
-			// wrong one is not a wording problem.
+			// (a) The cause names the deadlock, not a stalled holder: the two causes
+			// carry different actions (resolve the holder, or release the lane).
 			if after.QueueCause != string(CauseDigBlockerWaitsOnThisDig) {
 				t.Fatalf("the wait is %q, want %q. Order %d holds bin %d and is refused with %q on "+
 					"the very lane this dig holds: it is not stopped, it is walled, and an "+
@@ -95,9 +77,8 @@ func TestSummonOwnDigs_AWalledBlockerIsNotAccused(t *testing.T) {
 					after.QueueCause, CauseDigBlockerWaitsOnThisDig, claimant.ID, wallBin, cause)
 			}
 
-			// (b) NO ALARM AGAINST A HEALTHY ORDER. This is the whole point of the
-			// split: the stall window would have fired here, and the row above is
-			// what stops it.
+			// (b) No alarm against a healthy order, though the stall window would
+			// have fired.
 			if filed := stoppedBlockerAlarms(t, db, claimant.ID); len(filed) != 0 {
 				t.Errorf("%d stopped-blocker alarm(s) filed against order %d, which is WALLED BY "+
 					"THIS DIG and behaving correctly. One confirmed false alarm is what re-opened "+
@@ -108,14 +89,10 @@ func TestSummonOwnDigs_AWalledBlockerIsNotAccused(t *testing.T) {
 	}
 }
 
-// TestSummonOwnDigs_AnUnwalledStoppedBlockerIsStillAccused is the control, and it
-// is the half that keeps the suppression honest.
-//
-// Returning true on a guess would hide a REAL stopped blocker and leave a genuine
-// fault unreported — strictly worse than the false alarm being removed. So the
-// predicate has to be narrow, and this pins the narrowness: same stalled claimant,
-// same dig, but the claimant is not refused at a lane gate, so the alarm still
-// fires.
+// TestSummonOwnDigs_AnUnwalledStoppedBlockerIsStillAccused is the control: the
+// same stalled claimant and dig, but the claimant carries no lane-gate
+// refusal, so the alarm still fires. A walled check that guessed true would
+// hide a real stopped blocker.
 func TestSummonOwnDigs_AnUnwalledStoppedBlockerIsStillAccused(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -126,7 +103,7 @@ func TestSummonOwnDigs_AnUnwalledStoppedBlockerIsStillAccused(t *testing.T) {
 		o.EdgeUUID = "unwalled-dweller"
 		o.Status = protocol.StatusStaged
 	})
-	// Stalled, and the dig holds the lane — but the claimant carries NO lane-gate
+	// Stalled, and the dig holds the lane, but the claimant carries no lane-gate
 	// refusal, so nothing says this dig is why it stopped.
 	stallClaimant(t, db, claimant.ID)
 	testutil.MustNoErr(t, reservations.AcquireLanes(db.DB, dweller.ID, reservations.ModeDig,
@@ -147,9 +124,9 @@ func TestSummonOwnDigs_AnUnwalledStoppedBlockerIsStillAccused(t *testing.T) {
 	}
 }
 
-// TestSummonOwnDigs_ADigDoesNotAccuseItsOwnFamily pins the exclusion the predicate
-// carries for compounds: a child working inside its parent's dig is not walled by
-// it, and reporting a deadlock there would hide a real stall inside a compound.
+// TestSummonOwnDigs_ADigDoesNotAccuseItsOwnFamily holds the predicate's
+// compound exclusion: a child working inside its own parent's dig is not
+// walled by it, so a stall there is still reported, not called a deadlock.
 func TestSummonOwnDigs_ADigDoesNotAccuseItsOwnFamily(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -162,8 +139,8 @@ func TestSummonOwnDigs_ADigDoesNotAccuseItsOwnFamily(t *testing.T) {
 	})
 	walledClaimant(t, db, claimant.ID, CauseLaneDigActive)
 
-	// THE EXCAVATION IS THE CLAIMANT'S OWN. excavator == claimantID, so the
-	// deadlock reading is false: nothing external is walling it.
+	// The excavation is the claimant's own (excavator == claimantID), so
+	// nothing external walls it.
 	testutil.MustNoErr(t, reservations.AcquireLanes(db.DB, claimant.ID, reservations.ModeDig,
 		reservations.ByExcavation, lane.ID), "take the excavation for the claimant itself")
 

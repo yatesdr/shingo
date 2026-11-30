@@ -11,20 +11,14 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestRedirect_ReleasesTheOldDestinationsSlot is round-5 defect 4.
+// TestRedirect_ReleasesTheOldDestinationsSlot: a redirect re-aims delivery_node
+// and releases the old destination's slot claim and reservation
+// (ReleaseSlotClaim, the coupled inverse of ConfirmSlotClaim for a confirmed
+// slot a re-resolution abandons). Nothing else would: no arrival clears them,
+// and the terminal release fires against the new slot.
 //
-// A redirect re-aims delivery_node and left the OLD destination's slot claim and
-// reservation standing. Nothing ever released them: the order is no longer going
-// there, so no arrival clears them, and the terminal release fires against
-// whatever the order holds at the END — which by then is the NEW slot. The old
-// one is held by a live order that has no intention of visiting it, forever, and
-// every demand that would have used it is refused by a hold nobody can trace to
-// a robot.
-//
-// The interim is cheap because the primitive already exists and its own doc
-// names this case: ReleaseSlotClaim is "the coupled inverse of ConfirmSlotClaim
-// ... for a CONFIRMED slot the reserve reconcile abandons (a re-resolution moved
-// the dropoff)". A redirect IS a re-resolution that moves the dropoff.
+// Scar: redirected orders once held their old slots forever, refusing every
+// demand that would have used them with a hold nobody could trace to a robot.
 func TestRedirect_ReleasesTheOldDestinationsSlot(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

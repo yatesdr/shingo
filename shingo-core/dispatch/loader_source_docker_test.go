@@ -170,15 +170,12 @@ func TestPlanMove_DedicatedLoaderPool_DrainsBufferedPartialOldestFirst(t *testin
 	}
 }
 
-// TestPlanMove_DedicatedLoaderPosition_EmptyPayload_ClaimsPhysicalBin pins the
-// manual-empty-move fix: a MOVE with NO payload from a dedicated home position is a
-// direct relocation of the (true-empty) carrier parked there, NOT a part-keyed pool
-// drain. It must claim the physical bin at the position via the concrete-node path
-// and dispatch — never route through the payload-keyed loader pool, which can't
-// resolve an empty and would queue the order, after which the fulfiller's
-// empty-payload guard hard-fails it. (Live repro: Springfield manual "Move" of the
-// empty CARRIERs sitting on SMN_014..016 → "order has empty payload_code; cannot
-// match a source bin".)
+// TestPlanMove_DedicatedLoaderPosition_EmptyPayload_ClaimsPhysicalBin: a move
+// with no payload from a dedicated home position is a direct relocation of the
+// empty carrier parked there, not a part-keyed pool drain: it claims the
+// physical bin through the concrete-node path and dispatches. The pool cannot
+// resolve an empty and would queue the order, which the fulfiller's
+// empty-payload guard then fails ("order has empty payload_code").
 func TestPlanMove_DedicatedLoaderPosition_EmptyPayload_ClaimsPhysicalBin(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -295,8 +292,8 @@ func TestPlanRetrieve_DedicatedLoaderPool_NoPartInPoolQueues(t *testing.T) {
 		Quantity:     1.0,
 	})
 
-	// (C1: the door parks a finder wait `queued` with its cause and tells the
-	// station once.)
+	// The door parks a finder wait `queued` with its cause and tells the
+	// station once.
 	if o := testdb.AssertOrderStatus(t, db, "loader-empty-pool-1", StatusQueued); o != nil && o.QueueCode == "" {
 		t.Errorf("parked with no cause on the row")
 	}

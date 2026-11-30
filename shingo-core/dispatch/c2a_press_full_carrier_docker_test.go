@@ -15,25 +15,17 @@ import (
 	"shingocore/store/payloads"
 )
 
-// TestC2aPin_AFullOnACarrierItsPartMayNotRideIsStoredHeld — GREEN since C2a A.3
-// (red at 660fd228; the fixture's bin was made a real full at C2a, see below).
+// TestC2aPin_AFullOnACarrierItsPartMayNotRideIsStoredHeld holds the store
+// door's judgement of a full by what it is: a full on a carrier its part may
+// not ride (payload_bin_types, BinTypeRule.Permits) is stored, with the bin's
+// containment marker set (bins.quality_hold) naming the rule it broke, so every
+// finder passes it by until a person clears it. The full leaves the press as a
+// move (the Edge sends a move, not a store). The same full moved to a node that
+// is not storage waits under finder-carrier-refused and is not held.
 //
-// THE PRESS KNOWN ISSUE (keep-staged handoff, owner 2026-10-04). A produce press
-// whose carrier changes fills the outgoing part into the incoming carriers left
-// on its positions. The move that takes such a full out of the press is
-// node-local, and the finder judged the full against its part's carrier rule
-// (payload_bin_types, BinTypeRule.Permits) and refused it: the move waited
-// "for material" with the full standing on the position it had to leave.
-//
-// The ruling (the orc's one call, C2a brief A.3): the store door judges a full by
-// the thing it is. A full on a carrier its part may not ride is STORED — it has to
-// leave the press, and refusing it would leave it blocking a position — with the
-// bin's containment marker set (bins.quality_hold), so every finder passes it by;
-// the marker names the rule it broke; a person clears it. Role-blind.
-//
-// The full leaves the press as a MOVE (store is not a wire order type; the Edge
-// sends a move). A move of the same kind of full to a node that is not storage is
-// judged as before: it waits.
+// Scar: a press whose carrier changes fills the outgoing part into the incoming
+// carriers on its positions; the finder refused the move out, and the move
+// waited "for material" with the full standing on the position it had to leave.
 func TestC2aPin_AFullOnACarrierItsPartMayNotRideIsStoredHeld(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -60,10 +52,9 @@ func TestC2aPin_AFullOnACarrierItsPartMayNotRideIsStoredHeld(t *testing.T) {
 	testutil.MustNoErr(t, db.CreatePayload(part), "create the part")
 	testutil.MustNoErr(t, db.SetPayloadBinTypes(part.ID, []int64{listed.ID}), "the part rides DEFAULT only")
 
-	// A FULL: the part is on the bin's manifest, confirmed. CreateBin alone
-	// leaves payload_code blank, which is an EMPTY carrier, and a move relocates
-	// an empty as it stands, unjudged (finder.go) — so the pin as first written
-	// was red on an empty, not on the full it names.
+	// A full: the part is on the bin's manifest, confirmed. CreateBin alone
+	// leaves payload_code blank, an empty carrier, which a move relocates
+	// unjudged (finder.go).
 	full := &bins.Bin{BinTypeID: wrong.ID, Label: "C2AP-FULL", NodeID: &press.ID, Status: "available"}
 	testutil.MustNoErr(t, db.CreateBin(full), "the bin on the wrong carrier")
 	testutil.MustNoErr(t, db.SetBinManifest(full.ID, `{"items":[]}`, part.Code, 100), "fill it with the part")
@@ -93,10 +84,8 @@ func TestC2aPin_AFullOnACarrierItsPartMayNotRideIsStoredHeld(t *testing.T) {
 		t.Errorf("the bin is held by %q, which does not name the carrier rule it broke", by)
 	}
 
-	// The same kind of full moved to a node that is not storage: judged as before,
-	// and the wait names the carrier rule. CONVERTED at D1 item 10 (D33): this
-	// asserted finder-node-empty, which misnamed a bin-type refusal as an empty
-	// node while the full stood on it; the wait is finder-carrier-refused now.
+	// The same kind of full moved to a node that is not storage: judged, and the
+	// wait names the carrier rule (finder-carrier-refused).
 	press2 := &nodes.Node{Name: "C2AP-PRESS2", Enabled: true}
 	testutil.MustNoErr(t, db.CreateNode(press2), "create a second press position")
 	elsewhere := &nodes.Node{Name: "C2AP-ELSEWHERE", Enabled: true}

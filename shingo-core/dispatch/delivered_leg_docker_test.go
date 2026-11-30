@@ -17,43 +17,25 @@ import (
 	"shingocore/store/orders"
 )
 
-// delivered_leg_docker_test.go: brief C item 5 (docket R87), ruled in the final
-// brief's 1c (docket section 25, B21).
-//
-// Each test runs one of the doors that closes a dig's chapter by cancelling its
-// live legs (the callers of splitLiftedLegs) while a leg has set its bin down
-// and is not yet confirmed, and asserts what the door does: the leg's end, its
-// bin's row, the events, what reaches the fleet and the station, any order
-// made, and where the chapter and the parent go. They were characterisations
-// of the doors cancelling such a leg; the ruling (a leg is finished when it
-// puts its bin down, and it confirms) turned each into a pin of the door
-// keeping it, and every flipped assertion is named in that commit. A change
-// that fails one of these changes the behaviour it records, and the test is
-// re-read against the ruling, never loosened to pass.
-//
-// THE LEG IS DELIVERED AS THE ENGINE DELIVERS IT (engine/wiring_vendor_status.go,
-// the delivered arm), in two halves, because a door can run in either:
-//
-//   - LANDED (landLegBin): handleOrderDelivered sets the bin down at the leg's
-//     drop and releases its claim, then emits the bin's move, whose lane-gate
-//     subscriber re-drives the parent of any leg still awaiting the fleet in the
-//     lane the bin left (RedriveHeldCompoundLegs). All of that runs before the
-//     status write: the leg still reads in_transit.
-//   - DELIVERED (markLegDelivered): MarkDelivered, whose fireCompleted advances
-//     the parent in line (HandleChildOrderComplete) with the leg delivered, and
-//     only after that the engine's own confirm (autoConfirmLeg). A Core stopped
-//     between the two never confirms the leg on restart (a delivered order is
-//     not re-tracked), so it stays delivered until the reconciliation sweep.
-//
-// This package has no engine, so each test makes the engine's calls itself, in
-// the engine's order, and says at each step which call it stands for.
+// Each test runs one of the doors that closes a dig's chapter by cancelling
+// its live legs (the callers of splitLiftedLegs) while a leg has set its bin
+// down and is not yet confirmed, and asserts that the door keeps it: a leg is
+// finished when it puts its bin down, and it confirms. Each asserts the leg's
+// end, its bin's row, the events, what reaches the fleet and the station, any
+// order made, and where the chapter and the parent go. A leg is delivered as
+// the engine delivers it (engine/wiring_vendor_status.go, the delivered arm),
+// in two halves a door can run in: landed (landLegBin) and delivered
+// (markLegDelivered). This package has no engine, so each test makes the
+// engine's calls itself, in the engine's order.
 
 // landLegBin is the first half of a dig leg's delivery: the robot has set its
-// bin down. As handleOrderDelivered's settle does it: the leg's slot claims
-// released, then the multi-bin arrival, a handoff that also releases the bin's
-// claim (store.ApplyMultiBinArrival). A leg still dwelling is released first,
-// which is where a dig leg learns its drop (releaseDwell), and a leg the fleet
-// has not yet reported moving is put in transit, as RUNNING would have.
+// bin down, as handleOrderDelivered's settle does it: the leg's slot claims
+// released, then the multi-bin arrival, which also releases the bin's claim
+// (ApplyMultiBinArrival). A leg still dwelling is released first, which is
+// where a dig leg learns its drop (releaseDwell), and a leg the fleet has not
+// reported moving is put in transit. In the engine the bin's move then
+// re-drives the held legs of the lane it left (RedriveHeldCompoundLegs), all
+// before the status write: the leg still reads in_transit.
 func landLegBin(t *testing.T, r twiceRig, leg *orders.Order) *orders.Order {
 	t.Helper()
 	leg = releaseDwell(t, r.d, r.db, leg)
@@ -71,8 +53,11 @@ func landLegBin(t *testing.T, r twiceRig, leg *orders.Order) *orders.Order {
 }
 
 // markLegDelivered is the second half's write, MarkDelivered, on the copy the
-// engine holds. It returns the write's error: a door that ran in the first half
-// may have ended the leg under it.
+// engine holds; its fireCompleted advances the parent in line
+// (HandleChildOrderComplete) before the engine's own confirm (autoConfirmLeg).
+// A Core stopped between the two leaves the leg delivered until the
+// reconciliation sweep (a delivered order is not re-tracked). It returns the
+// write's error: a door that ran in the first half may have ended the leg.
 func markLegDelivered(r twiceRig, leg *orders.Order) error {
 	return r.d.lifecycle.MarkDelivered(leg, "fleet", protocol.OrderUpdate{Detail: "fleet state: FINISHED"})
 }
@@ -91,9 +76,7 @@ func reloadLeg(t *testing.T, r twiceRig, id int64) *orders.Order {
 	return o
 }
 
-// The statuses a kept leg passes through: delivered, then confirmed. (Before
-// final brief 1c the doors cancelled it, after its bin landed or after its
-// delivered write.)
+// The statuses a kept leg passes through: delivered, then confirmed.
 var deliveredThenConfirmed = []protocol.Status{StatusPending, StatusDispatched, StatusInTransit, StatusDelivered, StatusConfirmed}
 
 // historyOf is an order's statuses, oldest first.
@@ -261,14 +244,11 @@ func stallOrder(t *testing.T, r twiceRig, id int64) {
 func TestDeliveredLeg_Dissolve(t *testing.T) {
 	t.Parallel()
 
-	// The hauler stops before leg 1 sets its bin down, so the first to re-ask
-	// leg 2 is leg 1's own landing: its bin's move re-drives the held legs of
-	// the lane it left, before the delivered write. Final brief 1c: the dissolve
-	// keeps leg 1, which reads in_transit with its bin down, and holds the lane
-	// and the parent; its delivered write and confirm land, the fleet is not
-	// asked to stop its finished job, and the confirm's re-drive lets the lane
-	// go and the demand re-plans. (It was cancelled under the dissolve marker,
-	// both writes refused, its finished job stopped.)
+	// The hauler stops before leg 1 sets its bin down, so leg 1's own landing
+	// re-asks leg 2 before the delivered write. The dissolve keeps leg 1 (in
+	// transit, bin down) and holds the lane and the parent; its delivered write
+	// and confirm land, its finished job is not stopped, and the confirm's
+	// re-drive lets the lane go and the demand re-plans.
 	t.Run("landed, not yet marked delivered", func(t *testing.T) {
 		t.Parallel()
 		r := newTwiceRig(t)
@@ -294,15 +274,11 @@ func TestDeliveredLeg_Dissolve(t *testing.T) {
 		}
 	})
 
-	// Leg 1 lands and is delivered while the hauler still moves, so both its
-	// landing and its delivery re-ask leg 2 and hold it. Core then stops before
-	// the confirm, so leg 1 stays delivered. The hauler stops; the next to
-	// re-ask leg 2 is the lane's floor (lane_floor.go) or any event in the lane.
-	// Final brief 1c: the dissolve keeps leg 1 and holds the lane and the parent
-	// until the reconciliation sweep confirms it (5 to 10 min in life); the
-	// fleet is not asked to stop its finished job; the sweep's confirm lets the
-	// lane go and the demand re-plans. (It was cancelled under the dissolve
-	// marker from delivered, its finished job stopped.)
+	// Leg 1 lands and is delivered while the hauler moves, and Core stops
+	// before the confirm. The hauler stops; the lane's floor or any lane event
+	// re-asks leg 2. The dissolve keeps leg 1 and holds the lane and the parent
+	// until the reconciliation sweep confirms it; its finished job is not
+	// stopped, and the sweep's confirm lets the lane go.
 	t.Run("delivered, not yet confirmed", func(t *testing.T) {
 		t.Parallel()
 		r := newTwiceRig(t)
@@ -353,12 +329,10 @@ func assertHeldForTheKeptLeg(t *testing.T, r twiceRig, parent *orders.Order, lan
 }
 
 // assertDissolved is what both halves of the dissolve record past the leg once
-// leg 1 has confirmed (final brief 1c): no cancel emitted for leg 1 and no
-// fleet stop for its finished job, its station told nothing about it (the
-// station has no row for a leg: dispatch legNeed, sixth answers item 4; it was
-// told the leg confirmed, under the leg's minted UUID), leg 2 cancelled under
-// the dissolve marker, the lane let go, no order made, and the parent back at
-// pending after the confirm's re-drive.
+// leg 1 has confirmed: no cancel emitted for leg 1 and no fleet stop for its
+// finished job, its station told nothing about it (the station has no row for
+// a leg), leg 2 cancelled under the dissolve marker, the lane let go, no order
+// made, and the parent back at pending after the confirm's re-drive.
 func assertDissolved(t *testing.T, r twiceRig, c cut, parent *orders.Order, lane *nodes.Node, leg1, leg2 *orders.Order) {
 	t.Helper()
 	if got := cancelsOf(r.e.mockEmitter, leg1.ID); len(got) != 0 {
@@ -406,14 +380,11 @@ func assertRestarted(t *testing.T, r twiceRig, parentID int64, why string) {
 func TestDeliveredLeg_FailureDoor(t *testing.T) {
 	t.Parallel()
 
-	// Leg 2's drop (the line) is renamed. Its pickup still names a slot of the
-	// lane, so leg 1's landing re-drives it, before the delivered write: leg 1
-	// reads in_transit with its bin down. Final brief 1c: the splitter keeps it
-	// as it keeps a delivered one (the door's IsPostDelivery filter, which let
-	// this half through, is folded into it), both engine writes land, the fleet
-	// is not asked to stop its finished job, and the order fails on the config
-	// fault once the chapter closes. (It was cancelled with the leg-failed
-	// marker, both writes refused, its finished job stopped.)
+	// Leg 2's drop (the line) is renamed; its pickup still names a lane slot,
+	// so leg 1's landing re-drives it before the delivered write. The splitter
+	// keeps leg 1 as it keeps a delivered one, both engine writes land, its
+	// finished job is not stopped, and the order fails on the config fault once
+	// the chapter closes.
 	t.Run("landed, not yet marked delivered", func(t *testing.T) {
 		t.Parallel()
 		r := newTwiceRig(t)
@@ -443,11 +414,9 @@ func TestDeliveredLeg_FailureDoor(t *testing.T) {
 		assertParentFailedOnConfig(t, r, parent, failed)
 	})
 
-	// Leg 2's pickup slot is renamed. The leg no longer names a slot of the
-	// lane, so leg 1's landing does not reach it; the delivery's own advance
-	// does, with leg 1 delivered. Recorded: the splitter keeps leg 1 (its row
-	// reads delivered; the door's own filter kept it before the fold) and the
-	// engine's confirm then confirms it; the order fails on the config fault.
+	// Leg 2's pickup slot is renamed, so leg 1's landing does not reach it; the
+	// delivery's own advance does, with leg 1 delivered. The splitter keeps leg
+	// 1 and the engine's confirm confirms it; the order fails on the config fault.
 	t.Run("delivered, not yet confirmed", func(t *testing.T) {
 		t.Parallel()
 		r := newTwiceRig(t)
@@ -510,17 +479,11 @@ func assertParentFailedOnConfig(t *testing.T, r twiceRig, parent, failed *orders
 // TestDeliveredLeg_ChapterEnd: the chapter end's close-the-rest arm
 // (chapterStoppedShort), reached when a leg was cancelled without the
 // chapter-end marker. One blocker: leg 1 lifts and is released, and the
-// release's wake sends leg 2 behind it. A person then ends leg 2 from the
-// orders page (engine.CancelOrder's cascade; a fleet stop is the same kind
-// of cancel), which re-drives nothing (no marker). Leg 1 delivers, and its own
-// advance is the chapter end.
-//
-// Final brief 1c: the delivery's advance keeps leg 1, which has set its bin
-// down, and waits for it; the engine's confirm lands, the fleet is not asked to
-// stop its finished job, and the confirm's re-drive returns the parent to
-// pending naming leg 2 as the leg that was cancelled. (Leg 1 was cancelled
-// with the leg-failed marker, its finished job stopped, the confirm refused,
-// and the row read the bare leg-failed sentence, though no leg failed.)
+// release's wake sends leg 2. A person ends leg 2 from the orders page
+// (engine.CancelOrder's cascade), which re-drives nothing. Leg 1 delivers, and
+// its own advance is the chapter end: it keeps leg 1 and waits for it; the
+// confirm lands, its finished job is not stopped, and the confirm's re-drive
+// returns the parent to pending naming leg 2 as the leg that was cancelled.
 func TestDeliveredLeg_ChapterEnd(t *testing.T) {
 	t.Parallel()
 	r := newTwiceRig(t)
@@ -566,20 +529,12 @@ func TestDeliveredLeg_ChapterEnd(t *testing.T) {
 }
 
 // TestDeliveredLeg_ParentCancel: the parent's cancel cascade
-// (cancelCompoundChildren), through the wire door (HandleOrderCancel: an Edge's
-// cancel, the changeover start's cancel of a digging order). The operator's
-// Cancel Order on the orders page is the same cascade (engine.CancelOrder ->
-// CancelOrderWithCascade); its post-delivery guard reads the parent, which is
-// reshuffling. The cancel lands while leg 1 is delivered and not confirmed.
-//
-// Final brief 1c: leg 1, which has set its bin down, is kept and the engine's
-// confirm lands; the fleet is asked to stop leg 2's job alone; the station is
-// told nothing about either leg (it has no row for a leg: sixth answers item
-// 4; it was told leg 2 cancelled and leg 1 confirmed under their minted
-// UUIDs); the parent is cancelled, the lane let go and no order made. (Leg 1
-// was cancelled with the parent's reason and
-// cause, its finished job stopped, the station told it cancelled, the confirm
-// refused.)
+// (cancelCompoundChildren) through the wire door (HandleOrderCancel); the
+// orders page's Cancel Order is the same cascade (CancelOrderWithCascade). The
+// cancel lands while leg 1 is delivered and not confirmed: leg 1 is kept and
+// its confirm lands; the fleet is asked to stop leg 2's job alone; the station
+// is told nothing about either leg; the parent is cancelled, the lane let go
+// and no order made.
 func TestDeliveredLeg_ParentCancel(t *testing.T) {
 	t.Parallel()
 	r := newTwiceRig(t)
@@ -628,19 +583,12 @@ func TestDeliveredLeg_ParentCancel(t *testing.T) {
 }
 
 // TestDeliveredLeg_CutCascade: a cancel the parent already took, delivered
-// again (finishCutCascade). Once the inbox row is written after the handler, a
-// crash after a whole first run delivers the cancel again; the first run kept
-// leg 1 because it was carrying its bin (TestRunTwice_CancelCutInsideTheCascade,
-// its last case). Leg 1 then sets its bin down and is delivered, its own advance
-// finds the parent cancelled, and the cancel arrives again before the confirm.
-//
-// Final brief 1c: the repeat finds leg 1 live with its bin set down, so it has
-// nothing to cancel and does nothing: no fleet stop, no second answer; the
-// engine's confirm lands and the station is told nothing (it has no row for a
-// leg: sixth answers item 4; it was told leg 1 confirmed under the leg's
-// minted UUID). (It ran the
-// cascade again: leg 1 cancelled with the parent's reason, its finished job
-// stopped, the station answered order.cancelled a second time.)
+// again (finishCutCascade): a crash after a whole first run delivers it again,
+// and the first run kept leg 1 because it carried its bin
+// (TestRunTwice_CancelCutInsideTheCascade). Leg 1 sets its bin down and is
+// delivered, and the cancel arrives again before the confirm. The repeat finds
+// leg 1 live with its bin down and does nothing: no fleet stop, no second
+// answer; the confirm lands and the station is told nothing.
 func TestDeliveredLeg_CutCascade(t *testing.T) {
 	t.Parallel()
 	r := newTwiceRig(t)
@@ -677,7 +625,7 @@ func TestDeliveredLeg_CutCascade(t *testing.T) {
 	}
 }
 
-// fourLegDig is the owner's example up to leg 2's set-down: a dig over three
+// fourLegDig is the four-leg example up to leg 2's set-down: a dig over three
 // blockers, four legs (three unburies, then the retrieve). Leg 1 has set its
 // blocker down at its parking and confirmed; leg 2 is carrying its blocker,
 // dwelling in the lane; leg 3 and the retrieve have not started. It returns
@@ -715,9 +663,9 @@ func statusesOf(legs []*orders.Order) []string {
 	return out
 }
 
-// assertOwnersExample is the end the owner gave for his example: legs 1 and 2
-// confirmed, legs 3 and 4 cancelled, and no cancel sent for leg 2, whose job
-// finished when it put its bin down.
+// assertOwnersExample is the four-leg example's end: legs 1 and 2 confirmed,
+// legs 3 and 4 cancelled, and no cancel sent for leg 2, whose job finished
+// when it put its bin down.
 func assertOwnersExample(t *testing.T, r twiceRig, c cut, legs []*orders.Order) {
 	t.Helper()
 	for i, want := range []protocol.Status{StatusConfirmed, StatusConfirmed, StatusCancelled, StatusCancelled} {
@@ -737,16 +685,14 @@ func assertOwnersExample(t *testing.T, r twiceRig, c cut, legs []*orders.Order) 
 	}
 }
 
-// TestDeliveredLeg_FourLegDigClosedAsLeg2SetsDown is the owner's example (final
-// brief 1c): "a leg is finished when it puts its bin down, and it
-// auto-confirms; legs not started, or driving to their pickup, all cancel; a
-// leg carrying its bin sets it down first". A four-leg dig closed as leg 2
-// sets down ends with legs 1 and 2 confirmed and legs 3 and 4 cancelled, at
-// each door that can close a dig then: the parent's cascade, the dissolve,
-// the chapter end and the cut cascade. Two doors cannot reach it: the failure
-// door's failed leg ends failed, not cancelled (TestDeliveredLeg_FailureDoor
-// keeps its set-down sibling), and a home clear's end has its own two legs
-// (TestDeliveredLeg_EndClear).
+// TestDeliveredLeg_FourLegDigClosedAsLeg2SetsDown: a leg is finished when it
+// puts its bin down, and it confirms; legs not started, or driving to their
+// pickup, cancel; a leg carrying its bin sets it down first. A four-leg dig
+// closed as leg 2 sets down ends with legs 1 and 2 confirmed and legs 3 and 4
+// cancelled, at each door that can close a dig then: the parent's cascade, the
+// dissolve, the chapter end and the cut cascade. The failure door's failed leg
+// ends failed (TestDeliveredLeg_FailureDoor), and a home clear's end has its
+// own two legs (TestDeliveredLeg_EndClear).
 func TestDeliveredLeg_FourLegDigClosedAsLeg2SetsDown(t *testing.T) {
 	t.Parallel()
 	cancelEnv := func(parent *orders.Order) *protocol.Envelope {

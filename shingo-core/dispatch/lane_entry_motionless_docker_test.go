@@ -14,14 +14,8 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestLaneEntry_MotionlessWitnessStopsBlocking is the acceptance 2026-09-06
-// wedge made into a test: order 379 parked at a lane mouth for fourteen
-// sim-hours behind order 376 — queued, never dispatched, never going to
-// dispatch (its own wait hung on a dead consumer) — while the evaluator
-// correctly re-answered "park" every sweep because a never-dispatched witness
-// kept counting as "certainly still coming" forever.
-//
-// Three legs:
+// TestLaneEntry_MotionlessWitnessStopsBlocking: a never-dispatched deeper
+// witness walls a shallow store only while it moves. Three legs:
 //
 //	aged witness     — no status change past the bound  → the shallow store ADMITS
 //	fresh witness    — queued seconds ago               → still PARKS (Tier 2 holds)
@@ -29,12 +23,13 @@ import (
 //	                                                     motion, and a flapping
 //	                                                     order is moving)
 //
-// The fresh leg is the existing Tier-2 behavior restated here so the fixture's
-// both directions live in one place; the flap leg pins that a real status
-// transition restarts the clock — while SetQueueDetail's in-place cause-stamps
-// (which do NOT touch created_at) would not, a distinction the production read
-// relies on and this fixture keeps honest by writing rows the way transitions
-// do.
+// A real status transition restarts the clock; SetQueueDetail's in-place
+// cause-stamps (which leave created_at alone) do not, so the fixture writes
+// rows the way transitions do.
+//
+// Scar: in the sim an order parked at a lane mouth for fourteen sim-hours
+// behind a queued witness whose own wait hung on a dead consumer, the
+// evaluator re-answering "park" every sweep.
 func TestLaneEntry_MotionlessWitnessStopsBlocking(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -60,10 +55,9 @@ func TestLaneEntry_MotionlessWitnessStopsBlocking(t *testing.T) {
 		t.Fatal("fixture should have a depth-1 slot")
 	}
 
-	// ── leg 1: the AGED witness ────────────────────────────────────────────
-	// The witness is a real queued deeper store (CreateOrder's insert writes
-	// its birth history row); the backdate then ages the newest row past the
-	// bound, which is what fourteen motionless sim-hours looked like.
+	// ── leg 1: the AGED witness ─────────────────────────────────────────────
+	// A real queued deeper store (its birth history row written by the insert),
+	// its newest row then backdated past the bound.
 	shallow := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.DeliveryNode = s0.Name
 		o.Status = "queued"
@@ -103,11 +97,8 @@ func TestLaneEntry_MotionlessWitnessStopsBlocking(t *testing.T) {
 
 	// ── leg 3: the FLAPPING witness still parks ────────────────────────────
 	// The aged witness is asked for and refused (a fleet refusal and its park):
-	// the park writes a fresh row, the clock restarts, and the witness is live
-	// again no matter how old its earlier rows are. (C1: the flap was queued →
-	// sourcing → queued, then queued → dispatched → queued; the hand now writes
-	// no status, so a refused queued order stays `queued`, and the one row the
-	// refusal writes is its park's, carrying the cause.)
+	// the park writes a fresh row carrying the cause, the clock restarts, and
+	// the witness is live again however old its earlier rows are.
 	for _, flap := range []struct{ status, code string }{
 		{"queued", "fleet_unavailable"},
 	} {
@@ -127,13 +118,9 @@ func TestLaneEntry_MotionlessWitnessStopsBlocking(t *testing.T) {
 }
 
 // backdateNewestRow ages the newest order_history row for orderID to age ago.
-//
-// UPDATE-not-INSERT, and against the NEWEST row, both on purpose: the
-// motionless read is DISTINCT ON (order_id) … ORDER BY order_id, id DESC, so
-// id ordering wins over created_at — an INSERTed old-dated row loses to the
-// real transition row the fixture just wrote and the backdate silently
-// no-ops. The markStaged-style raw UPDATE against the newest row is the only
-// spelling that manufactures a motionless witness out of a live fixture.
+// An UPDATE of the newest row, not an INSERT: the motionless read is DISTINCT
+// ON (order_id) ... ORDER BY order_id, id DESC, so an inserted old-dated row
+// loses to the real transition row and the backdate silently does nothing.
 func backdateNewestRow(t *testing.T, db *store.DB, orderID int64, age time.Duration) {
 	t.Helper()
 	if _, err := db.Exec(`UPDATE order_history SET created_at = $1

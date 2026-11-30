@@ -12,13 +12,10 @@ import (
 	"shingocore/store/payloads"
 )
 
-// depthlessLaneFixture builds a lane whose slots are depth 1 and depth 2, plus a
-// THIRD child that has no depth at all and holds a bin.
-//
-// plantspec rejects Depth <= 0 for a spec'd slot, so this geometry should not
-// exist — but nothing in the runtime path prevents it (ListLaneSlots filters
-// nothing), and the two readings of it did not agree. AuditLaneDepths exists to
-// make it loud at boot; this fixture is what makes it loud in a test.
+// depthlessLaneFixture builds a lane whose slots are depth 1 and depth 2, plus
+// a third child with no depth that holds a bin. plantspec rejects Depth <= 0
+// for a spec'd slot, but nothing in the runtime path prevents one;
+// AuditLaneDepths reports it at boot, and this fixture is the test's.
 func depthlessLaneFixture(t *testing.T, db *store.DB, prefix string) (lane, shallow, target, depthless *nodes.Node, bp *payloads.Payload) {
 	t.Helper()
 	grpType, err := db.GetNodeTypeByCode("NGRP")
@@ -50,25 +47,15 @@ func depthlessLaneFixture(t *testing.T, db *store.DB, prefix string) (lane, shal
 	return
 }
 
-// TestReachability_NullDepthSiblingReadTheSameBothWays pins D1.
+// TestReachability_NullDepthSiblingReadTheSameBothWays: "a slot is reachable
+// iff no occupied slot sits strictly shallower in the same lane" answers the
+// same in SQL and in Go on a lane with a depth-less occupied child: no depth
+// means "not a depth-ordered slot, ignore it" (every SQL spelling guards
+// `sib.depth IS NOT NULL`). The assertion is agreement, not a verdict.
 //
-// "A slot is reachable iff no occupied slot sits strictly shallower in the same
-// lane" had two implementations that answered differently on one lane. Every SQL
-// spelling guarded `sib.depth IS NOT NULL` and so IGNORED a depth-less sibling.
-// The Go loop did not: it read depths through GetSlotDepth, which reports 0 for
-// NULL, and 0 is shallower than everything — so a depth-less occupied child was
-// a blocker to it and invisible to the SQL.
-//
-// The consequence was not theoretical. On a lane holding one such child,
-// IsSlotAccessible called every slot reachable while findBuriedBlockers reported
-// a blocker; laneGateRetrieveCause then parked the retrieve as
-// "lane-target-buried" and PlanReshuffle scheduled a move for a bin the SQL side
-// did not think was in the way.
-//
-// SQL's reading is canonical — no depth means "not a depth-ordered slot, ignore
-// it" — because it was the majority spelling and it already matched
-// IsSlotAccessible's own Go guard. The assertion here is AGREEMENT, not a
-// particular verdict: what was broken was that one sentence had two answers.
+// Scar: the Go loop once read depths through GetSlotDepth, which reports 0 for
+// NULL, so IsSlotAccessible called a slot reachable while findBuriedBlockers
+// reported a blocker, and a retrieve parked as lane-target-buried.
 func TestReachability_NullDepthSiblingReadTheSameBothWays(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -96,10 +83,8 @@ func TestReachability_NullDepthSiblingReadTheSameBothWays(t *testing.T) {
 	}
 }
 
-// TestReachability_RealBlockerStillFound is the other half of D1's fixture: with
-// the SAME depth-less occupant present, a genuine depth-1 blocker must still be
-// reported. The ruling ignores depth-less siblings; it must not make the reader
-// blind to the ones that count.
+// TestReachability_RealBlockerStillFound is the other half: with the same
+// depth-less occupant present, a genuine depth-1 blocker is still reported.
 func TestReachability_RealBlockerStillFound(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

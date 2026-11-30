@@ -14,24 +14,12 @@ import (
 	"shingocore/store/reservations"
 )
 
-// A DRAIN WINDOW MUST BE FED FULL CARRIERS.
-//
-// An unloader's job is to be emptied: a person works a carrier down and clears
-// the window. Sending it one that is already half consumed halves the work the
-// trip paid for, and the plant configures how many carriers it wants on hand
-// expecting each to be worth a full one.
-//
-// The source query never enforced that. It matched on payload and on
-// manifest_confirmed — which means "somebody declared what is in this" and NOT
-// "it is full" — then ordered FIFO by load time. So a partially drained carrier
-// of the right part was eligible, and being the older row, FIFO PREFERRED it.
-// The pull is named a full-in and could deliver a partial every time one
-// existed.
-//
-// "Full" is uop_remaining >= the payload's capacity. Greater-or-equal, not
-// equal: overpacking a carrier is explicitly legal here (a nominal 1000 that
-// takes 1005 because the operator ran one more cycle), and an overpacked
-// carrier is not less full than a nominal one.
+// A drain window is fed full carriers: an unloader's job is to be emptied, and
+// a half-consumed carrier halves the work the trip paid for. manifest_confirmed
+// means "somebody declared what is in this", not "it is full", and FIFO would
+// prefer the older, partly drained row. "Full" is uop_remaining >= the
+// payload's capacity: at-or-above, since overpacking is legal (a nominal 1000
+// that takes 1005) and an overpacked carrier is not less full.
 
 // atStorage places a candidate carrier at a real source node. The finder
 // resolves the found bin's node before returning it, so a nodeless bin fails
@@ -112,9 +100,8 @@ func TestFullIntoADrainWindow_TakesAFull(t *testing.T) {
 	}
 }
 
-// An OVERPACKED carrier is full. Overpack is legal and deliberate here, and a
-// rule written as equality rather than at-or-above would reject the fullest
-// carriers on the floor.
+// An overpacked carrier is full: overpack is legal, and an equality rule would
+// reject the fullest carriers on the floor.
 func TestFullIntoADrainWindow_TakesAnOverpackedCarrier(t *testing.T) {
 	t.Parallel()
 	db := newFakeFinderDB()
@@ -138,11 +125,9 @@ func TestFullIntoADrainWindow_TakesAnOverpackedCarrier(t *testing.T) {
 	}
 }
 
-// AND THE OTHER DIRECTION, which is the one that would starve a plant if the
-// rule were written too widely. Everywhere that is NOT a drain window keeps
-// taking partials: a cell asking for material can work a half carrier down, and
-// refusing it because a full does not exist would stop a line that had parts
-// available to it.
+// And the other direction: everywhere that is not a drain window keeps taking
+// partials. A cell asking for material can work a half carrier down, and
+// refusing it for want of a full would stop a line that had parts.
 func TestFullEverywhereElse_StillTakesAPartial(t *testing.T) {
 	t.Parallel()
 	db := newFakeFinderDB()
@@ -167,16 +152,11 @@ func TestFullEverywhereElse_StillTakesAPartial(t *testing.T) {
 	}
 }
 
-// A PRODUCE loader's window never reaches this rule in normal operation, and
-// the reason is worth stating because it is easy to get backwards: a produce
-// window receives EMPTIES for a person to fill. The pull to it is a
-// retrieve_empty, and this rule only fires when fetching a FULL.
-//
-// So why check the role at all? Because one door — the HTTP order API — accepts
-// an arbitrary destination node, and a full retrieve aimed at a produce window
-// through it would otherwise match "is a loader member node" and start
-// demanding fulls at a station that wants empties. The check costs one lookup
-// and makes the rule say what it means: DRAIN windows.
+// A produce loader's window receives empties (its pull is a retrieve_empty),
+// so the rule, which fires only when fetching a full, does not reach it in
+// normal operation. The role is checked because the HTTP order API accepts any
+// destination, and a full retrieve aimed at a produce window would otherwise
+// match "is a loader member node": the rule is about drain windows.
 func TestProduceLoaderWindow_StillTakesAPartial(t *testing.T) {
 	t.Parallel()
 	db := newFakeFinderDB()
@@ -203,11 +183,9 @@ func TestProduceLoaderWindow_StillTakesAPartial(t *testing.T) {
 	}
 }
 
-// A carrier whose payload has NO configured capacity cannot be judged full, and
-// the established answer in this system is to refuse rather than guess: the
-// sizing arithmetic refuses a zero per-bin capacity by name rather than
-// inventing one. Guessing here would deliver whatever happened to be oldest and
-// call it a full.
+// A carrier whose payload has no configured capacity cannot be judged full,
+// and the rule refuses rather than guesses, as the sizing arithmetic refuses a
+// zero per-bin capacity by name.
 func TestFullIntoADrainWindow_RefusesWhenCapacityIsUnknown(t *testing.T) {
 	t.Parallel()
 	db := newFakeFinderDB()
@@ -231,21 +209,12 @@ func TestFullIntoADrainWindow_RefusesWhenCapacityIsUnknown(t *testing.T) {
 	}
 }
 
-// THE BUFFERED SETUP. An unloader can be configured two ways, and both are
-// legitimate:
-//
-//   - Like Hopkinsville: the windows ARE a node group's children, material
-//     lands straight in them, nothing is fetched. Inbound is blank.
-//   - With an inbound source: the unloader buffers, and fulls are pulled from
-//     that source to the windows.
-//
-// The first needs no rule — nothing sources. This is the second, and it is the
-// setup the rule exists for.
-//
-// The source is a NODE GROUP, which is what a buffer is at these plants: every
-// structural thing at Hopkinsville is one. That resolves through a different
-// tier from the blank-inbound case, which is exactly why the check sits at the
-// finder's single exit rather than inside one tier.
+// The buffered setup. An unloader's windows may be a node group's children
+// that material lands in (inbound blank, nothing fetched, no rule needed), or
+// it may buffer, with fulls pulled from an inbound source to the windows: the
+// setup the rule exists for. The source here is a node group, which resolves
+// through a different tier from the blank-inbound case, which is why the
+// check sits at the finder's single exit rather than inside one tier.
 func TestBufferedUnloader_RefusesAPartialFromItsGroup(t *testing.T) {
 	t.Parallel()
 	db := newFakeFinderDB()
@@ -320,30 +289,22 @@ func TestBufferedUnloader_TakesAFullFromItsGroup(t *testing.T) {
 	}
 }
 
-// ── THE CARRIER ON THE NAMED NODE IS NOT A SELECTION ────────────────────────
+// ── the carrier on the named node is not a selection ────────────────────────
 //
-// The rule above is about CHOOSING: when the plant goes shopping for a carrier
-// to feed a drain window, it must not come back with a partial or an empty. A
-// move of the carrier standing on the node it names has nothing to choose
-// between, and the finder exempts exactly that: a carrier tier 4 found.
-//
-// Applying the rule anyway wedged a live plant. Hopkinsville, 2026-09-22 (order
-// 2213): an operator moved an EMPTY carrier onto a consume-role window from the
-// orders page. Every move is IntentFull (see the Intent constants — "retrieve,
-// move"), so the drain-window rule fired, and the order parked as "Waiting for
-// material" waiting for a full carrier nobody was ever going to send. The
-// operator's own bin stood at the source node the whole time.
-//
-// The first fix keyed the exemption on the no_demand origin. The automatic
-// unloader pull (U1) is no_demand too, so it switched the rule off for every
-// U1. The cases below use the shapes production sends.
+// The rule is about choosing: when the plant shops for a carrier to feed a
+// drain window it does not come back with a partial or an empty. A move of
+// the carrier standing on the node it names chooses nothing, and the finder
+// exempts exactly that: a carrier tier 4 found. Every move is IntentFull, so
+// without the exemption an operator's move of an empty onto a consume window
+// parks waiting for a full nobody sends. The exemption is not keyed on the
+// no_demand origin, which the automatic unloader pull (U1) shares.
 
 // u1Order is the order CreateInboundOrder builds from the Edge's automatic
 // unloader pull (operator_demand_unloader.go CreateRetrieveOrder): a retrieve,
 // a payload, the window as destination, the loader's inbound source (blank or
 // an NGRP), skip_auto_confirm, and origin no_demand passed through unchanged by
-// classifyInboundOrigin. The intake half is pinned against a real Postgres by
-// TestIntake_EdgeU1Envelope_PartialParksForAFullCarrier.
+// classifyInboundOrigin. The intake half is
+// TestIntake_EdgeU1Envelope_PartialParksForAFullCarrier's.
 func u1Order(source string) *orders.Order {
 	return &orders.Order{
 		OrderType:       OrderTypeRetrieve,
@@ -419,8 +380,8 @@ func TestD1_U1FromItsGroup_AcceptPartials_ScanIsUnfiltered(t *testing.T) {
 }
 
 // The orders-page spot move (handlers_orders.go): a move, a concrete source, no
-// payload, no_demand. The carrier standing on the named node is an empty, and
-// the destination is a drain window. It is Found — order 2213.
+// payload, no_demand. The carrier on the named node is an empty, and the
+// destination is a drain window. It is Found.
 func TestD1_SpotMove_EmptyResidentOntoADrainWindow_Found(t *testing.T) {
 	t.Parallel()
 	db := newFakeFinderDB()
@@ -444,12 +405,10 @@ func TestD1_SpotMove_EmptyResidentOntoADrainWindow_Found(t *testing.T) {
 	}
 }
 
-// ── THE DRAIN-WINDOW RULE, TIER BY TIER ─────────────────────────────────────
+// ── the drain-window rule, tier by tier ─────────────────────────────────────
 //
 // One verdict per tier that can hand a carrier to a drain window, with and
-// without the no_demand origin. Pinned at c0c525c0; the three no_demand /
-// complex cases flipped with the tier-4 exemption, and the names say the new
-// verdict.
+// without the no_demand origin.
 
 // filterHonouringResolver stands in for the group resolver: it returns the first
 // candidate the caller's filter admits, and records whether a filter was passed
@@ -503,9 +462,8 @@ func TestDrainWindowPin_Tier1_PlantPullFiltersTheGroup(t *testing.T) {
 	}
 }
 
-// TIER 1, no_demand: choosing from a group is a selection whoever asked, so the
-// scan is filtered the same way. (At c0c525c0 it ran unfiltered and the partial
-// was Found.)
+// TIER 1, no_demand: choosing from a group is a selection whoever asked, so
+// the scan is filtered the same way.
 func TestDrainWindowPin_Tier1_NoDemandIsFilteredToo(t *testing.T) {
 	t.Parallel()
 	db, r := drainWindowGroupFixture()
@@ -546,8 +504,8 @@ func TestDrainWindowPin_Tier2_PlantPullSeatbeltRefusesPoolPartial(t *testing.T) 
 	}
 }
 
-// TIER 2, no_demand: ranking a loader pool is a selection too, so the seatbelt
-// refuses the partial. (At c0c525c0 it was skipped and the partial was Found.)
+// TIER 2, no_demand: ranking a loader pool is a selection too, so the
+// seatbelt refuses the partial.
 func TestDrainWindowPin_Tier2_NoDemandHeldToFullness(t *testing.T) {
 	t.Parallel()
 	res := NewSourceFinder(drainWindowPoolFixture(), nil, nil).FindSource(&orders.Order{
@@ -572,9 +530,9 @@ func drainWindowConcreteFixture() *fakeFinderDB {
 }
 
 // TIER 4, the complex needs built at complex_steps.go (the widen loop and the
-// buried-need recalculation): node-local, a payload, a DeliveryNode, no origin.
-// The partial standing on the concrete anchor is the carrier the need named, so
-// it is taken. (At c0c525c0 the seatbelt refused it.)
+// buried-need recalculation): node-local, a payload, a DeliveryNode, no
+// origin. The partial on the concrete anchor is the carrier the need named,
+// so it is taken.
 func TestDrainWindowPin_Tier4_ComplexNodeLocalNeedTakesTheResident(t *testing.T) {
 	t.Parallel()
 	res := NewSourceFinder(drainWindowConcreteFixture(), nil, nil).FindSourceForNeed(SourceNeed{

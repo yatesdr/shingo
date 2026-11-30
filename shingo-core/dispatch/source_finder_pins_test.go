@@ -12,27 +12,10 @@ import (
 	"shingocore/store/reservations"
 )
 
-// source_finder_pins_test.go — MG3-0. The cascade's behaviour as it stands
-// TODAY, pinned before any WHERE body is opened.
-//
-// WHY THESE EXIST, and why they are not "extra coverage". Phase 3 rewrites the
-// predicate bodies of four empty finders and adds two new arms to them. The
-// cascade's observable contract is (which finder was consulted, what outcome,
-// which queue cause) — and almost none of that was asserted. Exactly one finder
-// cause appeared in any test before this file; `CauseFinderNoEmptyOfType`, the
-// cause the typed path exists to produce, appeared in none.
-//
-// So a strict arm that quietly widened a scope, or a fragment consolidation
-// that swapped one tier's cause for its neighbour's, would have landed green.
-// These pins are what make phase 3's diffs readable as intent rather than as
-// hope — and with mid-lane docker gating dropped for this phase, they are also
-// the lane's own safety net.
-//
-// THEY ARE CHARACTERIZATIONS, NOT ENDORSEMENTS. Some of what is pinned here is
-// behaviour phase 3 intends to CHANGE — the dig-blind selection most of all.
-// Pinning it first is what makes the reversal legible: MG3-1b edits a test that
-// says "today it does this", rather than adding one that says "now it does
-// that" against nothing.
+// The source cascade's observable contract: which finder was consulted, the
+// outcome, and the queue cause, per tier. Without these, a strict arm that
+// widened a scope, or a fragment consolidation that swapped one tier's cause
+// for its neighbour's, would land green.
 
 // ── The tier → cause golden matrix ──────────────────────────────────────────
 
@@ -46,15 +29,11 @@ func pinGroup(id int64, name string) *nodes.Node {
 		NodeTypeCode: protocol.NodeClassNGRP}
 }
 
-// TestPin_TierToCauseMatrix asserts, per tier, the exact triple a DRY need
-// produces — and that no neighbouring finder was consulted on the way.
-//
-// THE NEGATIVE CALL COUNTS ARE HALF THE POINT. "No fall-through" is the
-// property four separate incidents were about (the A4 replay drift, the loader
-// pool family, the Hopkinsville wrong-supermarket, the node-local widening),
-// and it is invisible in an outcome assertion: a tier that queued for the right
-// reason after also running the plant-wide scan looks identical from the
-// outside and is a different program.
+// TestPin_TierToCauseMatrix asserts, per tier, the exact triple a dry need
+// produces, and that no neighbouring finder was consulted on the way. The
+// negative call counts matter: a tier that queued for the right reason after
+// also running the plant-wide scan looks identical in an outcome assertion and
+// is a different program.
 func TestPin_TierToCauseMatrix(t *testing.T) {
 	t.Parallel()
 
@@ -86,8 +65,8 @@ func TestPin_TierToCauseMatrix(t *testing.T) {
 			},
 			outcome: OutcomeWait, code: protocol.QueueWaitingForMaterial,
 			cause: CauseFinderGroupEmpty,
-			// TIER 1 IS TERMINAL ON A CAPACITY ERROR. Falling through to the
-			// plant-wide FIFO here is precisely the A4 drift.
+			// Tier 1 is terminal on a capacity error: it does not fall through to the
+			// plant-wide FIFO.
 			want: calls{},
 		},
 		{
@@ -103,9 +82,8 @@ func TestPin_TierToCauseMatrix(t *testing.T) {
 			},
 			outcome: OutcomeWait, code: protocol.QueueWaitingForMaterial,
 			cause: CauseFinderGroupEmpty,
-			// SCOPED, NOT WIDENED — Hopkinsville 2026-05-14 was a wrong-
-			// supermarket pull, and the fix was this tier refusing to fall
-			// through. groupEmpty is 1: it asked its own group and stopped.
+			// Scoped, not widened: the tier refuses to fall through (a wrong-supermarket
+			// pull at Hopkinsville). groupEmpty is 1: it asked its own group and stopped.
 			want: calls{groupEmpty: 1},
 		},
 		{
@@ -121,30 +99,15 @@ func TestPin_TierToCauseMatrix(t *testing.T) {
 			},
 			outcome: OutcomeWait, code: protocol.QueueWaitingForMaterial,
 			cause: CauseFinderNodeEmpty,
-			// A MOVE NEVER WIDENS. Tier 5 gates on !moveShaped, and this zero
-			// is the whole node-local widening class.
+			// A move never widens: tier 5 gates on !moveShaped, and this zero is the
+			// whole node-local widening class.
 			want: calls{},
 		},
 		{
-			// THE CASE THE !moveShaped GATE ACTUALLY GUARDS, found by mutating
-			// the gate away and watching every other pin stay green.
-			//
-			// A move-shaped need that names NO source threads past every
-			// earlier tier: tier 1 needs a synthetic node, tier 2 and tier 4
-			// need a resolved source node. It therefore arrives at tier 5 with
-			// nothing found and only `!moveShaped` between it and a plant-wide
-			// scan. Delete the gate and this move sources a carrier from
-			// anywhere in the plant — the node-local widening class.
-			//
-			// It used to name an UNRESOLVABLE source with a blank payload,
-			// which reached the gate the same way. A named source that does not
-			// resolve now waits at the top of the cascade as
-			// finder-source-missing (TestMissingSource_*), so that shape no
-			// longer reaches tier 5 at all and cannot make this pin bite.
-			//
-			// The tier-4 case below cannot catch it: it returns Wait before
-			// tier 5 is reachable at all, so its zero counts hold for a reason
-			// that has nothing to do with the gate.
+			// The case the !moveShaped gate guards: a move-shaped need naming no source
+			// threads past every earlier tier (tier 1 needs a synthetic node, tiers 2 and
+			// 4 a resolved source node) and reaches tier 5 with only the gate before a
+			// plant-wide scan. The tier-4 case below returns Wait before tier 5.
 			name: "tier 5 gate — move-shaped, no source named, never widens",
 			build: func(t *testing.T) (*SourceFinder, *fakeFinderDB, SourceNeed) {
 				db := newFakeFinderDB()
@@ -231,25 +194,19 @@ func (r *pinResolver) Resolve(_ *nodes.Node, _ binresolver.ResolveMode, _ string
 	return r.res, nil
 }
 
-// ── Honored, not approximated, at the tier ──────────────────────────────────
+// ── honored, not approximated, at the tier ───────────────────────────────────
 
-// A declared type is searched FOR, and its absence WAITS scoped.
-//
-// THE FAILURE THIS FORBIDS is the plausible one: ask for any empty, then reject
-// the wrong type after the fact. One wrong-typed carrier standing at the mouth
-// would then mask every right-typed one behind it, and the order would wait
-// while the material it needed sat two slots away. The type has to be in the
-// WHERE, which is a claim about the query and is therefore asserted through the
-// query the tier actually calls.
-//
-// `CauseFinderNoEmptyOfType` appeared in NO test before this one.
+// A declared type is searched for, and its absence waits scoped: the type is
+// in the WHERE of the query the tier calls, not a rejection after the fact,
+// where one wrong-typed carrier at the mouth would mask every right-typed one
+// behind it (CauseFinderNoEmptyOfType).
 func TestPin_TypedGroupNeedWaitsScopedRatherThanWidening(t *testing.T) {
 	t.Parallel()
 	db := newFakeFinderDB()
 	db.addNode(pinGroup(60, "PIN-TYPED-GRP"))
 	db.addNode(pinNode(61, "PIN-TYPED-DEST"))
 
-	// The type the need wants is absent; ANOTHER type is present in the group,
+	// The type the need wants is absent; another type is present in the group,
 	// and the wanted type is available plant-wide. Both are traps.
 	db.typedEmpty["PIN-OTHER"] = &bins.Bin{ID: 900, Label: "WRONG-TYPE"}
 	db.globalEmpty = &bins.Bin{ID: 901, Label: "RIGHT-TYPE-PLANT-WIDE"}
@@ -289,13 +246,9 @@ func TestPin_TypedGroupNeedWaitsScopedRatherThanWidening(t *testing.T) {
 
 // ── Replay determinism ──────────────────────────────────────────────────────
 
-// UNCHANGED STATE → THE SAME ANSWER, twice.
-//
-// It distinguishes "the scanner re-runs selection" from "the scanner re-picks
-// around what it tried last time". The cascade holds no memory between runs by
-// design, and the dig-blind loop pinned below depends on that being true: a
-// finder that rotated candidates would turn the source-lock loop into an
-// eventually-succeeding retry, and MG3-1b would be fixing nothing.
+// Unchanged state, the same answer, twice: the cascade holds no memory between
+// runs, so the scanner re-runs selection rather than re-picking around what it
+// tried, and the dig-blind loop below depends on that.
 func TestPin_ReplayIsDeterministic(t *testing.T) {
 	t.Parallel()
 	db := newFakeFinderDB()
@@ -323,19 +276,11 @@ func TestPin_ReplayIsDeterministic(t *testing.T) {
 	}
 }
 
-// ── The Asker, now that it is filled ────────────────────────────────────────
+// ── the Asker ─────────────────────────────────────────────────────────────────
 
-// SourceNeed.Asker IS FILLED ON THE SIMPLE PATH — the inverse of what MG3-0
-// pinned, and the inversion is the point.
-//
-// The pin this replaces asserted the field was the ZERO value, because the
-// field's own doc claimed "FindSource fills it" and FindSource did not. That
-// was harmless while no empty tier read Asker; MG3-1b makes all four read it,
-// and an unfilled asker then means a compound parent EXCLUDED FROM ITS OWN DIG
-// — unable to see the carrier that dig uncovered for it, which is the exact
-// arrest dig_exclusion.go was written about.
-//
-// A deliberate reversal reads as one only if what it reverses was written down.
+// SourceNeed.Asker is filled on the simple path: the empty tiers read it, and
+// an unfilled asker would exclude a compound parent from its own dig, unable
+// to see the carrier the dig uncovered for it.
 func TestAskerIsFilledOnTheSimplePath(t *testing.T) {
 	t.Parallel()
 	db := newFakeFinderDB()
@@ -352,10 +297,8 @@ func TestAskerIsFilledOnTheSimplePath(t *testing.T) {
 	}
 }
 
-// AND A COMPOUND CHILD ASKS ON ITS PARENT'S BEHALF, which is the half that
-// matters: in expose mode the lock is TRANSFERRED to the parent, so a child
-// that asked only as itself would be shut out of the lane its own compound
-// holds.
+// And a compound child asks on its parent's behalf: a child that asked only
+// as itself would be shut out of the lane its own compound holds.
 func TestAskerCarriesTheLaneOwnerForACompoundChild(t *testing.T) {
 	t.Parallel()
 	db := newFakeFinderDB()

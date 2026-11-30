@@ -13,19 +13,16 @@ import (
 	"shingocore/store/orders"
 )
 
-// THE FLOOR LEAVES A DIG LEG THAT HAS NOT LIFTED ALONE.
+// TestFloor_LeavesADigLegThatHasNotLiftedAlone: a dig leg dispatches with its
+// plan already parked at the lane wait it will stand at once its blocker is up;
+// until the lift its robot is driving to the blocker, and the lift is what
+// releases it. Before the lift the floor binds nothing, appends nothing and
+// records nothing; once the blocker is up and the lift's own release has gone
+// missing, the floor frees it.
 //
-// A dig leg dispatches with its plan already parked at the lane wait it will
-// stand at once it has the blocker up. Until the lift, the robot is driving to
-// the blocker, not standing in the lane, and the lift is what releases it: Core
-// chooses where the blocker goes and appends the tail. The floor counted the leg
-// as waiting from dispatch, so a floor tick between dispatch and the lift bound
-// its destination, appended its tail and recorded a robot "standing still" that
-// was driving.
-//
-// Wanted: before the lift the floor binds nothing, appends nothing and records
-// nothing. Once the blocker is up and the lift's own release has gone missing,
-// the floor frees it as before.
+// Scar: the floor once counted the leg as waiting from dispatch, so a tick
+// before the lift bound its destination, appended its tail, and recorded a
+// driving robot as standing still.
 func TestFloor_LeavesADigLegThatHasNotLiftedAlone(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -77,13 +74,8 @@ func TestFloor_LeavesADigLegThatHasNotLiftedAlone(t *testing.T) {
 	after, err = db.GetOrder(leg.ID)
 	testutil.MustNoErr(t, err, "reload the leg")
 	// The pass frees the leg and then the dig's next leg, which the first leg's
-	// drive-out lets in.
-	//
-	// CONVERTED (DECISIONS D27 R1): the freeing is asserted on the leg's state,
-	// not on the record. The leg became a waiter at the lift, after the previous
-	// pass (which rightly left the driving leg out), so the floor frees it
-	// unrecorded: born this interval. It records only a waiter the previous pass
-	// already left waiting.
+	// drive-out lets in. Asserted on the leg's state, not the record: the leg
+	// became a waiter after the previous pass, so the floor frees it unrecorded.
 	if after.DeliveryNode != park.Name || appendsTo(backend, leg.VendorOrderID) != base+1 {
 		t.Fatalf("a lifted dig leg whose release went missing was not freed by the floor: freed %d, "+
 			"destination %q (want %s), %d tail append(s)", freed, after.DeliveryNode, park.Name,
@@ -98,14 +90,11 @@ func TestFloor_LeavesADigLegThatHasNotLiftedAlone(t *testing.T) {
 	}
 }
 
-// A LANE EVENT LEAVES A DIG LEG THAT HAS NOT LIFTED ALONE, TOO.
-//
-// The periodic lane check already waits for the lift. The event path must ask
-// the same question, or the two find different sets of waiting orders: here a
-// second dig's first leg is driving to its blocker when a sibling dig's leg in
-// the same group is released, and the group fan-out that release wakes runs the
-// evaluator over the unlifted leg's lane. It must bind nothing and append
-// nothing until that leg's own lift.
+// TestLaneEvent_LeavesADigLegThatHasNotLiftedAlone: the event path asks what
+// the floor asks, or the two find different waiting sets. A second dig's first
+// leg is driving to its blocker when a sibling dig's leg in the same group is
+// released, and the group fan-out runs the evaluator over the unlifted leg's
+// lane: it binds nothing and appends nothing until that leg's own lift.
 func TestLaneEvent_LeavesADigLegThatHasNotLiftedAlone(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

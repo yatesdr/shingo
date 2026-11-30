@@ -17,29 +17,16 @@ var queueCauseScanDirs = []string{
 	filepath.Join("shingo-core", "fulfillment"),
 }
 
-// TestNoLiteralQueueCauseConversions keeps the cause vocabulary ENUMERABLE.
+// TestNoLiteralQueueCauseConversions keeps the cause vocabulary enumerable: no
+// production file converts a literal to QueueCause. causeReleasers pairs every
+// cause with the event that ends its wait, and
+// TestEveryQueueCauseHasAReleaser asserts that mapping is total, which means
+// something only over a set it can enumerate: a literal conversion is a cause
+// in no constant block, invisible to it. Add the constant to queue_cause.go,
+// where its causeReleasers row is written beside it, and use that.
 //
-// The type's doc used to say the un-named causes were "not forgotten — they are
-// VISIBLE", because setQueueReason takes a QueueCause and an un-named value had
-// to appear at its call site as an explicit QueueCause("…") conversion. That was
-// true and it was a to-do list, not a guard: nothing stopped the list growing,
-// and it did — twelve conversions across two packages by the time it was worked.
-//
-// It has to stay worked now for a reason it did not have then. causeReleasers
-// pairs every cause with the event that ends its wait and the floor that
-// backstops it, and TestEveryQueueCauseHasAReleaser asserts that mapping is
-// TOTAL. Totality is only meaningful over a set you can enumerate — and a
-// literal conversion is a cause that is in no constant block, so the totality
-// test cannot see it, cannot miss it, and passes while a wait class has no
-// documented way out. That is the F-22 shape one level up: an assertion that
-// cannot fail over the population it was written for.
-//
-// So the conversion stops being the to-do list and becomes the error. Add the
-// constant to queue_cause.go — where writing it forces you to write the
-// causeReleasers row beside it — and use that.
-//
-// MUTATION: restore any one of the twelve literals (e.g.
-// QueueCause("swap-hold") at its call site) and this names the file and line.
+// MUTATION: write a literal (e.g. QueueCause("swap-hold")) at a call site;
+// this names the file and line.
 func TestNoLiteralQueueCauseConversions(t *testing.T) {
 	t.Parallel()
 	root := repoRootFor(t)
@@ -61,10 +48,8 @@ func TestNoLiteralQueueCauseConversions(t *testing.T) {
 			t.Fatalf("read %s: %v", dir, err)
 		}
 		for _, e := range entries {
-			// PRODUCTION FILES ONLY. The guard exists so no production wait can
-			// carry a cause causeReleasers cannot enumerate; a test that writes a
-			// literal creates no wait class, and scanning tests would trip on the
-			// ones that quote the form in prose to explain it.
+			// Production files only: a test that writes a literal creates no wait
+			// class, and scanning tests would trip on prose quoting the form.
 			if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
 				continue
 			}

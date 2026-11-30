@@ -12,32 +12,18 @@ import (
 	"shingocore/store/reservations"
 )
 
-// lane_gate_candidate_rekey_docker_test.go — the evaluator finds its work by the
-// WAIT, not by an endpoint column.
-//
-// Two queries used to do candidate discovery: delivery_node against the lane's
-// slot names for stores, source_node for retrieves. Both asked "is one END of
-// this order in my lane". The question is "is this order parked at a wait that
-// belongs to me", and only the second one survives a plan whose lane entry is in
-// the middle.
+// The evaluator finds its work by the wait, not by an endpoint column: the
+// question is whether the order is parked at a wait that belongs to this lane
+// (gateStagedForLane), which survives a plan whose lane entry is in its middle.
 
-// TestRekey_MidPlanLaneIsFound is the case the endpoint queries structurally
-// missed, and the reason this task exists.
+// TestRekey_MidPlanLaneIsFound: the plan enters the lane in its middle (picks
+// at one line, drops into the lane, picks back out, delivers to another line),
+// so extractEndpoints puts two line nodes on source_node and delivery_node and
+// no endpoint query could match a slot of this lane; the order would dwell at
+// its gate unseen forever. The splice produces this shape routinely.
 //
-// The plan enters the lane in its MIDDLE: it picks at one line, drops into the
-// lane, picks back out, and delivers to another line. extractEndpoints therefore
-// puts two LINE nodes on the order's source_node/delivery_node columns, and
-// neither endpoint query could ever match a slot of this lane. The order would
-// dwell at its gate with no evaluator able to see it, until the abandon sweep
-// cancelled a committed robot.
-//
-// Nothing the plain valve authored had this shape — its plans are three steps
-// with the lane at one end — which is why it never bit. The splice produces it
-// routinely, which is why this lands before the splice.
-//
-// MUTATION (verified): key gateStagedForLane on delivery_node/source_node
-// against the lane's slot names, as before. This test's candidate set comes back
-// empty.
+// MUTATION: key gateStagedForLane on delivery_node/source_node against the
+// lane's slot names; the candidate set comes back empty.
 func TestRekey_MidPlanLaneIsFound(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -65,8 +51,8 @@ func TestRekey_MidPlanLaneIsFound(t *testing.T) {
 		o.EdgeUUID = "rekey-mid"
 		o.StationUID = "line-1"
 		o.Coordinated = true
-		// What extractEndpoints would write: FIRST and LAST actionable node.
-		// Both are lines. Neither is in the lane. That is the whole point.
+		// What extractEndpoints writes: the first and last actionable nodes, both
+		// lines, neither in the lane.
 		o.SourceNode = from.Name
 		o.DeliveryNode = to.Name
 		o.Status = protocol.StatusStaged
@@ -121,18 +107,14 @@ func TestRekey_MidPlanLaneIsFound(t *testing.T) {
 	}
 }
 
-// TestRekey_RefusedCandidateStaysInTheSet is the property the unification made
-// load-bearing.
+// TestRekey_RefusedCandidateStaysInTheSet: the evaluator refuses a gate-staged
+// retrieve while somebody else occupies the lane, and the refusal does not
+// remove the order from consideration: the candidate set is derived from the
+// order's durable state, never from a verdict, so the next firing re-derives
+// the same set and re-asks, and the order goes when the lane clears.
 //
-// The evaluator now refuses a gate-staged retrieve while somebody else occupies
-// the lane (skipsForGateStagedRetrieve died). A refusal must not remove the order
-// from consideration: the candidate set is derived from the order's own durable
-// state and never from a verdict, so the next firing re-derives the same set and
-// re-asks. If a refusal could evict a candidate, the order would dwell forever
-// with the lane free.
-//
-// MUTATION (verified): filter the candidate set by the classifier's verdict
-// inside gateStagedForLane. The post-refusal assertion fires.
+// MUTATION: filter the candidate set by the classifier's verdict inside
+// gateStagedForLane; the post-refusal assertion fires.
 func TestRekey_RefusedCandidateStaysInTheSet(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -158,8 +140,7 @@ func TestRekey_RefusedCandidateStaysInTheSet(t *testing.T) {
 	}
 	d.laneLock.Unlock(laneID, digger.ID)
 
-	// Now a PLAIN STORE is inside the lane. Since the unification this refuses
-	// the staged retrieve, and it is the refusal that used to be impossible.
+	// Now a plain store is inside the lane, which refuses the staged retrieve.
 	inside := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "rekey-ref-inside" })
 	if _, err := reservations.AcquireOccupancy(db.DB, inside.ID, laneID); err != nil {
 		t.Fatalf("acquire occupancy: %v", err)
@@ -173,8 +154,7 @@ func TestRekey_RefusedCandidateStaysInTheSet(t *testing.T) {
 		t.Fatal("fixture: the staged retrieve is not a candidate at all")
 	}
 
-	// The classifier refuses it — the occupancy read that skipsForGateStagedRetrieve
-	// used to skip.
+	// The classifier refuses it on the occupancy read.
 	v, err := d.laneGateRetrieveCause(s1, order)
 	if err != nil {
 		t.Fatalf("laneGateRetrieveCause: %v", err)
@@ -184,8 +164,7 @@ func TestRekey_RefusedCandidateStaysInTheSet(t *testing.T) {
 			v.Admitted(), v.Cause())
 	}
 
-	// A full pass makes the refusal really happen, then the order must STILL be a
-	// candidate.
+	// A full pass makes the refusal happen; the order is still a candidate.
 	d.EvaluateLaneReleases(laneID)
 
 	cands, err = d.gateStagedForLane(lane)

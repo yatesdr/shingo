@@ -7,41 +7,21 @@ import (
 	"testing"
 )
 
-// order_projection_scope_census_test.go — which orders can reach an Edge's
-// orders table, and whether a compound child is one of them.
+// Which orders can reach an Edge's orders table, and whether a compound child
+// is one of them. compound.go copies the parent's origin_id and class onto
+// every child, and protocol.OrderProjection carries no parent marker, so an
+// Edge row with an origin may be a dig leg, not the order the episode opened.
+// There are two doors and they answer differently:
 //
-// WHY THIS IS WORTH A TEST. The Edge stores a projected row with whatever
-// origin_id the projection carries, and compound.go copies the parent's
-// origin_id AND its class onto every child it writes. So if a child can be
-// projected, an Edge orders row carrying an origin_id is not necessarily the
-// order that episode was opened for — it may be a dig leg created in service of
-// one. Any reader that counts Edge rows per episode, or treats "has an origin"
-// as "is a root", has to know which it is, and that cannot be recovered after
-// the fact: the wire type carries no parent marker (protocol.OrderProjection has
-// fourteen fields and none of them is parent_order_id), so the Edge cannot tell
-// a leg from a root by looking at the row.
+//   - the push (dispatch/lifecycle_service.go) is scoped by admission, which
+//     compound children do not route through: no child is pushed;
+//   - the reconcile (messaging/core_data_service.go) is scoped by
+//     ListActiveOrdersByStation, which filters on station_id and status only;
+//     a child inherits its parent's station_id, so legs are sent down and the
+//     Edge creates rows for them (checkOwnership's doc says so).
 //
-// THERE ARE TWO DOORS, and they answer differently. The census below names both
-// and pins the answer each gives, because the difference is the whole point:
-//
-//   - THE PUSH, dispatch/lifecycle_service.go. Its scope is a function —
-//     admission — and compound children do not route through it. No child is
-//     ever pushed.
-//
-//   - THE RECONCILE, messaging/core_data_service.go. Its scope is a QUERY:
-//     ListActiveOrdersByStation, which filters on station_id and status and
-//     nothing else. A child inherits its parent's station_id (compound.go), the
-//     Edge has never had a row for it and so never names it, and the reconcile
-//     therefore sends it down. checkOwnership's comment in dispatcher.go already
-//     records this — "legs are projected down and Edge creates rows for them" —
-//     and the comment is correct.
-//
-// So "compound children are never projected" is TRUE of the push and FALSE of
-// the reconcile, and this census exists so that stays a stated fact rather than
-// something rediscovered by whoever next reasons about the Edge's rows. Nothing
-// here changes the reconcile: a parent filter on that query would take legs off
-// the Edge board, which is a behaviour change about what an operator sees, not
-// a bookkeeping tidy-up.
+// A parent filter on that query would take legs off the Edge board, a change
+// to what an operator sees, so the census states the split as a fact.
 
 // projectionDoor is one production site that turns a Core order row into a
 // protocol.OrderProjection bound for an Edge.
@@ -171,13 +151,11 @@ afterwards — the wire type carries no parent marker.`, unnamed)
 }
 
 // TestCompoundChildren_AreNeverPushed is the half of the invariant that holds,
-// and the half S3's Edge close is entitled to rely on for the PUSH path.
-//
-// The guard is structural rather than a check: projectOrder is called from
+// for the push path. The guard is structural: projectOrder is called from
 // exactly two places, both of them admitted orders, and compound.go is neither.
-// projectOrder itself would happily project a child — a child carries its
-// parent's station_id, so the StationID != "" guard inside it does not stop one
-// — which is exactly why the call-site set is the thing worth pinning.
+// projectOrder itself would project a child (a child carries its parent's
+// station_id, so the StationID != "" guard does not stop one), which is why
+// the call-site set is what is pinned.
 func TestCompoundChildren_AreNeverPushed(t *testing.T) {
 	t.Parallel()
 	want := []string{

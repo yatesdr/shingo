@@ -17,21 +17,14 @@ import (
 	"shingocore/store/reservations"
 )
 
-// c2b_dig_parking_docker_test.go — a dig pencils its parking (RULINGS-C2b-dig-parking-2026-10-09).
-//
-// The jam of 2026-10-09 (c2b-demo-visible-923254b1-20m): two digs into a nearly
-// full SYN_MARKET, 959 clearing Lane_04 and 963 clearing Lane_13, 90 ms apart.
-// Each dig's fit check COUNTED the group's free slots and held none of them; an
-// ordinary store then took the slot one leg had picked (SMN_022), and each dig's
-// lifted leg (965, 966) needed a slot that existed only inside the other dig's
-// locked lane. Seventeen orders stranded with no releaser. Main's two-day jam of
-// 2026-10-05 is the same shape with one dig.
-//
-// The ruling: at a dig's birth each blocker's leg takes a pending reservation on
-// one parking slot, chosen by the shuffle walk; a dig that cannot reserve a slot
-// per blocker does not start. Every chooser then sees the room on paper
-// (SlotSpokenForByStrangerSQL), and a leg places into its own slot or a better
-// free one, moving its reservation.
+// A dig pencils its parking: at birth each blocker's leg takes a pending
+// reservation on one parking slot chosen by the shuffle walk, and a dig that
+// cannot reserve one per blocker does not start. Every chooser then sees the
+// room on paper (SlotSpokenForByStrangerSQL), and a leg places into its own
+// slot or a better free one, moving its reservation. On the rig, two digs into
+// a nearly full group each counted its free slots and held none; a store took
+// one leg's slot, each lifted leg needed a slot inside the other's locked lane,
+// and seventeen orders stranded with no releaser.
 
 // parkingGroup builds a marked group of digs and parking:
 //
@@ -168,8 +161,8 @@ func TestC2bPin_TwoDigsRoomForOne_TheSecondParks(t *testing.T) {
 	}
 }
 
-// TestC2bPin_AStoreNeverTakesADigsParking: SMN_022 in the jam. A dig's parking
-// in a lane is on paper from its birth, so the store selector never offers it.
+// TestC2bPin_AStoreNeverTakesADigsParking: a dig's parking in a lane is on
+// paper from its birth, so the store selector never offers it.
 func TestC2bPin_AStoreNeverTakesADigsParking(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -253,9 +246,8 @@ func TestC2bPin_ATornDownDigLeavesNoPaper(t *testing.T) {
 	}
 }
 
-// TestC2bPin_AWaitingDigLegCarriesACause: leg 968 in the jam, pending behind its
-// sibling with no cause on its row. Every leg after the first waits its turn
-// under a cause from its birth.
+// TestC2bPin_AWaitingDigLegCarriesACause: every leg after the first waits its
+// turn behind its sibling under a cause from its birth.
 func TestC2bPin_AWaitingDigLegCarriesACause(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -272,9 +264,9 @@ func TestC2bPin_AWaitingDigLegCarriesACause(t *testing.T) {
 }
 
 // TestC2bPin_TheJamOf959And963: two digs into a group with two parking slots,
-// each needing one. Both start, each holding its own slot on paper. An ordinary
-// store then finds no slot to take (it took SMN_022 in the jam). Each leg lifts
-// and places into its own parking; neither ends under no-shuffle-slot.
+// each needing one. Both start, each holding its own slot on paper; an
+// ordinary store then finds no slot to take; each leg lifts and places into
+// its own parking, and neither ends under no-shuffle-slot.
 func TestC2bPin_TheJamOf959And963(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -309,18 +301,18 @@ func TestC2bPin_TheJamOf959And963(t *testing.T) {
 	}
 }
 
-// TestC2bPin_APlanNeverBlocksACommittedLegsParking is the second jam of
-// 2026-10-09 (c2b-demo-visible-8a2b01e4-20m: 782, 801, 803). Dig A's leg
-// pencils the mouth of a parking lane at A's birth. Afterwards a never-sent
-// demand, which has dug before, soft-holds the bin just behind that mouth. The
-// shuffle search's burial guard then read the demand's paper as "coming for that
-// bin" and refused the committed leg, standing with a lifted bin, its own
-// pencilled slot: no-shuffle-slot, every pass, while the demand waited for room
-// the stuck dig held. A plan never blocks a committed robot, in this chooser as
-// in the store selector: the leg places, and the demand re-plans or digs.
+// TestC2bPin_APlanNeverBlocksACommittedLegsParking: dig A's leg pencils a
+// parking lane's mouth at A's birth; then a never-sent demand that has dug
+// before soft-holds the bin just behind that mouth. The leg still places into
+// its pencilled slot: a plan never blocks a committed robot, in this chooser as
+// in the store selector, and the demand re-plans or digs.
 //
 // MUTATION: read ComingForBinSQL whatever the claimant in
 // SlotsBlockedByHardClaims; the leg is refused its own pencil.
+//
+// Scar: the burial guard once read such a demand's paper as "coming for that
+// bin" and refused the committed leg, standing with a lifted bin, every pass,
+// while the demand waited for room the stuck dig held.
 func TestC2bPin_APlanNeverBlocksACommittedLegsParking(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -337,7 +329,7 @@ func TestC2bPin_APlanNeverBlocksACommittedLegsParking(t *testing.T) {
 	}
 
 	// The never-sent demand that dug before (it has a dig leg), soft-holding the
-	// bin behind the pencilled mouth: 782.
+	// bin behind the pencilled mouth.
 	demand := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID, o.OrderType, o.Status = "dpk7-demand", OrderTypeComplex, protocol.StatusQueued
 	})

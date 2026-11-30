@@ -13,12 +13,11 @@ import (
 	"shingocore/store/orders"
 )
 
-// child_failure_lifted_docker_test.go — the two other doors that closed a chapter
-// by cancelling every live leg: a leg failing (HandleChildOrderFailure) and the
-// chapter-end arm finding a leg cancelled without the marker
-// (chapterStoppedShort). The dissolve was fixed first
-// (dissolve_lifted_docker_test.go); these are the same bug, and the same rule:
-// no door cancels a leg whose claimed bin is at _TRANSIT.
+// Two more doors close a chapter by cancelling its live legs: a leg failing
+// (HandleChildOrderFailure) and the chapter-end arm finding a leg cancelled
+// without the marker (chapterStoppedShort). Neither cancels a leg whose
+// claimed bin is at _TRANSIT, the rule dissolve_lifted_docker_test.go holds
+// for the dissolve.
 
 // digWithACarrierAndAStoppedLeg plans a two-blocker dig, lifts leg 1's bin and
 // ends leg 2 with `stopped` and `detail`. Leg 3 is still pending.
@@ -96,8 +95,8 @@ func assertChapterClosesOnLanding(t *testing.T, db *store.DB, d *Dispatcher, par
 // its chapter, except a sibling carrying its bin, which sets it down first.
 //
 // When the failed leg is itself the carrier (a robot faulted mid-carry) it is
-// already terminal and this door does not touch it; it goes the stranded-transit
-// way it always has. Only its live siblings are kept.
+// already terminal and this door does not touch it; it goes the
+// stranded-transit way. Only its live siblings are kept.
 //
 // MUTATION: drop the lifted split in HandleChildOrderFailure. Leg 1 is cancelled
 // under the chapter-end marker with its bin at _TRANSIT and the first assertion
@@ -114,18 +113,15 @@ func TestChildFailure_NeverCancelsALiftedSibling(t *testing.T) {
 	assertChapterClosesOnLanding(t, db, d, parent.ID, lane, carrier)
 }
 
-// TestChapterStoppedShort_NeverCancelsALiftedLeg: the chapter-end arm, finding a
-// leg cancelled without the chapter-end marker (an operator or the fleet ending
-// one leg), closes the rest of the chapter except a leg carrying its bin.
+// TestChapterStoppedShort_NeverCancelsALiftedLeg: the chapter-end arm, finding
+// a leg cancelled without the chapter-end marker (an operator or the fleet
+// ending one leg), closes the rest of the chapter except a leg carrying its
+// bin. A failed leg is a chapter boundary (endsItsChapter), its siblings
+// HandleChildOrderFailure's. It is driven through advanceCompoundChapterEnd,
+// so the pending leg 3 reaches the loop rather than being dispatched.
 //
-// That is the only way into the arm's cancel loop. A FAILED leg is a chapter
-// boundary (endsItsChapter), so it is not in the open set the loop reads, and
-// its siblings were HandleChildOrderFailure's to close. It is driven through
-// advanceCompoundChapterEnd, the arm's only caller, so the pending leg 3 reaches
-// the loop rather than being dispatched.
-//
-// MUTATION: drop the lifted split in chapterStoppedShort. Leg 1 is cancelled with
-// its bin at _TRANSIT and the first assertion fires.
+// MUTATION: drop the lifted split in chapterStoppedShort; leg 1 is cancelled
+// with its bin at _TRANSIT and the first assertion fires.
 func TestChapterStoppedShort_NeverCancelsALiftedLeg(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

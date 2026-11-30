@@ -160,7 +160,7 @@ func TestTopsAndBottomsPull_TakesExactlyTopsAndBottoms(t *testing.T) {
 // TestTopsAndBottomsPull_AStrictGroupThatSupportsThePressServesIt: SEND BACK's
 // pull names its press on the wire (protocol.OrderRequest.ProcessNode), and
 // that value is its asker: a strict kanban that supports the press serves it,
-// one that does not support it fences it. The find no longer looks the press
+// one that does not support it fences it; the find does not look the press
 // up from the outside.
 func TestTopsAndBottomsPull_AStrictGroupThatSupportsThePressServesIt(t *testing.T) {
 	t.Parallel()

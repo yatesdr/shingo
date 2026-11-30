@@ -13,15 +13,10 @@ import (
 	"shingocore/store/orders"
 )
 
-// How far the moot arm can actually see a SELF-CONTAINED leg — one that lifts
-// the line's bin and puts a fresh one back in the same trip, and so reads false
-// to both legTakesLineBin and legPlacesLineBin. See the six-mode census in
-// swap_leg_role.go for which builders produce that shape; there are more of them
-// than single_robot.
-//
-// This file exists because the arm's exposure is easy to over-count from prose.
-// "A single_robot consume swap pinned to a concrete empty source node skips
-// terminally" is true and leaves out the half that makes it narrow.
+// How far the moot arm can see a self-contained leg, one that lifts the line's
+// bin and puts a fresh one back in the same trip, reading false to both
+// legTakesLineBin and legPlacesLineBin (swap_leg_role.go says which builders
+// produce it).
 
 // selfContainedSteps is the single_robot swap shape
 // (shingo-edge/engine/material_orders.go, swap.singleRobot) reduced to the two needs that
@@ -37,24 +32,14 @@ func selfContainedSteps(source, line, outDest string) []resolvedStep {
 	}
 }
 
-// TestReserve_SelfContainedLegWithALineBinAlreadyParks pins the reachability
-// condition on reserveComplexPlan's moot arm (allocator.go).
-//
-// The arm fires on `len(assigned) == 0 && !anyMissWithBins`. A self-contained
-// leg's line pickup is one of its needs — it precedes the line dropoff in every
-// Edge builder, so complexPickups never marks it potentialRelay — so with a bin
-// still on the line the leg RESERVES it, `len(assigned)` is 1, and the arm is
-// never reached at all: the order falls to reserveHolding on the missing source,
-// exactly as a two_robot supply leg does.
-//
-// The arm is therefore only reachable for this shape when the line is empty AND
-// every other source is empty, which is a much smaller population than "a
-// single_robot swap against a dry source" and is a state in which the skip is
-// the right answer (the census says why).
-//
-// MUTATION: make the line node empty and this fails at the assigned == 1 check —
-// which is the configuration the arm needs, and the one anyone reasoning about
-// the arm has to hold in mind.
+// TestReserve_SelfContainedLegWithALineBinAlreadyParks pins the reachability of
+// reserveComplexPlan's moot arm (allocator.go), which fires on
+// `len(assigned) == 0 && !anyMissWithBins`. A self-contained leg's line pickup
+// is one of its needs (it precedes the line dropoff in every Edge builder, so
+// complexPickups never marks it potentialRelay), so with a bin on the line the
+// leg reserves it and falls to reserveHolding on the missing source. The arm
+// is reachable for this shape only when the line and every other source are
+// empty, where the skip is right.
 func TestReserve_SelfContainedLegWithALineBinAlreadyParks(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -68,9 +53,8 @@ func TestReserve_SelfContainedLegWithALineBinAlreadyParks(t *testing.T) {
 
 	steps := selfContainedSteps(source.Name, line.Name, outDest.Name)
 
-	// Sanity: this is the self-contained shape — neither a pure evac nor a pure
-	// filler. Both predicates read false, which is what puts it on the arm's side
-	// of the switch in the first place.
+	// This is the self-contained shape: both predicates read false, which puts
+	// it on the arm's side of the switch.
 	if legTakesLineBin(steps, line.Name) || legPlacesLineBin(steps, line.Name) {
 		t.Fatal("fixture is not the self-contained shape — it is some other row of the census")
 	}

@@ -31,10 +31,10 @@ func (b *sealRefusingBackend) ReleaseOrder(id string, blocks []fleet.OrderBlock,
 	return b.SimulatorBackend.ReleaseOrder(id, blocks, complete)
 }
 
-// TestNoWaitComplex_MarkCompleteIsRetriedThenRecorded pins H (2026-11-05): a
-// no-wait complex order's "no more steps" call is retried once, and a second
-// refusal goes on the order's audit trail instead of a log line alone — a fleet
-// that never took it holds the order open after its last block.
+// TestNoWaitComplex_MarkCompleteIsRetriedThenRecorded: a no-wait complex order's
+// "no more steps" call is retried once, and a second refusal goes on the
+// order's audit trail, not a log line alone: a fleet that never took it holds
+// the order open after its last block.
 //
 // MUTATION: drop the retry and both cases make 1 call, not 2; drop the
 // AppendAudit and the two-refusal case records no row.

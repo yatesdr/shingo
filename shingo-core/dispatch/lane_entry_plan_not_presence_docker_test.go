@@ -11,14 +11,14 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestLaneEntry_ADeeperStoreThatHoldsNothingIsAPlanNotAPresence: Tier 2's
-// never-dispatched arm read a pre-dispatch order's delivery_node as "still
-// coming", so a queued order that had only NAMED a deeper slot walled the lane
-// to a shallower store (lane-deeper-pending). Packed 477 waited 14 s behind
-// order 481, queued behind its pair leader and holding nothing, whose drop was
-// then re-chosen into another lane. The same rule as the take (35bc1fff): a
-// parked order that only names a slot is a plan, not a presence. A deeper store
-// is counted only when it holds a row there, or is dispatched.
+// TestLaneEntry_ADeeperStoreThatHoldsNothingIsAPlanNotAPresence: a deeper store
+// is counted by Tier 2 only when it holds a row there or is dispatched: a
+// parked order that only names a slot is a plan, not a presence, the same rule
+// as the take (nodes.SlotTakeableSQL).
+//
+// Scar: a queued order that had only named a deeper slot, and whose drop was
+// then re-chosen into another lane, walled a shallower store under
+// lane-deeper-pending.
 func TestLaneEntry_ADeeperStoreThatHoldsNothingIsAPlanNotAPresence(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

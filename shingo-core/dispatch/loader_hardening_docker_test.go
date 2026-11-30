@@ -42,11 +42,8 @@ func dedicatedHome(t *testing.T, db *store.DB, role string, names []string, payl
 	return loaderID, out
 }
 
-// TestPlanRetrieve_DedicatedLoaderPool_HomeFullNoBuffer_SourcesHome is the M6
-// characterization / zero-regression proof: a dedicated home with a fresh full of
-// X and NO buffer sources that home bin (parity with the legacy path, which also
-// resolved the lone X). The only intended behavior change vs legacy is the
-// concrete-node→queue fix, covered separately by ...NoPartInPoolQueues.
+// TestPlanRetrieve_DedicatedLoaderPool_HomeFullNoBuffer_SourcesHome: a
+// dedicated home with a fresh full of X and no buffer sources that home bin.
 func TestPlanRetrieve_DedicatedLoaderPool_HomeFullNoBuffer_SourcesHome(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -70,11 +67,9 @@ func TestPlanRetrieve_DedicatedLoaderPool_HomeFullNoBuffer_SourcesHome(t *testin
 	}
 }
 
-// TestPlanRetrieve_DedicatedLoaderPool_OlderFullBeatsNewerPartial pins the Drain
-// "no partial-first tier" contract at the PLANNER level (not just the pure ranker):
-// an OLDER full of X at the home outranks a NEWER partial of X in the buffer, so
-// plain FIFO consumes the genuinely-older bin first. If a tier were ever
-// reintroduced in the wiring, this would flip and fail.
+// TestPlanRetrieve_DedicatedLoaderPool_OlderFullBeatsNewerPartial pins the
+// dedicated pool's plain FIFO at the planner level, not just the pure ranker:
+// an older full of X at the home outranks a newer partial of X in the buffer.
 func TestPlanRetrieve_DedicatedLoaderPool_OlderFullBeatsNewerPartial(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -99,9 +94,9 @@ func TestPlanRetrieve_DedicatedLoaderPool_OlderFullBeatsNewerPartial(t *testing.
 }
 
 // TestPlanRetrieve_DedicatedLoaderPool_MultiHomeSamePayload sources the oldest X
-// across TWO homes pinned to the same payload (the locked O2 config). The pool is
-// the loader's whole member set, so a cell bound to one home consumes the oldest
-// bin even when it sits at the sibling home.
+// across two homes pinned to the same payload: the pool is the loader's whole
+// member set, so a cell bound to one home consumes the oldest bin even when it
+// sits at the sibling home.
 func TestPlanRetrieve_DedicatedLoaderPool_MultiHomeSamePayload(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -127,15 +122,13 @@ func TestPlanRetrieve_DedicatedLoaderPool_MultiHomeSamePayload(t *testing.T) {
 	}
 }
 
-// TestPlanRetrieve_SharedWindowLoader_LayoutGatedFromPool is the M3 market-loader
-// guard: a shared_window loader's window node ALSO lives in bin_loader_homes, but
-// the layout gate keeps it out of the dedicated flat-pool ranker. A retrieve whose
-// SourceNode is that window is sourced as the concrete node it is: the matching
-// full standing ON the window, never the pool. So with an empty window and a
-// global X present, the order waits on the window as finder-node-empty — a
-// pool-sourced window would have queued finder-pool-empty instead. (It used to
-// fall through to the global finder and take the global bin; a named concrete
-// source no longer widens — TestNamedSourcePin_ConcreteSourceStaysOnTheNode.)
+// TestPlanRetrieve_SharedWindowLoader_LayoutGatedFromPool: a shared_window
+// loader's window node also lives in bin_loader_homes, but the layout gate
+// keeps it out of the dedicated pool ranker. A retrieve whose SourceNode is
+// that window is sourced as the concrete node it is: with an empty window and
+// a global X present, it waits as finder-node-empty (a pool-sourced window
+// would queue finder-pool-empty), and a named concrete source does not widen
+// (TestNamedSourcePin_ConcreteSourceStaysOnTheNode).
 func TestPlanRetrieve_SharedWindowLoader_LayoutGatedFromPool(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

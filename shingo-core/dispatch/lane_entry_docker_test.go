@@ -12,11 +12,11 @@ import (
 	"shingocore/store/reservations"
 )
 
-// TestLaneEntryTiers_ParksDeeperPending is the end-to-end ON test: a shallow store parks behind a deeper active
-// cross-origin store in the same lane — against REAL DB rows, not a fake. It runs
-// twice: once with a BARE delivery_node and once with a DOT-qualified one
-// ("LANE.SLOT"), because a dotted row invisible to the active-set query would make
-// the gate silently admit (the F1 fail-open). Both must park.
+// TestLaneEntryTiers_ParksDeeperPending: a shallow store parks behind a deeper
+// active cross-origin store in the same lane, against real rows. It runs with a
+// bare delivery_node and with a dot-qualified one ("LANE.SLOT"), because a
+// dotted row invisible to the active-set query would let the gate admit
+// silently. Both park.
 func TestLaneEntryTiers_ParksDeeperPending(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -68,38 +68,16 @@ func TestLaneEntryTiers_ParksDeeperPending(t *testing.T) {
 	check("TEDOT", func(lane, slot string) string { return lane + "." + slot }) // dot-qualified
 }
 
-// TestLaneEntry_DwellingCandidateStillBlocks is the latent defect the release
-// pass's own header named, made visible and then closed.
+// TestLaneEntry_DwellingCandidateStillBlocks: a gate-staged order standing at a
+// mark with its bin on the deck has not placed, and still walls a shallower
+// entrant: stillComingToLane counts it (IsGateStaged and its wait names this
+// lane), though it is dispatched, holds no inbound mouth row and is not in the
+// corridor. The dweller is real (dispatched through the valve, refused entry,
+// parked at its mark with a lane wait in its own plan), since a hand-built row
+// could assert a shape the plant cannot produce.
 //
-// ── THE DEFECT ────────────────────────────────────────────────────────────
-//
-// A gate-staged order is STANDING AT A MARK with its bin still on the robot's
-// deck. It has not placed. It is as much of a blocker as a robot driving down
-// the aisle — more, in one sense, because it has not even started.
-//
-// The old witness could not see that. It asked "dispatched, and holding no
-// inbound mouth row?" and called the answer "it has placed". A dwelling COMPLEX
-// candidate satisfied both halves — resolvePlanLaneHolds has always deferred a
-// gated lane's hold — so it was filtered OUT of the blocker set while it was
-// still very much coming, and a shallower entrant walked past it. The release
-// pass header recorded this in as many words and told whoever removed the plain
-// arm to move the signal first.
-//
-// It stayed latent because nothing dwelled: no plant sets a mark, so the gated
-// arm never ran anywhere. Group wait points make dwelling the ordinary case,
-// which is what turns a latent defect into a live one.
-//
-// ── WHY IT IS THIS SHAPE AND NOT A UNIT TEST ──────────────────────────────
-//
-// The claim is about what the CLASSIFIER sees, so the dweller has to be a real
-// one: dispatched through the valve, refused entry, parked at its mark with a
-// lane wait in its own plan. A hand-built row would let the fixture assert
-// something the plant cannot produce.
-//
-// RED WITHOUT THE GATE-STAGED ARM (verified by deleting the
-// `IsGateStaged(o) && gateWaitLane(o) == laneID` case from stillComingToLane):
-// the shallow store is ADMITTED with no cause, i.e. sent into a lane a robot is
-// about to enter ahead of it, at a depth that seals the dweller's slot in.
+// MUTATION: delete the `IsGateStaged(o) && gateWaitLane(o) == laneID` case from
+// stillComingToLane; the shallow store is admitted with no cause.
 func TestLaneEntry_DwellingCandidateStillBlocks(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -112,7 +90,7 @@ func TestLaneEntry_DwellingCandidateStillBlocks(t *testing.T) {
 	// left standing at the mark when that blocker places. Its bin is on the deck
 	// and its lane wait is un-appended.
 	deeper := stageDeeperBlocker(t, db, d, line, w[2], "dwblk-deeper")
-	// CONVERTED (C2c §3.2): a plain store is a group drop; the sibling lane declares another payload so only this lane takes it.
+	// A plain store is a group drop; the sibling lane declares another payload so only this lane takes it.
 	dweller := stageGatedStore(t, db, d, line, w[1], onlyItsLaneTakes(t, db, wall))
 	if !IsGateStaged(dweller) {
 		t.Fatalf("fixture: the dweller must be gate-staged (wait_index=%d vendor=%q)",
@@ -121,8 +99,8 @@ func TestLaneEntry_DwellingCandidateStillBlocks(t *testing.T) {
 	markStaged(t, db, dweller.ID)
 	placeDeeperBlocker(t, db, d, deeper.ID, w[2].Name)
 
-	// It is dispatched, it holds no inbound mouth row, and it is not in the
-	// corridor — the exact three facts the OLD witness read as "it has placed".
+	// It is dispatched, holds no inbound mouth row, and is not in the corridor:
+	// the three facts a placed order also shows.
 	reloaded, err := db.GetOrder(dweller.ID)
 	testutil.MustNoErr(t, err, "reload dweller")
 	if reloaded.VendorOrderID == "" {

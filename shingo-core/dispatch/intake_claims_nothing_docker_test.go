@@ -13,20 +13,17 @@ import (
 	"shingocore/store/payloads"
 )
 
-// INTAKE CLAIMS NOTHING, ON ANY PATH.
+// TestIntake_ClaimsNothingOnAnyPath: the fulfillment scanner is the single
+// claimer (it gates the dropoff, finds, reserves and confirms under scanMu, so
+// two orders to one node cannot both pass the gate before either holds a bin),
+// and a plain order's intake (planTransport) takes nothing on any path; a
+// buried source is named and queued. No scanner is wired (mockEmitter runs
+// nothing on the queued event), so whatever is held after HandleOrderRequest
+// returns was taken by intake.
 //
-// The fulfillment scanner is the single claimer: it gates the dropoff, finds,
-// reserves and confirms under scanMu, so two orders to one node cannot both pass
-// the gate before either holds a bin. That guarantee is only as good as the
-// claim that nothing ELSE takes. A plain order's intake (planTransport) used to
-// take one on exactly one path — a buried source, where it planned the dig and
-// the compound claimed the retrieve child's bin outside scanMu
-// (engine TestTwoHoldersThroughIntakeBuriedArm). It now names the burial and
-// queues.
-//
-// This dispatcher has no scanner wired (mockEmitter runs nothing on the queued
-// event), so whatever is claimed or reserved after HandleOrderRequest returns
-// was taken by intake itself.
+// Scar: intake once planned a buried source's dig itself, and the compound
+// claimed the retrieve child's bin outside scanMu
+// (TestTwoHoldersThroughIntakeBuriedArm).
 func TestIntake_ClaimsNothingOnAnyPath(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

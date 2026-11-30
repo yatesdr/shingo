@@ -14,18 +14,14 @@ import (
 	"shingocore/store/reservations"
 )
 
-// A NAMED SOURCE FOR A FULL STAYS SCOPED.
+// A named source for a full stays scoped: a full-intent retrieve naming a lane
+// or a concrete non-loader node is scoped to it, as an NGRP (tier 1) and a
+// dedicated-loader position (tier 2) are, and does not fall through to tier
+// 5's plant-wide FindSourceBinFIFO. It is tier 3's rule for empties applied to
+// fulls.
 //
-// A full-intent retrieve used to be scoped by its source in two cases only: an
-// NGRP (tier 1) and a dedicated-loader position (tier 2). A LANE or a concrete
-// non-loader node passed both, was not node-local so tier 4 skipped it, and
-// landed in tier 5's plant-wide FindSourceBinFIFO — which took a full of the
-// part from wherever it stood, another cell's supermarket included. Pinned at
-// 1bb689bc (4369a0d5); the LANE and concrete cases below now say the new
-// verdict, and the blank / NGRP / loader-position cases did not move.
-//
-// It is tier 3's rule for empties applied to fulls: a scoped need that falls
-// through to the plant-wide scan is the Hopkinsville wrong-supermarket pull.
+// Scar: a scoped need that fell through took a full of the part from wherever
+// it stood, another cell's supermarket included, at Hopkinsville.
 
 // namedSourceFixture is the production U1's destination (consume window
 // SMN_001) plus three candidate sources — a LANE, a concrete non-loader node,
@@ -157,8 +153,8 @@ func TestNamedSource_ConcreteSourceOnlyAPartialWaitsForAFull(t *testing.T) {
 	}
 }
 
-// CONCRETE NODE holding an EMPTY carrier: an empty is not a full of anything.
-// The a9a0eb78 empty exemption is for moves; a retrieve needs the part.
+// CONCRETE NODE holding an empty carrier: an empty is not a full of anything,
+// and the empty exemption is for moves; a retrieve needs the part.
 func TestNamedSource_ConcreteSourceDoesNotTakeAnEmpty(t *testing.T) {
 	t.Parallel()
 	db := namedSourceFixture()
@@ -280,9 +276,8 @@ func (c *countingFinderDB) IsSlotAccessible(id int64) (bool, error) {
 	return c.fakeFinderDB.IsSlotAccessible(id)
 }
 
-// The NGRP-sourced drain-window need asks the drain-window question ONCE. At
-// 1bb689bc it asked at tier 1 (the filter) and again at the seatbelt, three
-// reads each; the count below is 3 lower than at 1bb689bc.
+// The NGRP-sourced drain-window need asks the drain-window question once
+// (three reads), not at tier 1 and again at the seatbelt.
 func TestFinderReads_NGRPDrainWindowAsksOnce(t *testing.T) {
 	t.Parallel()
 	c := &countingFinderDB{fakeFinderDB: namedSourceFixture()}
@@ -317,11 +312,8 @@ func TestFinderReads_ConcreteSourceUnchanged(t *testing.T) {
 	}
 }
 
-// Measured at 1bb689bc by running these two tests against that tree's finder:
-// NGRP 9 (the drain-window question asked twice, 3 reads each), concrete 9 (a
-// FIFO scan and the found bin's node in place of the candidate list and the
-// carrier rule). The concrete count is 8 since tier 2 stopped looking the
-// source name up a second time (the node resolved at the top is passed in).
+// Tier 2 passes the node resolved at the top in, rather than looking the
+// source name up a second time.
 const (
 	wantNGRPReads     = 6
 	wantConcreteReads = 8
@@ -333,10 +325,9 @@ func (c *countingFinderDB) GetLoaderHomeCarriers(id int64) (*loaders.Home, []str
 }
 
 // CONCRETE NODE holding a full of the part on a carrier the part may not ride:
-// the wait names the carrier rule, not an empty node (D1 item 10, D33). The bin
-// is standing there; "finder-node-empty" sent the reader looking for material
-// at a node that holds it. Nothing arriving clears this — a person moves the
-// carrier off, relabels it, or changes the part's carrier types.
+// the wait names the carrier rule, not an empty node; the bin is standing
+// there. Nothing arriving clears it: a person moves the carrier off, relabels
+// it, or changes the part's carrier types.
 func TestNamedSourcePin_AFullOnACarrierItsPartMayNotRideNamesTheCarrier(t *testing.T) {
 	t.Parallel()
 	db := namedSourceFixture()

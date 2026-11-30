@@ -104,9 +104,9 @@ func simWire(sim *simulator.SimulatorBackend, vid string) []string {
 	return out
 }
 
-// TestCarrierKeysWire_TheSealedRetrieve is the first two wires: a 45x48
-// retrieve at a plant whose families name keys sends the lift's sized key and a
-// default set-down; the same order at a plant that names none sends today's.
+// TestCarrierKeysWire_TheSealedRetrieve: a 45x48 retrieve at a plant whose
+// families name keys sends the lift's sized key and a default set-down; the
+// same order at a plant that names none sends the defaults.
 func TestCarrierKeysWire_TheSealedRetrieve(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -137,9 +137,9 @@ func TestCarrierKeysWire_TheSealedRetrieve(t *testing.T) {
 }
 
 // TestCarrierKeys_EveryKeyBlankIsToday: families on record with blank keys, and
-// a scene that lists sized keys, send today's blocks, and the create reads
-// nothing it did not read before: no family, no scene, its carts once (the read
-// the robot group always made). A plant with no key does no added work.
+// a scene that lists sized keys, send the default blocks, and the create makes
+// no added read: no family, no scene, its carts once (the read the robot group
+// makes). A plant with no key does no added work.
 func TestCarrierKeys_EveryKeyBlankIsToday(t *testing.T) {
 	t.Parallel()
 	db, cfg := testdb.OpenWithConfig(t)
@@ -191,14 +191,12 @@ func TestCarrierKeys_EveryKeyBlankIsToday(t *testing.T) {
 	}
 }
 
-// costUnkeyedSealedCreate is DispatchDirect's statements for a held retrieve
-// at a plant with no key: 21 before the carrier keys (measured at d5b9fac7),
-// less the second payload read the sealed path made for its load sequence,
-// which it now resolves once; plus one for the fleet's yes, which writes
-// `dispatched` with the job in a transaction of its own (BEGIN, COMMIT) where
-// the vendor id was one bare UPDATE (TestKanbanCost_ScannerParkedPass's +1);
-// less the node reads its lane questions no longer make (2026-11-25): they ask
-// LaneOf of the nodes the create holds, where LaneForNode read each again by id.
+// costUnkeyedSealedCreate is DispatchDirect's statement count for a held
+// retrieve at a plant with no carrier key. The create resolves the payload
+// once for its load sequence, writes the fleet's yes in a transaction of its
+// own (BEGIN, COMMIT; as TestKanbanCost_ScannerParkedPass counts it), and asks
+// its lane questions of the nodes it holds (LaneOf) rather than re-reading
+// them by id.
 const costUnkeyedSealedCreate = 13
 
 // ckHeldRetrieve files a retrieve of the plant's cart and takes it to the
@@ -354,26 +352,14 @@ func TestCarrierKeys_AnAppendNamesItsStepByPlanPosition(t *testing.T) {
 	}
 }
 
-// TestCarrierKeys_WhatAKeyCosts measures, per order shape, the statements and
-// the fleet calls of the call that sends it, at a plant with no key and at one
-// whose families name keys. Unkeyed, a sealed create, a complex create and an
-// append cost what they cost before the carrier keys (measured at d5b9fac7:
-// 21, 60 and 6), less the sealed create's second payload read, plus one on a
-// create for the fleet's yes's own transaction, less the node re-reads its
-// lane questions no longer make (LaneOf on the nodes in hand, 2026-11-25) and,
-// for the complex create, its walks over the plan (one read of the plan's
-// nodes, attemptNodes) and its replay walk's (one read of its steps' nodes,
-// walkNodes: 43 -> 42), its sources' find asking that read of the plan for the
-// pickup's node (42 -> 41), and its commit's walks (the splice, the nodes it
-// enters and the seam assertion) asking it too, through the hand (41 -> 35),
-// and the loader park no longer asking a leg that sets its cart down at its own
-// line whether it lifts at a loader's home (Pattern A's node and member reads,
-// brief H H1: 35 -> 33; brief J J3's one walk asks the leg's one set-down the
-// same node and member reads Pattern B did: 33). Keyed, a create
-// adds the scene read (1) and an append its carts' read and the scene read
-// (2); a sealed create of a payload with a load sequence adds nothing (the
-// sequence names its lift, and the set-down sends the default). No shape adds
-// a fleet call.
+// TestCarrierKeys_WhatAKeyCosts pins, per order shape, the statements and the
+// fleet calls of the call that sends it, at a plant with no key and at one
+// whose families name keys. The unkeyed counts are each shape's statement
+// budget (costUnkeyedSealedCreate is the sealed create's). Keyed, a create adds
+// the scene read (1) and an append its carts' read and the scene read (2); a
+// sealed create of a payload with a load sequence adds nothing (the sequence
+// names its lift, and the set-down sends the default). No shape adds a fleet
+// call.
 func TestCarrierKeys_WhatAKeyCosts(t *testing.T) {
 	t.Parallel()
 	type cost struct{ stmts, fleet int }

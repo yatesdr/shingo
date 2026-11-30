@@ -16,40 +16,16 @@ import (
 	"shingocore/store/orders"
 )
 
-// acceptance_dig_liveness_docker_test.go — the LIVE pin for 2e, both halves.
-//
-// ── WHAT WAS WRONG ────────────────────────────────────────────────────────
-//
-// The acceptance arm's fact 3 was a bare `ClaimedBy == nil` (binIsUnclaimed),
-// which reads IDENTICALLY for a robot driving the bin out and for an order that
-// stopped moving an hour ago. §R.98 stage C had already ruled that question and
-// built the answer on the dissolve path (54c60fee); the gate was left asking the
-// pre-ruling version one file over. So a stale claim suppressed the dig forever:
-// re-refused every pass, "somebody is coming" every pass, with a releaser that was
-// not coming — and no timer ends a gate-staged dweller, so nothing else in the
-// plant ever ends that wait.
-//
-// ── AND WHAT THE FIX IS NOT ───────────────────────────────────────────────
-//
-// The repoint alone does NOT produce a dig, and a pin asserting one would be
-// asserting a premise §R.114 falsified at the tree. Three layers sit under fact 3
-// and only one of them moved: proposeLaneClearDig's plan-time binIsUnclaimed
-// still refuses ANY claim (deliberately — R.30 measured JackUnload waits to 959s,
-// so taking a hard claim off a live order is how you take a bin off a working
-// robot), the claim CAS still refuses foreign claims, and ReleaseOrphanedClaims
-// still sweeps TERMINAL claimants only.
-//
-// §R.115 ruled the disposition the missing layer needed, and it is not a machine
-// one: A STOPPED ORDER IS A PERSON'S JOB. The wait is honest, it NAMES the stopped
-// order, and it is LOUD — §R.45's shape, because a wait whose releaser is a human
-// is worth nothing if the human cannot see it. So what these tests pin is: the
-// gate can now TELL THE TWO APART (test 1), and each one gets the wait that is
-// true about it (test 2).
+// These tests hold the acceptance arm's blocker question (acceptanceDigNeeded
+// asks blockersSpokenFor) and the wait parkOnClaimedBlocker writes for a
+// gate-staged dweller behind a claimed blocker. A stopped claimant is a
+// person's job: the dig is still refused (binIsUnclaimed refuses any claim at
+// plan time, the claim CAS refuses foreign claims, ReleaseOrphanedClaims frees
+// only terminal claimants' claims), and the wait names the stopped order.
 
 // stallClaimant walks an order's updated_at back past the stall window without
-// touching its status or its claim. That is the honest fixture for "stopped but
-// not terminated": nothing in the ordinary lifecycle produces it, which is exactly
-// why the bare read survived contact with every well-behaved order for so long.
+// touching its status or its claim: "stopped but not terminated", a state the
+// ordinary lifecycle does not produce.
 func stallClaimant(t *testing.T, db *store.DB, claimantID int64) {
 	t.Helper()
 	stale := clock.Now().UTC().Add(-2 * claimantStallWindow)
@@ -86,10 +62,8 @@ func claimedWallFixture(t *testing.T, db *store.DB, tag string) (
 	return laneNode, w[1], bin.ID, claimant
 }
 
-// stoppedBlockerAlarms counts the recovery-action rows filed against one accused
-// order. It is a count and not a boolean on purpose: "the alarm fired" and "the
-// alarm fires on every pass" are different findings, and the second one is the
-// 38,203-row shape this house has already paid for once.
+// stoppedBlockerAlarms lists the recovery-action rows filed against one accused
+// order. A list, not a boolean: the alarm fires once, not once per pass.
 func stoppedBlockerAlarms(t *testing.T, db *store.DB, accused int64) []string {
 	t.Helper()
 	actions, err := db.ListRecoveryActions(200)
@@ -103,20 +77,17 @@ func stoppedBlockerAlarms(t *testing.T, db *store.DB, accused int64) []string {
 	return filed
 }
 
-// TestAcceptanceDig_TellsASlowClaimantFromAStoppedOne is the repoint itself: fact
-// 3 asked through blockersSpokenFor rather than through a bare ClaimedBy read.
+// TestAcceptanceDig_TellsASlowClaimantFromAStoppedOne holds that the acceptance
+// arm asks blockersSpokenFor, not a bare ClaimedBy read: it summons a dig when
+// the claimant has stopped and not while it moves. Only the positive direction
+// tells the two reads apart, since both say "no dig" for a live claim.
 //
-// It asserts the POSITIVE direction, which is the only direction that can tell the
-// two spellings apart. Under the old read both a live claim and a dead one produce
-// the same answer — "somebody is coming, do not dig" — so no assertion that only
-// says "no dig" discriminates. What discriminates is that the arm now PROCEEDS
-// when the claimant has stopped.
+// MUTATION: in acceptanceDigNeeded, refuse any claimed blocker (binIsUnclaimed)
+// in place of blockersSpokenFor; the stopped case returns false.
 //
-// MUTATION (re-driven this session, fires): restore the
-// `for _, b := range blockers { if !binIsUnclaimed(b.bin) { … return false } }`
-// loop in acceptanceDigNeeded. The "claimant has stopped" case flips to false and
-// this test names it — the dweller waiting on a releaser that is not coming, which
-// is the whole finding.
+// Scar: the arm once read `ClaimedBy == nil`, which reads the same for a robot
+// driving the bin out and for an order stopped an hour ago. A stale claim held
+// the dig off forever, and no timer ends a gate-staged dweller's wait.
 func TestAcceptanceDig_TellsASlowClaimantFromAStoppedOne(t *testing.T) {
 	t.Parallel()
 
@@ -179,21 +150,16 @@ func TestAcceptanceDig_TellsASlowClaimantFromAStoppedOne(t *testing.T) {
 	}
 }
 
-// TestSummonOwnDigs_StoppedBlockerNamesTheOrderAndCallsAHuman is §R.115's ruling,
-// end to end through the arm that writes the wait.
+// TestSummonOwnDigs_StoppedBlockerNamesTheOrderAndCallsAHuman holds the wait
+// parkOnClaimedBlocker writes. The dig is refused either way (the plan-time
+// pre-check takes no hard claim). A live holder is congestion and stays quiet;
+// a stopped holder has no machine releaser, so the wait carries
+// CauseDigBlockerStopped, names the order, and files one StoppedBlockerAction
+// row, not one per pass.
 //
-// The dig is refused either way — the plan-time pre-check will not take a hard
-// claim from anybody, and that is deliberate. What the ruling changes is WHAT THE
-// ORDER IS TOLD IT IS WAITING FOR. A live holder is congestion and stays quiet. A
-// stopped holder has no machine releaser at all, so the wait names the order and a
-// person is called, loudly, once.
-//
-// MUTATION (re-driven this session, fires): make parkOnClaimedBlocker write
-// CauseDigBlockerClaimed unconditionally (delete the claimantStopped fork). The
-// stopped sub-test fires on the cause, on the sentence naming the order, and on
-// the missing alarm row — three assertions, because the finding has three halves:
-// the operator is told the wrong releaser, the order id is not there to act on,
-// and nobody is called.
+// MUTATION: make parkOnClaimedBlocker write CauseDigBlockerClaimed whatever
+// claimantStopped says; the stopped case fails on the cause, the order id in the
+// sentence, and the missing alarm row.
 func TestSummonOwnDigs_StoppedBlockerNamesTheOrderAndCallsAHuman(t *testing.T) {
 	t.Parallel()
 
@@ -265,26 +231,21 @@ func TestSummonOwnDigs_StoppedBlockerNamesTheOrderAndCallsAHuman(t *testing.T) {
 		d.summonOwnDigs(lane, acceptanceRequest{order: dweller, entry: entry})
 
 		after := reloadOrder(t, db, dweller.ID)
-		// (a) THE WAIT IS THE TRUE ONE. The congestion cause promises "the order
-		// holding the blocker finishes carrying it out", which for a stopped holder
-		// is a releaser that cannot fire — and a wait naming the wrong releaser is
-		// worse than one naming none.
+		// (a) The congestion cause promises the holder finishes carrying the blocker
+		// out, a releaser that cannot fire for a stopped holder.
 		if after.QueueCause != string(CauseDigBlockerStopped) {
 			t.Fatalf("the wait is %q, want %q. Order %d holds bin %d and has not moved for longer "+
 				"than the stall window: no robot is coming, the claim CAS will not take it, and "+
 				"the orphan sweep only reaches TERMINAL holders.",
 				after.QueueCause, CauseDigBlockerStopped, claimant.ID, wallBin)
 		}
-		// (b) AND IT NAMES THE ORDER, which is the whole of what makes it
-		// actionable — §R.115: with the order id in the sentence so nobody has to
-		// go hunting.
+		// (b) The order id is in the sentence, so nobody has to go looking.
 		if want := fmt.Sprintf("order %d", claimant.ID); !strings.Contains(after.QueueReason, want) {
 			t.Errorf("the operator sentence is %q and does not contain %q. A wait whose releaser "+
 				"is a person has to say WHICH row that person opens.", after.QueueReason, want)
 		}
-		// (c) AND A HUMAN IS CALLED, LOUDLY — §R.45's shape, with the accused order
-		// and its last-movement age in the row so a false alarm is one row to check
-		// (§R.115a's named watch item).
+		// (c) One alarm row, carrying the accused order and its last-movement age,
+		// so a false alarm is one row to check.
 		filed := stoppedBlockerAlarms(t, db, claimant.ID)
 		if len(filed) != 1 {
 			t.Fatalf("%d stopped-blocker alarm(s) filed against order %d, want exactly 1. A wait "+
@@ -300,10 +261,8 @@ func TestSummonOwnDigs_StoppedBlockerNamesTheOrderAndCallsAHuman(t *testing.T) {
 				"§R.115a accepted the false-alarm risk on exactly that basis.", filed[0])
 		}
 
-		// (d) AND IT DOES NOT FIRE AGAIN ON THE NEXT PASS. This arm re-runs on
-		// every lane event; an alarm per pass would rebuild the 38,203-row
-		// livelock's shape in the recovery table while the operator's wait — which
-		// IS continuously visible — says the same thing all along.
+		// (d) The arm re-runs on every lane event; the alarm must not file again
+		// while the operator's wait already says the same thing.
 		d.summonOwnDigs(lane, acceptanceRequest{order: reloadOrder(t, db, dweller.ID), entry: entry})
 		if again := stoppedBlockerAlarms(t, db, claimant.ID); len(again) != 1 {
 			t.Errorf("%d alarm(s) after a second identical pass, want still 1 — the alarm rides the "+

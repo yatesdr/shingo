@@ -12,12 +12,8 @@ import (
 )
 
 // TestFormatQueueSentence_Snapshot pins the operator-visible wording for each
-// queue code. The strings are owner-approved; changing one is a deliberate
-// wording decision, not an incidental edit, and this test makes that visible.
-//
-// The cases marked (F#) are the defects from the 2026-07-20 Springfield
-// queue-reason study. Each one is a sentence an operator was actually shown that
-// was missing context or was wrong.
+// queue code. The strings are owner-approved: changing one is a deliberate
+// wording decision, and this test makes that visible.
 func TestFormatQueueSentence_Snapshot(t *testing.T) {
 	t.Parallel()
 
@@ -106,19 +102,16 @@ func TestFormatQueueSentence_Snapshot(t *testing.T) {
 			want:   "No tote carrier is configured for SYN-PART02B.06 — waiting for its configuration to be fixed",
 		},
 		{
-			// (F7) Was "Waiting for an empty bin" — the old branch tested
-			// Payload == "" alongside the empty kind, so an unclassified FULL
-			// wait told the operator to go find an empty. It now claims nothing
-			// it cannot support.
+			// An unclassified full wait claims nothing it cannot support: testing
+			// Payload == "" beside the empty kind would tell the operator to find an
+			// empty.
 			name:   "material unclassified does not claim an empty carrier",
 			code:   protocol.QueueWaitingForMaterial,
 			params: QueueParams{},
 			want:   "Waiting for material",
 		},
 		{
-			// (F1) The shortage is in the SOURCE group, not at the lineside
-			// delivery node. This is the sentence Springfield should have been
-			// shown instead of "Waiting for a slot at ALN_003".
+			// The shortage is in the source group, not at the lineside delivery node.
 			name:   "material names the group it is short in",
 			code:   protocol.QueueWaitingForMaterial,
 			params: QueueParams{Payload: "SYN-PART07A.06", Group: "AMR Supermarket"},
@@ -186,15 +179,14 @@ func TestFormatQueueSentence_Snapshot(t *testing.T) {
 			want:   "Waiting for a slot at SYN-HOME-OUT — empty one of SYN-HOME-OUT, SYN-BUF-1, SYN-BUF-2 and it goes",
 		},
 		{
-			// (F2) "a bin is sitting there" — go clear it.
+			// "A bin is sitting there": go clear it.
 			name:   "slot blocked by bins present",
 			code:   protocol.QueueWaitingForSlot,
 			params: QueueParams{Destination: "SMN_001", BlockingBins: 1},
 			want:   "Waiting for a slot at SMN_001 — 1 bin there now",
 		},
 		{
-			// (F2) "another order is on its way" — wait. Rendered identically to
-			// the case above until this change, though the fix differs.
+			// "Another order is on its way": wait. The fix differs from the case above.
 			name:   "slot blocked by inbound orders",
 			code:   protocol.QueueWaitingForSlot,
 			params: QueueParams{Destination: "SMN_001", InboundOrders: 1},
@@ -207,16 +199,15 @@ func TestFormatQueueSentence_Snapshot(t *testing.T) {
 			want:   "Waiting for a slot at SMN_001 — 3 bins there now",
 		},
 		{
-			// (F6) A delivery-node lookup failure. Used to render
-			// "Waiting for material: <payload>" and send the operator to
-			// inventory for a destination problem.
+			// A delivery-node lookup failure, not a material wait: it does not send the
+			// operator to inventory for a destination problem.
 			name:   "destination unresolved",
 			code:   protocol.QueueWaitingForSlot,
 			params: QueueParams{Destination: "ALN_003", DestUnresolved: true},
 			want:   "Waiting on destination ALN_003 — cannot be resolved right now",
 		},
 		{
-			// (F4) Lane and Payload were passed by every caller and read by none.
+			// Lane and Payload both reach the sentence.
 			name:   "storage rearranging names lane and payload",
 			code:   protocol.QueueStorageRearranging,
 			params: QueueParams{Lane: "L12", Payload: "SYN-PART06A.06"},
@@ -237,23 +228,8 @@ func TestFormatQueueSentence_Snapshot(t *testing.T) {
 			want: "Rearranging storage to reach this material",
 		},
 		{
-			// THE OWNER'S REDUNDANCY COMPLAINT. "Rearranging lane L12 to reach
-			// X" is true and it is one word plus a lookup: which excavation, and
-			// is it the one that frees me. Both are answerable from the dig id,
+			// The dig id names which excavation runs and whether it frees this order,
 			// so the wait names it.
-			//
-			// THE CASE THAT WENT, quoted because it is what the floor used to be
-			// told and this row is the record of the change:
-			//
-			//	name:   "storage rearranging names the dig and what it is uncovering"
-			//	params: QueueParams{Lane: "L12", Payload: "SYN-PART06A.06",
-			//	            DigOrderID: 4471, DigTarget: "LSD_011"},
-			//	want:   "Rearranging lane L12 to reach SYN-PART06A.06 — dig 4471 is uncovering LSD_011"
-			//
-			// It had already stopped being reachable in the field: DigTarget came
-			// from digTargetOf, reading a column whose only writer was deleted with
-			// the folder, so every plant has rendered the sentence below since. The
-			// test was the last place the long sentence still appeared to work.
 			name: "storage rearranging names the dig",
 			code: protocol.QueueStorageRearranging,
 			params: QueueParams{Lane: "L12", Payload: "SYN-PART06A.06",
@@ -268,20 +244,17 @@ func TestFormatQueueSentence_Snapshot(t *testing.T) {
 			want:   "Rearranging lane L12 to reach this material — dig 4471 is working this lane",
 		},
 		{
-			// AND AN UNRESOLVED DIG CHANGES NOTHING. A lane held by an ordinary
-			// order, or a lock read that failed, renders exactly as it did before
-			// the clause existed — a dig id that could not be resolved must not be
-			// invented, and zero means "not known", never "none".
+			// An unresolved dig changes nothing: a lane held by an ordinary order, or a
+			// failed lock read, renders as without the clause; an unresolved dig id is
+			// never invented, and zero means "not known", never "none".
 			name:   "storage rearranging with no dig resolved is unchanged",
 			code:   protocol.QueueStorageRearranging,
 			params: QueueParams{Lane: "L12", Payload: "SYN-PART06A.06"},
 			want:   "Rearranging lane L12 to reach SYN-PART06A.06",
 		},
 		{
-			// (F3) Sibling was passed at the swap-hold call site and never read.
-			// The pre-code free text explained which leg this is and what it
-			// waits for; this restores that. What it waits for is the partner's
-			// order reaching Core — "secures a bin" described an order with no row.
+			// Sibling reaches the swap-hold sentence: which leg this is and what it
+			// waits for, the partner's order reaching Core.
 			name:   "partner not yet received names the sibling order",
 			code:   protocol.QueueWaitingForPartner,
 			params: QueueParams{Sibling: "2ad889a7-1be2-4ece-9bc4-8a4a616f8147"},
@@ -294,10 +267,8 @@ func TestFormatQueueSentence_Snapshot(t *testing.T) {
 			want:   "Waiting for partner order 2ad889a7 to dig out its bin — the two legs go together",
 		},
 		{
-			// A leg parked at a station wait (MarkStationWaitIfOwned) names no
-			// sibling: it waits for the station's RELEASE, not for a partner.
-			// Springfield Press 6, 2026-10-21: all four legs read "Waiting for
-			// partner robot" while parked for RELEASE.
+			// A leg parked at a station wait (MarkStationWaitIfOwned) names no sibling:
+			// it waits for the station's RELEASE, not for a partner.
 			name:   "parked at a station wait names the node and the station",
 			code:   protocol.QueueWaitingForPartner,
 			params: QueueParams{Destination: "PLN_012"},
@@ -315,8 +286,8 @@ func TestFormatQueueSentence_Snapshot(t *testing.T) {
 			want: "Waiting for partner robot",
 		},
 		{
-			// (F5) Which leg of a multi-step order is blocked. Step 0 is a real
-			// step, which is why HasStep exists.
+			// Which leg of a multi-step order is blocked. Step 0 is a real step, which
+			// is why HasStep exists.
 			name:   "step index prefixes a multi-step order",
 			code:   protocol.QueueWaitingForMaterial,
 			params: QueueParams{Payload: "SYN-PART07A.06", Group: "AMR Supermarket", Step: 0, HasStep: true},
@@ -335,7 +306,7 @@ func TestFormatQueueSentence_Snapshot(t *testing.T) {
 			want:   "Robot system not responding — retrying",
 		},
 		{
-			// The fleet ANSWERED: its code and text, not "not responding" (2026-11-04).
+			// The fleet answered: its code and text, not "not responding".
 			name:   "fleet refused with its own reason",
 			code:   protocol.QueueFleetUnavailable,
 			params: QueueParams{FleetReason: "RDS error 60009: Cannot find path to [SMN_011]"},
@@ -376,11 +347,10 @@ func TestFormatQueueSentence_Exhaustive(t *testing.T) {
 	}
 }
 
-// TestFormatQueueSentence_NeverNamesLinesideForGroupShortage is the F1
-// regression gate stated as a property rather than a string: when the shortage
-// is in a source group, the delivery node must not appear in the sentence. The
-// Springfield failure was an operator sent to ALN_003 to look for a slot when
-// AMR Supermarket had no bin of the payload.
+// TestFormatQueueSentence_NeverNamesLinesideForGroupShortage is the property
+// form: when the shortage is in a source group, the delivery node does not
+// appear in the sentence, so no operator is sent to the line to look for a
+// slot when the group has no bin of the payload.
 func TestFormatQueueSentence_NeverNamesLinesideForGroupShortage(t *testing.T) {
 	t.Parallel()
 
@@ -440,9 +410,8 @@ func TestQueueParamsForCapacity_LocationRule(t *testing.T) {
 }
 
 // TestFleetRefusalCause_CarriesTheFleetsAnswer pins the split between a fleet
-// that ANSWERED with a refusal and one that did not answer. HK, 2026-11-04:
-// every create refusal read "Robot system not responding — retrying" while RDS's
-// code sat in Core's log alone.
+// that answered with a refusal and one that did not answer: a refusal carries
+// RDS's code and text, not "Robot system not responding".
 func TestFleetRefusalCause_CarriesTheFleetsAnswer(t *testing.T) {
 	t.Parallel()
 	answered := fmt.Errorf("create: %w", &rds.APIError{Code: 60009, Msg: "Cannot find path to [SMN_011]"})
@@ -464,7 +433,7 @@ func TestFleetRefusalCause_CarriesTheFleetsAnswer(t *testing.T) {
 
 // TestDeadLegWhy pins the partner's parenthesis: the dead leg's reason, with a
 // fleet stop's repeated prefix dropped when the fleet's words follow it (the
-// owner's short-text rule for the order page).
+// order page's short-text rule).
 func TestDeadLegWhy(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ detail, want string }{
@@ -505,8 +474,7 @@ func TestLegFailedDemandDetail(t *testing.T) {
 // end closed the dig because a leg was cancelled without the chapter-end marker
 // (a person ending one leg, a fleet stop): they name that leg and its reason,
 // whether the chapter end then cancelled siblings under the marker or had none
-// left to cancel (final brief 1c: the restart row names what happened). A
-// failed leg is named as failed, and a stale plan keeps its words.
+// left. A failed leg is named as failed, and a stale plan keeps its words.
 func TestRestartRow_NamesTheLegThatEndedTheChapter(t *testing.T) {
 	t.Parallel()
 	words := func(children []*orders.Order) string {

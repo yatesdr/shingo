@@ -17,11 +17,11 @@ import (
 	"shingocore/store/orders"
 )
 
-// unspliceFixture is the order a refused gated create leaves (Q6): order 7's
-// plan stored as spliced, lane waits at 0 and 9, and its four lifts' rows on the
-// spliced positions. It returns the order, its two carts, and the plan a pass
-// works it as (the waits stripped) with its final drop re-chosen, which is what
-// the pass then persists.
+// unspliceFixture is the order a refused gated create leaves: its plan stored
+// as spliced, lane waits at 0 and 9, and its four lifts' rows on the spliced
+// positions. It returns the order, its two carts, and the plan a pass works it
+// as (the waits stripped) with its final drop re-chosen, which the pass then
+// persists.
 func unspliceFixture(t *testing.T, db *store.DB, prefix string) (order *orders.Order, fresh, active int64, replanned []resolvedStep) {
 	t.Helper()
 	_, _, w, _, bp := clearLaneFixture(t, db, prefix)
@@ -63,15 +63,12 @@ func unspliceFixture(t *testing.T, db *store.DB, prefix string) (order *orders.O
 // the plan of an order a refused create left spliced writes the plan without
 // the waits, and its rows go back to the positions their steps have in it.
 //
-// Found by the dispatch-claim outage sim (2026-11-19): order 858, refused under
-// the outage, had its slot taken by a dig; the next pass re-chose and persisted
-// a 9-step plan over the 11-step spliced one and stopped at its slot reserve,
-// the rows still on the spliced positions. The pass after it read the cart into
-// SYN_MARKET at drop step 10 of a 9-step plan (store.cartIntoGroup) and Core
-// died: index out of range [10] with length 9.
+// MUTATION: drop the unspliceCarts call from persistWidenedPlan; the rows stay
+// at (1,2) (4,5) (6,7) (8,10) under a 9-step plan.
 //
-// MUTATION (fires): drop the unspliceCarts call from persistWidenedPlan → the
-// rows stay at (1,2) (4,5) (6,7) (8,10) under a 9-step plan.
+// Scar: in the outage sim a pass persisted a 9-step plan over an 11-step
+// spliced one, and the next pass read a cart at drop step 10
+// (store.cartIntoGroup): index out of range, and Core died.
 func TestPersistReplannedPlan_TheRowsLeaveTheSpliceWithIt(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -107,11 +104,9 @@ func TestPersistReplannedPlan_TheRowsLeaveTheSpliceWithIt(t *testing.T) {
 
 // TestBinTypeForOrder_ARowPastThePlanIsAnErrorNotACrash: rows that describe a
 // longer plan than the stored one answer the bin type read with an error (the
-// resolve goes on untyped and logs it), never an index past the plan. Before,
-// it was the panic that killed Core's scanner goroutine and Core with it.
+// resolve goes on untyped and logs it), never an index past the plan.
 //
-// MUTATION (fires): drop the bounds check in store.cartIntoGroup → the test
-// panics.
+// MUTATION: drop the bounds check in store.cartIntoGroup; the test panics.
 func TestBinTypeForOrder_ARowPastThePlanIsAnErrorNotACrash(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -132,7 +127,7 @@ func TestBinTypeForOrder_ARowPastThePlanIsAnErrorNotACrash(t *testing.T) {
 }
 
 // refuseCreatesFor refuses every create for one external id: the fleet is down
-// for that order for the whole test, as it was for order 392 in the outage.
+// for that order for the whole test.
 type refuseCreatesFor struct {
 	*testdb.MockTrackingBackend
 	uuid string
@@ -147,20 +142,14 @@ func (f *refuseCreatesFor) CreateOrder(req fleet.CreateOrderRequest) (fleet.Tran
 
 // TestSlotRevert_TheRowsLeaveTheSpliceWithThePlan: the allocator's fungible
 // slot revert writes the pass's plan, which carries none of the waits a refused
-// create left spliced into the stored one, and the rows go back with it.
+// create left spliced, and the rows go back with it. X is a two-cart swap into
+// a marked group, refused by the fleet (plan, rows and paper kept); Y outranks
+// X and takes its paper; X's next pass ends at its slot reserve after the
+// revert, in a group whose only free slot is the one X's paper is on.
 //
-// Order 392 in the dispatch-claim outage sim (outage-tip3, 2026-11-19): a
-// two-cart swap into a marked group, refused by the fleet (its spliced plan and
-// rows kept, its paper kept); order 283 took its paper by rank; 392's next pass
-// ended at "incomplete slot reserve" after the slot revert stored the plan
-// without its waits, and the rows were left past the end of it ("its plan has 9
-// steps"). At 317e1785 that state is the cartIntoGroup panic; at 49467b40 the
-// bin type read answers it with an error. Here X is 392 and Y is 283, in a
-// group whose only free slot is the one X's paper is on.
-//
-// MUTATION (fires): drop the unspliceCarts call from reserveComplexSlots' revert
-// → X's last row sets down past the end of its stored plan, and the bin type
-// read refuses the rows.
+// MUTATION: drop the unspliceCarts call from reserveComplexSlots' revert; X's
+// last row sets down past the end of its stored plan, and the bin type read
+// refuses the rows.
 func TestSlotRevert_TheRowsLeaveTheSpliceWithThePlan(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

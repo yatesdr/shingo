@@ -13,9 +13,8 @@ import (
 	"shingocore/store/nodes"
 )
 
-// release_points_docker_test.go — releasePoints (S3): per order, the nodes its
-// pending segment enters and the lifts it waits on (SHAPE §3.4, with
-// co_release).
+// releasePoints: per order, the nodes its pending segment enters and the
+// lifts it waits on, with co_release.
 
 // rpNode creates a plain node and, when full, a bin on it.
 func rpNode(t *testing.T, r releaseRig, payload, name string, full bool) *nodes.Node {
@@ -58,8 +57,8 @@ func TestReleasePoints(t *testing.T) {
 		{"press-index unflipped, both staged: both co-release", StatusStaged, StatusStaged, r1Steps(), r2Steps(), true, true,
 			"found=true enters=[RP-PRESS,RP-B,RP-OUT] awaits=[rp-r2@RP-B co=true]; " +
 				"found=true enters=[RP-B,RP-PRESS] awaits=[rp-r1@RP-PRESS co=true]"},
-		// N-b's shape: R2 staged, R1 still driving to its wait. R2's lifter is
-		// not parked, so no co-release.
+		// R2 staged, R1 still driving to its wait: R2's lifter is not parked, so no
+		// co-release.
 		{"press-index unflipped, R1 still driving: R2 waits on R1's lift", StatusInTransit, StatusStaged, r1Steps(), r2Steps(), true, true,
 			"found=true enters=[RP-PRESS,RP-B,RP-OUT] awaits=[rp-r2@RP-B co=true]; " +
 				"found=true enters=[RP-B,RP-PRESS] awaits=[rp-r1@RP-PRESS co=false]"},

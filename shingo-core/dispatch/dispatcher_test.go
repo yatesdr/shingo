@@ -187,27 +187,12 @@ func stationTellsOf(t *testing.T, db *store.DB, uuid string) []string {
 // queues an order.update with every write a station is told about.
 func tellToStations(db *store.DB) { db.SetStationTells("shingo.dispatch", "core") }
 
-// testDebugLog routes the dispatcher's dbg lines into the test log.
-//
-// A RESERVE OR ADMISSION MISS NAMES ITS REASON ONLY THROUGH dbg, and this
-// helper left DebugLog nil — so a failure driven through it arrives as a
-// verdict with no cause. On 2026-09-11 CI failed
-// TestCollision_PlainStoreIsRefusedFromACorridorAComplexOrderOccupies with
-// "complex order 3 reserve incomplete" and nothing about WHICH miss it was.
-// The allocator distinguishes two that want different fixes — "bins present but
-// none available (claimed/reserved/locked elsewhere)" is contention, "no bins at
-// node" is the node reading empty — and neither reached the log. The run did not
-// reproduce in 63 local attempts, so the next occurrence is the evidence, and it
-// has to carry its own reason.
-//
-// t.Logf and not log.Printf: go test prints a PASSING test's log only under -v,
-// so a green run stays exactly as quiet as it is today while a red one explains
-// itself. log.Printf would add the dbg volume of every dispatcher test to every
-// run's output.
-//
-// The done guard is load-bearing, not decoration: a dispatcher's work can
-// outlive the test body (scanner goroutines, fleet callbacks), and t.Logf after
-// the test has completed panics rather than logging.
+// testDebugLog routes the dispatcher's dbg lines into the test log, so a
+// reserve or admission miss, which names its reason only through dbg, carries
+// it in a red run (the allocator tells contention, "bins present but none
+// available", from "no bins at node"). t.Logf, not log.Printf: go test prints
+// a passing test's log only under -v. The done guard matters: a dispatcher's
+// work can outlive the test body, and t.Logf after the test completes panics.
 func testDebugLog(t *testing.T) func(string, ...any) {
 	t.Helper()
 	var mu sync.Mutex
@@ -227,18 +212,12 @@ func testDebugLog(t *testing.T) func(string, ...any) {
 	}
 }
 
-// submitComplexAndDispatch is the dispatcher-only test harness's
-// stand-in for the production scanner. Phase 4b of bin-transit-state
-// moved complex-order dispatch off the synchronous HandleComplexOrderRequest
-// path: orders are now created in `queued` state and the fulfillment
-// scanner picks them up. Tests that don't wire an
-// engine (i.e., newTestDispatcher) need to drive the dispatch step
-// manually; this helper does both submit and dispatch so test bodies
-// stay focused on what they're asserting.
-//
-// Returns the order after the synchronous dispatch transition. If the
-// order is still queued (capacity blocked), the caller can choose to
-// fail or continue depending on what they're testing.
+// submitComplexAndDispatch is the dispatcher-only harness's stand-in for the
+// production scanner: complex intake creates orders acquiring, and the
+// fulfillment scanner dispatches them. Tests without an engine
+// (newTestDispatcher) drive that step here, submit and dispatch both. It
+// returns the order after the dispatch; an order still acquiring (capacity
+// blocked) is the caller's to judge.
 func submitComplexAndDispatch(t *testing.T, d *Dispatcher, db *store.DB, env *protocol.Envelope, p *protocol.ComplexOrderRequest) *orders.Order {
 	t.Helper()
 	d.HandleComplexOrderRequest(env, p)
@@ -246,11 +225,8 @@ func submitComplexAndDispatch(t *testing.T, d *Dispatcher, db *store.DB, env *pr
 	if err != nil {
 		t.Fatalf("get order %s: %v", p.OrderUUID, err)
 	}
-	// IsAcquiring, NOT StatusQueued. This helper stands in for the scanner, and
-	// the scanner's own gate is the acquiring set — so gating on one rung of it
-	// made the fixture encode a birth rung rather than the rule. A complex order
-	// is born `sourcing` now, and every test using this helper stopped
-	// dispatching the moment it was.
+	// The scanner's gate is the acquiring set, not one rung of it: a complex
+	// order is born `sourcing`.
 	if protocol.IsAcquiring(o.Status) {
 		if err := d.DispatchPreparedComplex(o); err != nil {
 			t.Fatalf("dispatch prepared complex %s: %v", p.OrderUUID, err)
@@ -263,21 +239,14 @@ func submitComplexAndDispatch(t *testing.T, d *Dispatcher, db *store.DB, env *pr
 	return o
 }
 
-// dispatchSimpleViaScanner is the dispatcher-only harness's stand-in for the
-// fulfillment scanner's PLAIN path — the simple-order twin of
-// submitComplexAndDispatch above. The claim-move made the scanner the single
-// claimer for simple orders (as Phase 4b did for complex): intake now only queues,
-// and the claim + reserve + dispatch happen in fulfillment.Scanner.tryFulfill. That
-// scanner lives in the fulfillment package, which imports dispatch, so
-// newTestDispatcher (no engine bus) cannot wire one. This mirrors the scanner's
-// plain branch — find → claim with the order's persisted RemainingUOP → node-driven
-// reserve → DispatchDirect — so dispatch-package tests can still assert the
-// end-to-end simple dispatch the scanner performs in production.
-//
-// It is a NO-OP replay when the order is not a fresh, bin-less, pre-dispatch simple
-// order (already dispatched, terminal, or a reshuffle parent), and it returns the
-// order untouched when the source is not yet available (wait/reshuffle/structural),
-// so a caller testing the wait disposition sees the order still acquiring.
+// dispatchSimpleViaScanner is the harness's stand-in for the fulfillment
+// scanner's plain path, the twin of submitComplexAndDispatch: intake only
+// queues, and the scanner (fulfillment.Scanner.tryFulfill, which this package
+// cannot import) finds, claims with the order's persisted RemainingUOP,
+// reserves and calls DispatchDirect; this mirrors that branch. It is a no-op
+// for an order that is not a fresh, bin-less, pre-dispatch simple order, and
+// returns the order untouched when its source is not yet available, so a
+// caller testing the wait sees it still acquiring.
 func dispatchSimpleViaScanner(t *testing.T, d *Dispatcher, db *store.DB, orderUUID string) *orders.Order {
 	t.Helper()
 	o, err := db.GetOrderByUUID(orderUUID)
@@ -306,8 +275,8 @@ func dispatchSimpleViaScanner(t *testing.T, d *Dispatcher, db *store.DB, orderUU
 		return o // wait / reshuffle / structural — leave acquiring for the caller to assert
 	}
 	bin, sourceNode := res.Bin, res.Node
-	// Acquiring writes no status (C1): the scanner goes from the find to the
-	// claim, and the hand writes `dispatched`.
+	// Acquiring writes no status: the scanner goes from the find to the claim,
+	// and the hand writes `dispatched`.
 	d.PostFindHook() // fire the claim-race seam at the same point the scanner does
 	o, err = db.GetOrderByUUID(orderUUID)
 	if err != nil {
@@ -334,17 +303,8 @@ func dispatchSimpleViaScanner(t *testing.T, d *Dispatcher, db *store.DB, orderUU
 		t.Fatalf("scanner-mirror reserve dropoff %s: %v (%s)", orderUUID, dest.Err, dest.Cause)
 	}
 	if _, err := d.DispatchDirect(o, sourceNode, destNode); err != nil {
-		// Mirror the scanner's fleet-failure disposition (fulfillment/scanner.go),
-		// not a shortcut: a fleet refusal is a real disposition, and the scanner's
-		// is to name the wait and hand it to the one door.
-		//
-		// It used to spell the rollback out here — release the claim, release the
-		// lanes, write the cause, move to sourcing — which was a fourth copy of a
-		// policy that existed in three versions. The copy is what let it drift:
-		// the helper leaned on DispatchDirect terminalizing, and when that stopped
-		// being the contract the mirror stopped mirroring and three tests were
-		// asserting a disposition production no longer produced. Calling the door
-		// means it cannot drift again.
+		// Mirror the scanner's fleet-failure disposition (fulfillment/scanner.go)
+		// by calling its one door, so the mirror cannot drift from the policy.
 		code, cause, params := FleetRefusalCause(err, o.DeliveryNode)
 		d.DemoteAfterFleetRefusal(o, err, code, cause, params)
 		o, _ = db.GetOrderByUUID(orderUUID)
@@ -387,7 +347,7 @@ func TestHandleOrderRequest_Retrieve_NoSource(t *testing.T) {
 	}
 
 	// Should park because no available payloads exist: `queued` with its cause,
-	// and its station told once, by the park's own write (C1: the door parks).
+	// and its station told once, by the park's own write.
 	if o := testdb.AssertOrderStatus(t, db, "uuid-1", StatusQueued); o != nil && o.QueueCode == "" {
 		t.Errorf("parked with no cause on the row")
 	}
@@ -461,18 +421,14 @@ func TestHandleOrderRequest_Move_NoPayloadAtPickup(t *testing.T) {
 		Quantity:     1.0,
 	})
 
-	// Behavior change: a move whose concrete source node has no
-	// available matching bin now QUEUES for scanner retry instead of terminally
-	// failing with no_payload. planMove routes through the shared SourceFinder,
-	// whose "no candidate at the node" is an OutcomeWait — hold-and-retry, per the
-	// move-no-source fix direction and the operator-driven give-up rule (a move
-	// sources the same node on replay; the bin may simply not have arrived yet).
-	// Was: failed=1, code=no_payload.
+	// A move whose concrete source node has no matching bin queues for the
+	// scanner's retry: PlanMove asks the shared SourceFinder, whose "no
+	// candidate at the node" is a wait (the bin may not have arrived yet).
 	if len(emitter.failed) != 0 {
 		t.Fatalf("failed events = %d, want 0 (a move with no source bin now queues, not fails)", len(emitter.failed))
 	}
-	// (C1: the door parks it `queued` with its cause; the park's write tells its
-	// station once.)
+	// The door parks it `queued` with its cause; the park's write tells its
+	// station once.
 	if o := testdb.AssertOrderStatus(t, db, "uuid-4", StatusQueued); o != nil && o.QueueCode == "" {
 		t.Errorf("parked with no cause on the row")
 	}
@@ -481,20 +437,13 @@ func TestHandleOrderRequest_Move_NoPayloadAtPickup(t *testing.T) {
 	}
 }
 
-// TestHandleOrderRequest_UnknownType pins that a kind of order Core cannot
-// carry out is refused at the door, leaving nothing behind.
+// TestHandleOrderRequest_UnknownType: a kind of order Core cannot carry out is
+// refused at the door before any row, history or order.received, the same
+// shape as the unknown-payload refusal below.
 //
-// It used to be admitted. The type was taken verbatim into the INSERT, and
-// nothing looked at it until the planner went to pick a handler, found none and
-// failed the order. By then the row existed, its history had two entries, and
-// order.received had been announced for an order that was never going to move.
-// Springfield still has one: a `store` order from June, a word that was never a
-// kind of order at all, sitting in the table as a failure that reads like
-// something was attempted.
-//
-// The shape of the assertions is deliberately the same as the unknown-payload
-// test below it — that refusal has always happened before the row, and this one
-// now matches it.
+// Scar: unknown types were once taken verbatim into the INSERT and failed only
+// when the planner found no handler; Springfield still holds such a `store`
+// row reading as if something was attempted.
 func TestHandleOrderRequest_UnknownType(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -523,15 +472,11 @@ func TestHandleOrderRequest_UnknownType(t *testing.T) {
 	}
 }
 
-// TestHandleOrderRequest_StoreIsNotAKindOfOrder is the same refusal, named
-// after the one that actually happened.
-//
-// "store" was never a kind of order. It was the argument the bin resolver takes
-// to mean "I am putting a bin INTO this group" — a direction, not an order —
-// and it has its own type now. No Edge in this tree mints one, but Springfield
-// has a failed `store` row from June and 23 cancelled ones from April, so
-// something did, and every one of them got a row and an announcement before
-// anybody checked whether Core could carry it out.
+// TestHandleOrderRequest_StoreIsNotAKindOfOrder is the same refusal for
+// "store", the bin resolver's direction argument ("put a bin into this
+// group"), never a kind of order. No Edge in this tree mints one, but
+// Springfield holds store rows, failed and cancelled, that each got a row and
+// an announcement before anything checked whether Core could carry it out.
 func TestHandleOrderRequest_StoreIsNotAKindOfOrder(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -580,10 +525,10 @@ func TestHandleOrderRequest_UsesRegisteredPlanner(t *testing.T) {
 	if len(emitter.received) != 1 {
 		t.Fatalf("received events = %d, want 1", len(emitter.received))
 	}
-	// The registered custom planner ran — its side effect (source_node → storage)
-	// proves HandleOrderRequest routed to it. The scanner is the single dispatch
-	// point: with no acquirer wired the door leaves the found order `pending` (C1),
-	// so there is no inline fleet dispatch and thus no fleet_failed here.
+	// The registered custom planner ran: its side effect (source_node to
+	// storage) proves HandleOrderRequest routed to it. With no acquirer wired
+	// the door leaves the found order `pending`, so there is no fleet dispatch
+	// and no fleet_failed here.
 	order, err := db.GetOrderByUUID("uuid-custom")
 	if err != nil {
 		t.Fatalf("get order: %v", err)
@@ -791,21 +736,15 @@ func TestHandleOrderCancel_DuplicateCancelledOrderIgnored(t *testing.T) {
 	}
 }
 
-// TestCancelOrder_NonCompound_NoSpuriousChildCancel locks in the
-// §12.2 Surface 2 invariant: dropping the StatusReshuffling guard in
-// HandleOrderCancel must NOT change the behavior for non-compound
-// orders. The cascade helper (cancelCompoundChildren) is already
-// idempotent when ListChildOrders returns zero rows; this test
-// ensures we don't fire spurious child-cancel events when the parent
-// is a simple retrieve.
+// TestCancelOrder_NonCompound_NoSpuriousChildCancel: HandleOrderCancel runs the
+// cascade (cancelCompoundChildren) for every order, and for a simple retrieve
+// with no child rows it emits no child-cancel event.
 func TestCancelOrder_NonCompound_NoSpuriousChildCancel(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 
-	// A simple retrieve in a non-reshuffling status. Pre-fix this
-	// status would have skipped cancelCompoundChildren entirely; post-
-	// fix we always call it, but the call must no-op because there are
-	// no child rows.
+	// A simple retrieve, not reshuffling: the cascade runs and no-ops, having no
+	// child rows.
 	order := &orders.Order{EdgeUUID: "uuid-nc-cancel", StationUID: "line-1", Status: StatusPending}
 	testutil.MustNoErr(t, db.CreateOrder(order), "create order")
 	testdb.SeedDispatched(t, db, order.ID, "sg-uuid-nc-cancel")
@@ -834,17 +773,13 @@ func TestCancelOrder_NonCompound_NoSpuriousChildCancel(t *testing.T) {
 	}
 }
 
-// TestCancelOrder_CascadesAfterResume is the regression Step 2.5
-// exists to prevent. Pre-fix the cancel cascade was gated on
-// StatusReshuffling. Once Step 5 lets a complex parent resume from
-// Reshuffling back to Queued (with children still in non-terminal
-// states), a cancel against that Queued parent would have skipped the
-// cascade entirely — leaving children's fleet orders active and bins
-// claimed.
+// TestCancelOrder_CascadesAfterResume: cancelling a complex parent that resumed
+// from reshuffling to queued with a non-terminal child cancels the child, so no
+// child's fleet order stays active or bin claimed. The post-resume state is
+// built directly.
 //
-// This test simulates the post-resume state directly: a complex
-// parent in Queued with one non-terminal child. Cancelling the parent
-// MUST cancel the child.
+// Scar: the cascade was once gated on StatusReshuffling, which a resumed
+// parent no longer reads.
 func TestCancelOrder_CascadesAfterResume(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -882,9 +817,7 @@ func TestCancelOrder_CascadesAfterResume(t *testing.T) {
 		t.Errorf("parent status = %q, want %q", parentGot.Status, StatusCancelled)
 	}
 
-	// Child also cancelled — the load-bearing assertion. Pre-fix this
-	// would have stayed Pending because the guard short-circuited the
-	// cascade for non-Reshuffling parents.
+	// Child also cancelled: the load-bearing assertion.
 	childGot, _ := db.GetOrder(child.ID)
 	if childGot.Status != StatusCancelled {
 		t.Errorf("child status = %q, want %q (cancel cascade must run for any compound parent)", childGot.Status, StatusCancelled)
@@ -1008,12 +941,9 @@ func TestOrderTypeConstants(t *testing.T) {
 	}
 }
 
-// --- Regression: HandleOrderReceipt returns on ConfirmReceipt error ---
-// Before fix, ConfirmReceipt errors were logged but execution continued,
-// leaving the order in a partially processed state. Now it returns early.
-// This test sends a receipt for an order NOT in "delivered" status, which
-// causes ConfirmReceipt to fail. Verifies the order status is unchanged
-// (the return prevented any further processing).
+// TestRegression_HandleOrderReceipt_ReturnsOnError: a receipt for an order not
+// in "delivered" fails ConfirmReceipt, and HandleOrderReceipt returns there:
+// the order's status is unchanged and no completion event is emitted.
 func TestRegression_HandleOrderReceipt_ReturnsOnError(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1057,19 +987,15 @@ func TestRegression_HandleOrderReceipt_ReturnsOnError(t *testing.T) {
 }
 
 // TestDispatchToFleet_ConcurrentTerminal_CancelsVendorOrder pins the
-// orphan-mission guard.
+// orphan-mission guard: the fleet order is created before the status write
+// (dispatchToFleetCore: backend.CreateOrder, UpdateOrderVendor,
+// lifecycle.Dispatch), so an order terminalized in that window (an operator
+// cancel racing a fulfillment tick) has its fleet order cancelled again, no
+// dispatched event, and an error naming the vendor id. CancelOrder's own
+// vendor leg ran before this vendor order existed and cannot clean it up.
 //
-// The fleet order is created BEFORE the status write (dispatchToFleetCore:
-// backend.CreateOrder → UpdateOrderVendor → lifecycle.Dispatch). If another
-// actor terminalizes the order in that window — an operator cancel racing a
-// fulfillment tick — the status CAS refuses, and before this guard the code
-// logged at debug level, emitted OrderDispatched anyway and returned success.
-// Net effect: a robot physically moving for an order the database calls
-// cancelled, with nothing to reconcile it. CancelOrder's own vendor leg cannot
-// clean it up, because it ran before this vendor order existed.
-//
-// The guard must cancel the fleet order, stay silent on the dispatched event,
-// and return an error naming the vendor id.
+// Scar: the refused CAS was once logged at debug while OrderDispatched was
+// emitted: a robot moved for an order the database called cancelled.
 func TestDispatchToFleet_ConcurrentTerminal_CancelsVendorOrder(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1254,27 +1180,11 @@ func TestDispatchDirect_FleetFailure(t *testing.T) {
 		t.Errorf("vendor ID = %q, want empty on failure", vendorID)
 	}
 
-	// THE ORDER IS LEFT ALIVE, and that is the contract now.
-	//
-	// This used to assert `failed` plus a fleet_failed event, because
-	// DispatchDirect terminalized here. It cannot: a fleet that will not take an
-	// order right now is congestion, and `failed` has no outgoing edges — so the
-	// scanner's documented rollback ("override back to sourcing since this is a
-	// transient fleet issue") was an illegal transition, logged and dropped, and
-	// every fleet rejection killed the order. On a compound leg it took the dig
-	// and its parent with it through the sibling cascade.
-	//
-	// What DispatchDirect owes its caller is an error and an order in a state the
-	// caller can act on. The order never left the status it rests in: the hand
-	// opened its ask, the refusal closed it and demoted the hand in one
-	// transaction, and `dispatched` is written only on the fleet's yes. The scanner
-	// parks it under fleet_unavailable (pending → queued) and retries. The bin-move door,
-	// which has a person waiting, used to fail the row itself (that pin was
-	// TestSubmitSpotRetrieveSpecific_DispatchFailureRollsBackClaim); since
-	// "refactor(core): every Core door births its order through the planner and
-	// one builder" it waits under fleet_unavailable too — see engine.CreateBinMove,
-	// TestCreateBinMove_FleetRefusalQueues and
-	// TestSubmitSpotRetrieveSpecific_FleetRefusalWaits.
+	// The order is left alive: a fleet that will not take an order now is
+	// congestion, and `failed` has no outgoing edges. The refusal closed the
+	// hand's ask and demoted it in one transaction; `dispatched` is written only
+	// on the fleet's yes, and the caller parks it under fleet_unavailable (as
+	// engine.CreateBinMove does: TestCreateBinMove_FleetRefusalQueues).
 	persisted, _ := db.GetOrder(order.ID)
 	if protocol.IsTerminal(persisted.Status) {
 		t.Errorf("status = %q — DispatchDirect terminalized, so no caller can dispose of the order "+
@@ -1306,12 +1216,9 @@ func TestDispatchDirect_FleetFailure(t *testing.T) {
 
 // TestDemoteAfterFleetRefusal_OnlyTheFirstRefusalTellsThePark: a fleet that
 // refuses the same order on every pass tells its station one thing for the
-// whole window: the first park's `queued` with its cause. The order never
-// leaves the status it rests in while Core asks (its ask is a column, not a
-// status), so a refusal after the first, under the same wait, writes no status
-// and tells nothing. As built before, each pass told the hand's `dispatched` and
-// the park's `queued` (two tells and two station writes per scanner pass for as
-// long as the fleet refused: 300 passes for one held-bin order on the C1 rig).
+// whole window, the first park's `queued` with its cause. The order never
+// leaves the status it rests in while Core asks (its ask is a column), so a
+// later refusal under the same wait writes no status and tells nothing.
 func TestDemoteAfterFleetRefusal_OnlyTheFirstRefusalTellsThePark(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1431,12 +1338,11 @@ func TestHandleOrderRedirect_NoSourceNode(t *testing.T) {
 	}
 }
 
-// TestAllocator_ConstructedAndWired is the commit-5 smoke test: NewDispatcher wires
-// the extracted Allocator with the dispatcher's own store, bin-manifest service, and
-// debug logger, and DispatchPreparedComplex delegates the reserve/confirm to it.
-// (Behavioral delegation is covered by the full reserve/confirm suite, which now
-// calls d.allocator.reserveComplexPlan / reserveComplexSlots, and the hand that
-// confirms them, takeComplexHand.)
+// TestAllocator_ConstructedAndWired: NewDispatcher wires the Allocator with the
+// dispatcher's own store, bin-manifest service and debug logger, and
+// DispatchPreparedComplex delegates the reserve to it; the reserve/confirm
+// suite covers the behaviour (reserveComplexPlan, reserveComplexSlots,
+// takeComplexHand).
 func TestAllocator_ConstructedAndWired(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1458,9 +1364,8 @@ func TestAllocator_ConstructedAndWired(t *testing.T) {
 }
 
 // TestHandleOrderCancel_CodedByWhoDecidedIt: an Edge cancel with no actor is a
-// person's (operator_cancelled, as every Edge door was before the idle rule); one
-// with protocol.CancelActorEdge is the Edge's own decision (abandoned, filed by
-// the station itself).
+// person's (operator_cancelled); one with protocol.CancelActorEdge is the
+// Edge's own decision (abandoned, filed by the station itself).
 func TestHandleOrderCancel_CodedByWhoDecidedIt(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -1487,20 +1392,16 @@ func TestHandleOrderCancel_CodedByWhoDecidedIt(t *testing.T) {
 	}
 }
 
-// TestHandleOrderCancel_AskingIsDecidedByWhereTheCartIs pins final brief 5b, one
-// row of its table each. A station's cancel that asks (OrderCancel.Intent) is
-// decided by Core on the order's row and where its cart is
-// (store.DB.OrderTrips, 1b): an order not lifted or carried is cancelled (a
-// station may stop a carrying robot) and answered by the write's own tell
-// alone; a cart set down, also before its delivered write, is "cannot"; an
-// order already cancelled is done, and nothing is told again; one that ended
-// another way is "cannot"; a trip that cannot be read cancels. A "cannot" is
-// one order.error, its sentence for a person, and nothing is written. Beside
-// each row the same cancel not asking is today's door (1f: an older Edge,
-// Kafka Direct), unchanged. Each case asserts what the station is told, the
-// order's status, version and history after, the fleet stops, and the
-// cancelled events with the status the engine's notice carries as
-// PreviousStatus.
+// TestHandleOrderCancel_AskingIsDecidedByWhereTheCartIs: a station's cancel
+// that asks (OrderCancel.Intent) is decided on the order's row and where its
+// cart is (store.DB.OrderTrips): not lifted, or carried, cancels; a cart set
+// down, or an order ended another way, is "cannot" (one order.error, nothing
+// written); already cancelled is done; an unreadable trip cancels. Beside each
+// row the same cancel not asking (an older Edge) is the unchanged door.
+//
+// cost: 22 leaves (11 rows, asking and not) of about 15 s each, run alone:
+// each opens its own cloned database (newTwiceRig) and asserts the store's
+// own tells, status, version, history and fleet stops for one cancel.
 func TestHandleOrderCancel_AskingIsDecidedByWhereTheCartIs(t *testing.T) {
 	t.Parallel()
 	type line func(uuid string) string
@@ -1524,8 +1425,8 @@ func TestHandleOrderCancel_AskingIsDecidedByWhereTheCartIs(t *testing.T) {
 		return refusal("line-1", protocol.CancelRefusedSetDown, "Not cancelled: its cart was set down at LINE1-IN on Nov 25 at "+
 			clock+" CST. Confirm it at the station.")
 	}
-	// The ending's detail is not in the sentence (brief G D, R146a): it stays
-	// on the ending's history row, which each row's ending writes.
+	// The ending's detail is not in the sentence: it stays on the ending's
+	// history row, which each row's ending writes.
 	ended := func(status string) line {
 		return refusal("line-1", protocol.CancelRefusedEnded, "Not cancelled: the order had already ended, "+status+
 			" on Nov 25 at 08:35 CST.")
@@ -1540,9 +1441,9 @@ func TestHandleOrderCancel_AskingIsDecidedByWhereTheCartIs(t *testing.T) {
 		row, shape string
 		station    string // who sends the cancel; "" is the order's own station
 		asking     answer // final brief 5b
-		notAsking  answer // today's door, 1f
+		notAsking  answer // the same cancel not asking
 		// kept is an ended order's detail, which its ending's history row
-		// keeps and the refusal's sentence leaves out (R146a).
+		// keeps and the refusal's sentence leaves out.
 		kept string
 	}{
 		{row: "not found",

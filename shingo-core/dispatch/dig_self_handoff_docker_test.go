@@ -13,64 +13,20 @@ import (
 	"shingocore/store/reservations"
 )
 
-// dig_self_handoff_docker_test.go — the named pin on handOffDugLane's SURVIVING
-// arm, written before the limb around it was deleted.
+// TestSelfHandoff_ACoordinatedDemandKeepsItsOwnCorridorAsOutbound names
+// handOffDugLane's converting arm: a coordinated demand sent and standing at
+// the lane's mark that finishes excavating its own lane keeps it as an outbound
+// row, excluding a drop into the lane while the uncovered bin stands at an open
+// mouth. A demand not yet sent keeps no corridor: its dig soft-reserved the
+// uncovered bin at birth, which both burial guards read (the second sub-test).
 //
-// ── WHY THIS FILE EXISTS AT ALL ───────────────────────────────────────────
+// MUTATION: make handOffDugLane return false unconditionally; the first
+// sub-test reports the lane holding nothing.
 //
-// §R.106 boarded handOffDugLane for deletion on the sentence "the handoff finds
-// no collector; no-op". That sentence was already stale when it was written — the
-// self-handoff landed at eb7d4b63, BEFORE the funeral — and the boarding inherited
-// it. §R.111 caught it 5/5 and §R.112 confirmed it at the tree. It is the second
-// time this program has called a dormant path dead in this same seam
-// (ResumeCompound, §R.90), and the standing rule that came out of it is that
-// deletions get a second reader.
-//
-// This is that second reader, written as an assertion instead of an opinion.
-//
-// ── WHAT WAS ACTUALLY TRUE ABOUT THE COVERAGE, MEASURED ───────────────────
-//
-// The brief said "nothing pins it today". That is not quite right, and the
-// correction matters more than the claim: driving the mutation (make
-// handOffDugLane return false unconditionally) against the whole docker suite
-// failed FOUR tests when it was measured, and two of them survive the deletion —
-// TestServiceDig_BuriedComplexDemand_DigsThenDispatchesItsOwnPlan (on an
-// OUTBOUND-row assertion) and
-// TestStacked_BuriedIrreplaceableNeed_InALockedLane_InAFullGroup. The first now
-// asserts a demand not yet sent leaves no mouth row (its soft hold), a path on
-// which handOffDugLane returns false unmutated, so it should no longer catch the
-// mutation.
-//
-// What was NOT true is the note at dig_dwell_docker_test.go that claimed this
-// same mutation fires its DRIVE-OUT assertion. Re-driven this session: it does
-// not. That is a FOURTH stale `MUTATION` note on this branch, found the only way
-// they can be found — by running it.
-//
-// So this file is not the arm's only cover. It is the cover that NAMES it: after
-// the deletion, the two end-to-end tests are the only things standing between
-// this function and the next person who greps for callers, finds one, and
-// concludes it is nearly dead. A pin that says what it protects is what stops
-// that reading a third time.
-//
-// ── WHAT IT PROTECTS ──────────────────────────────────────────────────────
-//
-// The naked-target window. When a coordinated demand finishes excavating its own
-// lane, releasing the corridor outright leaves the bin it dug for standing at an
-// open mouth with the slots the dig just emptied as the cheapest shuffle
-// candidates in the group — so the next order wanting one re-buries the bin the
-// excavation was run to expose, in the gap before the demand's own dispatch. The
-// hold is converted to OUTBOUND rather than kept as a dig, because what has to be
-// excluded is precisely a DROP into that lane.
-//
-// MUTATION (driven this session, fires): make handOffDugLane return false
-// unconditionally. The first sub-test reports the lane holding nothing.
-//
-// ── NARROWED TO THE GATE-STAGED PICKER (C2b A.1b) ─────────────────────────
-//
-// A demand not yet sent no longer keeps the corridor: a wait keeps soft holds
-// only (v4 §2.6), and its dig soft-reserved the bin it uncovered at birth, which
-// both burial guards read. The second sub-test pins that cover. What still
-// converts is a picker that has been sent and stands at the lane's mark.
+// Scar: the arm was once listed for deletion as a no-op, yet this mutation
+// failed four tests, two of them end-to-end tests named for something else
+// (TestServiceDig_BuriedComplexDemand_DigsThenDispatchesItsOwnPlan,
+// TestStacked_BuriedIrreplaceableNeed_InALockedLane_InAFullGroup).
 func TestSelfHandoff_ACoordinatedDemandKeepsItsOwnCorridorAsOutbound(t *testing.T) {
 	t.Parallel()
 
@@ -163,51 +119,20 @@ func TestSelfHandoff_ACoordinatedDemandKeepsItsOwnCorridorAsOutbound(t *testing.
 	})
 }
 
-// TestSelfHandoff_ACollectedDemandReleasesInsteadOfConverting is the ORDERING
-// case: the demand dispatches and lifts BEFORE the release evaluates.
+// TestSelfHandoff_ACollectedDemandReleasesInsteadOfConverting: a demand that
+// dispatched and lifted its bin before the release evaluates is released, not
+// converted. legStillNeedsLane is claim-keyed and returns false both for a
+// naked target (not dispatched, no claim yet: must hold) and for a collected
+// one (lifted: nothing at the mouth), so handOffDugLane keys on dispatch state
+// (swapLegCommittedToFleet, or faulted). A demand dispatching between the
+// status read and the conversion is converted; the per-block handoff at its
+// pickup (ReleaseLaneHandoff) reaps that row unless the lift also lands in
+// that window.
 //
-// ── WHY THE OBVIOUS GUARD IS INERT, AND WHAT THE REAL ONE KEYS ON ─────────
-//
-// Control reaches handOffDugLane only because legStillNeedsLane already returned
-// false, and that predicate is CLAIM-keyed. It returns false in both states that
-// arrive here, and they want opposite answers:
-//
-//	NAKED TARGET      — the demand has not dispatched, holds no claim yet, and its
-//	                    uncovered bin stands at an open mouth. MUST hold.
-//	ALREADY COLLECTED — the demand dispatched, claimed, and lifted the bin OUT.
-//	                    Nothing stands at the mouth. Converting pins the corridor
-//	                    for the whole transport leg, and permanently when the
-//	                    holder cannot terminate.
-//
-// So the discriminator is DISPATCH STATE, never a live claim, and the predicate
-// is swapLegCommittedToFleet — the shape already written for this same mistake in
-// the mirror direction, whose `reshuffling` arm rules the mid-dig case
-// not-committed and which this guard inherits rather than re-decides.
-//
-// OBSERVED LIVE (houseserver, main 1a6b6d23, 2026-08-28; wall clock): the
-// conversion fires while the holder is ALREADY in_transit — order 88 held Lane_14
-// as dig through `reshuffling` and `dispatched`, and the row flipped to
-// outbound/dighandoff one second after `in_transit`, then pinned Lane_14 for the
-// entire drive to Lane_15. On the collision draw it wedges: order 142 held
-// Lane_15 outbound with its bin already at _TRANSIT while its swap sibling 143
-// sat in `sourcing` under `lane-held-traffic` needing to deliver INTO Lane_15 —
-// each waiting on the other, with nothing physically in the corridor.
-//
-// ── THE RESIDUAL WINDOW, DOCUMENTED AND NOT ENGINEERED (owner's ruling) ───
-//
-// The status is READ, and the conversion happens a couple of database round trips
-// later. A demand that dispatches inside that gap is converted on a status that
-// was true when it was read and is not any more — so it degrades to exactly the
-// pre-fix behaviour, for milliseconds. That is the whole cost, and closing it
-// would mean holding a transaction across the walk.
-//
-// And it is narrower than it first looks: the converted row is reaped normally by
-// the per-block handoff at the demand's own pickup (releaseOrderLaneFor →
-// ReleaseLaneHandoff, which deletes any non-dig row for that owner on that lane).
-// What orphans a row is the LIFT having already happened, since that is the event
-// whose passing leaves nothing to fire the release. So the row only leaks if the
-// dispatch AND the lift both land inside the window — and if they do, the next
-// blocker-out pass on that lane finds a committed holder and gate 3 releases it.
+// Scar: on the houseserver the conversion fired with the holder in_transit and
+// pinned a lane for its whole drive; on the collision draw a swap sibling that
+// had to deliver into the held lane waited on it, each on the other, with
+// nothing in the corridor.
 func TestSelfHandoff_ACollectedDemandReleasesInsteadOfConverting(t *testing.T) {
 	t.Parallel()
 
@@ -217,19 +142,11 @@ func TestSelfHandoff_ACollectedDemandReleasesInsteadOfConverting(t *testing.T) {
 	}{
 		{"dispatched", StatusDispatched},
 		{"intransit", StatusInTransit},
-		// FAULTED IS THE THIRD ARRIVAL, AND IT IS POST-DISPATCH BY CONSTRUCTION.
-		// Every inbound edge to `faulted` comes from acknowledged, dispatched,
-		// in_transit or staged (protocol/types.go's transition table), so a
-		// faulted holder has already been handed to the fleet and — to be here
-		// at all, past the claim walk — has already taken its bin out of the
-		// lane. A jammed aisle is jammed by the robot, not by a row; an empty
-		// aisle held for a faulted order is this same leak wearing a different
-		// status, and it is worse than the others because `faulted` is outside
-		// the runtime-stuck population, so nothing alarms on it.
-		//
-		// The bin-comes-back case needs no gate here: a bin set down again in
-		// the lane is a bin sitting in the lane, and legStillNeedsLane sees it
-		// on the very next evaluation, before control can reach this function.
+		// Faulted is post-dispatch by construction: every edge into `faulted`
+		// comes from acknowledged, dispatched, in_transit or staged
+		// (protocol/types.go), so the holder has taken its bin out; and `faulted` is
+		// outside the runtime-stuck population, so nothing alarms on a lane held for
+		// it. A bin set down again is seen by legStillNeedsLane first.
 		{"faulted", StatusFaulted},
 	} {
 		t.Run(tc.name+": the corridor is released, not converted", func(t *testing.T) {
@@ -273,36 +190,15 @@ func TestSelfHandoff_ACollectedDemandReleasesInsteadOfConverting(t *testing.T) {
 	}
 }
 
-// TestSelfHandoff_AHolderMovingWithinTheLaneKeepsIt is the Caution as it stands
-// after the route-scan was deleted, and it pins TWO things at once.
-//
-// ── THE SHAPE ─────────────────────────────────────────────────────────────
-//
-// An order that picks from a lane and puts its bin back down IN THE SAME LANE
-// needs the corridor for the whole of that, and no bin-position predicate can see
-// why: between the lift and the drop its bin is in the GRIPPER, so
-// legStillNeedsLane finds nothing of the holder's in the lane and reports the
-// visit finished. What says otherwise is DeliveryNode, which names this lane.
-//
-// This is the real two-steps-one-lane shape — the operator bin-move door builds
-// it, and it is structurally two steps, so its destination IS the lane. The other
-// shape, the one that picks from a lane and drops back into it on the way to
-// somewhere ELSE, is refused at plan time now
-// (TestLaneGate_ResolveHoldsRefusesAPlanThatRevisitsALaneItLeaves): nothing builds
-// it, and one mouth row cannot honestly span a robot leaving and returning.
-//
-// ── AND THE ORDERING, WHICH USED TO LIVE ONLY IN A COMMENT ────────────────
-//
-// The holder here is `in_transit`, so gate 3 would release this corridor on the
-// spot — its whole job is to give back a lane a committed holder has left. What
-// stops it is that the caller asks holderStillOwesTheLane FIRST and returns
-// before ever reaching the gate. That ordering is the entire safety argument for
-// gate 3 and it was asserted nowhere.
-//
-// So this drives the CALLER, not the predicate. Reorder the population walk, drop
-// the holder's second question, or put gate 3 in front of it, and this test is
-// what says so — a lane opened in the gap before its own robot drives back down
-// it, which is the re-burial window entered from the inbound side.
+// TestSelfHandoff_AHolderMovingWithinTheLaneKeepsIt: an order that picks from a
+// lane and sets its bin down again in the same lane (the operator bin-move
+// door's two-step shape) needs the corridor throughout, though between lift and
+// drop its bin is in the gripper and legStillNeedsLane sees nothing; its
+// DeliveryNode names the lane. The holder is in_transit, so the dispatch-state
+// release would free the lane; the caller asks holderStillOwesTheLane first and
+// returns before it. This drives the caller, so reordering the walk or its
+// questions fails here. A plan that leaves a lane and revisits it is refused at
+// plan time (TestLaneGate_ResolveHoldsRefusesAPlanThatRevisitsALaneItLeaves).
 func TestSelfHandoff_AHolderMovingWithinTheLaneKeepsIt(t *testing.T) {
 	t.Parallel()
 
@@ -338,28 +234,14 @@ func TestSelfHandoff_AHolderMovingWithinTheLaneKeepsIt(t *testing.T) {
 	}
 }
 
-// TestSelfHandoff_ASecondReleaseKeepsTheRowTheFirstOneCreated is the concurrency
-// hole beside the gate, driven sequentially.
-//
-// ── WHY "THE DIG ROW IS GONE" IS NOT "THE LANE IS YOURS TO RELEASE" ───────
-//
-// maybeReleaseDigOnLastBlockerOut runs OUTSIDE the lane evaluator's mutex, on
-// purpose — waking a lane from inside it is a self-deadlock. So two blocker-out
-// events on one lane can both read the same dig owner and both walk. Only the
-// conversion is serialized, by HandOffLaneToPicker's advisory lock on the lane.
-//
-// The first arrival converts: dig row deleted, outbound row inserted for the same
-// owner. The second arrival's DELETE then matches ZERO rows — and that used to be
-// reported to the caller as a plain "not handed", which the caller reads as
-// permission to release. Its release is LaneLock.Unlock → ReleaseLane, whose
-// predicate is owner + resource_kind and is MODE-BLIND, so it deletes the outbound
-// row the first arrival had just created for that same owner. The naked target
-// then stands at an open mouth with nothing holding the corridor — in exactly the
-// window the whole exception exists to cover.
-//
-// This test is the sequential shadow of that interleaving: the two calls are
-// ordered rather than raced, which is the same thing the advisory lock does to
-// them, and it needs no hook, no goroutine and no sleep to be deterministic.
+// TestSelfHandoff_ASecondReleaseKeepsTheRowTheFirstOneCreated:
+// maybeReleaseDigOnLastBlockerOut runs outside the lane evaluator's mutex
+// (waking a lane from inside it self-deadlocks), so two blocker-out events can
+// both walk; only the conversion is serialized (HandOffLaneToPicker's advisory
+// lock). The second arrival finds no dig row and reports the lane handed, so
+// its caller does not release: LaneLock.Unlock's ReleaseLane is mode-blind and
+// would delete the outbound row the first arrival created. The calls are
+// ordered rather than raced, as the advisory lock orders them.
 func TestSelfHandoff_ASecondReleaseKeepsTheRowTheFirstOneCreated(t *testing.T) {
 	t.Parallel()
 
@@ -400,24 +282,13 @@ func TestSelfHandoff_ASecondReleaseKeepsTheRowTheFirstOneCreated(t *testing.T) {
 	}
 }
 
-// TestSelfHandoff_ADispatchedHolderWithItsBinStillInTheLaneKeepsIt pins the
-// CALLER FILTER that gate 3's `dispatched` arm depends on and never states.
-//
-// `dispatched` does not mean "has collected". It means the fleet has the order;
-// the robot may still be driving in, with the target bin standing at the mouth.
-// Releasing there is the naked-target re-burial window, entered on the arm that
-// is supposed to close it.
-//
-// What makes gate 3 safe is entirely upstream: control reaches handOffDugLane
-// only because legStillNeedsLane returned false, and that predicate is claim-keyed
-// over the order's bins — so a dispatched demand whose bin is still in the lane
-// never gets there. That guarantee is transitive, and until this test nothing
-// asserted it: both gate-3 pins call handOffDugLane directly against an EMPTY
-// lane, where the filter is satisfied trivially.
-//
-// So this one drives the whole walk with a bin actually in the corridor. Move the
-// holderStillOwesTheLane/legStillNeedsLane calls, reorder the population walk, or
-// add a second caller of handOffDugLane, and this is what says so.
+// TestSelfHandoff_ADispatchedHolderWithItsBinStillInTheLaneKeepsIt: a
+// `dispatched` holder may still be driving in with its target at the mouth.
+// The dispatch-state release is safe only because control reaches
+// handOffDugLane after legStillNeedsLane, claim-keyed over the order's bins,
+// returned false; this drives the whole walk with the bin in the corridor, so
+// moving those calls, reordering the walk, or adding a caller of
+// handOffDugLane fails here.
 func TestSelfHandoff_ADispatchedHolderWithItsBinStillInTheLaneKeepsIt(t *testing.T) {
 	t.Parallel()
 
@@ -454,7 +325,8 @@ func TestSelfHandoff_ADispatchedHolderWithItsBinStillInTheLaneKeepsIt(t *testing
 
 // gateStagedPicker is a coordinated order sent to the fleet and parked at a
 // lane's mark, waiting to pick inside it: the one holder handOffDugLane still
-// converts (gate 4). `acknowledged` is a sent status gate 3 does not release.
+// converts. `acknowledged` is a sent status the dispatch-state release does not
+// free.
 func gateStagedPicker(t *testing.T, db *store.DB, uuid string, laneID int64, pick string) *orders.Order {
 	t.Helper()
 	o := testdb.CreateOrder(t, db, func(o *orders.Order) {

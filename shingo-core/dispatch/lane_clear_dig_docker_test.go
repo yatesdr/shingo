@@ -16,18 +16,14 @@ import (
 	"shingocore/store/reservations"
 )
 
-// ── WINDOW 3, THE F-11 SCENARIO, END TO END ───────────────────────────────
-//
-// F-11, from the lane-stress rig on 2026-08-09: three robots dwelling at LS_D2's
-// mark for 77 minutes, aimed at depths 2, 3 and 4 of a lane whose depth-1 slot
-// held BIN-ACT-P2B with `claimed_by = NULL`. No mouth hold, no occupancy row, no
-// dig on the lane, and the walling bin unclaimed — so, in the finding's words,
-// "no releaser exists in principle". Fourteen free slots behind a wall nobody was
-// going to move, and three robots parked in front of it indefinitely.
-//
-// These tests build that lane and assert that the plant fixes itself.
+// A lane walled by a bin nobody wants heals itself: the acceptance arm digs
+// out an unclaimed mouth bin in front of a gate-staged dweller with nobody
+// asking. On the lane-stress rig three robots dwelt 77 minutes at a lane's mark
+// behind an unclaimed bin in its first slot, with no mouth hold, no occupancy
+// row and no dig on the lane: no releaser existed, and fourteen free slots
+// stood behind the wall.
 
-// clearLaneFixture builds the F-11 geometry.
+// clearLaneFixture builds the walled lane and a parking lane:
 //
 //	GRP-HEAL
 //	├── HEAL-WALL (MARKED)   W0 depth 0  <- the unclaimed bin nobody wants
@@ -35,9 +31,9 @@ import (
 //	│                        W2 depth 2  <- the deeper store that puts it at the mark
 //	└── HEAL-PARK (unmarked) P0, P1      <- somewhere for the blocker to go
 //
-// HEAL-PARK is deliberately UNMARKED: a dig out of a marked lane may not park a
-// blocker in a different marked lane (findShuffleSlots, the F-03 fix), so a marked
-// park lane would make this test about that exclusion instead of about the heal.
+// HEAL-PARK is unmarked: a dig out of a marked lane may not park a blocker in a
+// different marked lane (findShuffleSlots), which would make these tests about
+// that exclusion instead of the heal.
 func clearLaneFixture(t *testing.T, db *store.DB, name string) (wall, park *nodes.Node, w, p []*nodes.Node, bp *payloads.Payload) {
 	t.Helper()
 	grpType, err := db.GetNodeTypeByCode("NGRP")
@@ -74,16 +70,13 @@ func clearLaneFixture(t *testing.T, db *store.DB, name string) (wall, park *node
 	return wall, park, w, p, bp
 }
 
-// onlyItsLaneTakes is the conversion these heal fixtures took when a plain
-// store into a group became a group drop (RULINGS-C2c-run-through §3.2): a
-// store waiting at the wall lane's mark is released into any sibling lane of
-// its group that can take it, so the PARK lane — free, to give the dig
-// somewhere to put the blocker — took the store and the heal under test never
-// ran. Every other lane of the wall's group now declares a payload only it
-// takes, and the store this returns the option for carries a payload of its
-// own: the group offers the store nothing but its walled lane (heal first, D13
-// F3), and the dig still parks there (its walk asks no payload fence, D13
-// Q-SCOPE). Call it once per wall.
+// onlyItsLaneTakes keeps a heal fixture's store in its walled lane: a plain
+// store into a group is a group drop, released into any sibling lane that can
+// take it, so the free PARK lane would take the store and the heal would never
+// run. Every other lane of the wall's group declares a payload only it takes,
+// and the store this returns the option for carries a payload of its own; the
+// dig still parks in PARK, since its walk asks no payload fence. Call it once
+// per wall.
 func onlyItsLaneTakes(t *testing.T, db *store.DB, wall *nodes.Node) func(*orders.Order) {
 	t.Helper()
 	own := &payloads.Payload{Code: wall.Name + "-DWELL"}
@@ -126,35 +119,16 @@ func digParentFor(t *testing.T, db *store.DB, sourceSlot string) *orders.Order {
 	return parent
 }
 
-// TestWindow3_UnclaimedMouthBinIsDugOutWithNobodyAsking is F-11's fix.
+// TestWindow3_UnclaimedMouthBinIsDugOutWithNobodyAsking: a deeper store holds
+// the mouth until the dweller is at the mark, then places, leaving only an
+// unclaimed bin in front of the dweller's empty slot. One EvaluateLaneReleases
+// call summons the dig; after the test plays the robot, the dweller is released
+// with no further call, and nothing asks for the dig or touches the dweller.
 //
-// THE SETUP IS THE FINDING. A store is put at the mark the way F-11's three were
-// — by a DEEPER store holding the lane's mouth, which is Tier 2 doing exactly its
-// job. Then the deeper store places and drops its mouth row, so every ORDERING
-// reason to hold the dweller is gone and the only thing left between it and its
-// empty slot is a bin sitting in the corridor that nothing in the plant has any
-// plan for. That is the state F-11 photographed, and before this change it was
-// terminal in every sense but the status column: the evaluator re-derived the same
-// refusal on every firing, forever, and the lane's free slots stayed unreachable.
-//
-// WHAT THE TEST DOES, AND THE LIST IS SHORT ON PURPOSE. It calls
-// EvaluateLaneReleases once — the same call the event wiring makes on any lane
-// event — and then, later, it plays the ROBOT (moves the bin, confirms the legs).
-// It never asks for a dig, never re-drives the gate after the dig, and never
-// touches the dweller. Everything else in the assertion list has to arrive on its
-// own. "Zero human intervention" is the requirement, so the absence of those calls
-// is as much the test as the assertions are.
-//
-// MUTATION (run 2026-08-10): comment out the two `propose(c)` calls in
-// evaluateLaneReleasesPass. The dig is never created, the dweller is still
-// gate-staged at the end of the run with wait_index 0, and the lane still holds
-// its wall — the 77-minute dwell, reproduced in a second.
-//
-// SECOND MUTATION (run 2026-08-10): keep the trigger, remove the
-// EvaluateLaneReleases call from unlockLaneForCompound. The dig fires, claims,
-// runs and clears the lane — and the dweller is STILL dwelling at the end, because
-// every lane event the dig emitted was consumed while the dig's own lock was still
-// held. That arm is why the unlock had to become a trigger.
+// MUTATION: skip the acceptanceDigNeeded summon in evaluateGroupReleasesPass;
+// no dig is created and the dweller stays gate-staged at wait_index 0.
+// MUTATION: remove the EvaluateLaneReleases call from unlockLaneForCompound;
+// the dig runs and clears the lane, and the dweller is still dwelling.
 func TestWindow3_UnclaimedMouthBinIsDugOutWithNobodyAsking(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -168,7 +142,7 @@ func TestWindow3_UnclaimedMouthBinIsDugOutWithNobodyAsking(t *testing.T) {
 	// This is what puts the dweller at the mark in the first place (Tier 2).
 	deep := stageDeeperBlocker(t, db, d, line, w[2], "hl1-deep")
 
-	// CONVERTED (C2c §3.2): a plain store is a group drop; PARK declares another payload so only the wall takes it.
+	// A plain store is a group drop; PARK declares another payload so only the wall takes it.
 	dweller := stageGatedStore(t, db, d, line, w[1], onlyItsLaneTakes(t, db, wall))
 	if !IsGateStaged(dweller) {
 		t.Fatalf("the dweller must be gate-staged behind the deeper store "+
@@ -205,17 +179,9 @@ func TestWindow3_UnclaimedMouthBinIsDugOutWithNobodyAsking(t *testing.T) {
 			"planned. Nothing else in the plant will ever move it — this is F-11, and the dweller "+
 			"waits forever.", wall.Name, w[1].Name, w[0].Name, blocker.ID)
 	}
-	// RE-POINTED by §R.104. This asserted the FOLDER: a separate parent in
-	// `reshuffling`, and PLAIN so it would confirm rather than resume ("the heal
-	// parent must be PLAIN: a coordinated parent routes to ResumeCompound and
-	// would come back wanting work of its own, and clearing the corridor was the
-	// whole job").
-	//
-	// There is no folder now. The dweller digs its own lane, so the parent IS the
-	// dweller: still `staged` (true — its robot is standing at the mark), still
-	// coordinated (it has a plan it still owes), and its resume is the
-	// splice-append rather than either of the two doors that sentence was choosing
-	// between. The scenario and the outcome are unchanged; the owner is not.
+	// The dweller digs its own lane, so the parent is the dweller: still `staged`
+	// (its robot stands at the mark), still coordinated (it owes its plan), and
+	// its resume is the splice-append.
 	if parent.ID != dweller.ID {
 		t.Fatalf("the dig parent is order %d, want the dweller %d — a staged order digs its OWN lane; "+
 			"a separate parent means a folder was minted", parent.ID, dweller.ID)
@@ -297,20 +263,14 @@ func TestWindow3_UnclaimedMouthBinIsDugOutWithNobodyAsking(t *testing.T) {
 			t.Error("the dweller's tail must SEAL it")
 		}
 	}
-	// THE LOCK IS STILL HELD, AND THAT IS THE RULE — re-pointed by §R.104a.
-	// This asserted "the heal dig must not leave its lane lock behind", which was
-	// right when the digger was a folder that finished and went away. The digger is
-	// the dweller, and it has just been appended INTO this corridor: lock -> dig ->
-	// append, one lock throughout, released when its bin leaves by its mover.
+	// The lock is still held: the digger is the dweller, appended into this
+	// corridor (lock, dig, append, one lock throughout), released when its bin
+	// leaves by its mover.
 	if !d.laneLock.IsLocked(wall.ID) {
 		t.Error("the dweller was appended into a lane it no longer holds — the lock outlives the " +
 			"chapter precisely because the append comes after it")
 	}
-	// It used to read: "The parent has no demand of its own to resume — clearing
-	// the corridor WAS the work — so it confirms rather than requeueing into a
-	// scanner that has nothing to plan for it." That was the folder's disposition.
-	// The dweller's own work is the whole point of the excavation, and having been
-	// appended it is now DRIVING.
+	// The dweller's own work is the excavation's point: appended, it is driving.
 	done, err := db.GetOrder(parent.ID)
 	testutil.MustNoErr(t, err, "reload the digging dweller")
 	if done.Status != StatusInTransit {
@@ -319,33 +279,16 @@ func TestWindow3_UnclaimedMouthBinIsDugOutWithNobodyAsking(t *testing.T) {
 	}
 }
 
-// TestWindow3_ClaimedBlockerWaitsInsteadOfDigging is the law that keeps the heal
-// from being a bulldozer, and it is the arm that makes the trigger safe to fire on
-// every refusal.
+// TestWindow3_ClaimedBlockerWaitsInsteadOfDigging: a hard claim is a robot in
+// motion (claimed_by is written just before the fleet call and cleared on
+// arrival), so a claimed blocker is already leaving, and digging it out would
+// send a second robot to it. The acceptance arm's pre-check (binIsUnclaimed)
+// refuses before any order is written; the compound transaction would refuse
+// the foreign-claimed bin anyway (store.ErrBlockerClaimed), so the assertion
+// is on the parent row, not on the dig.
 //
-// A HARD CLAIM IS A ROBOT IN MOTION. `claimed_by` is written immediately before
-// the fleet call and cleared on arrival, so a claimed blocker is a bin that is
-// already leaving — somebody IS coming for it. Digging it out would send a second
-// robot to a bin a first robot is on its way to, which is the collision the claim
-// exists to prevent, and it would do so in the name of self-healing.
-//
-// The distinction is the same one the burial guard draws (hard claims only, soft
-// holds recalculate), and it is deliberately not re-derived here: the compound
-// transaction refuses a foreign-claimed bin on its own (store.ErrBlockerClaimed).
-// This test pins the earlier read, which exists so the common case does not mint
-// an order it would immediately cancel.
-//
-// MUTATION (run 2026-08-10, and the FIRST FORM OF THIS TEST DID NOT CATCH IT —
-// worth recording, because the reason is the interesting part). Dropping the
-// `binIsUnclaimed` arm from acceptanceDigNeeded leaves the test green if it only
-// asserts "no dig ran": the compound transaction refuses the foreign-claimed bin
-// on its own and rolls the whole thing back, so no child, no lane lock, no dig.
-// The deeper law holds without the pre-check — which is exactly what makes the
-// pre-check a pre-check rather than the guard.
-//
-// What the mutation DOES produce is a heal PARENT minted and then cancelled on
-// every firing, at lane-event rate, for a lane that was never stuck. So the
-// assertion is on the parent row, not on the dig, and with it the mutation fires.
+// MUTATION: drop the binIsUnclaimed arm from acceptanceDigNeeded; a heal
+// parent is minted and cancelled on every firing.
 func TestWindow3_ClaimedBlockerWaitsInsteadOfDigging(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -357,7 +300,7 @@ func TestWindow3_ClaimedBlockerWaitsInsteadOfDigging(t *testing.T) {
 
 	deep := stageDeeperBlocker(t, db, d, line, w[2], "hl2-deep")
 
-	// CONVERTED (C2c §3.2): a plain store is a group drop; PARK declares another payload so only the wall takes it.
+	// A plain store is a group drop; PARK declares another payload so only the wall takes it.
 	dweller := stageGatedStore(t, db, d, line, w[1], onlyItsLaneTakes(t, db, wall))
 	if !IsGateStaged(dweller) {
 		t.Fatalf("the dweller must be gate-staged (wait_index=%d)", dweller.WaitIndex)
@@ -391,19 +334,14 @@ func TestWindow3_ClaimedBlockerWaitsInsteadOfDigging(t *testing.T) {
 	}
 }
 
-// TestWindow3_OccupiedSlotIsNotAWallToDigOut guards the arm that separates "I am
-// walled" from "my slot is taken", which look identical from the refusal and want
-// opposite answers.
+// TestWindow3_OccupiedSlotIsNotAWallToDigOut: "walled" and "my slot is taken"
+// look identical from the refusal and want opposite answers. Excavating in
+// front of an occupied slot delivers the robot to an occupied slot, spending a
+// lane lock and two shuffle slots for nothing; the answer is a re-bind or
+// another lane.
 //
-// If a bin already sits in the slot a store is aimed at, excavating the corridor
-// in front of it delivers the robot to an occupied slot — the dig would run,
-// consume a lane lock and two shuffle slots, and change nothing about why the
-// order cannot place. The answer to a taken slot is a re-bind (which
-// rebindGatedDropoff already does whenever one is reachable) or another lane.
-//
-// MUTATION (run 2026-08-10): drop the store-slot-emptiness arm from
-// acceptanceDigNeeded (fact 2). A dig is created for a lane that is simply FULL, and it repeats
-// every time the lane is re-evaluated as long as the fill lasts.
+// MUTATION: drop the store-slot-emptiness arm from acceptanceDigNeeded; a dig
+// is created for a lane that is simply full, on every evaluation.
 func TestWindow3_OccupiedSlotIsNotAWallToDigOut(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -415,7 +353,7 @@ func TestWindow3_OccupiedSlotIsNotAWallToDigOut(t *testing.T) {
 
 	deep := stageDeeperBlocker(t, db, d, line, w[2], "hl3-deep")
 
-	// CONVERTED (C2c §3.2): a plain store is a group drop; PARK declares another payload so only the wall takes it.
+	// A plain store is a group drop; PARK declares another payload so only the wall takes it.
 	dweller := stageGatedStore(t, db, d, line, w[1], onlyItsLaneTakes(t, db, wall))
 	if !IsGateStaged(dweller) {
 		t.Fatalf("the dweller must be gate-staged (wait_index=%d)", dweller.WaitIndex)
@@ -439,59 +377,17 @@ func TestWindow3_OccupiedSlotIsNotAWallToDigOut(t *testing.T) {
 	}
 }
 
-// THE "NOT EVEN A ROW" ASSERTIONS ARE GONE, AND NOTHING REPLACES THEM. Read this
-// before writing another one.
+// TestWindow3_OrdinaryMouthHoldRefusesTheHealBeforeMintingAParent: the heal's
+// pre-check asks what the acquire asks (TryLock is AcquireLanes(ModeDig),
+// refused on any other owner's mouth row), so on a lane an ordinary order holds
+// the heal is refused before any order is written and no lock is taken. No
+// state assertion tells the pre-check from its absence (the dig's children go
+// in one rolled-back transaction); the outcome and the untaken lock are what
+// this pins, and the pre-check saves a plan build per lane event.
 //
-// Six assertions here called healParentsMinted, which counted
-// `payload_desc LIKE 'clear <lane>:%'` — a string only the deleted folder minter
-// ever wrote. It returned 0 for every input, so all six compared 0 to 0 and the
-// 16,947-family fix below was pinned by nothing.
-//
-// The obvious repair — count the orders table before and after — was built and
-// then MUTATION-TESTED, and it is a dead net too. With the blocker pre-check
-// disabled the refusal still writes nothing: the dig's parent is a demand that
-// already existed, its children go in one transaction, and that transaction rolls
-// back. The row-and-cancel trail the 16,947 and 38,203 measurements were made of
-// belonged to the FOLDER, and the folder is gone.
-//
-// So the failure mode those assertions guarded is now structurally impossible
-// rather than merely absent, and no state assertion can tell the pre-check from
-// its absence: same outcome, same lock, same rows. What the pre-check still buys
-// is COST — a plan build and a transaction per lane event — which is real and is
-// not assertable from here without a call-counting seam nobody has asked for.
-// The outcome and lock assertions each test already makes are the live cover.
-//
-// ── TWO READERS, TWO QUESTIONS, A DURABLE WRITE BETWEEN THEM ─────────────
-//
-// The heal path pre-checked with LaneLock.IsLocked — "does a DIG hold this
-// lane" — then created the dig's PARENT ORDER, then called TryLock, which is
-// AcquireLanes(ModeDig) and refuses on ANY other owner's mouth row. TryLock's
-// own doc says so: "already held — by another dig, OR BY AN ORDINARY ORDER'S
-// MOUTH HOLD."
-//
-// So on a lane an ordinary order holds, the guard said GO and the claim said NO
-// — forever, because that answer does not change while the row exists, and a
-// gate-staged order keeps its row until it places. Between the two sat an
-// INSERT, so every lane event minted an order and cancelled it.
-//
-// MEASURED, lane-stress rig 2026-08-10, on a freshly seeded plant: LS_C5 held
-// exactly one row — `mouth`/`outbound`, owned by a staged order. 16,947 heal
-// parents were created and cancelled in minutes, ZERO digs ever started, ~64
-// cancellations per second, and every other status drained to nothing. The
-// cancellation reason read "another dig took lane LS_C5 first", naming a dig
-// that did not exist — which is what sent the first look in the wrong direction.
-//
-// THE OUTCOME IS UNCHANGED AND THAT IS THE POINT. AcquireLanes was always going
-// to refuse this dig; asking one read earlier does not change what happens on
-// the floor, only whether Core writes an order to find out. That is what makes
-// this a churn fix rather than a policy change.
-//
-// NO MUTATION NOTE. The recipe that stood here — restore
-// `if d.laneLock.IsLocked(lane.ID) { return }` and watch "assertion (a) report a
-// minted, cancelled heal parent" — is unperformable: assertion (a) was the dead
-// row count, now deleted, and the guard runs before any write, so restoring the
-// narrower pre-check adds a redundant early return and changes no observable
-// state. What this test still pins is the OUTCOME and the untaken lock.
+// Scar: the pre-check once asked only whether a dig held the lane; on the rig
+// a lane held by one staged order's mouth row minted and cancelled 16,947 heal
+// parents in minutes, about 64 a second, while no dig ever started.
 func TestWindow3_OrdinaryMouthHoldRefusesTheHealBeforeMintingAParent(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -505,7 +401,7 @@ func TestWindow3_OrdinaryMouthHoldRefusesTheHealBeforeMintingAParent(t *testing.
 	// builds it.
 	deep := stageDeeperBlocker(t, db, d, line, w[2], "hl4-deep")
 
-	// CONVERTED (C2c §3.2): a plain store is a group drop; PARK declares another payload so only the wall takes it.
+	// A plain store is a group drop; PARK declares another payload so only the wall takes it.
 	dweller := stageGatedStore(t, db, d, line, w[1], onlyItsLaneTakes(t, db, wall))
 	if !IsGateStaged(dweller) {
 		t.Fatalf("the dweller must be gate-staged (wait_index=%d)", dweller.WaitIndex)
@@ -523,32 +419,16 @@ func TestWindow3_OrdinaryMouthHoldRefusesTheHealBeforeMintingAParent(t *testing.
 	// positive test digs from.
 	placeDeeperBlocker(t, db, d, deep.ID, w[2].Name)
 
-	// ── AND NOW THE RIG'S ACTUAL SHAPE: an ORDINARY, non-dig mouth hold on the
-	// same lane.
-	//
-	// RE-POINTED by §R.101. This used to be a retrieve LEAVING the lane, whose
-	// `outbound` row is what LS_C5 was holding. A source hold is now the full lane
-	// lock, so that order no longer produces a non-dig row and the fixture would
-	// prove the opposite of what it says. An order DROPPING INTO the lane still
-	// takes `inbound` — destination-side holds are unchanged — so the ordinary
-	// non-dig holder the runaway needs still exists, and the property under test is
-	// untouched: a pre-check that asks about DIGS while the acquire refuses on ANY
-	// row is the 16,947 family.
+	// An ordinary, non-dig mouth hold on the same lane: an order dropping into
+	// the lane takes `inbound` (a source hold is the full lane lock).
 	dropper := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.SourceNode = line.Name
 		o.DeliveryNode = w[0].Name
 		o.Status = "in_transit"
 	})
-	// STATED THROUGH THE ACQUIRE, not produced through AcquireLanesForOrder, and
-	// the difference is the point of this whole round. On a GATED lane the plain
-	// destination hold is deferred to the mark (resolveOrderLaneHolds), so that
-	// door no longer writes an inbound row here — there is no plain-path way left
-	// to arrange one on a gated lane.
-	//
-	// The property under test is not about which door wrote the row. It is that a
-	// pre-check asking about DIGS, while the acquire refuses on ANY row, is the
-	// 16,947 family. So the fixture states the row as a fact and asks the
-	// evaluator what it does with it.
+	// Stated through the acquire: on a gated lane the plain destination hold is
+	// deferred to the mark (resolveOrderLaneHolds), so no plain door writes this
+	// row. The fixture states the row and asks the evaluator what it does.
 	if adm := d.acquireOrderLanes(dropper.ID,
 		[]laneHold{{laneID: wall.ID, mode: reservations.ModeInbound}}); adm.err != nil || !adm.admitted {
 		t.Fatalf("the dropper must take an inbound mouth row on the wall lane: adm=%v err=%v",
@@ -566,36 +446,25 @@ func TestWindow3_OrdinaryMouthHoldRefusesTheHealBeforeMintingAParent(t *testing.
 
 	// (a) NO ORDER WAS WRITTEN TO DISCOVER A REFUSAL THAT WAS KNOWABLE.
 
-	// (b) AND NO LOCK WAS TAKEN. The outcome is identical to before the fix; only
-	// the paper trail differs.
+	// (b) And no lock was taken.
 	if d.laneLock.IsLocked(wall.ID) {
 		t.Error("a dig lock was taken on a lane an ordinary order holds")
 	}
 }
 
-// TestWindow3_ClaimedBlockerRefusesTheHealBeforeMintingAParent is the test above
-// one layer down, and it is the 2026-08-13 rig's other runaway.
+// TestWindow3_ClaimedBlockerRefusesTheHealBeforeMintingAParent: the blocker
+// claim check lives in proposeLaneClearDig, the one writer of a service dig,
+// so every caller gets it; this goes through the writer, since a gate-routed
+// fixture would be answered by acceptanceDigNeeded and pass with the check
+// gone. A claimed blocker is a wait (laneClearBlockerClaimed), with no order
+// written and no lock taken.
 //
-// THE MEASUREMENT: 38,203 heal parents created and cancelled over 2h15m on the
-// lane-stress rig, a steady 200-290 a minute, every one of them ending "heal dig
-// not started: a blocker was claimed while the dig was being written". The blocker
-// was claimed by a complex order that was itself frozen for the whole window, so
-// the answer never changed — and each cancellation was a terminal event that
-// re-drove the proposer that had just been refused, so the loop fed itself.
+// MUTATION: delete the blocker-claim loop in proposeLaneClearDig; (a) fires
+// with one minted-and-cancelled parent per firing.
 //
-// WHY THE EXISTING FACT-3 CHECK DID NOT CATCH IT: acceptanceDigNeeded asks about
-// claimed blockers, but acceptanceDigNeeded is the LANE GATE's route into the
-// proposer. The rig's loop came through a complex demand's walled pickup
-// (a walled-pickup dig proposal, since retired), which asked nothing. That is why the check now
-// lives in proposeLaneClearDig — the one writer of a service dig — instead of in
-// a third caller.
-//
-// SO THIS TEST GOES THROUGH THE WRITER, not through the gate: a gate-routed
-// fixture would be answered by fact 3 and pass with the fix reverted.
-//
-// MUTATION (verified): delete the blocker-claim loop in proposeLaneClearDig.
-// Assertion (a) fires with one minted-and-cancelled parent — one per firing, which
-// on the rig was two hours of them.
+// Scar: on the rig a frozen complex order's claimed blocker minted and
+// cancelled 38,203 heal parents over two hours through a caller that asked
+// nothing, each cancellation re-driving the proposer.
 func TestWindow3_ClaimedBlockerRefusesTheHealBeforeMintingAParent(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -631,9 +500,8 @@ func TestWindow3_ClaimedBlockerRefusesTheHealBeforeMintingAParent(t *testing.T) 
 
 	// (a) NO ORDER WAS WRITTEN TO DISCOVER A REFUSAL THAT WAS KNOWABLE.
 
-	// (b) AND IT IS STILL A WAIT, NOT A FAULT. Law 1: a claimed blocker is
-	// congestion. The outcome has to be the one whose releaser is the holder
-	// carrying the bin out, or the requester parks under something that never clears.
+	// (b) And it is still a wait, not a fault: a claimed blocker is congestion,
+	// whose releaser is the holder carrying the bin out.
 	if res.outcome != laneClearBlockerClaimed {
 		t.Errorf("outcome is %v, want laneClearBlockerClaimed — the holder is a live order driving "+
 			"that bin out of the lane, which is the releaser the requester's wait names", res.outcome)
@@ -654,13 +522,9 @@ func execAt(db *store.DB, q string, args ...any) error {
 	return err
 }
 
-// appendsTo counts the tail appends aimed at one vendor order.
-//
-// Counting ALL appends does not work here and the reason is worth stating: the
-// dig's own leg picks OUT of the marked lane, so it goes through the same gated
-// valve as everyone else and gets its own tail appended the moment it is
-// dispatched. A total is therefore a mix of the dweller's release and the dig's
-// ordinary traffic, and an assertion on it would be measuring the wrong robot.
+// appendsTo counts the tail appends aimed at one vendor order. Not all
+// appends: the dig's own leg picks out of the marked lane and gets its own
+// tail through the same valve, so a total would mix in the wrong robot.
 func appendsTo(backend *testdb.MockBackend, vendorOrderID string) int {
 	n := 0
 	for _, c := range backend.ReleaseCalls() {
@@ -671,22 +535,12 @@ func appendsTo(backend *testdb.MockBackend, vendorOrderID string) int {
 	return n
 }
 
-// robotRunsDigLeg plays the fleet for one dig leg: the bin arrives at the slot the
-// leg was sent to, and the leg goes terminal.
-//
-// IT TERMINALIZES THROUGH THE REAL PATH rather than fast-forwarding the status
-// column, and that is the whole reason this exists next to the shared
-// driveCompoundChildrenToConfirmed helper instead of calling it. That helper
-// writes `confirmed` with a raw UPDATE, deliberately — most compound tests only
-// care about the parent's terminal effect. But a raw status write skips
-// TerminalizeOrder, which is where a finished order's claims and RESERVATIONS are
-// released in the same transaction as the status. So a fast-forwarded dig leg
-// keeps its Hold B occupancy row on the dug lane forever, and the next entrant is
-// correctly refused with lane-occupied by a robot that finished minutes ago.
-//
-// That is a property of the harness, not of the floor — but it is exactly the
-// fact this test is about, so borrowing the shortcut would have the test assert
-// the shortcut's behaviour instead of the product's.
+// robotRunsDigLeg plays the fleet for one dig leg: the bin arrives at the slot
+// the leg was sent to, and the leg goes terminal through TerminalizeOrder,
+// which releases its claims and reservations with the status.
+// driveCompoundChildrenToConfirmed's raw status write would leave the leg's
+// occupancy row on the dug lane, and the next entrant would be refused
+// lane-occupied by a robot that finished.
 func robotRunsDigLeg(t *testing.T, db *store.DB, leg *orders.Order, destNodeID int64) {
 	t.Helper()
 	testutil.MustNoErr(t, execAt(db, `UPDATE bins SET node_id=$1, claimed_by=NULL WHERE id=$2`,
@@ -696,51 +550,17 @@ func robotRunsDigLeg(t *testing.T, db *store.DB, leg *orders.Order, destNodeID i
 	}
 }
 
-// TestWindow3_TheRequestersOwnMouthHoldDoesNotRefuseItsOwnRescue is the LS_C5
-// two-cycle, reproduced and then broken.
+// TestWindow3_TheRequestersOwnMouthHoldDoesNotRefuseItsOwnRescue: a dig raised
+// for an order is not refused by that order's own hold on the lane (a
+// gate-staged dweller keeps its row until it places), while a third order's
+// row on the same lane still refuses it (the negative half).
 //
-// ── THE SHAPE, WHICH IS THE WHOLE FINDING ─────────────────────────────────
+// MUTATION: revert DigAdmissible to `len(holders) == 0`; (b) fires.
+// Widening the exemption to every holder trips (a) first, so the narrowness is
+// pinned by TestDigAdmissible_AgreesWithTheAcquireAboutTheBeneficiary.
 //
-// The 16,947-order runaway had two halves and only one of them was closed.
-//
-// The first half was CHURN: the pre-check asked "does a DIG hold this lane"
-// while the acquire refused on any other owner's mouth row, so every lane event
-// minted a heal parent and cancelled it. CanTake fixed that, and
-// TestWindow3_OrdinaryMouthHoldRefusesTheHealBeforeMintingAParent pins it.
-//
-// The second half survived, because closing the first half made the refusal
-// CHEAP rather than making it WRONG: the row at LS_C5 belonged to THE ORDER THE
-// DIG WAS BEING RAISED FOR. A gate-staged dweller keeps its outbound hold until
-// it places; the wall it is staged behind is exactly what the dig would clear.
-// So the dweller waited for a dig that was refused because the dweller was
-// waiting, and the answer could never change — 16,947 attempts, zero digs, the
-// plant doing nothing else.
-//
-// A cheaper refusal is still a refusal. The rescue has to be told who it is
-// rescuing.
-//
-// ── WHAT IS NOT EXEMPTED, AND WHY THE NEGATIVE HALF IS HERE ───────────────
-//
-// Only the requester's own holds. A dig still excludes every other owner —
-// that is the entire content of ModeDig — so the second half of this test puts
-// a THIRD order's outbound row on the same lane and requires the refusal back.
-// Without it, "the exemption is narrow" would be an unverified claim, and an
-// exemption that quietly widened would read exactly the same in the log.
-//
-// MUTATION (verified): revert DigAdmissible to `len(holders) == 0` — assertion
-// (b) fires, reporting the dig refused with the requester's own hold as the
-// obstacle.
-//
-// MUTATION (verified, and it fires EARLIER THAN INTENDED — stated because a
-// mutation note that overclaims is worse than none): widening the exemption to
-// every holder trips assertion (a), the fixture's own precondition, before the
-// stranger half is ever reached. The narrowness of the exemption is therefore
-// NOT pinned here — it is pinned at the row layer, where
-// TestDigAdmissible_AgreesWithTheAcquireAboutTheBeneficiary's "a dig raised for
-// an unrelated order must still be refused" is a real assertion rather than a
-// precondition and fires on that same mutation. Assertions (d) and (e) below
-// are the dispatch-level statement of the same rule and are worth keeping, but
-// they are not what makes the widening red.
+// Scar: on the rig the dweller waited for a dig refused because of the
+// dweller's own row: 16,947 attempts, zero digs, the plant doing nothing else.
 func TestWindow3_TheRequestersOwnMouthHoldDoesNotRefuseItsOwnRescue(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -755,9 +575,8 @@ func TestWindow3_TheRequestersOwnMouthHoldDoesNotRefuseItsOwnRescue(t *testing.T
 		t.Fatalf("fixture bug: the walling bin must be UNCLAIMED")
 	}
 
-	// THE REQUESTER, HOLDING THE LANE IT IS WAITING BEHIND. Its bin is at w[1],
-	// behind the wall, so its hold is `outbound` on this very lane — the row
-	// LS_C5 was carrying.
+	// The requester holds the lane it waits behind: its bin is at w[1], behind
+	// the wall, so its hold is on this very lane.
 	requester := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.SourceNode = w[1].Name
 		o.DeliveryNode = line.Name
@@ -795,9 +614,7 @@ func TestWindow3_TheRequestersOwnMouthHoldDoesNotRefuseItsOwnRescue(t *testing.T
 	// row would let a third party drop into the lane while the dig runs.
 	rows, err := reservations.ActiveMouthRows(db.DB, wall.ID)
 	testutil.MustNoErr(t, err, "read mouth rows")
-	//
-	// RE-POINTED by §R.101: the requester's row was `outbound` and is now the full
-	// lane lock its resolve took. The property is unchanged — its row survives the
+	// Its row is the full lane lock its resolve took, and it survives the
 	// rescue rather than being evicted by it.
 	var sawRequester, sawDig bool
 	for _, h := range rows {
@@ -836,15 +653,10 @@ func TestWindow3_TheRequestersOwnMouthHoldDoesNotRefuseItsOwnRescue(t *testing.T
 		t.Fatalf("the stranger must take an outbound mouth row: adm=%v err=%v", adm, err)
 	}
 
-	// (d) the pre-check refuses...
-	//
-	// The mark-exemption set is the REAL one, not a hardcoded nil, and that is
-	// deliberate: the stranger above is `in_transit` with no vendor and no plan,
-	// so it is not gate-staged, so the set is empty for this lane and this
-	// assertion means exactly what it meant before. Passing the production value
-	// makes it also pin that the exemption does not leak to an ordinary holder —
-	// if stagedAtMarkOnLane ever started answering for an in-transit robot, this
-	// line goes red, which is where it should go red.
+	// (d) The pre-check refuses. The mark-exemption set is the real one: the
+	// stranger is in_transit with no vendor and no plan, so it is not
+	// gate-staged and the set is empty; were stagedAtMarkOnLane to answer for
+	// an in-transit robot, this line would go red.
 	if d.laneLock.CanTakeFor(wall2.ID, digAskerFor(requester2), stagedAtMarkOnLane(d.db, wall2.ID)) {
 		t.Error("a lane held by an unrelated order was reported admissible to a dig for a different " +
 			"order — the exemption is meant to be the requester's own holds and nobody else's")
@@ -857,35 +669,16 @@ func TestWindow3_TheRequestersOwnMouthHoldDoesNotRefuseItsOwnRescue(t *testing.T
 	}
 }
 
-// TestWindow3_ADigIsNotStartedIntoALaneWithARobotInIt moves the occupancy
-// question into the one writer, and pins that it is asked there.
+// TestWindow3_ADigIsNotStartedIntoALaneWithARobotInIt: proposeLaneClearDig asks
+// occupancy. A mouth row says who may work the corridor; an occupancy row says
+// who is in it, and a complex order takes no mouth row, so CanTake cannot see
+// it. Refusing the leg later (admission's occupancy arm) would leave a dig
+// holding a locked corridor in front of the robot; refusing here costs
+// nothing. It goes through the writer, since a gate-routed fixture is answered
+// by acceptanceDigNeeded.
 //
-// ── WHY THE MOUTH CHECK ABOVE IT IS NOT THE SAME QUESTION ─────────────────
-//
-// Two holds, two lifetimes. A mouth row says who may WORK the corridor; an
-// occupancy row says who is physically IN it. CanTake reads only the first, and
-// a complex order takes no mouth row anywhere — DispatchPreparedComplex never
-// acquires one — so the commonest robot in the plant is invisible to it. A dig
-// could pass the mouth check and take the lane with a machine already inside.
-//
-// The leg would then be refused by admission's arm 2, which reads the same
-// occupancy row. That is not the same outcome: by then the dig EXISTS and HOLDS
-// THE LANE, so the plant gets a locked corridor with a parked excavation in
-// front of it instead of a clean refusal that costs nothing.
-//
-// ── AND WHY IT IS THE WRITER RATHER THAN A THIRD COPY ─────────────────────
-//
-// acceptanceDigNeeded asks it as its fact 4 and keeps doing so. The two complex
-// callers asked nothing, and the complex arm carries the traffic. This test
-// goes through proposeLaneClearDig directly for that reason: a gate-routed
-// fixture would be answered by fact 4 and would pass with the fix reverted.
-//
-// MUTATION (verified): delete the occupancy loop in proposeLaneClearDig —
-// assertion (a) reports a dig started into an occupied lane, and (b) reports
-// the lane locked behind it.
-// MUTATION (verified): drop the requester exemption (refuse on any occupant) —
-// assertion (c) fires, which is the LS_C5 two-cycle arriving through the other
-// hold: the order's own presence refusing its own rescue.
+// MUTATION: delete the occupancy loop in proposeLaneClearDig; (a) and (b) fail.
+// MUTATION: refuse on any occupant, the requester included; (c) fails.
 func TestWindow3_ADigIsNotStartedIntoALaneWithARobotInIt(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -919,8 +712,8 @@ func TestWindow3_ADigIsNotStartedIntoALaneWithARobotInIt(t *testing.T) {
 
 	res := d.proposeLaneClearDig(wall, w[1], requester)
 
-	// (a) THE DIG IS REFUSED, AND AS CONGESTION RATHER THAN A FAULT. Law 1: the
-	// robot inside is going to place or pick, and that drops the row.
+	// (a) The dig is refused as congestion, not a fault: the robot inside will
+	// place or pick, and that drops the row.
 	if res.outcome != laneClearLaneOccupied {
 		t.Errorf("outcome is %v, want laneClearLaneOccupied — order %d is inside %s and an excavation "+
 			"would send a second robot in beside it", res.outcome, inside.ID, wall.Name)

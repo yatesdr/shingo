@@ -10,15 +10,14 @@ import (
 	"shingocore/store/payloads"
 )
 
-// TestWiden_AsksASupplyPickupForItsOwnPart: a two-robot changeover's supply leg
-// carries the OUTGOING part, because its partner's pickup has to find the
-// outgoing bin on the line, while its fetch names the INCOMING part on the step.
-// With the inbound source a concrete node, the widen asked that node for the
-// order's part, found nothing of it there, and parked the pair, although the
-// incoming part was standing exactly where the step said.
+// TestWiden_AsksASupplyPickupForItsOwnPart: a two-robot changeover's supply
+// leg carries the outgoing part (its partner's pickup finds the outgoing bin
+// on the line) while its fetch names the incoming part on the step; the widen
+// asks with the step's part when the step names one, as resolvedStepPayload
+// spells it for the allocator.
 //
-// The widen asks with the step's part when the step names one, the rule
-// resolvedStepPayload already spells for the allocator.
+// Scar: with a concrete inbound source the widen once asked for the order's
+// part, found nothing, and parked the pair beside the incoming part.
 func TestWiden_AsksASupplyPickupForItsOwnPart(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

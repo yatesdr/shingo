@@ -19,27 +19,14 @@ import (
 	"shingocore/store/reservations"
 )
 
-// stale_dig_docker_test.go — a dig's plan is written once, and the lane does not
-// hold still.
-//
-// The shape (sim scenario 13b, the owner's two-flows-one-lane what-if): dig A
-// packs a blocker into lane B while B's own dig is mid-flight. B's remaining leg
-// then has a bin in front of it that is not in B's plan — because B's plan was
-// written before it landed — and nothing in B's compound will ever move it. The
-// leg parks on a reachability refusal that cannot self-clear, and the demand that
-// would plan a dig for the new blocker is the parent, imprisoned in `reshuffling`
-// inside this very compound.
-//
-// Occupancy and a foreign dig do not do this: somebody leaves, the redrive
-// re-admits. Reachability is the one refusal whose cause is a FACT ABOUT THE PLAN
-// rather than about the moment.
-//
-// THE WINDOW IS AFTER A LEG PLACES, and the fixtures below reproduce that rather
-// than a simpler-looking state that would not exercise the code. While leg 1 is
-// in flight its occupancy row refuses leg 2 first (admission asks occupancy
-// before reachability), so a walled leg 2 reads as lane-occupied and self-clears.
-// The stale case needs leg 1 finished — its blocker parked, its occupancy gone —
-// and the wall landing in the gap before leg 2 is admitted.
+// A dig's plan is written once, and the lane does not hold still: dig A packs a
+// blocker into lane B while B's own dig is mid-flight, and B's remaining leg
+// meets a bin its plan does not hold, which nothing in B's compound will move.
+// Reachability is the one refusal whose cause is a fact about the plan, not the
+// moment (occupancy and a foreign dig clear when somebody leaves), so a walled
+// leg dissolves the dig and the demand re-plans. The fixtures run leg 1 to
+// completion first: while it is in flight its occupancy row refuses leg 2
+// before reachability is asked, and that refusal self-clears.
 
 // staleDigLane builds an ungated 4-deep lane in a group with parking beside it,
 // and returns the lane plus its slots shallowest-first.
@@ -109,7 +96,7 @@ func planStaleDigFixture(t *testing.T, db *store.DB, d *Dispatcher, prefix strin
 	}
 
 	// Leg 1 does its job: the blocker leaves the lane for parking and the leg
-	// terminalizes, which releases its occupancy (TerminalizeOrder →
+	// terminalizes, which releases its occupancy (TerminalizeOrder,
 	// reservations.ReleaseByOrder is kind-agnostic).
 	legs, err := db.ListChildOrders(parent.ID)
 	testutil.MustNoErr(t, err, "fixture: list legs")
@@ -139,26 +126,25 @@ func parkingNodeID(t *testing.T, db *store.DB, name string) int64 {
 	return n.ID
 }
 
-// TestStaleDig_UnclaimedObstruction_DissolvesAndReplans is 13b, and its checker
-// is the campaign's: the demand survives with zero human intervention.
+// TestStaleDig_UnclaimedObstruction_DissolvesAndReplans: the demand survives
+// with no human: the walled dig dissolves (legs cancelled, lane released), the
+// parent goes back to the acquiring set, and the re-plan includes the wall.
 //
-// MUTATION (verified): make handleStaleDigLeg fall through to the ordinary
-// setQueueReason hold instead of dissolving. No leg is cancelled, the parent
-// never leaves `reshuffling`, and the "back in the acquiring set" assertion fires
-// — which is the wedge, restated as a failing test.
+// MUTATION: make handleStaleDigLeg fall through to the ordinary setQueueReason
+// hold instead of dissolving; the "back in the acquiring set" assertion fires.
 func TestStaleDig_UnclaimedObstruction_DissolvesAndReplans(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 	parent, lane, slots, bp := planStaleDigFixture(t, db, d, "SD-DISS")
 
-	// DIG A PACKS INTO THE MOUTH. Nothing in this compound will move it: the
-	// blocker list was written before it existed.
+	// Dig A packs into the mouth; nothing in this compound will move it, since
+	// the blocker list was written before it existed.
 	testdb.CreateBinAtNode(t, db, bp.Code, slots[0].ID, "SD-DISS-WALL")
 
-	// Redrive one: what the lane-clearing event fires. The leg is walled, nobody
-	// is coming for the wall, so the dig dissolves — legs cancelled, lane
-	// released. The parent is deliberately NOT transitioned here; see below.
+	// Redrive one, as the lane-clearing event fires it: the leg is walled and
+	// nobody is coming for the wall, so the dig dissolves (legs cancelled, lane
+	// released). The parent is not transitioned here; see below.
 	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent.ID), "redrive the walled compound")
 
 	legs, err := db.ListChildOrders(parent.ID)
@@ -182,8 +168,8 @@ func TestStaleDig_UnclaimedObstruction_DissolvesAndReplans(t *testing.T) {
 			"on a bin nothing will ever move")
 	}
 
-	// THE LANE IS FREE. IsLocked is owner-blind, so a lock held past the dissolve
-	// parks the re-plan on lane_locked with nothing alive to release it.
+	// The lane is free: IsLocked is owner-blind, so a lock held past the dissolve
+	// would park the re-plan on lane_locked with nothing alive to release it.
 	if d.laneLock.IsLocked(lane.ID) {
 		t.Fatal("the lane is still locked after the dissolve — planBuriedReshuffle refuses a locked " +
 			"lane whoever holds it, including the parent about to re-plan, so this is the wedge rebuilt")
@@ -206,8 +192,7 @@ func TestStaleDig_UnclaimedObstruction_DissolvesAndReplans(t *testing.T) {
 			"parent left there is one the scanner never looks at again", after.Status)
 	}
 
-	// AND THE RE-PLAN SEES THE NEW WORLD. The same planner, run again, plans
-	// against the lane as it now stands — which is the whole point: the new plan
+	// And the re-plan plans against the lane as it now stands, so the new plan
 	// contains the bin that made the old one stale.
 	target, err := db.GetBinByLabel("SD-DISS-TGT")
 	testutil.MustNoErr(t, err, "reload target")
@@ -232,17 +217,13 @@ func TestStaleDig_UnclaimedObstruction_DissolvesAndReplans(t *testing.T) {
 	}
 }
 
-// TestStaleDig_HardClaimedObstruction_Waits is the other arm of the ruling, and
-// the one that keeps the fix from thrashing.
+// TestStaleDig_HardClaimedObstruction_Waits: a bin with a hard claim has a
+// robot on its way to it; the lane frees itself and the lane-clearing redrive
+// re-admits the leg, so the dig waits. Dissolving is triggered only by the
+// absence of anyone coming.
 //
-// A bin with a hard claim has a robot on its way to it. The lane frees itself,
-// the existing lane-clearing redrive re-admits the leg, and dissolving would
-// throw away a good plan to re-plan a dig for a bin that is seconds from gone.
-// Dissolve is never triggered BY a claim — only by the absence of anyone coming.
-//
-// MUTATION (verified): drop the `if claimed` arm from handleStaleDigLeg so every
-// reachability refusal dissolves. The "legs survive" assertion fires — the dig is
-// torn down while a robot is already carrying the obstruction out.
+// MUTATION: drop the `if claimed` arm from handleStaleDigLeg; the "legs
+// survive" assertion fires.
 func TestStaleDig_HardClaimedObstruction_Waits(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -255,9 +236,8 @@ func TestStaleDig_HardClaimedObstruction_Waits(t *testing.T) {
 		o.EdgeUUID = "sd-wait-hauler"
 		o.Status, o.VendorOrderID = protocol.StatusDispatched, "sg-sd-wait-hauler"
 	})
-	// The dug-lane collision IS this test's subject, and reservations.Acquire now
-	// refuses to create it — see ClaimBinInDugLaneForTest for why the state stays
-	// reachable and therefore still worth an arm.
+	// The dug-lane collision is this test's subject, and reservations.Acquire
+	// refuses to create it (ClaimBinInDugLaneForTest).
 	testdb.ClaimBinInDugLaneForTest(t, db, wall.ID, hauler.ID)
 
 	before, err := db.ListChildOrders(parent.ID)
@@ -265,7 +245,7 @@ func TestStaleDig_HardClaimedObstruction_Waits(t *testing.T) {
 
 	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent.ID), "redrive the walled compound")
 
-	// THE DIG SURVIVES.
+	// The dig survives.
 	after, err := db.GetOrder(parent.ID)
 	testutil.MustNoErr(t, err, "reload parent")
 	if after.Status != protocol.StatusReshuffling {
@@ -287,9 +267,9 @@ func TestStaleDig_HardClaimedObstruction_Waits(t *testing.T) {
 		t.Error("the lane was released while the dig is still live — another flow can now pack into it")
 	}
 
-	// AND THEN IT PROCEEDS. The obstruction leaves the lane exactly as the robot
-	// carrying it would take it out; the next redrive admits the held leg. Without
-	// this half the "wait" arm is indistinguishable from a stall.
+	// And then it proceeds: the obstruction leaves the lane as the robot would
+	// take it out, and the next redrive admits the held leg; without this half
+	// the wait is indistinguishable from a stall.
 	testutil.MustNoErr(t, db.MoveBinClearingStaging(wall.ID, parkingNodeID(t, db, "SD-WAIT-PARK-2"), false),
 		"the hauler takes the wall out")
 	_, err = db.TerminalizeOrder(hauler.ID, protocol.StatusConfirmed, "delivered")
@@ -311,9 +291,9 @@ func TestStaleDig_HardClaimedObstruction_Waits(t *testing.T) {
 	}
 }
 
-// TestStaleDig_DissolveMarkerIsWhatSeparatesItFromAFailure is the discriminator
-// under test on its own, because the two outcomes are one string apart and the
-// wrong one terminates demand.
+// TestStaleDig_DissolveMarkerIsWhatSeparatesItFromAFailure: the discriminator
+// on its own, since the two outcomes are one string apart and the wrong one
+// terminates demand.
 func TestStaleDig_DissolveMarkerIsWhatSeparatesItFromAFailure(t *testing.T) {
 	t.Parallel()
 	cancelled := func(detail string) *orders.Order {
@@ -327,15 +307,9 @@ func TestStaleDig_DissolveMarkerIsWhatSeparatesItFromAFailure(t *testing.T) {
 		t.Error("an operator cancel must NOT read as a dissolve — the compound really did stop, and " +
 			"returning its parent to the acquiring set would resurrect work a human cancelled")
 	}
-	// GATE 1 (§R.91) INVERTED THIS ONE. It used to read: "a FAILED leg vetoes the
-	// dissolve reading — something else went wrong in the same moment, and the
-	// failure cascade is the honest disposition for that", asserting
-	// digWasDissolved was FALSE for this set.
-	//
-	// There is no failure cascade for a dig leg any more. A leg that died and a
-	// plan that went stale are the same fact about the demand — the dig did not
-	// get through — so both close the chapter and both re-plan. The words differ
-	// (chapterEndedInFailure picks them); the disposition does not.
+	// A leg that died and a plan that went stale are the same fact about the
+	// demand (the dig did not get through), so both close the chapter and
+	// re-plan; chapterEndedInFailure picks different words.
 	if !digWasDissolved([]*orders.Order{
 		cancelled(reshuffleDissolveDetail),
 		{Status: protocol.StatusFailed},
@@ -345,9 +319,8 @@ func TestStaleDig_DissolveMarkerIsWhatSeparatesItFromAFailure(t *testing.T) {
 			"a robot broke down")
 	}
 
-	// AND A CONFIG-FAILED LEG IS THE ONE THAT STILL VETOES (§R.45). Nothing a
-	// re-plan can do invents a node nobody configured, so there is no next
-	// chapter to open and the demand has to say so and stop.
+	// A config-failed leg still vetoes the dissolve: no re-plan invents a node
+	// nobody configured, so the demand says so and stops.
 	if digWasDissolved([]*orders.Order{
 		{Status: protocol.StatusFailed, ErrorDetail: plan.ConfigFailure("source node", "NOT-A-NODE")},
 	}) {
@@ -359,24 +332,16 @@ func TestStaleDig_DissolveMarkerIsWhatSeparatesItFromAFailure(t *testing.T) {
 	}
 }
 
-// TestStaleDig_DeadClaimantObstruction_Dissolves is the THIRD arm, and the one
-// §R.98 stage C added: a hard claim is only a releaser while its claimant is
-// still moving.
+// TestStaleDig_DeadClaimantObstruction_Dissolves: a hard claim is a releaser
+// only while its claimant moves (claimantIsMoving). `claimed_by != nil` reads
+// the same for a robot driving the bin out and for an order stopped an hour
+// ago, and the cause's declared releaser (queue_releasers: "whoever claimed it
+// carrying it out") cannot exist for a dead claimant. Two ways to be dead, one
+// arm each: a claimant that reached a terminal status, and one nominally live
+// that has not advanced inside the stall window.
 //
-// `claimed_by != nil` was the whole test above, and it reads identically for a
-// robot driving the bin out and for an order that stopped an hour ago. Measured
-// on the stage-1 window: 63 refusals, 0 dissolves. `queue_releasers` declares
-// this cause's releaser as "the bin in front is moved — by a dig, or by whoever
-// claimed it carrying it out", so a dead claimant is a named wait whose releaser
-// cannot exist, which §R.93.2's bar forbids in as many words.
-//
-// Two ways to be dead, one arm each, because they are different rows: a claimant
-// that reached a terminal status, and a claimant that is nominally live and has
-// not advanced inside the stall window.
-//
-// MUTATION (verified): drop the claimantIsMoving call and go back to
-// `ClaimedBy != nil`. Both sub-tests park the dig on a wait forever and the
-// "dissolved" assertion fires — the measured stage-1 wedge, restated.
+// MUTATION: replace the claimantIsMoving call with `ClaimedBy != nil`; both
+// sub-tests park the dig on a wait and the "dissolved" assertion fires.
 func TestStaleDig_DeadClaimantObstruction_Dissolves(t *testing.T) {
 	t.Parallel()
 
@@ -386,14 +351,9 @@ func TestStaleDig_DeadClaimantObstruction_Dissolves(t *testing.T) {
 		kill func(t *testing.T, db *store.DB, claimantID int64)
 	}{
 		{
-			// The status is written directly, and that is the honest fixture rather
-			// than a shortcut. TerminalizeOrder RELEASES the claim in the same
-			// transaction, so the ordinary terminal path can never produce this row
-			// — which is why the old `ClaimedBy != nil` test survived contact with
-			// every well-behaved order. The state is nonetheless real: the engine
-			// runs ReleaseOrphanedClaims on its sweep precisely because claims do
-			// outlive terminal owners, and between the two the dig is looking at a
-			// claim with nobody behind it.
+			// The status is written directly: TerminalizeOrder releases the claim in
+			// the same transaction, so the ordinary path cannot produce this row, but
+			// claims do outlive terminal owners (ReleaseOrphanedClaims exists for it).
 			name: "claimant is terminal and its claim outlived it",
 			tag:  "SD-DEAD1",
 			kill: func(t *testing.T, db *store.DB, claimantID int64) {
@@ -419,21 +379,19 @@ func TestStaleDig_DeadClaimantObstruction_Dissolves(t *testing.T) {
 			d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 			parent, lane, slots, bp := planStaleDigFixture(t, db, d, tc.tag)
 
-			// The wall lands and something claims it — so the lane looks, to the old
-			// test, exactly like the self-clearing case above.
+			// The wall lands and something claims it, so the lane looks like the
+			// self-clearing case above.
 			wall := testdb.CreateBinAtNode(t, db, bp.Code, slots[0].ID, tc.tag+"-WALL")
 			hauler := testdb.CreateOrder(t, db, func(o *orders.Order) {
 				o.EdgeUUID = tc.tag + "-hauler"
 				o.Status, o.VendorOrderID = protocol.StatusDispatched, "sg-"+tc.tag+"-hauler"
 			})
-			// The dug-lane collision IS this test's subject, and reservations.Acquire now
-			// refuses to create it — see ClaimBinInDugLaneForTest for why the state stays
-			// reachable and therefore still worth an arm.
+			// The dug-lane collision is this test's subject, and reservations.Acquire
+			// refuses to create it (ClaimBinInDugLaneForTest).
 			testdb.ClaimBinInDugLaneForTest(t, db, wall.ID, hauler.ID)
 
-			// PRECONDITION, or the assertion below is vacuous: while the claimant is
-			// alive this must WAIT, so the dissolve that follows is attributable to
-			// the claimant dying and not to the fixture never having had a claim.
+			// Precondition: while the claimant is alive this waits, so the dissolve
+			// that follows is the claimant dying's doing.
 			testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent.ID), "redrive while the claimant is alive")
 			alive, err := db.ListChildOrders(parent.ID)
 			testutil.MustNoErr(t, err, "list legs while the claimant is alive")
@@ -445,8 +403,8 @@ func TestStaleDig_DeadClaimantObstruction_Dissolves(t *testing.T) {
 
 			tc.kill(t, db, hauler.ID)
 
-			// The claim row is UNTOUCHED — this is the whole point. Nothing swept it,
-			// nothing released it; the bin still reads `claimed_by = hauler`.
+			// The claim row is untouched: nothing swept or released it; the bin still
+			// reads `claimed_by = hauler`.
 			held, err := db.GetBin(wall.ID)
 			testutil.MustNoErr(t, err, "reload the wall")
 			if held.ClaimedBy == nil || *held.ClaimedBy != hauler.ID {
@@ -488,30 +446,15 @@ func TestStaleDig_DeadClaimantObstruction_Dissolves(t *testing.T) {
 	}
 }
 
-// TestStaleDig_GateOwnDig_DissolvesResummonsAndCompletes is window 2's
-// composition on the gate path: one self-heal window composed with another, and
-// followed to the demand closing.
+// TestStaleDig_GateOwnDig_DissolvesResummonsAndCompletes: a held bin buried
+// after its hold was taken is found by the gate at the mark, and the order
+// summons its own dig there, keeping `staged` and its lane lock. The dig goes
+// stale and dissolves; the order keeps its mark and bin and the next pass
+// summons a dig that includes the wall; that dig completes, the tail is
+// appended where the robot stands, the demand confirms, and no lock is left.
 //
-// It replaces TestStaleDig_Window2Dig_DissolvesReplansAndCompletes, whose door
-// (the held-bin re-check at pre-dispatch admission) no lane reaches now: every
-// lane is marked, so a held bin buried after its hold was taken is found by the
-// gate at the mark, and the order summons its OWN dig there, keeping `staged`
-// and its lane lock. What this pins is the same promise through that door:
-//
-//   - the dig goes stale (a wall lands in front of its pending leg) and
-//     DISSOLVES rather than waiting on a bin nothing will move;
-//   - the order stays at its mark holding its bin, and the next pass summons a
-//     fresh dig that includes the wall;
-//   - that dig completes, the chapter closes, the tail is appended where the
-//     robot stands, and the demand CONFIRMS with its bin at the line (F-07's
-//     assertion: "not failed" was true of a demand that never closed);
-//   - the ledger is clean: no lane lock, no occupants.
-//
-// MUTATION (run 2026-10-08): make handleStaleDigLeg hold the walled leg instead
-// of dissolving (skip its dissolveCompound tail). The dissolve-marker assertion
-// fires. The retired pin's closed-chapter mutation (compoundGenerations) does NOT
-// fire here, and should not: on this path the demand closes by its own tail, not
-// by the compound's completion arithmetic.
+// MUTATION: make handleStaleDigLeg hold the walled leg instead of dissolving;
+// the dissolve-marker assertion fires.
 func TestStaleDig_GateOwnDig_DissolvesResummonsAndCompletes(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -542,7 +485,7 @@ func TestStaleDig_GateOwnDig_DissolvesResummonsAndCompletes(t *testing.T) {
 		return o
 	}
 
-	// ── TO THE MARK, AND THE GATE FINDS IT BURIED ─────────────────────────
+	// ── to the mark, and the gate finds it buried ─────────────────────────────
 	_, err = d.DispatchHand(order, held.ID, slots[3], line)
 	testutil.MustNoErr(t, err, "dispatch the held-bin order")
 	if o := reload("at the mark"); !IsGateStaged(o) || o.QueueCause != string(CauseLaneTargetBuried) {
@@ -558,9 +501,9 @@ func TestStaleDig_GateOwnDig_DissolvesResummonsAndCompletes(t *testing.T) {
 		t.Fatalf("lane lock is held by %d, want the order digging its own lane (%d)", owner, order.ID)
 	}
 
-	// ── AND THEN IT GOES STALE ────────────────────────────────────────────
-	// A wall lands at the mouth, in front of the pending leg's blocker. Nothing in
-	// this dig will ever move it: its legs were written before it existed.
+	// ── and then it goes stale ─────────────────────────────────────────────────
+	// A wall lands at the mouth, in front of the pending leg's blocker; this
+	// dig's legs were written before it existed.
 	testdb.CreateBinAtNode(t, db, bp.Code, slots[0].ID, "SD-GW-WALL")
 	landLeg(t, d, db, legs[0])
 	sawDissolveMarker := false
@@ -578,7 +521,7 @@ func TestStaleDig_GateOwnDig_DissolvesResummonsAndCompletes(t *testing.T) {
 			"bin %d: nothing is wrong with the demand, the lane changed", o.Status, IsGateStaged(o), testdb.OnlyCart(t, o), held.ID)
 	}
 
-	// ── THE NEXT PASS SUMMONS A FRESH DIG, AND IT COMPLETES ───────────────
+	// ── the next pass summons a fresh dig, and it completes ─────────────────────
 	d.EvaluateLaneReleases(lane.ID)
 	for pass := 0; pass < 4 && IsGateStaged(reload("digging")); pass++ {
 		for _, l := range legsOf(t, db, order.ID) {
@@ -595,7 +538,7 @@ func TestStaleDig_GateOwnDig_DissolvesResummonsAndCompletes(t *testing.T) {
 			"the robot sent in for its bin", released.Status, IsGateStaged(released), released.QueueCause)
 	}
 
-	// ── AND THE DEMAND CLOSES ─────────────────────────────────────────────
+	// ── and the demand closes ──────────────────────────────────────────────────
 	testutil.MustNoErr(t, db.MoveBinClearingStaging(held.ID, line.ID, false), "the bin reaches the line")
 	_, err = db.TerminalizeOrder(order.ID, protocol.StatusConfirmed, "delivered")
 	testutil.MustNoErr(t, err, "the demand completes")
@@ -611,26 +554,22 @@ func TestStaleDig_GateOwnDig_DissolvesResummonsAndCompletes(t *testing.T) {
 	}
 }
 
-// TestStaleDig_TheOwnDigResumeReAsksTheDropBeforeItAppends is demo r2's hard
-// burial (62666564; the §R.101 case): a store waiting at its mark named its slot
-// before another order claimed the bin behind it; the gate found the slot walled
-// and the store summoned its own dig; when the dig's chapter closed, the resume
-// appended the tail it had been holding — the slot chosen before the claim — and
-// put the bin in front of the claimed one. The resume now goes through the gate's
-// own release (releaseAdmittedCandidate): the drop is re-asked against the lane as
-// it stands, with the burial guard, before the tail is sent.
+// TestStaleDig_TheOwnDigResumeReAsksTheDropBeforeItAppends: a store waiting at
+// its mark named its slot before another order claimed the bin behind it; the
+// gate found the slot walled and the store summoned its own dig. When the
+// dig's chapter closes, the resume goes through the gate's own release
+// (releaseAdmittedCandidate): the drop is re-asked against the lane as it
+// stands, with the burial guard, before the tail is sent, so the bin is not
+// put in front of the claimed one.
 func TestStaleDig_TheOwnDigResumeReAsksTheDropBeforeItAppends(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
 	d, _ := newTestDispatcherWithResolver(t, db)
 	_, lane, slots, bp := staleDigLane(t, db, "SD-RS")
-	// CONVERTED (RULINGS-C2c-run-through §3.2, "the chooser considers every child
-	// of the group"): the fixture's parking is four flat children of the group,
-	// which the release used to pass over and now offers — the store would be
-	// released onto parking and never dig. They declare another payload, so the
-	// store's chooser refuses them and the dig still parks there (its walk asks
-	// no payload fence, D13 Q-SCOPE): the group has no candidate, as the resume
-	// under test needs.
+	// The fixture's parking is four flat children of the group, which the
+	// release offers; they declare another payload, so the store's chooser
+	// refuses them and the dig still parks there (its walk asks no payload
+	// fence): the group has no candidate, as the resume under test needs.
 	parkOnly := &payloads.Payload{Code: "SD-RS-PARKONLY"}
 	testutil.MustNoErr(t, db.CreatePayload(parkOnly), "create the parking payload")
 	for i := 1; i <= 4; i++ {

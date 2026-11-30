@@ -20,23 +20,14 @@ import (
 )
 
 // TestComingVectors_TheWindowReadersAgree: each vector's live row, stored as
-// Core stores it (store TestComingVectors_CoreAgreesOverStoredRows: a complex
-// leg's steps and its last-acted node as delivery_node; a plain order's
-// delivery node and plan), holding its carrier as a dispatched order does,
-// against a window at every node the case names.
-//
-// THE PULLS' WINDOWS ARE THE RULE'S: freeWindows (the drain's and stage 2's)
-// says a window is taken exactly where the vectors say a carrier is coming,
-// including a leg that sets its carrier down there before its last act (an
-// evac that drops at OUT and then refills the press position, a single-robot
-// swap that places at LINE and carries on).
-//
-// THE WINDOW CHOICE IS RUN, NOT HELD TO THE VECTORS (owner, 2026-10-25): an
-// ask asks where nothing of its own intent is asked (the evac's arrival read as
-// an ask deadlocked SMN_030 on 2026-08-05), and its arrivals are the dropoff
-// gate's in-flight arm, which every drop shares. Both read delivery_node, so
-// the choice (LoaderWindows, an ask of each intent) says taken exactly where
-// the row's delivery node is the window, and that is what is asserted of it.
+// Core stores it (TestComingVectors_CoreAgreesOverStoredRows), holding its
+// carrier as a dispatched order does, against a window at every node the case
+// names. freeWindows (the drain's and stage 2's) says a window is taken exactly
+// where the vectors say a carrier is coming, including a leg that sets its
+// carrier down there before its last act. The window choice (LoaderWindows) is
+// run, not held to the vectors: its arrivals are the dropoff gate's in-flight
+// arm, which reads delivery_node, so it says taken exactly where the row's
+// delivery node is the window, and that is what is asserted of it.
 func TestComingVectors_TheWindowReadersAgree(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

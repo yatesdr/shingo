@@ -12,31 +12,17 @@ import (
 	"shingocore/store/orders"
 )
 
-// lane_gate_pair_entry_docker_test.go — SME #18, answered: single file in the
-// lane, and the wait lands on a robot at a gate point rather than on the press.
-//
-// A gated lane is single file, and the coordination that Tier 1 protects moves to
-// where it costs nothing: the pair still DISPATCHES together, and only their
-// ENTRIES serialize.
-//
-// Two claims, and they are different claims at different moments, which is the
-// whole of the ruling:
-//
-//   - AT THE MOUTH the pair SERIALIZES. One tail per lane-clear, because the
-//     first partner's append takes an occupancy row and the second partner's
-//     verdict reads it. That is skipsForGatedStoreEntry's deleted skip.
-//   - BEFORE THE FLEET CREATE neither partner is held on account of the other's
-//     lane. Both robots go, both dwell at the gate. That is what preserves what
-//     Tier 1 was protecting — the press never waits for the corridor.
-//
-// Tier 1 is live in both tests and is what makes them mean something: a
-// cross-origin second store would be refused by Tier 2 (deeper-pending) and the
-// occupancy question would never be reached, so the pair has to share a real
-// origin from the plant-claims mirror or these prove nothing.
+// A gated lane is single file, and its wait lands on a robot at the wait point,
+// never on the press: a same-origin pair is dispatched together and only its
+// entries serialize. The first test holds the mouth (one tail append per
+// lane-clear); the second holds the dispatch (neither partner is refused before
+// its fleet create). Both need Tier 1 live: a cross-origin second store would
+// be refused by Tier 2 (deeper-pending) before the occupancy question, so the
+// pair shares a real origin from the plant-claims mirror.
 
 // pressOrigin seeds a (process, style) claim on a node, so two orders whose
-// process_node is that node resolve to ONE origin key and Tier 1 co-releases
-// them. Same seeding the evaluator's Tier-1 test uses.
+// process_node is that node resolve to one origin key and Tier 1 lets both
+// through. TestGateRelease_DeepestFirstAndTier1 seeds the same way.
 func pressOrigin(t *testing.T, db *store.DB, press *nodes.Node, proc, style string) {
 	t.Helper()
 	if _, err := db.Exec(`INSERT INTO process_styles (process_id, style_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
@@ -49,9 +35,9 @@ func pressOrigin(t *testing.T, db *store.DB, press *nodes.Node, proc, style stri
 	}
 }
 
-// assertSameOrigin fails unless the two orders really resolve to one non-empty
-// origin key. Without it a fixture slip turns a Tier-1 test into a Tier-2 test
-// that still passes for the wrong reason.
+// assertSameOrigin fails unless the two orders resolve to one non-empty origin
+// key, so the tiers would admit both and only the occupancy question can hold
+// the second partner back.
 func assertSameOrigin(t *testing.T, d *Dispatcher, a, b *orders.Order) {
 	t.Helper()
 	oa, err := d.laneEntryOriginFor(a)
@@ -68,19 +54,15 @@ func assertSameOrigin(t *testing.T, d *Dispatcher, a, b *orders.Order) {
 	}
 }
 
-// TestGatePair_SameOriginPairSerializesAtTheMouth is the ruling's first half: two
-// same-origin stores staged at one gated lane, and when the lane clears exactly
-// ONE goes in.
+// TestGatePair_SameOriginPairSerializesAtTheMouth stages a same-origin store
+// pair behind a deeper blocker at one gated lane; when the blocker places,
+// exactly one partner's tail is appended, and the second goes in when the first
+// partner's row is released. The tiers admit both (Tier 1), so the one append is
+// the occupancy question's doing, and the held partner's cause is
+// CauseLaneOccupied, not a tier cause.
 //
-// The pair is co-released by Tier 1 — the classifier admits BOTH in the same
-// evaluator pass, which is the behaviour the press needs — and the physical
-// question is what holds the second one back. So the second partner's refusal
-// must carry CauseLaneOccupied and NOT a tier cause: that distinction is the
-// evidence that Tier 1 still fires and that single-file is being enforced
-// underneath it rather than instead of it.
-//
-// MUTATION (verified): restore `occupancy: true` to skipsForGatedStoreEntry.
-// Two appends land in one pass and two robots enter one single-file corridor.
+// MUTATION: add an occupancy skip to skipsForGatedStoreEntry (honoured in
+// admitLane); two appends land in one pass.
 func TestGatePair_SameOriginPairSerializesAtTheMouth(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -100,22 +82,17 @@ func TestGatePair_SameOriginPairSerializesAtTheMouth(t *testing.T) {
 	press := lineNode(t, db, "GPSER-PRESS")
 	pressOrigin(t, db, press, "GPSER-PROC", "GPSER-STYLE")
 
-	// The blocker holds the deepest slot, dispatched and not yet placed. It takes
-	// an inbound mouth row and NO occupancy row — it is the Tier-2 wall the pair
-	// stages behind, not a robot inside the corridor.
+	// The blocker holds the deepest slot and is not dispatched: a queued store
+	// holding its slot walls the pair (Tier 2) without being inside.
 	blocker := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.DeliveryNode = slots[2].Name
-		// STILL COMING, NOT YET DISPATCHED. See stageDeeperBlocker: a gated
-		// lane no longer writes a destination mouth row, so a blocker states
-		// itself through stillComingToLane's not-dispatched arm instead of
-		// through a row. Same order, same depth, same Tier-2 wall.
+		// Queued, not dispatched: stillComingToLane keeps it a wall.
 		o.Status = "queued"
 	})
 	testutil.MustNoErr(t, db.ReserveSlot(slots[2].ID, blocker.ID), "the deeper store holds its slot (a plan alone walls nothing)")
 
-	// The pair, dispatched exactly as the scanner dispatches: admit, then create.
-	// Both take their inbound mouth rows (same mode shares), both stage behind the
-	// blocker, neither is inside the lane.
+	// Each partner is admitted (AcquireLanesForOrder) and created
+	// (DispatchDirect), and stages at the wait point behind the blocker.
 	pair := func(uuid string, slot *nodes.Node) *orders.Order {
 		o := testdb.CreateOrder(t, db, func(ord *orders.Order) {
 			ord.EdgeUUID = uuid
@@ -149,8 +126,8 @@ func TestGatePair_SameOriginPairSerializesAtTheMouth(t *testing.T) {
 		t.Fatalf("appends while the blocker still holds the lane = %d, want 0", n)
 	}
 
-	// The blocker places. One evaluator pass, and the pair is co-released by the
-	// classifier — so whatever limits the entries to one is not the tiers.
+	// The blocker places. The tiers would admit both partners in this pass, so
+	// whatever holds the entries to one is not the tiers.
 	placeDeeperBlocker(t, db, d, blocker.ID, slots[2].Name)
 	d.EvaluateLaneReleases(laneID)
 
@@ -170,10 +147,8 @@ func TestGatePair_SameOriginPairSerializesAtTheMouth(t *testing.T) {
 		t.Fatal("the second partner entered a corridor its partner is already inside")
 	}
 
-	// THE CAUSE IS THE ASSERTION. lane-occupied means the tiers admitted (Tier 1
-	// co-released the pair) and the physical single-file question held it; a tier
-	// cause here would mean the pair was depth-gated against itself, which is the
-	// latency at the press the ruling refuses.
+	// gateEntryVerdict asks admission before the tiers, so the held partner's
+	// cause names the physical question: lane-occupied, not a tier cause.
 	v, err := d.gateEntryVerdict(lane, shallowAfter, slots[0], false)
 	if err != nil {
 		t.Fatalf("verdict for the held partner: %v", err)
@@ -198,21 +173,15 @@ func TestGatePair_SameOriginPairSerializesAtTheMouth(t *testing.T) {
 	}
 }
 
-// TestGatePair_NeitherPartnerIsHeldBeforeTheFleetCreate is the ruling's second
-// half, and it is the half that decides whether the deletion above is worth
-// anything: *"What I didn't want was to hold up the swap at the press due to the
-// lane."*
+// TestGatePair_NeitherPartnerIsHeldBeforeTheFleetCreate sends a same-origin
+// pair at a clear gated lane. The first partner's tail appends at once (the open
+// valve) and takes its occupancy row; the second is still admitted before its
+// fleet create, so its robot is sent and dwells at the wait point: a gated
+// create stops at the wait point, and appendGateTail takes occupancy at the
+// append (entryWhenGated).
 //
-// A same-origin pair into a CLEAR gated lane. The first partner's tail appends
-// immediately (the open valve), which takes its occupancy row — and the second
-// partner must still be dispatched: its robot leaves for the press, picks, and
-// dwells at the gate point OUTSIDE the corridor. The lane wait belongs on a
-// robot at a gate, never on the press.
-//
-// The pre-dispatch admission is the thing under test. It is asked at the wrong
-// moment for a gated lane if it refuses here: a gated create sends the robot to
-// the GATE POINT, not into the lane — which is precisely why appendGateTail
-// takes occupancy at the append rather than at the create.
+// Scar: plain admission once refused such an order at dispatch for a corridor
+// it was not about to enter, and the lane's wait landed back on the press.
 func TestGatePair_NeitherPartnerIsHeldBeforeTheFleetCreate(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -232,7 +201,7 @@ func TestGatePair_NeitherPartnerIsHeldBeforeTheFleetCreate(t *testing.T) {
 			ord.Status = "pending"
 		})
 	}
-	// Deepest first, which is the order the press pair is dispatched in anyway.
+	// Deepest first, as the press pair is dispatched.
 	first, second := mk("gppress-1", s1), mk("gppress-2", s0)
 	assertSameOrigin(t, d, first, second)
 

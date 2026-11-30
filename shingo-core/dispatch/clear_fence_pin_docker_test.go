@@ -13,23 +13,22 @@ import (
 	"shingocore/store/orders"
 )
 
-// clear_fence_pin_docker_test.go — the fence a compound child's drop puts on
-// its node from birth, pinned before the home's clear leans on it.
-//
-// The clear's children are plain moves under a parent (STOP 1): the partial's
-// move P S→H and, on the spot arm, the empty's move E H→X. Nothing reserves H
-// or X for them. What keeps the loader's own empty pull (core-l1-, through
-// LoaderWindows) and every plain mover (CheckDropoffCapacity) off those nodes
-// from the moment the children are born is the in-flight count's dig-leg arm
-// (orders.InFlightForDropoffSQL): a child naming its bin and not yet handed to
-// the fleet counts as inbound to its delivery node. This pins that, on an EMPTY
-// node, so occupancy cannot be the answer.
+// The fence a compound child's drop puts on its node from birth. A home's
+// clear is plain moves under a parent (the partial's move S to H and, on the
+// spot arm, the empty's move H to X), and nothing reserves H or X for them.
+// The loader's own empty pull (LoaderWindows) and every plain mover
+// (CheckDropoffCapacity) stay off those nodes from the children's birth by the
+// in-flight count's dig-leg arm (orders.InFlightForDropoffSQL): a child naming
+// its bin and not yet handed to the fleet counts as inbound to its delivery
+// node. Pinned on an empty node, so occupancy cannot be the answer.
 
 // TestClearFence_ChildDropCountsInboundFromBirth: a pending child naming its
 // bin makes its (empty) delivery node read in-flight to the plain capacity gate
 // and to the loader-window gate's first question; the same node with no child
-// is free. Mutation: drop the dig-leg arm from InFlightForDropoffSQL and both
-// gates read the node free.
+// is free.
+//
+// MUTATION: drop the dig-leg arm from InFlightForDropoffSQL; both gates read
+// the node free.
 func TestClearFence_ChildDropCountsInboundFromBirth(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

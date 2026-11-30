@@ -11,56 +11,15 @@ import (
 	"shingocore/store/reservations"
 )
 
-// lane_hold_kind_docker_test.go — THE PIN THE §R.101 SPLIT DID NOT HAVE.
+// TestLaneHoldKind_ASourceLockIsNotAnExcavation: a demand's source hold is
+// ModeDig, so mode='dig' answers two questions: is the lane held exclusively
+// (admitMouth, every keep-out) and is an excavation running (the causes,
+// reserved_by). The exclusivity answer does not move (IsLocked stays true for
+// a source lock); a demand digging the lane it sourced from has its tag
+// promoted to the excavation's by AcquireLanesFor's admitIdempotent arm.
 //
-// ── WHAT §R.101 DID, AND WHAT IT DID NOT TELL THE READERS ─────────────────
-//
-// §R.101 generalized every demand's SOURCE hold from ModeOutbound to ModeDig:
-// "a demand that resolves onto a bin owns that lane until the bin leaves by its
-// mover". Generalizing a value is an extraction, and law 3's rider says an
-// extraction owes an argument that the sites share ONE QUESTION. mode='dig' was
-// answering two:
-//
-//	is this lane held EXCLUSIVELY   — admitMouth, and every keep-out decision
-//	is an EXCAVATION running here   — the causes, and admission's refusal name
-//
-// Before §R.101 those were the same set of rows. After it, every ordinary
-// retrieve holding the lane it sources from answered YES to the second, and the
-// readers duly reported an excavation that had never been planned. It also made
-// CauseLaneHeldTraffic nearly unreachable, since a source lock outranked it on
-// any lane a demand had resolved onto.
-//
-// ── WHAT THIS FILE ASSERTS, AND WHAT IT DELIBERATELY DOES NOT ─────────────
-//
-// It asserts that the two questions now get two answers, AND — first, because it
-// is the one that could hurt — that the exclusivity answer did not move. §R.101
-// is a ruling: a demand owns the lane it sourced from. Reading the excavation
-// question where a keep-out is decided would reverse it and let a second order
-// into a lane a demand owns. So IsLocked stays true for a source lock here, on
-// purpose, and that assertion is as load-bearing as the split itself.
-//
-// ── THE SUB-TEST THAT IS NOT A CONVENIENCE ────────────────────────────────
-//
-// "a demand that digs the lane it already sourced from" is the one that failed
-// before this change, and it failed silently. The brief proposed reading
-// reserved_by on the grounds that it was "already half-built — written at five
-// sites and read at none". The census confirms the read half; the WRITE half was
-// not sound. Measured against the database, not argued:
-//
-//	after the §R.101 source hold      mode="dig" reserved_by="lanegate"
-//	after the SAME order's TryLockFor mode="dig" reserved_by="lanegate"   ← stale
-//
-// admitMouth returns admitIdempotent when the owner already holds the lane in
-// the requested mode, and the idempotent arm wrote nothing at all. Before §R.101
-// that case arrived holding an OUTBOUND row, so the verdict was admitUpgrade and
-// that arm's UPDATE rewrote the tag; §R.101 made the modes equal and turned the
-// upgrade into a no-op. A genuine excavation then wore the source-lock tag —
-// the wrong-name failure pointing the wrong way, which is the expensive
-// direction. AcquireLanesFor now promotes the tag on that arm, never demotes it.
-//
-// MUTATION (driven this session, fires): delete the promote block in
-// AcquireLanesFor's admitIdempotent arm. The third sub-test below reports the
-// lane holding no excavation while the order is digging it.
+// MUTATION: delete the promote block in AcquireLanesFor's admitIdempotent arm;
+// the third sub-test reports no excavation while the order digs.
 func TestLaneHoldKind_ASourceLockIsNotAnExcavation(t *testing.T) {
 	t.Parallel()
 
@@ -79,10 +38,8 @@ func TestLaneHoldKind_ASourceLockIsNotAnExcavation(t *testing.T) {
 			t.Fatalf("the demand could not take its own source hold: admitted=%v err=%v", admitted, err)
 		}
 
-		// THE EXCLUSIVITY ANSWER MUST NOT HAVE MOVED. This is §R.101 itself, and
-		// it is asserted first because reading the excavation question here
-		// instead is the mistake that would let a second order into a lane a
-		// demand owns.
+		// The exclusivity answer has not moved: reading the excavation question
+		// here would let a second order into a lane a demand owns.
 		if !d.laneLock.IsLocked(laneID) {
 			t.Fatal("a demand's §R.101 source hold stopped excluding other orders. The lane is held " +
 				"and IsLocked is the keep-out read — reporting free here admits a second order into a " +
@@ -135,14 +92,14 @@ func TestLaneHoldKind_ASourceLockIsNotAnExcavation(t *testing.T) {
 		d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 		demand := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "hkind-self" })
-		// 1. The §R.101 source hold, exactly as resolveOrderLaneHolds takes it.
+		// 1. The source hold, as resolveOrderLaneHolds takes it.
 		adm := d.acquireOrderLanes(demand.ID, []laneHold{{laneID: laneID, mode: reservations.ModeDig}})
 		admitted, err := adm.admitted, adm.err
 		if err != nil || !admitted {
 			t.Fatalf("source hold not admitted: admitted=%v err=%v", admitted, err)
 		}
-		// 2. The bin turns out to be buried and planBuriedReshuffle re-parents the
-		//    demand onto its OWN excavation — the plain dig shape, same order id.
+		// 2. The bin is buried, and the demand is re-parented onto its own
+		//    excavation: the plain dig shape, same order id.
 		if !d.laneLock.TryLockFor(laneID, demand.ID, reservations.AskerFor(demand.ID, demand.ID), stagedAtMarkOnLane(d.db, laneID)) {
 			t.Fatal("the demand could not take its own lane for its own dig")
 		}
@@ -162,23 +119,15 @@ func TestLaneHoldKind_ASourceLockIsNotAnExcavation(t *testing.T) {
 	})
 }
 
-// TestDigWait_SentenceNamesADigOnlyWhenOneIsDigging is the OPERATOR-facing half.
+// TestDigWait_SentenceNamesADigOnlyWhenOneIsDigging: digWaitFor feeds
+// digClause ("dig %d is working this lane") and asks for an excavation, not
+// DigOwner, which answers for any exclusive holder: a plain retrieve sourcing
+// from the lane must not be announced to the floor as a dig, with an id.
+// Every other test reaching this clause plants a real dig, where both readers
+// agree; only a source lock shows the difference.
 //
-// digWaitFor feeds digClause, which renders the literal words "— dig %d is
-// working this lane" onto a rearranging wait. It read DigOwner, which since
-// §R.101 answers for any exclusive holder — so a plain retrieve sourcing from
-// the lane was announced to the floor as an excavation, with an id attached. An
-// id makes a false sentence actionable, which is worse than the vaguer sentence
-// it replaced.
-//
-// THIS PIN EXISTS BECAUSE THE SUITE DID NOT NOTICE. Reverting digWaitFor to
-// DigOwner leaves the entire dispatch docker suite green — driven, not assumed —
-// because every test that reaches this clause plants its hold with TryLock and
-// both readers agree on a real dig. The disagreement only shows on a source
-// lock, and nothing built one here until now.
-//
-// MUTATION (driven this session, fires): put DigOwner back in digWaitFor. The
-// first sub-test reports the sentence naming a dig.
+// MUTATION: put DigOwner back in digWaitFor; the first sub-test reports the
+// sentence naming a dig.
 func TestDigWait_SentenceNamesADigOnlyWhenOneIsDigging(t *testing.T) {
 	t.Parallel()
 
@@ -237,24 +186,16 @@ func TestDigWait_SentenceNamesADigOnlyWhenOneIsDigging(t *testing.T) {
 	})
 }
 
-// TestAdmit_ForeignSourceLockRefusesUnderItsOwnName is admission arm 1's half of
-// the split: the refusal is unchanged and only the word for it moves.
+// TestAdmit_ForeignSourceLockRefusesUnderItsOwnName: admission's dig arm still
+// refuses on a foreign source lock, under the source lock's cause, and a real
+// excavation keeps its own name; both halves together, since a name-only check
+// would pass if the arm stopped refusing. A dig fixture is tagged as an
+// excavation: an untagged dig-mode row reads as a source lock (as
+// TestAdmit_ForeignDigRefusesAndOwnDigDoesNot and TestLaneGate_CauseDig tag
+// theirs).
 //
-// Both halves are asserted together because either alone misleads. A test that
-// only checked the name would pass just as well if the arm had stopped refusing.
-//
-// MUTATION (driven this session, fires): return CauseLaneDigActive
-// unconditionally from the arm. This test fails on the cause.
-//
-// A NOTE THIS FILE GOT WRONG FIRST TIME, corrected by the gate rather than by
-// reading: it claimed "every other admission test stays green, because they all
-// plant their holds with AcquireLanes(…, "test", …) and a foreign tag is not an
-// excavation either". Two of them do exactly that AND assert the resulting
-// cause — TestAdmit_ForeignDigRefusesAndOwnDigDoesNot and TestLaneGate_CauseDig
-// — so they failed until their fixtures were tagged. The tag is now part of
-// what a dig fixture MEANS; a new one that omits it will be read as a source
-// lock, and that is the first thing to check when a dig test reports
-// lane-held-source.
+// MUTATION: return CauseLaneDigActive unconditionally from the arm; this test
+// fails on the cause.
 func TestAdmit_ForeignSourceLockRefusesUnderItsOwnName(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -264,7 +205,7 @@ func TestAdmit_ForeignSourceLockRefusesUnderItsOwnName(t *testing.T) {
 
 	order := admitOrder(t, db, "adm-src", s0)
 
-	// A stranger's §R.101 SOURCE hold — the lane gate's tag, not the lock's.
+	// A stranger's source hold: the lane gate's tag, not the lock's.
 	stranger := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "adm-src-holder" })
 	if err := reservations.AcquireLanesFor(db.DB, stranger.ID, reservations.ModeDig,
 		reservations.Anyone, nil, laneGateReservedBy, laneID); err != nil {
@@ -288,8 +229,8 @@ func TestAdmit_ForeignSourceLockRefusesUnderItsOwnName(t *testing.T) {
 			v.Cause(), CauseLaneHeldSource, CauseLaneDigActive)
 	}
 
-	// AND A REAL EXCAVATION KEEPS ITS OWN NAME. Without this the test above is
-	// satisfied by a split that has collapsed the other way round.
+	// And a real excavation keeps its own name, or the test above is satisfied
+	// by a split collapsed the other way.
 	if _, err := reservations.ReleaseLanesByOwner(db.DB, stranger.ID); err != nil {
 		t.Fatalf("release the source lock: %v", err)
 	}

@@ -7,12 +7,10 @@ import (
 	"shingocore/store/nodes"
 )
 
-// AN EMPTY THAT NAMES A CONCRETE SOURCE STAYS ON IT (plan.Finder tier 4's
+// An empty that names a concrete source stays on it (plan.Finder tier 4's
 // namedEmpty), as a full that names one does (namedFull, the pins beside this
-// file). Before it, an empty need naming one physical, non-loader node passed
-// every scoped tier and took an empty from anywhere in the plant. It now takes
-// the empties standing on that node, bound as the reserve binds them
-// (binresolver.BindableEmpties), or waits there.
+// file): it takes the empties standing on that node, bound as the reserve
+// binds them (binresolver.BindableEmpties), or waits there.
 
 // namedEmptyNeed is an empty need naming the concrete node FG-DROP-01 of the
 // named-source fixture, set down on setDown.
@@ -108,11 +106,10 @@ func TestNamedEmpty_WhatTheNodeHolds(t *testing.T) {
 }
 
 // TestNamedSource_ADisabledSourceWaits: a switched-off node is dead to
-// automation (helpers.NodeEnabledSQL, the 2026-09-14 ruling), so a retrieve
-// naming one takes nothing standing there — a confirmed full or an empty — and
-// waits on the node, never widening plant-wide. Rule 6's table asks the full at
-// every reader (TestRule6_OneAvailabilityTable, tier4_named_full); this is the
-// empty beside it, which the table does not ask.
+// automation (helpers.NodeEnabledSQL), so a retrieve naming one takes nothing
+// standing there, a confirmed full or an empty, and waits on the node, never
+// widening plant-wide. Rule 6's table asks the full at every reader
+// (TestRule6_OneAvailabilityTable, tier4_named_full); this is the empty.
 func TestNamedSource_ADisabledSourceWaits(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {

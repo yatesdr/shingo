@@ -12,18 +12,13 @@ import (
 	"shingocore/store/reservations"
 )
 
-// TestSlotClaim_NoABBADeadlock is the acquire-level port of the canonical-sort pin.
-// The hard-claim slot loop and its node-ID sort are gone; the ABBA class dissolves
-// at the soft-acquire layer instead. Two orders whose FIXED-concrete storage
-// drop-offs are {S1, S2} in opposite step order can no longer cross-hold HARD
-// claims: a slot is hard-claimed (ConfirmSlotClaim) only AFTER the whole slot set
-// is reserved, so a blocked order reserves what it can (revocable) and backs off
-// WITHOUT ever hard-claiming the far slot. No order holds a hard claim while
-// blocked — the unbounded-deadlock ingredient the canonical sort prevented is
-// simply absent, without any ordering.
-//
-// It also pins slots-before-bins: the blocked order returns at the slot reserve leg
-// holding ZERO bin reservations — bins are never touched before slots are secured.
+// TestSlotClaim_NoABBADeadlock: two orders whose fixed-concrete storage
+// drop-offs are {S1, S2} in opposite step order cannot cross-hold hard claims,
+// because a slot is hard-claimed (ConfirmSlotClaim) only after the whole slot
+// set is reserved. A blocked order reserves what it can (revocable) and backs
+// off with no hard claim on the far slot, so no ordering is needed. It also
+// pins slots-before-bins: the blocked order returns at the slot reserve leg
+// holding zero bin reservations.
 func TestSlotClaim_NoABBADeadlock(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -40,8 +35,7 @@ func TestSlotClaim_NoABBADeadlock(t *testing.T) {
 	s2 := &nodes.Node{Name: "ABBA-S2", Enabled: true, ParentID: &grp.ID}
 	testutil.MustNoErr(t, db.CreateNode(s2), "create S2")
 
-	// Order A already holds a slot RESERVATION on S1 (soft — the reservation-native
-	// stand-in for "A got there first").
+	// Order A already holds a slot reservation on S1 (soft: A got there first).
 	orderA := &orders.Order{EdgeUUID: "abba-A", StationUID: "line-1", OrderType: OrderTypeComplex, Status: StatusPending, Quantity: 1}
 	testutil.MustNoErr(t, db.CreateOrder(orderA), "create order A")
 	testutil.MustNoErr(t, db.ReserveSlot(s1.ID, orderA.ID), "A reserves S1")
@@ -62,8 +56,8 @@ func TestSlotClaim_NoABBADeadlock(t *testing.T) {
 		t.Fatal("order B dispatched; expected a slot-reserve requeue (non-nil error)")
 	}
 
-	// ABBA dissolution: B, blocked on S1, holds NO HARD claim on the far slot S2 — it
-	// backs off holding only a revocable reservation. There is no hard claim to order.
+	// B, blocked on S1, holds no hard claim on the far slot S2: it backs off
+	// holding only a revocable reservation.
 	if s2n, _ := db.GetNode(s2.ID); s2n.ClaimedBy != nil {
 		t.Fatalf("S2 claimed_by=%d — the loser hard-grabbed the far slot; the soft-acquire layer must leave it a revocable reservation only (ABBA)", *s2n.ClaimedBy)
 	}

@@ -16,13 +16,9 @@ import (
 )
 
 // mkSwapLeg creates a two-robot swap leg with the given uuid, sibling pointer,
-// status, and node shape, in the classic two_robot shapes: the supply leg
-// delivers TO the line (delivery == line); the evac leg delivers AWAY.
-//
-// The legs carry STEPS, because that is what decides a leg's role now
-// (legTakesLineBin). They used to be step-less and encode role purely in
-// delivery_node vs process_node, which is the inference that mis-read a
-// press-index R2 — see TestSwapPeerTerminal_PressIndexR2Skipped_CancelsEvac.
+// status, and node shape: the supply leg delivers to the line (delivery ==
+// line); the evac leg delivers away. The legs carry steps, which decide a leg's
+// role (legTakesLineBin).
 func mkSwapLeg(t *testing.T, db *store.DB, uuid, sibUUID string, status protocol.Status, lineName, deliveryName, payload string) *orders.Order {
 	t.Helper()
 	steps := []resolvedStep{ // evac: lift the line's bin, carry it away
@@ -191,15 +187,14 @@ func TestSwapPeerTerminal_EvacSkipped_LeavesSupply(t *testing.T) {
 	}
 }
 
-// TestSwapPeerTerminal_PressIndexR2Skipped_CancelsEvac is the latent strand the
-// old geometry discriminator hid. A 3-position press-index R2 is the SUPPLY — it
-// sets the fresh bin on the press — but it then carries on to re-index C into B,
-// so it ENDS at the index node, away from the line. `DeliveryNode != ProcessNode`
-// therefore called it an evac, and a SKIPPED R2 took the moot-evac branch and
-// returned as a silent no-op. The real evac (R1) then proceeded, pulled the
-// press's bin, and no replacement was coming: the line strands.
+// TestSwapPeerTerminal_PressIndexR2Skipped_CancelsEvac: a 3-position
+// press-index R2 is the supply (it sets the fresh bin on the press) and then
+// re-indexes C into B, ending away from the line; legTakesLineBin reads it by
+// its steps, so a skipped R2 is a lost replacement and the evac is cancelled.
 //
-// A skipped supply is a lost replacement. The evac must be cancelled.
+// Scar: the role was once read as DeliveryNode != ProcessNode, which called R2
+// an evac; its skip took the moot branch, R1 pulled the press's bin, and the
+// line stranded.
 func TestSwapPeerTerminal_PressIndexR2Skipped_CancelsEvac(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -238,12 +233,11 @@ func TestSwapPeerTerminal_PressIndexR2Skipped_CancelsEvac(t *testing.T) {
 	}
 }
 
-// TestSwapPeerTerminal_Abandoned_LeavesPartner — C(ii) escape γ (accept the
-// half-swap). The operator abandons a supply Core parked for material; the
-// cancel carries protocol.CancelReasonAcceptHalfSwap, which the engine maps to
+// TestSwapPeerTerminal_Abandoned_LeavesPartner: the operator abandons a supply
+// Core parked for material, accepting the half-swap; the cancel carries
+// protocol.CancelReasonAcceptHalfSwap, which the engine maps to
 // SwapTerminalAbandoned. Unlike every other terminal kind, the partner evac is
-// LEFT ALONE to finish (the operator chose the cleared-line half), and the
-// half-swap is auditable on the surviving leg.
+// left to finish, and the half-swap is auditable on the surviving leg.
 func TestSwapPeerTerminal_Abandoned_LeavesPartner(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -275,15 +269,14 @@ func TestSwapPeerTerminal_Abandoned_LeavesPartner(t *testing.T) {
 	}
 }
 
-// ── census 8: the verdict on real 2-position press-index shapes ────────────
+// ── real 2-position press-index shapes ──────────────────────────────────────
 
 // pressIndex2 returns BuildTwoRobotPressIndexSwapSteps' unflipped 2-position legs:
 // R1 lifts the press's tote, takes it out, fetches the replacement and backfills
 // the on-deck position; R2 shifts the on-deck carrier onto the press.
 //
-// The verdict tests above use two_robot shapes and one 3-position R2. The role
-// read (legTakesLineBin) is what decides the moot arm, and it had never been
-// asked about the press-index legs a 2-position press actually builds.
+// The role read (legTakesLineBin) decides the moot arm, and these ask it of
+// the legs a 2-position press builds.
 func pressIndex2(press, back, out, inb string) (r1, r2 []resolvedStep) {
 	r1 = []resolvedStep{
 		{Action: protocol.ActionWait, Node: press},
@@ -304,9 +297,8 @@ func pressIndex2(press, back, out, inb string) (r1, r2 []resolvedStep) {
 // cancelled (it would set a carrier onto a press R1 never cleared); R2 fails →
 // R1 is cancelled (it would take the press's tote with nothing indexed forward).
 //
-// COVERAGE PIN. Passes at bcbde0d2. MUTATION: in HandleSwapPeerTerminal, return
-// early when the dead leg has more than one pickup — R1's death stops cancelling
-// R2 and the first case fails.
+// MUTATION: in HandleSwapPeerTerminal, return early when the dead leg has more
+// than one pickup; R1's death stops cancelling R2 and the first case fails.
 func TestSwapPeerTerminal_PressIndex2_EachDeathTakesThePartner(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -351,9 +343,8 @@ func TestSwapPeerTerminal_PressIndex2_EachDeathTakesThePartner(t *testing.T) {
 // exactly what should put a carrier on it. R1's shape has two pickups and ends
 // at the on-deck position, so it is also the shape most likely to be misread.
 //
-// COVERAGE PIN. Passes at bcbde0d2. MUTATION: make legTakesLineBin require the
-// leg to END away from the process node's lane (the old delivery-node read) —
-// R1 then reads as a supply, its skip cancels R2, and this fails.
+// MUTATION: make legTakesLineBin require the leg to end away from the process
+// node's lane; R1 reads as a supply, its skip cancels R2, and this fails.
 func TestSwapPeerTerminal_PressIndex2_R1SkippedLeavesR2(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -431,12 +422,11 @@ func TestSwapPeerPin_LegsWithNoProcessNode_EveryTerminalIsADeath(t *testing.T) {
 }
 
 // TestSwapPeerTerminal_EvacDies_ASupplyThatSetItsBinDownIsSurfaced: the evac
-// dies after the supply has set its bin on the line (final brief 1d). The
-// supply's half is done, so it is left to its CONFIRM rather than cancelled,
-// and the half-swap is surfaced (swap_half_completed). In the landed half the
-// supply still reads in_transit, its bin on the line and its claim released:
-// the bins are asked, not the status. A supply whose bin has not been set
-// down, not lifted or carried, is cancelled as before.
+// dies after the supply has set its bin on the line, so the supply's half is
+// done: it is left to its confirm and the half-swap is surfaced
+// (swap_half_completed). In the landed half the supply still reads in_transit,
+// its bin on the line and its claim released: the bins are asked, not the
+// status. A supply whose bin is not yet set down is cancelled.
 func TestSwapPeerTerminal_EvacDies_ASupplyThatSetItsBinDownIsSurfaced(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {

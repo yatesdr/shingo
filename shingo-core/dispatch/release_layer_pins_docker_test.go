@@ -16,14 +16,11 @@ import (
 	"shingocore/store/orders"
 )
 
-// release_layer_pins_docker_test.go — S0's Core pins for the release layer
-// (SHAPE-release-layer §2 F2, §3.7; SYNTH-round3 §2 N-a and N3).
-//
-// Each cell drives HandleOrderRelease, the operator release, and reads back one
-// short outcome: how many segments the fleet was handed, where wait_index and
-// the status ended, and which order.error codes went to the Edge. The outcome is
-// the whole answer on purpose. A release has three effects (the robot, the row,
-// the Edge), and a pin that checks one of them passes while another moves.
+// Core pins for the release layer. Each cell drives HandleOrderRelease, the
+// operator release, and reads back one short outcome: how many segments the
+// fleet was handed, where wait_index and the status ended, and which
+// order.error codes went to the Edge. A release has three effects (the robot,
+// the row, the Edge), and a pin that checks one passes while another moves.
 
 // pinOutcome asserts one characterised outcome. While bug names a known defect,
 // the cell holds today's outcome and says what it should be; the fix commit
@@ -113,16 +110,14 @@ func (r releaseRig) outcome(t *testing.T, uuid string) string {
 	return releaseOutcome(t, r.db, r.d, func() int { return len(r.backend.ReleaseCalls()) }, uuid)
 }
 
-// ── N-a: a second release on an in_transit multi-wait order ─────────────────
+// ── a second release on an in_transit multi-wait order ──────────────────────
 
-// TestReleaseLayer_Na_SecondReleaseWhileDrivingToToolingDone is N-a's Core half.
-//
-// The changeover leg is released at "ready" and drives off with its old bin. It
-// is in_transit, wait_index 1, heading for the bare "tooling done" wait. A
-// second RELEASE now (the changeover sweep's re-click, or the pickup chain)
-// appends the NEXT segment: the robot is handed "fetch the new bin and drop it
-// on the press" before anyone has said the tooling is done. It should be a
-// no-op: no append, wait_index unchanged, and no error the Edge would act on.
+// TestReleaseLayer_Na_SecondReleaseWhileDrivingToToolingDone: the changeover
+// leg is released at "ready" and drives off with its old bin, in_transit at
+// wait_index 1, heading for the bare "tooling done" wait. A second RELEASE now
+// (the changeover sweep's re-click, or the pickup chain) would append the next
+// segment before anyone said the tooling is done; it should be a no-op: no
+// append, wait_index unchanged, and no error the Edge would act on.
 func TestReleaseLayer_Na_SecondReleaseWhileDrivingToToolingDone(t *testing.T) {
 	t.Parallel()
 	r := newReleaseRig(t)
@@ -136,7 +131,7 @@ func TestReleaseLayer_Na_SecondReleaseWhileDrivingToToolingDone(t *testing.T) {
 		"appends=0 wait_index=1 status=in_transit errors=[]")
 }
 
-// TestReleaseLayer_Na_Neighbours pins the releases the N-a fix must not move.
+// TestReleaseLayer_Na_Neighbours pins the releases the second-release no-op must not move.
 func TestReleaseLayer_Na_Neighbours(t *testing.T) {
 	t.Parallel()
 	laneThenStation := []resolvedStep{
@@ -163,12 +158,12 @@ func TestReleaseLayer_Na_Neighbours(t *testing.T) {
 		// the legitimate second release.
 		{"staged at wait 1 appends the next segment", StatusStaged, 1, rlChangeoverLeg(), "",
 			"", "appends=1 wait_index=2 status=in_transit errors=[]"},
-		// Driving to its FIRST wait, released on the way (the early-release
-		// ruling, and the consolidated fan-out reaching a leg that has not
-		// staged yet). The first segment goes, as today.
+		// Driving to its first wait, released on the way (an early release, or the
+		// consolidated fan-out reaching a leg not yet staged): the first segment
+		// goes.
 		{"in_transit at wait 0 releases the first wait early", StatusInTransit, 0, rlChangeoverLeg(), "",
 			"", "appends=1 wait_index=1 status=in_transit errors=[]"},
-		// Past its final wait: today's silent no-op.
+		// Past its final wait: a silent no-op.
 		{"in_transit past the final wait is a no-op", StatusInTransit, 1, singleWait, "",
 			"", "appends=0 wait_index=1 status=in_transit errors=[]"},
 		// Core released a LANE wait, and the robot drives to the station's
@@ -176,10 +171,9 @@ func TestReleaseLayer_Na_Neighbours(t *testing.T) {
 		// an early release like wait 0 above, not a repeat.
 		{"in_transit past a lane wait releases the station wait early", StatusInTransit, 1, laneThenStation, "",
 			"", "appends=1 wait_index=2 status=in_transit errors=[]"},
-		// The station's wait was released and the robot drives to a LANE wait.
-		// Today the gate fence answers invalid_state, which rolls a moving Edge
-		// leg back to staged. The press is a repeat of the one that already
-		// went, so it is N-a's no-op.
+		// The station's wait was released and the robot drives to a lane wait. The
+		// gate fence answers invalid_state, which rolls a moving Edge leg back to
+		// staged; the press repeats the one that went, so it is a no-op.
 		{"in_transit past a station wait toward a lane wait", StatusInTransit, 1, stationThenLane, "",
 			"appends=0 wait_index=1 status=in_transit errors=[invalid_state]",
 			"appends=0 wait_index=1 status=in_transit errors=[]"},
@@ -194,14 +188,14 @@ func TestReleaseLayer_Na_Neighbours(t *testing.T) {
 	}
 }
 
-// ── N3: release-path errors and the code Core sends ─────────────────────────
+// ── release-path errors and the code Core sends ─────────────────────────────
 //
 // The Edge routes order.error by code (shingo-edge/messaging/edge_handler.go
-// HandleOrderError): invalid_state rolls an in_transit leg back to staged with a
-// "Core rejected the release" chip, manifest_sync_failed rolls back for retry,
-// and every other code is a terminal Failed. A release-path error that is not a
-// verdict on the order must not reach the Edge as a terminal code while Core
-// keeps the order alive.
+// HandleOrderError): invalid_state rolls an in_transit leg back to staged with
+// a "Core rejected the release" chip, manifest_sync_failed rolls back for
+// retry, and every other code is a terminal Failed. A release-path error that
+// is not a verdict on the order should not reach the Edge as a terminal code
+// while Core keeps the order alive.
 
 // landedBackend is the tracking backend with a hook that runs after a
 // successful append: the fleet has the blocks, and whatever the hook does is
@@ -283,8 +277,8 @@ func TestReleaseLayer_N3_ReleasePathErrorCodes(t *testing.T) {
 			"appends=0 wait_index=0 status=staged errors=[invalid_state]")
 	})
 
-	// (d) Core has no such order (or not for this station). On the release path
-	// that is the chip too (SHAPE §3.7).
+	// (d) Core has no such order (or not for this station): on the release path
+	// that is the chip too.
 	t.Run("d not found", func(t *testing.T) {
 		t.Parallel()
 		r := newReleaseRig(t)
@@ -298,11 +292,10 @@ func TestReleaseLayer_N3_ReleasePathErrorCodes(t *testing.T) {
 
 // TestReleaseLayer_PairDeathRule pins "either leg dies, both die" on a
 // two_robot clear-then-fill pair, from each side, with the rule's two
-// exceptions: a SKIPPED evac (the line's bin was already gone, so the supply is
-// the thing that should put one back) and an ABANDONED supply (the operator
-// accepted the half-swap). A later step that deletes the Edge survivor arm
-// relies on this holding at Core. GREEN, to be kept; the per-arm tests in
-// swap_peer_test.go cover the press-index and half-completed shapes.
+// exceptions: a skipped evac (the line's bin was already gone, so the supply
+// puts one back) and an abandoned supply (the operator accepted the
+// half-swap). swap_peer_test.go covers the press-index and half-completed
+// shapes.
 func TestReleaseLayer_PairDeathRule(t *testing.T) {
 	t.Parallel()
 	supplySteps := []resolvedStep{
@@ -350,11 +343,10 @@ func TestReleaseLayer_PairDeathRule(t *testing.T) {
 
 // ── A held release names the bin it waits on, and holds when it cannot read ─
 
-// TestReleaseLayer_VacateHoldNamesItsBin replaces the U5 refusal-arms pin with
-// the hold that replaced the arms (vacate_hold.go). The stamped leg (was arm Z)
-// and its partner (was arm Y) are both TAKEN and held — no error, nothing
-// appended — and each row says which bin must leave which node. A stamp whose
-// node no longer resolves is held, not released: an absent fact holds nothing.
+// TestReleaseLayer_VacateHoldNamesItsBin: the stamped leg and its partner are
+// both taken and held (vacate_hold.go), with no error and nothing appended,
+// and each row says which bin must leave which node. A stamp whose node no
+// longer resolves is held, not released: an absent fact holds nothing.
 func TestReleaseLayer_VacateHoldNamesItsBin(t *testing.T) {
 	t.Parallel()
 	r := newReleaseRig(t)

@@ -61,11 +61,9 @@ func makeInFlightTo(t *testing.T, db *store.DB, uuid, node string) {
 	testdb.ClaimBinForTest(t, db, carried.ID, o.ID)
 }
 
-// (f) REGRESSION GUARD: a two-robot swap's SUPPLY leg (source is staging, NOT a
-// loader home; it delivers a fresh bin TO the home) keeps its home when the home
-// is free: the park asks its set-down the one question and finds it clear.
-// Proves the supply leg is not moved off a free home (the 2b05dce/ALN_003
-// deadlock stays closed).
+// (f) A two-robot swap's supply leg (source is staging, not a loader home; it
+// delivers a fresh bin to the home) keeps its home when the home is free: the
+// park asks its set-down the one question and finds it clear.
 func TestPlaceForDedicatedLoader_SupplyLeg_Untouched(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -95,12 +93,10 @@ func TestPlaceForDedicatedLoader_SupplyLeg_Untouched(t *testing.T) {
 	}
 }
 
-// (g) REGRESSION GUARD: a two-robot swap supply leg whose SOURCE is a dedicated home
-// (the real dedicated-loader supply shape: picks fresh bin FROM home → stages →
-// delivers to line) must not be rerouted. Its set-downs are at no loader member,
-// so the park's walk never touches them. Pattern A, deleted in brief J J3, once
-// overwrote DeliveryNode=line with the home, making the order circular
-// (pickup=home, deliver=home), and Core skipped it (SPR-2026-06-23).
+// (g) A two-robot swap supply leg whose source is a dedicated home (picks a
+// fresh bin from the home, stages, delivers to the line) is not rerouted: its
+// set-downs are at no loader member, so the park's walk never touches them.
+// Rerouting it would make the order circular (pickup home, deliver home).
 func TestPlaceForDedicatedLoader_SupplyFromHome_Untouched(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -134,18 +130,12 @@ func TestPlaceForDedicatedLoader_SupplyFromHome_Untouched(t *testing.T) {
 	}
 }
 
-// (g') The same guard for the supply leg that carries NO wait: a Sequential A/B
-// line's backfill whose inbound source is a dedicated home, pickup home then
-// dropoff line (the Edge's BuildSequentialBackfillSteps), made at its removal's
-// release, holding the home's full. The park must not reroute it either.
-//
-// Red from final brief 2e (lane f-home) until brief H: the wait step was
-// Pattern A's only guard (hasWaitStep), so this leg read as a return from the
-// home, nothing was in flight there, and its drop at the line was moved onto the
-// home it lifts from; the order ran circular and the line never got its cart
-// (TestScenario_SequentialLine_SwapsThroughItsOwnHome, end to end). Since brief J
-// J3 the park reads no role: the leg's one set-down is at its line, which is no
-// loader member, so the walk never touches it.
+// (g') The same guard for a supply leg with no wait: a Sequential A/B line's
+// backfill whose inbound source is a dedicated home, pickup home then dropoff
+// line (the Edge's BuildSequentialBackfillSteps), made at its removal's
+// release, holding the home's full. The park reads no role: the leg's one
+// set-down is at its line, no loader member, so the walk never touches it
+// (TestScenario_SequentialLine_SwapsThroughItsOwnHome holds it end to end).
 func TestPlaceForDedicatedLoader_SequentialBackfillFromHome_Untouched(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -178,9 +168,9 @@ func TestPlaceForDedicatedLoader_SequentialBackfillFromHome_Untouched(t *testing
 	}
 }
 
-// Supply leg with a staging wait step delivering to a home that already holds a
-// physical bin must route to buffer — not attempt delivery to the occupied home and
-// fault on arrival (mirrors the SPR-2026-06-23 / order-2237 incident).
+// A supply leg with a staging wait delivering to a home that already holds a
+// physical bin routes to the buffer, rather than being delivered to the
+// occupied home and faulting on arrival.
 func TestPlaceForDedicatedLoader_SupplyWithWait_HomeOccupied_RoutesBuffer(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -249,11 +239,10 @@ func TestPlaceForDedicatedLoader_SupplyWithWait_HomeFree_RoutesHome(t *testing.T
 	_ = outbound
 }
 
-// The release-time link: after placeForDedicatedLoader rewrites DeliveryNode, the
-// existing patchRedirectSegments must overlay it onto the final dropoff step of a
-// segment cut later. The create carries the park too: the park moves the plan the
-// pass sends (TestRepoint_APlanningRepointReachesTheCreate). A return with a wait
-// since brief J J3, which deleted the no-wait leg lifted at the home this rode.
+// The release-time link: after placeForDedicatedLoader rewrites DeliveryNode,
+// patchRedirectSegments overlays it onto the final dropoff step of a segment
+// cut later. The create carries the park too: the park moves the plan the
+// pass sends (TestRepoint_APlanningRepointReachesTheCreate).
 func TestPlaceForDedicatedLoader_RedirectCarriesParkToFinalDropoff(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -277,11 +266,10 @@ func TestPlaceForDedicatedLoader_RedirectCarriesParkToFinalDropoff(t *testing.T)
 	}
 }
 
-// (d) NEVER-2N RACE: a restock committed in-flight to the home, and N returns
-// placed concurrently — none may land on the home. Each takes the buffer or
-// waits; the buffer is read now by each, so several may name it, which the
-// claim door settles. Run under -race. (Returns with a wait since brief J J3,
-// which deleted the no-wait leg lifted at the home this rode.)
+// (d) A restock committed in flight to the home, and N returns placed
+// concurrently: none lands on the home. Each takes the buffer or waits; the
+// buffer is read now by each, so several may name it, which the claim door
+// settles. Run under -race.
 func TestPlaceForDedicatedLoader_Race_RestockInFlight_AllYieldBuffer(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -322,18 +310,10 @@ func TestPlaceForDedicatedLoader_Race_RestockInFlight_AllYieldBuffer(t *testing.
 	}
 }
 
-// ── The SMN_016 / SMN_035 regression (Springfield, 2026-08-26) ───────────────
+// ── a return whose sibling lifts the home's carrier ──────────────────────
 //
-// A swap RETURN leg carries a station wait — the robot dwells at the line until
-// the operator releases it — so the old hasWaitStep proxy read it as a supply
-// leg, ran the physical gate against its own home, saw the carrier its sibling
-// was about to lift, and yielded to a buffer. The home was then unclaimed, the
-// replenishment loop filled it seconds after the supply leg cleared it, and the
-// returning carrier had nowhere to land. Its record was evicted as a ghost.
-//
-// parkSwapPair builds that exact shape: a supply leg lifting from the home to
-// the line, and its return sibling coming back to the home, both with the line
-// as ProcessNode.
+// parkSwapPair builds a supply leg lifting from the home to the line, and its
+// return sibling coming back to the home, both with the line as ProcessNode.
 func parkSwapPair(t *testing.T, db *store.DB, home, line string, linkSibling bool) (ret *orders.Order, retSteps []resolvedStep) {
 	t.Helper()
 	supplySteps := []resolvedStep{
@@ -370,10 +350,15 @@ func parkSwapPair(t *testing.T, db *store.DB, home, line string, linkSibling boo
 	return ret, retSteps
 }
 
-// The regression itself: the carrier standing on the home is the one the supply
-// sibling lifts, so the return must HOLD the home. Holding it is what makes the
-// order in-flight to the home, which is what makes loader_replenish's gate yield
-// — the whole mechanism that failed on 2026-08-26.
+// TestPlaceForDedicatedLoader_ReturnWithWait_SiblingLifting_HoldsHome: the
+// carrier on the home is the one the supply sibling lifts, so the return holds
+// the home, which makes it in flight to the home and makes the replenishment
+// gate yield.
+//
+// Scar: the return once read the home as occupied by that carrier and yielded
+// to a buffer; replenishment filled the free home seconds after the supply
+// cleared it, and the returning carrier had nowhere to land and was evicted as
+// a ghost at Springfield.
 func TestPlaceForDedicatedLoader_ReturnWithWait_SiblingLifting_HoldsHome(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -397,9 +382,9 @@ func TestPlaceForDedicatedLoader_ReturnWithWait_SiblingLifting_HoldsHome(t *test
 	}
 }
 
-// The other half of the distinction the old evac branch could not draw: a home
-// holding a carrier NOBODY is coming for is genuinely occupied, and routing a
-// robot at it faults on arrival. That one still goes to buffer.
+// TestPlaceForDedicatedLoader_ReturnWithWait_ForeignCarrier_RoutesBuffer: a home
+// holding a carrier nobody is coming for is occupied, and routing a robot at it
+// faults on arrival, so the return goes to the buffer.
 func TestPlaceForDedicatedLoader_ReturnWithWait_ForeignCarrier_RoutesBuffer(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -423,30 +408,15 @@ func TestPlaceForDedicatedLoader_ReturnWithWait_ForeignCarrier_RoutesBuffer(t *t
 	}
 }
 
-// ── THE SPRINGFIELD INCIDENT, STAGED ────────────────────────────────────────
+// ── the return holds its home, and replenishment yields ─────────────────────
 //
-// 2026-08-26: CARRIER-0003 and CARRIER-0052 ended the shift stranded at _TRANSIT
-// with their records evicted. The chain had four links and no single one of them
-// looks wrong on its own:
-//
-//  1. a swap's supply leg lifts the carrier off its home
-//  2. the return leg is placed while that carrier is still standing there, reads
-//     the home as occupied, and YIELDS to a buffer
-//  3. the home is now claimed by nobody, so loader_replenish takes it — at the
-//     plant, 3.8 seconds after the supply lifted (bin 19 left SMN_035 at
-//     06:23:25Z, core-l1 order 5541 created 06:23:28Z)
-//  4. hours later the return comes home to an occupied home, finds no free
-//     buffer either, is delivered onto it anyway, and the arrival evicts
-//     whatever record was there
-//
-// Link 2 is the defect. Links 3 and 4 are the mechanism working as designed on a
-// bad input. This drives the real Dispatcher against a real database with no
-// fleet, so the sequence is staged rather than waited for — the free-running sim
-// could not produce it, because its transit (15-20s) is shorter than a carrier's
-// life and the contended window barely opens.
-//
-// stageSwapAtHome builds link 1's world: a carrier on the home, a supply leg that
-// will lift it, and its return sibling coming back to it.
+// The chain: a swap's supply lifts the carrier off its home; the return is
+// placed while that carrier still stands there; if it yields to a buffer the
+// unclaimed home is taken by replenishment, and the return later comes home to
+// an occupied home and evicts its record. The sequence is staged against a real
+// database, since the free-running sim's transit is too short to open the
+// window. stageSwapAtHome builds the first link's world: a carrier on the
+// home, a supply leg that will lift it, and its return sibling.
 func stageSwapAtHome(t *testing.T, db *store.DB, home, line string) (ret *orders.Order, retSteps []resolvedStep) {
 	t.Helper()
 	supplySteps := []resolvedStep{
@@ -481,11 +451,10 @@ func stageSwapAtHome(t *testing.T, db *store.DB, home, line string) (ret *orders
 	return ret, retSteps
 }
 
-// springfieldLoaderFixture builds loader 7's actual shape, which the shared
-// dedicatedLoaderFixture cannot: role=produce, replenishment=threshold, and a real
-// inbound source. That combination is what makes ReplenishLoader do anything at all
-// — it refuses an operator-driven loader outright ("a person stages it"), and a
-// blank inbound means it pulls no carriers ("it is fed directly").
+// springfieldLoaderFixture builds a produce loader with threshold replenishment
+// and a real inbound source, which the shared dedicatedLoaderFixture cannot:
+// that combination is what makes ReplenishLoader act at all (it refuses an
+// operator-driven loader, and a blank inbound pulls no carriers).
 func springfieldLoaderFixture(t *testing.T, db *store.DB) (home, buffer, market *nodes.Node, loaderID int64) {
 	t.Helper()
 	testdb.SetupTestData(t, db)
@@ -522,15 +491,14 @@ func springfieldLoaderFixture(t *testing.T, db *store.DB) (home, buffer, market 
 	return home, buffer, market, loaderID
 }
 
-// The incident, end to end: the return holds its home, and BECAUSE it holds it the
-// replenishment loop yields instead of taking the position out from under it.
+// TestSpringfieldIncident_ReturnHoldsHome_ReplenishYields: the return holds its
+// home, and because it holds it the replenishment loop yields instead of taking
+// the position: holding the home makes the return in flight to it
+// (orders.InFlightForDropoffSQL), which the replenishment gate reads.
 //
-// That second half is the link I could never observe anywhere — it is cross-module
-// (dispatch placement vs the replenish gate) and the sim never produced the state.
-// loader_replenish.go's own comment asserts this relationship as designed intent:
-// "Returns are covered by CheckDropoffCapacity's in-flight arm above, which is the
-// physical question." It was true of the code and false in production, because the
-// return never carried the home as its delivery node to be seen by.
+// Scar: two carriers ended a Springfield shift stranded at _TRANSIT with their
+// records evicted, replenishment having taken a home 3.8 seconds after a
+// supply lifted from it.
 func TestSpringfieldIncident_ReturnHoldsHome_ReplenishYields(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -554,17 +522,15 @@ func TestSpringfieldIncident_ReturnHoldsHome_ReplenishYields(t *testing.T) {
 			ret.DeliveryNode, home.Name, buffer.Name)
 	}
 
-	// Link 3: the replenishment loop now runs against that same home. Holding the
-	// home made the return in-flight to it, which is the ONLY thing that makes this
-	// gate yield — an order holding no claimed bin bound for the home is invisible
-	// to it (orders.InFlightForDropoffSQL).
+	// Link 3: the replenishment loop runs against that same home. Holding the
+	// home made the return in flight to it, the only thing that makes this gate
+	// yield (orders.InFlightForDropoffSQL).
 	cfg, ok, err := d.LoadReplenishConfig(loaderID)
 	if err != nil || !ok {
 		t.Fatalf("load replenish config for loader %d: ok=%v err=%v", loaderID, ok, err)
 	}
-	// A real shortfall, so the loop actually sizes a carrier and gets as far as
-	// asking the capacity gate about the home. Without these it skips at
-	// BinsToReachThreshold and never looks.
+	// A real shortfall, so the loop sizes a carrier and asks the capacity gate
+	// about the home; without it, it skips at BinsToReachThreshold.
 	res, err := d.ReplenishLoader(ReplenishRequest{
 		Origin: ReplenishByThreshold, OrderType: OrderTypeRetrieveEmpty,
 		StationID: "test", LoaderID: loaderID, PayloadCode: "PART-X", MemberNode: home.Name,
@@ -588,10 +554,9 @@ func TestSpringfieldIncident_ReturnHoldsHome_ReplenishYields(t *testing.T) {
 	}
 }
 
-// mismatchFixture adds a SECOND pinned home (PART-Y) to the park fixture's
+// mismatchFixture adds a second pinned home (PART-Y) to the park fixture's
 // loader and a line node, so a return can carry a carrier that belongs
-// somewhere other than where it was pointed. Springfield's shape: SMN_029 is
-// PART-X's home, SMN_031 is PART-Y's, and both hang off loader 7.
+// somewhere other than where it was pointed.
 func mismatchFixture(t *testing.T, db *store.DB, loaderID int64, lineName string) (ownHome, line *nodes.Node) {
 	t.Helper()
 	if err := db.CreatePayload(&payloads.Payload{Code: "PART-Y", Description: "Y", UOPCapacity: 10}); err != nil {
@@ -613,18 +578,15 @@ func mismatchFixture(t *testing.T, db *store.DB, loaderID int64, lineName string
 	return ownHome, line
 }
 
-// THE SPRINGFIELD 2026-09-03 REGRESSION.
+// TestPlaceForDedicatedLoader_WrongPayloadCarrier_RoutesToOwnHome: a return
+// carrying a carrier of another part is routed to its own part's home, though
+// the home it was pointed at reads clear (its own carrier being lifted by the
+// sibling): a home empty is not empty for this bin. The destination comes from
+// the claim for the style being requested, so after a changeover the outgoing
+// style's carrier can be pointed at the incoming style's home.
 //
-// A changeover completed with this cell's node ABANDONED (the operator cancelled
-// its swap), so the style cut over to PART-X while the PART-Y carrier was still
-// standing on the line. The next routine request authored its evac at PART-X's
-// home, because the destination is read off the claim for the style being
-// REQUESTED and nothing re-reads the carrier.
-//
-// Every capacity check then passed honestly: the home's own carrier was already
-// being lifted by this swap's supply sibling, so homeClearForReturn said CLEAR
-// and in-flight was 0. The home was empty. It was not empty FOR THIS BIN, and a
-// PART-Y carrier parked on PART-X's home for 11h24m.
+// Scar: at Springfield a carrier of the outgoing style parked on the incoming
+// style's home for over eleven hours.
 func TestPlaceForDedicatedLoader_WrongPayloadCarrier_RoutesToOwnHome(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -634,8 +596,8 @@ func TestPlaceForDedicatedLoader_WrongPayloadCarrier_RoutesToOwnHome(t *testing.
 
 	// The carrier standing on the line is the OUTGOING style's.
 	makeLoaderBin(t, db, "PART-Y", line.ID, "outgoing-style-carrier", 72, time.Now().UTC())
-	// And the home holds its own carrier, which the sibling is about to lift —
-	// the exact condition that made the home read clear at Springfield.
+	// And the home holds its own carrier, which the sibling is about to lift:
+	// the condition that makes the home read clear.
 	makeLoaderBin(t, db, "PART-X", home.ID, "sibling-lifts-this", 100, time.Now().UTC())
 
 	ret, retSteps := parkSwapPair(t, db, home.Name, line.Name, true)
@@ -653,10 +615,9 @@ func TestPlaceForDedicatedLoader_WrongPayloadCarrier_RoutesToOwnHome(t *testing.
 	}
 }
 
-// The fallback arm: the carrier does not belong on the home it was pointed at
-// AND its own home is occupied. Springfield's actual state that night — SMN_031
-// held a full 74871 carrier — so the mis-pointed one had nowhere of its own to
-// go and a buffer is the correct answer.
+// TestPlaceForDedicatedLoader_WrongPayloadCarrier_OwnHomeOccupied_RoutesBuffer:
+// the carrier does not belong on the home it was pointed at and its own home is
+// occupied, so a buffer is the answer.
 func TestPlaceForDedicatedLoader_WrongPayloadCarrier_OwnHomeOccupied_RoutesBuffer(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -679,12 +640,10 @@ func TestPlaceForDedicatedLoader_WrongPayloadCarrier_OwnHomeOccupied_RoutesBuffe
 	}
 }
 
-// THE FAIL-OPEN CASE THAT PROTECTS THE COMMON PATH.
-//
-// A spent carrier's payload is CLEARED on release, so the overwhelmingly normal
-// return carries payload "". Diverting those would send every swap return in the
-// plant to buffer and exhaust the pool within a shift — a worse outage than the
-// one the gate exists to prevent. A blank carrier still holds its home.
+// TestPlaceForDedicatedLoader_SpentCarrier_BlankPayload_HoldsHome: a spent
+// carrier's payload is cleared on release, so the normal return carries
+// payload "". Diverting those would send every swap return to buffer and
+// exhaust the pool; a blank carrier still holds its home.
 func TestPlaceForDedicatedLoader_SpentCarrier_BlankPayload_HoldsHome(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -713,13 +672,13 @@ func TestPlaceForDedicatedLoader_SpentCarrier_BlankPayload_HoldsHome(t *testing.
 	}
 }
 
-// ── NO SAFE DESTINATION: WAIT, DO NOT DRIVE INTO THE HOME ───────────────────
+// TestPlaceForDedicatedLoader_ForeignCarrier_BufferFull_Waits: with no safe
+// destination (the home holds a carrier nobody is coming for, every buffer slot
+// taken) the leg waits for a home or a buffer, and the next pass takes the
+// buffer once it frees.
 //
-// Springfield order 6985, 2026-09-25: a changeover evac returned its carrier to
-// home SMN_034, which held a full carrier nobody was coming for, and all ten
-// buffer slots were taken. It was dispatched onto the occupied home anyway and
-// AMR-10 faulted 60011 there, while SMN_0012 freed seventeen minutes before the
-// robot arrived. The leg must wait for a home or buffer instead.
+// Scar: at Springfield such an evac was dispatched onto the occupied home and
+// the robot faulted there, while a buffer slot freed minutes before it arrived.
 func TestPlaceForDedicatedLoader_ForeignCarrier_BufferFull_Waits(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -778,14 +737,12 @@ func TestPlaceForDedicatedLoader_SiblingLifting_BufferFull_HoldsHomeWithoutWaiti
 	}
 }
 
-// The park's spot question (placeSetDown's clearAtStep) takes the sibling whose
-// lift it credits from the pair pass when the pass holds it, with the pickups it
-// claimed there, instead of reading the sibling's uuid and row (siblingLeg). The
-// decision must be the one the reads give: each shape is asked both ways and
-// must answer alike, and as the shape says. A context holding some other leg
-// falls back to the reads. (It was homeClearForReturn's pin; brief J J3 folded
-// that arm into the walk's spot question, and spotClearAt went into
-// plan.Planner.ClearAtStep.)
+// TestSpotClearAt_PassContextDecidesAsTheReads: the park's spot question
+// (placeSetDown's clearAtStep) takes the sibling whose lift it credits from the
+// pair pass when the pass holds it, with the pickups it claimed there, instead
+// of reading the sibling's uuid and row (siblingLeg). Each shape is asked both
+// ways and answers alike, as the shape says; a context holding another leg
+// falls back to the reads.
 func TestSpotClearAt_PassContextDecidesAsTheReads(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {

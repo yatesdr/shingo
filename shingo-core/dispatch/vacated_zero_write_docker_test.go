@@ -14,17 +14,13 @@ import (
 	"shingocore/store"
 )
 
-// THE VACATED-SLOT RULE WRITES NOTHING, on the pair path. The planner golden's
-// zero-write test (cmd/seeddev) judges every golden case, and no golden case is
-// a pair whose second leg is handed its partner's lift, so this runs P4 — a
-// two-robot pair into its own full market, the evac granted the child its
-// supply empties (case b) — against a statement-counting store and judges every
-// statement issued inside a planner call. The planner's entry and exit come
-// through plan.SetObserver, keyed by the store, as the golden's do.
-//
-// Not parallel: the observer is process-wide, and keying it by store keeps
-// other tests' calls out of this book, but a parallel neighbour would still pay
-// for the observer it did not ask for.
+// vzwWrite matches a statement that writes or locks. The vacated-slot rule
+// writes nothing on the pair path: the planner golden's zero-write test
+// (cmd/seeddev) has no pair whose second leg is handed its partner's lift, so
+// TestVacatedSlot_ZeroWrite_PairPath runs P4 (a two-robot pair into its own
+// full market) against a statement-counting store and judges every statement
+// inside a planner call, entry and exit through plan.SetObserver keyed by the
+// store. It is not parallel: the observer is process-wide.
 
 var vzwWrite = regexp.MustCompile(`(?i)\b(INSERT\s+INTO|UPDATE\s+[\w.]+(\s+\w+)?\s+SET|DELETE\s+FROM|TRUNCATE|MERGE\s+INTO)\b|\bFOR\s+(UPDATE|SHARE|NO\s+KEY\s+UPDATE|KEY\s+SHARE)\b|\bpg_(try_)?advisory`)
 

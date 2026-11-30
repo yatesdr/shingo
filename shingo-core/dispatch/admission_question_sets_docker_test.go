@@ -12,60 +12,31 @@ import (
 	"shingocore/store/reservations"
 )
 
-// admission_question_sets_docker_test.go — the convergence's acceptance
-// criterion, made executable.
+// Each admission caller asks exactly its question set. Most assertions are
+// negative: a caller must not refuse on a question its skip set skips,
+// because a caller silently gaining a question passes every positive test.
 //
-// The criterion is plan §9.5's corrected one: EACH CALLER ASKS THE SAME
-// QUESTIONS AFTER THE REFACTOR AS BEFORE. The convergence moved three
-// hand-written copies of the physical questions onto one function, and the only
-// way that goes wrong quietly is a caller silently GAINING a question — which is
-// not a refactor, it is the unification (occupancy on the plain path) or the
-// dispatchHeldBin item (reachability on the plain path) landing by accident, on
-// the highest-traffic path in the system, with every gated-lane test still green.
-//
-// So these tests are mostly NEGATIVE: they assert that a caller does NOT refuse
-// on a question it did not ask before. A positive-only suite cannot see the
-// failure this file exists to catch.
-//
-// Every lane here is left at the DEFAULT enforcement mode — `none`, what both
-// plants run — so resolveOrderLaneHolds yields no holds and the mouth path
-// admits on len(holds)==0. Admission is then the only thing that can refuse, and
-// a verdict is unambiguously attributable to it.
+// The lanes have no gate point of their own (noneLaneWithTwoSlots); their
+// group is marked because a lane cannot be created in an unmarked group.
 
-// noneLaneWithTwoSlots builds an ungated lane and returns its slots,
-// shallowest first.
+// noneLaneWithTwoSlots builds a lane with no gate point of its own and returns
+// its slots, shallowest first.
 func noneLaneWithTwoSlots(t *testing.T, db *store.DB, prefix string) (laneID int64, shallow, deep *nodes.Node) {
 	t.Helper()
-	_, laneID, _ = gatedLane(t, db, prefix, "") // enforcement unset → none
+	_, laneID, _ = gatedLane(t, db, prefix, "") // no gate point of its own
 	slots := laneSlots(t, db, laneID)
 	return laneID, slots[0], slots[1]
 }
 
-// TestQuestionSet_PlainEntryDoesNotAskOccupancy WAS HERE AND IS DELETED.
-//
-// It asserted the opposite of what the code now does, and it was RIGHT to, for
-// as long as it stood: it said the plain path must not gain occupancy "as a
-// refactor's side effect", and it failed the moment the unification landed —
-// which is exactly the job it was written for.
-//
-// The owner then ruled that the unification IS the work, not a side effect:
-// "Anything going into lanes needs to follow the gate and paths. I don't even
-// want a switch. It's the authority." So the assertion inverts rather than
-// weakens, and it lives with the rest of the unification's coverage in
-// lane_unification_docker_test.go, where the take half is asserted beside it —
-// the two are worth nothing apart.
+// TestQuestionSet_PlainEntryDoesNotAskOccupancy was deleted: the plain path asks it.
 
-// TestQuestionSet_PlainEntryDoesNotAskReachability — skipsForPlainEntry, arm 2.
+// TestQuestionSet_PlainEntryDoesNotAskReachability holds skipsForPlainEntry's
+// reachability skip: the order's source bin sits behind another and the plain
+// path admits anyway. A held-bin order (dispatchHeldBin) never calls the
+// finder, so nothing asks whether its bin is buried; the skip records that gap.
 //
-// The order's source bin sits behind another. The plain path admits anyway.
-//
-// This is the empty cell in admission.go's audit table, and it is an OWNER
-// decision with a floor consequence (dispatchHeldBin): a held-bin order never
-// calls the finder, so nothing looks. Recording it as a skip makes the gap
-// greppable; closing it is a separate, named change.
-//
-// MUTATION: delete `reachability: true` from skipsForPlainEntry. This fires with
-// lane-target-buried.
+// MUTATION: delete `reachability: true` from skipsForPlainEntry; this fails
+// with lane-target-buried.
 func TestQuestionSet_PlainEntryDoesNotAskReachability(t *testing.T) {
 	t.Parallel()
 	testdb.DisableWedgeSweep(t, "the order row is an argument to AcquireLanesForOrder, not a sourcing scenario")
@@ -101,12 +72,10 @@ func TestQuestionSet_PlainEntryDoesNotAskReachability(t *testing.T) {
 	}
 }
 
-// TestQuestionSet_PlainEntryStillAsksTheDig is the positive half, and it is the
-// question the convergence had to preserve: the floor defect where a plain
-// retrieve walked into a corridor another reshuffle owned.
-//
-// Fully covered by lane_dig_read_test.go; restated here so the three arms of
-// skipsForPlainEntry can be read as one set — two skipped, one asked.
+// TestQuestionSet_PlainEntryStillAsksTheDig is the positive half: a plain
+// retrieve is refused with CauseLaneHeldDig at a lane another reshuffle owns.
+// lane_dig_read_test.go covers the same; it is here so skipsForPlainEntry's
+// three arms read as one set, two skipped and one asked.
 func TestQuestionSet_PlainEntryStillAsksTheDig(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -129,8 +98,7 @@ func TestQuestionSet_PlainEntryStillAsksTheDig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AcquireLanesForOrder: %v", err)
 	}
-	// Every lane is marked: the entry's dig question is the gate's, at release,
-	// and the refusal here is the source lock meeting the dig's row.
+	// The source-lane hold meets the foreign dig's row.
 	if admitted || cause != CauseLaneHeldDig {
 		t.Fatalf("admitted=%v cause=%q, want refused with %q — a plain retrieve never walks into a "+
 			"corridor another reshuffle owns", admitted, cause, CauseLaneHeldDig)
@@ -141,29 +109,15 @@ func TestQuestionSet_PlainEntryStillAsksTheDig(t *testing.T) {
 	}
 }
 
-// TestQuestionSet_GateStagedRetrieveAsksOccupancy — INVERTED by the unification,
-// and the inversion is a consequence rather than a choice.
+// TestQuestionSet_GateStagedRetrieveAsksOccupancy holds that
+// laneGateRetrieveCause asks occupancy: plain orders take occupancy rows, so a
+// gate-staged retrieve that skipped it would be released into a lane another
+// robot is placing in. The refusal has a releaser by construction: the order
+// keeps dwelling at its gate point and the evaluator re-runs on every
+// lane-clearing event (engine/wiring_lane_gate.go).
 //
-// The skip's justification was that occupancy stood in for nothing missing: the
-// only orders that HELD occupancy rows were compound legs, whose parent holds
-// the dig that this caller already refuses against. That was true when written
-// and the unification made it false — plain orders now take occupancy rows, and
-// a plain store inside a lane holds no dig and, on `none`, no mouth row either.
-//
-// So a gate-staged retrieve that skipped occupancy would be RELEASED into a lane
-// another robot is placing in: the collision Hold B exists to prevent, reached
-// through the release path instead of the dispatch path.
-//
-// Safe to refuse here in the way the reachability skip is not: this refusal has
-// a named releaser by construction. The order keeps dwelling at its gate point
-// and the evaluator re-runs on every lane-clearing event
-// (engine/wiring_lane_gate.go). Dwelling until the lane is free is what a gate
-// wait is FOR.
-//
-// MUTATION (verified): re-add an unconditional `occupancy bool` to
-// admissionSkips, have admitLane honour it, and set it on
-// laneGateRetrieveCause. This fires. (The field itself is gone — C4 found it had
-// no setter left — so the mutation now has to put it back before it can be set.)
+// MUTATION: add an `occupancy` skip to admissionSkips, honour it in admitLane
+// and set it in laneGateRetrieveCause; the occupied lane admits.
 func TestQuestionSet_GateStagedRetrieveAsksOccupancy(t *testing.T) {
 	t.Parallel()
 	testdb.DisableWedgeSweep(t, "the order row is an argument to AcquireLanesForOrder, not a sourcing scenario")
@@ -172,8 +126,8 @@ func TestQuestionSet_GateStagedRetrieveAsksOccupancy(t *testing.T) {
 	laneID, shallow, _ := noneLaneWithTwoSlots(t, db, "QS-RETR-OCC")
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
-	// The retrieve's own bin, in the mouth slot: reachable, nothing in front, so
-	// the only thing that can refuse is the occupancy read under test.
+	// The retrieve's own bin, in the mouth slot, with nothing in front: only the
+	// occupancy read can refuse.
 	wanted := testdb.CreateBinAtNode(t, db, "DEFAULT", shallow.ID, "QS-RETR-OCC-BIN")
 
 	inside := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "qs-retr-occ-inside" })
@@ -231,7 +185,7 @@ func TestQuestionSet_GateStagedRetrieveAsksDigAndReachability(t *testing.T) {
 			v.Admitted(), v.Cause(), CauseLaneTargetBuried)
 	}
 
-	// The dig arm. Planted second so the burial arm above was read without it —
+	// The dig arm, planted second so the burial arm above was read without it:
 	// a dig excludes everything and would mask the reachability verdict.
 	foreign := digHolder(t, db, "qs-retr-foreign-dig")
 	if !d.laneLock.TryLock(laneID, foreign.ID) {
@@ -248,18 +202,15 @@ func TestQuestionSet_GateStagedRetrieveAsksDigAndReachability(t *testing.T) {
 	}
 }
 
-// TestQuestionSet_CompoundLegSkipsNothing pins the third caller by pinning the
-// ZERO VALUE, which is what AdvanceCompoundOrder passes.
+// TestQuestionSet_CompoundLegSkipsNothing holds the zero admissionSkips, which
+// the compound advance passes (AdvanceCompoundOrder): it asks occupancy, so an
+// occupied lane refuses the leg. admission_docker_test.go and
+// compound_admission_docker_test.go cover the arms; this holds the default's
+// direction, since a zero value that skipped would fail every forgetful
+// caller open.
 //
-// The arms themselves are covered by admission_docker_test.go (dig, occupancy,
-// reachability) and compound_admission_docker_test.go. What is NOT covered
-// elsewhere, and is the thing that would break silently, is the direction of the
-// default: an admissionSkips whose zero value SKIPPED would make every caller
-// that forgets the field fail open — the shape GateVerdict's zero value exists
-// to make unreachable, arriving through the field beside it.
-//
-// MUTATION: invert the struct to an "asks" set (zero value asks nothing) and
-// this fires — the occupied lane admits.
+// MUTATION: invert the struct to an "asks" set (zero value asks nothing); the
+// occupied lane admits.
 func TestQuestionSet_CompoundLegSkipsNothing(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -267,7 +218,7 @@ func TestQuestionSet_CompoundLegSkipsNothing(t *testing.T) {
 	laneID, shallow, _ := noneLaneWithTwoSlots(t, db, "QS-COMPOUND")
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
-	inside := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "qs-compound-inside" }, asDispatched) // (C1.5: an occupant is dispatched)
+	inside := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "qs-compound-inside" }, asDispatched) // an occupant is dispatched
 	if _, err := reservations.AcquireOccupancy(db.DB, inside.ID, laneID); err != nil {
 		t.Fatalf("acquire occupancy: %v", err)
 	}

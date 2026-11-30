@@ -14,14 +14,11 @@ import (
 	"shingocore/store/orders"
 )
 
-// lane_gate_retrieve_docker_test.go — the retrieve-direction gate valve + release
-// evaluator, against a real DB and a recording fleet backend.
-//
-// The store docker battery (lane_gate_dispatch_docker_test.go /
-// lane_gate_release_docker_test.go) proves the INBOUND (store) gate. This is the
-// OUTBOUND (retrieve) mirror: a retrieve whose SOURCE is a gated lane slot ships
-// unsealed to the lane's wait point and has its [pickup@slot, dropoff@line] tail
-// appended when the lane is safe. Same valve, the other end of the order.
+// The retrieve-direction gate valve and release evaluator, against a real DB
+// and a recording fleet backend: a retrieve whose source is a gated lane slot
+// ships unsealed to the lane's wait point and has its [pickup@slot,
+// dropoff@line] tail appended when the lane is safe. The store direction is
+// lane_gate_dispatch_docker_test.go's and lane_gate_release_docker_test.go's.
 
 // placeBin drops a bin into a slot so a retrieve has something to pull out.
 func placeBin(t *testing.T, db *store.DB, slot *nodes.Node) {
@@ -39,14 +36,11 @@ func gateRetrieveLane(t *testing.T, db *store.DB, name, gatePoint string) (laneI
 	return laneID, s0, s1
 }
 
-// TestGateChoreo_RetrieveOpenValveCreatesUnsealedThenAppends: with the lane clear,
-// a gated retrieve ships unsealed as [wait@gate] and its [pickup@slot, dropoff@line]
-// tail is appended in the same call. The uniform-shape claim applied to the retrieve
-// direction — no bypass class, the open valve is the immediate append.
-//
-// The create carries ONLY the wait (the wait comes FIRST for a retrieve — there is no
-// legal work before the lane opens). Contrast the store create [pickup, wait], where
-// the pickup at the line source precedes the dwell.
+// TestGateChoreo_RetrieveOpenValveCreatesUnsealedThenAppends: with the lane
+// clear, a gated retrieve ships unsealed as [wait@gate] and its [pickup@slot,
+// dropoff@line] tail is appended in the same call: the open valve is the
+// immediate append. The create carries only the wait (for a retrieve there is
+// no legal work before the lane opens), unlike the store create [pickup, wait].
 func TestGateChoreo_RetrieveOpenValveCreatesUnsealedThenAppends(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -139,14 +133,10 @@ func TestGateChoreo_RetrieveOpenValveCreatesUnsealedThenAppends(t *testing.T) {
 	}
 }
 
-// TestGateChoreo_RetrieveContendedHoldsThenEvaluatorReleases: when a dig holds the
-// lane, the retrieve creates unsealed and DWELLS — no tail. The release evaluator
-// then releases it once the dig clears (the lane-lock drops).
-//
-// This is the buried-retrieve increment's production assertion: a retrieve
-// pre-positions at the gate while a dig works, and Core releases it on dig
-// completion. The gain is travel overlap (the sim side is proven in scenesim's
-// buried_retrieve_test.go); this asserts the production valve + evaluator do their half.
+// TestGateChoreo_RetrieveContendedHoldsThenEvaluatorReleases: while a dig holds
+// the lane, the retrieve creates unsealed and dwells with no tail, and the
+// evaluator releases it once the dig's lock drops: it pre-positions at the gate
+// while the dig works (scenesim's buried_retrieve_test.go holds the sim half).
 func TestGateChoreo_RetrieveContendedHoldsThenEvaluatorReleases(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -156,13 +146,8 @@ func TestGateChoreo_RetrieveContendedHoldsThenEvaluatorReleases(t *testing.T) {
 	laneID, _, s1 := gateRetrieveLane(t, db, "GCRET2", "GCRET2-WAIT")
 	line := lineNode(t, db, "GCRET2-LINE")
 
-	// A dig holds the lane: lock it. (Production acquires this in complex_reshuffle /
-	// planning_service; here we take it directly to model "a dig is active".)
-	//
-	// The owner has to be a REAL order now. The lock used to grant from an
-	// in-memory map and mirror the row on a best-effort basis, so a fabricated
-	// owner id took the lock and merely logged an FK violation on the mirror.
-	// The row IS the lock today: no row, no hold, and TryLock says so.
+	// A dig holds the lane: lock it directly, as a dig would. The owner is a
+	// real order: the row is the lock, and TryLock refuses a fabricated owner.
 	digger := testdb.CreateOrder(t, db)
 	if !d.laneLock.TryLock(laneID, digger.ID) {
 		t.Fatal("TryLock on a free lane must succeed")
@@ -216,43 +201,16 @@ func TestGateChoreo_RetrieveContendedHoldsThenEvaluatorReleases(t *testing.T) {
 	}
 }
 
-// TestGateChoreo_RetrieveOwnDigLegIsNotParked is defect 1: a reshuffle leg parked
-// at the gate by its OWN parent's dig lock, which only that leg can clear.
+// TestGateChoreo_RetrieveOwnDigLegIsNotParked: a reshuffle leg whose source is a
+// lane slot is spliced at the gate (spliceLaneWait, dispatchGated) like any
+// lane-sourced order, and is not parked by its own parent's dig lock, which
+// only the leg can clear. One leg, deliberately: admission's occupancy arm
+// refuses a leg while a sibling is inside, so a two-leg fixture would prove
+// that arm instead. The leg delivers to a line, so the case is the source
+// gate, not gateEntryVerdict's store branch.
 //
-// The chain the fixture reproduces, all production shapes:
-//
-//   - the dig lock's owner is the buried retrieve itself — complex_reshuffle.go
-//     and planning_service.go both call TryLock(laneID, order.ID) and then make
-//     that same order the compound parent. So the parent IS the dig owner.
-//   - a leg's SOURCE is a lane slot, so dispatchToFleetCore routes it through
-//     spliceLaneWait → dispatchGated like any other lane-sourced order. Legs
-//     never meet the scanner's AcquireLanesForOrder, so the gate is the only
-//     gate they meet.
-//   - laneGateRetrieveCause then parked on "a dig holds this lane" without asking
-//     WHOSE. The parent's lock releases when the reshuffle completes, and the
-//     reshuffle completes by running this leg. Deadlock.
-//
-// ONE LEG, DELIBERATELY. Hold B (admission's occupancy arm, asked from
-// AdvanceCompoundOrder) refuses to dispatch a leg while a sibling is inside the
-// lane, so a two-leg fixture that asserted "the second leg never runs" would pass
-// identically whether the gate is wrong or not — it would be proving Hold B works.
-// With a single leg there is no sibling, Hold B is satisfied, the leg reaches the
-// fleet, and the only thing that can hold it at the gate is its own parent's dig.
-//
-// The leg delivers to a LINE, which is the shape a simple retrieve dig takes
-// (PlanReshuffleToTarget): the blocker leaves the lane. That keeps the case about
-// the SOURCE gate — an expose-mode leg dropping into a shuffle slot in the same
-// lane would be spliced ahead of its DROPOFF and take gateEntryVerdict's store
-// branch instead, which answers the dig through admission and then asks the
-// ordering tiers. A different arm from the retrieve one under test.
-//
-// MUTATION (verified): make digAskerFor (lane_gate.go) keep the order's own id as the
-// lane owner instead of its parent's (drop the ParentOrderID hop). admission's
-// foreign-dig arm asks ownsDig, which resolves through digAskerFor; the exemption
-// then fails to match, the leg parks, and this test's own "append calls = 0"
-// assertion fires. That mutation is the point: the test depends on the PARENT hop,
-// not merely on some exemption existing. (The same hop in laneOwnerFor is not on
-// this path: dropping it there leaves the test green.)
+// MUTATION: make digAskerFor keep the order's own id instead of its parent's;
+// the leg parks and "append calls = 0" fires.
 func TestGateChoreo_RetrieveOwnDigLegIsNotParked(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -262,7 +220,7 @@ func TestGateChoreo_RetrieveOwnDigLegIsNotParked(t *testing.T) {
 	laneID, _, s1 := gateRetrieveLane(t, db, "GCDIG", "GCDIG-WAIT")
 	line := lineNode(t, db, "GCDIG-LINE")
 
-	// The reshuffle parent takes the dig, exactly as the two production planners do.
+	// The reshuffle parent takes the dig.
 	parent := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.Status = protocol.StatusReshuffling
 	})
@@ -283,8 +241,8 @@ func TestGateChoreo_RetrieveOwnDigLegIsNotParked(t *testing.T) {
 		t.Fatalf("DispatchDirect: %v", err)
 	}
 
-	// THE ASSERTION. The leg's tail went out: it entered the lane its own parent is
-	// digging, because that dig is what the leg exists to perform.
+	// The leg's tail went out: it entered the lane its own parent is digging,
+	// the dig the leg exists to perform.
 	appends := backend.ReleaseCalls()
 	if len(appends) != 1 {
 		reloaded, err := db.GetOrder(leg.ID)
@@ -304,8 +262,8 @@ func TestGateChoreo_RetrieveOwnDigLegIsNotParked(t *testing.T) {
 			final.WaitIndex, IsGateStaged(final))
 	}
 
-	// The dig row is untouched: the exemption lets the leg THROUGH, it does not end
-	// the dig. Only the reshuffle's own completion does that (LaneLock.Unlock).
+	// The dig row is untouched: the exemption lets the leg through and does not
+	// end the dig; the reshuffle's completion does (LaneLock.Unlock).
 	if owner := d.laneLock.LockedBy(laneID); owner != parent.ID {
 		t.Errorf("dig owner after the leg passed = %d, want the parent %d still holding — "+
 			"an exemption that released the dig would be a second writer for the lane hold",
@@ -313,33 +271,16 @@ func TestGateChoreo_RetrieveOwnDigLegIsNotParked(t *testing.T) {
 	}
 }
 
-// TestGateChoreo_RetrieveRebindsWhenItsBinMoved is defect 2: a gated retrieve
-// whose bin was relocated while it dwelled, which used to park forever.
+// TestGateChoreo_RetrieveRebindsWhenItsBinMoved: the retrieve parks behind a
+// dig; the dig relocates the wanted bin to another slot of the lane
+// (MoveBinClearingStaging, the production move) and finishes; the retrieve
+// goes out bound to where the bin is. The classifier reads burial at the bin's
+// current node (pickupSlotNow), not at the slot the order names, which the
+// shallower bin would read as burying. The fixture never writes the answer
+// onto the order row.
 //
-// The retrieve parks behind a dig; the dig relocates the wanted bin to another
-// slot in the same lane and finishes. The order still names the slot the bin
-// LEFT, and both readers of that stale name were wrong:
-//
-//   - the classifier tested burial against the old slot. The bin's new slot is
-//     shallower, so the old slot now reads BURIED (by the very bin the order
-//     wants) and the retrieve parks on "lane-target-buried" every pass.
-//   - rebindGatedPickup found the old slot empty and returned an error, which
-//     releaseGatedRetrieve's caller logs and skips, leaving the order staged for
-//     an identical re-evaluation next pass.
-//
-// THE BIN MUST ACTUALLY MOVE. Asserting "it stays parked" before the relocation
-// proves nothing — a dig-held retrieve parks for the legitimate reason too, which
-// is exactly what the sibling test above already covers. The move is the case.
-//
-// The relocation is MoveBinClearingStaging, the production move, and the bin the
-// order claims is the bin that moves — the fixture never writes the answer onto
-// the order row.
-//
-// MUTATION (verified): in pickupSlotNow, return the order's recorded source slot
-// instead of the bin's current node (drop the bin lookup). The classifier then
-// reads burial at the emptied slot, parks on lane-target-buried, and this test's
-// own "append calls = 0" assertion fires. The mutation is the defect itself, and
-// it fires the assertion rather than a downstream error.
+// MUTATION: in pickupSlotNow, return the order's recorded source slot instead
+// of the bin's current node; the retrieve parks and "append calls = 0" fires.
 func TestGateChoreo_RetrieveRebindsWhenItsBinMoved(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -367,12 +308,9 @@ func TestGateChoreo_RetrieveRebindsWhenItsBinMoved(t *testing.T) {
 		o.DeliveryNode = line.Name
 		o.Status = "pending"
 	})
-	// The claim + bin_id stamp the scanner writes before it dispatches a plain
-	// order (fulfillment/scanner.go). The rebind resolves through bin_id, so an
-	// unclaimed retrieve would be a fixture that dodges the mechanism under test.
-	// Bypass, because the lane is already dug above and reservations.Acquire now
-	// refuses a foreign claim inside one. The collision is this fixture's premise,
-	// not an accident — see ClaimBinInDugLaneForTest.
+	// The claim and bin_id stamp the scanner writes before it dispatches a plain
+	// order; the rebind resolves through them. The lane is already dug, so the
+	// claim bypasses reservations.Acquire (ClaimBinInDugLaneForTest).
 	testdb.ClaimBinInDugLaneForTest(t, db, target.ID, order.ID)
 	testdb.HoldCart(t, db, order.ID, target.ID)
 	order.HoldFromBirth(target.ID)
@@ -391,7 +329,7 @@ func TestGateChoreo_RetrieveRebindsWhenItsBinMoved(t *testing.T) {
 	d.laneLock.Unlock(laneID, digger.ID)
 	d.EvaluateLaneReleases(laneID)
 
-	// THE ASSERTION. The retrieve went out, bound to where the bin actually is.
+	// The retrieve went out, bound to where the bin is.
 	appends := backend.ReleaseCalls()
 	if len(appends) != 1 {
 		reloaded, err := db.GetOrder(order.ID)

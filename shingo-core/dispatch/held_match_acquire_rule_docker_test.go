@@ -15,13 +15,13 @@ import (
 // TestReserveReconcile_AHeldBinIsKeptByTheRuleThatAcquiredIt: a pickup acquires
 // a bin through findAvailableForNeed, which takes stock of the part for a
 // payload pickup and any resident bin, an empty included, for the removal of
-// the order's own line position. Re-reserving the same plan must recognise
-// those holds as its own. Matched only by (node, empty-status), an empty bin
-// held for a non-empty removal read as someone else's: "bins present but none
-// available", every pass, for a bin the order itself held. A pass that prepares
-// twice (the re-make on the pass that reaches the hand) parked on it for ever:
-// the keep-staged cell's level-keeper and REQUEST swaps after a cancelled
-// changeover.
+// the order's own line position. Re-reserving the same plan recognises those
+// holds as its own, by the rule that acquired them.
+//
+// Scar: matched only by node and empty-status, an empty held for a non-empty
+// removal read as someone else's ("bins present but none available") every
+// pass; a keep-staged cell's level-keeper and REQUEST swaps parked on their
+// own held bins after a cancelled changeover.
 func TestReserveReconcile_AHeldBinIsKeptByTheRuleThatAcquiredIt(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -60,12 +60,12 @@ func TestReserveReconcile_AHeldBinIsKeptByTheRuleThatAcquiredIt(t *testing.T) {
 }
 
 // TestReserveReconcile_AStockPickupKeepsNoHeldEmpty: an empty the order holds at
-// a payload pickup's node (held before the bind took stock of the part alone,
-// or by a hand) is not that pickup's: the bind would never take it for it
-// (rule 5), so the reconcile does not keep it either. The pickup misses, the
-// order holds, and the stray hold is released. A removal and an empty leg still
-// keep a hold of the other empty-status: whatever stands at the line, and the
-// partial an empty leg finishes.
+// a payload pickup's node is not that pickup's: the bind would never take it
+// for it (docs/ground-rules.md, order-layer rule 5), so the reconcile does not
+// keep it either. The pickup misses, the order holds, and the stray hold is
+// released. A removal and an empty leg still keep a hold of the other
+// empty-status: whatever stands at the line, and the partial an empty leg
+// finishes.
 func TestReserveReconcile_AStockPickupKeepsNoHeldEmpty(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -94,18 +94,14 @@ func TestReserveReconcile_AStockPickupKeepsNoHeldEmpty(t *testing.T) {
 	}
 }
 
-// TestResolveHeldReservations_AgreesWithTheRowsOneAtATime characterises the
-// reconcile's read of an order's holds (resolveHeldReservations): for a slot row
-// (pending, and confirmed on a lane's child), a bin row on a node (full, and
-// empty on a lane's child), a bin row whose bin stands nowhere, a bin row whose
-// bin does not exist and a slot row whose node does not exist, every field it
-// answers is what the doors answer one row at a time: the bin by id (GetBin),
-// then the bin's node or the slot's by id (GetNode). It is asked twice: of rows
-// as written here, each carrying what the listing reads with it (a slot row's
-// node name), and of an order's rows as the store lists them
-// (ListReservationsByOrder), which the reconcile is handed. The want column
-// names each row's node, so a fixture that stops building what it says fails
-// here rather than agreeing vacuously.
+// TestResolveHeldReservations_AgreesWithTheRowsOneAtATime: the reconcile's
+// read of an order's holds (resolveHeldReservations) answers every field as
+// the doors do one row at a time (GetBin, then GetNode), for a pending slot
+// row, a confirmed one on a lane's child, a full and an empty bin row, a bin
+// row whose bin stands nowhere or does not exist, and a slot row whose node
+// does not exist. It is asked of rows as written here and of an order's rows
+// as the store lists them (ListReservationsByOrder); the want column names
+// each row's node, so a fixture that stops building what it says fails.
 func TestResolveHeldReservations_AgreesWithTheRowsOneAtATime(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

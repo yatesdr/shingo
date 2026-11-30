@@ -141,11 +141,11 @@ func (c rpCell) lastAppend() (string, bool) {
 	return blockShape(last.Blocks), last.Complete
 }
 
-// TestRepoint_AnEmptySentToItsKanbanDropsTheMarketsLaneWait is the STOP A shape:
-// an empty released off a supported line, its planned drop a market slot behind
-// the market lane's wait, goes to the kanban, which has no lanes. The rest of
-// the route is planned again: no lane wait is left in front of the kanban's
-// slot, and the release sends the lift and the set-down, sealed.
+// TestRepoint_AnEmptySentToItsKanbanDropsTheMarketsLaneWait: an empty released
+// off a supported line, its planned drop a market slot behind the market lane's
+// wait, goes to the kanban, which has no lanes. The rest of the route is
+// planned again: no lane wait is left in front of the kanban's slot, and the
+// release sends the lift and the set-down, sealed.
 func TestRepoint_AnEmptySentToItsKanbanDropsTheMarketsLaneWait(t *testing.T) {
 	t.Parallel()
 	db0 := "RPA"
@@ -347,8 +347,7 @@ func TestRepoint_APlanningRepointReachesTheCreate(t *testing.T) {
 	// A tool change's leg (the Edge's buildToolingEvacSteps): the line's cart
 	// set down on its home before the wait, so that set-down goes in the
 	// create. Its home holds a cart nobody lifts, so the park sends it to the
-	// buffer. (It rode the no-wait leg lifted at a home until brief J J3, which
-	// deleted that leg.)
+	// buffer.
 	t.Run("a loader's set-down parked at its buffer", func(t *testing.T) {
 		t.Parallel()
 		db := testDB(t)

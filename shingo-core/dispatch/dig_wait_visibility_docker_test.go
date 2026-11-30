@@ -12,25 +12,16 @@ import (
 	"shingocore/store/orders"
 )
 
-// dig_wait_visibility_docker_test.go — a demand waiting on a dig says WHICH dig.
-//
-// ── THE COMPLAINT ─────────────────────────────────────────────────────────
-//
-// "Rearranging lane LSD_01 to reach PANEL-B" is true, and it is one word plus a
-// lookup. An operator watching a demand sit there has questions the board could
-// not answer: which excavation is running, and is it the one that will free me.
-// Both join on the dig's order id.
-//
-// This drives the REAL park path — proposeLaneClearDig refuses because the lane
-// is already dig-locked, the complex arm parks the demand — and reads the
-// sentence back off the order row, which is what the board renders.
+// A demand waiting on a dig names which dig: the lane-and-payload sentence
+// cannot tell an operator which excavation runs or whether it frees them, and
+// both questions join on the dig's order id. The test drives the real park
+// path (proposeLaneClearDig refuses on a dig-locked lane, the complex arm
+// parks the demand) and reads the sentence off the order row the board renders.
 
 // TestDigWait_SentenceNamesTheExcavation is the end-to-end.
 //
-// MUTATION (verified): drop the digWaitFor call from the lane-busy arm and the
-// sentence falls back to lane+payload — the exact wording the complaint is
-// about, which is why the assertion names the dig id rather than merely checking
-// the sentence changed.
+// MUTATION: drop the digWaitFor call from the lane-busy arm; the sentence
+// falls back to lane and payload, and the dig-id assertion fails.
 func TestDigWait_SentenceNamesTheExcavation(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -87,13 +78,10 @@ func TestDigWait_SentenceNamesTheExcavation(t *testing.T) {
 	}
 }
 
-// TestDigWait_UnresolvableDigRendersExactlyAsBefore is the other half, and it is
-// the one that keeps the clause honest.
-//
-// A lane held by an ordinary order — or a lock read that fails — has no dig to
-// name. The sentence must be exactly what it was before this feature existed: a
-// dig id that could not be resolved must never be invented, and zero means "not
-// known", not "none".
+// TestDigWait_UnresolvableDigRendersExactlyAsBefore: a lane held by an ordinary
+// order, or a lock read that fails, has no dig to name, and the sentence is the
+// plain lane-and-payload one: an unresolved dig id is never invented, and zero
+// means "not known", not "none".
 func TestDigWait_UnresolvableDigRendersExactlyAsBefore(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

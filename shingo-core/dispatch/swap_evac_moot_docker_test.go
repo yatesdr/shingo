@@ -23,42 +23,20 @@ func mootPayload(t *testing.T, db *store.DB, code string) *payloads.Payload {
 	return bp
 }
 
-// TestReserve_EvacHoldingItsReplacementIsMootWhenTheLineBinIsGone is the
-// PRESS-1 deadlock from lane-stress 2026-08-10, in the smallest form that has it.
-//
-// ── THE TWO LEGS ──────────────────────────────────────────────────────────
+// TestReserve_EvacHoldingItsReplacementIsMootWhenTheLineBinIsGone: a swap evac
+// whose line bin is gone, holding a reservation on its own replacement, has no
+// work left, and the reserve answers reserveMoot (the lineBinGone arm). An
+// evac that fetches its own replacement has reserved it by the time its line
+// pickup misses, so "reserved nothing" alone would never see it.
 //
 //	evac  (64): wait PLN_001 → pickup PLN_001 → dropoff STORE
 //	            → pickup SPARE(empty) → dropoff PLN_002
 //	index (65): wait PLN_002 → pickup PLN_002(empty) → dropoff PLN_001
 //
-// The evac clears the press front and stages a fresh carrier at the back; the
-// index then walks that carrier from back to front.
+// MUTATION: drop the lineBinGone arm; the reserve returns reserveHolding.
 //
-// ── THE DEADLOCK, AS IT WAS ───────────────────────────────────────────────
-//
-// PLN_001 is empty. The evac's first pickup can never be satisfied, so it never
-// commits — and at the time, the index was HELD until it did (the index
-// anti-collision arm, "only the FILLER waits"). The index's dropoff is PLN_001,
-// the only thing that would put a bin back where the evac is looking. Each leg
-// waited for the other, and neither was behaving incorrectly.
-//
-// THAT HOLD IS DELETED and the pair rule admits both legs in one pass, so the
-// two-leg wedge cannot form the same way. THE ARM UNDER TEST IS UNAFFECTED and
-// still needed: a leg whose line bin is gone, holding a reservation on its own
-// replacement, has no work left to do. Without the lineBinGone narrowing it
-// falls to reserveHolding and parks on a wait with nothing to wait for — which
-// is what cost 33 minutes on the rig, hold or no hold.
-//
-// reserveMoot exists for exactly this ("a swap evac whose line bin was removed")
-// but tested it as "reserved nothing". An evac that fetches its own replacement
-// has already reserved that carrier by the time its line pickup comes up empty,
-// so it always holds something and always fell to reserveHolding. On the rig it
-// held for 33 minutes with no way out.
-//
-// MUTATION: dropping the lineBinGone arm returns reserveHolding and the assert
-// below fails with the live symptom — an evac holding partials against an empty
-// line node.
+// Scar: on the lane-stress rig such an evac held partials against an empty
+// line node for 33 minutes with no way out.
 func TestReserve_EvacHoldingItsReplacementIsMootWhenTheLineBinIsGone(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -89,16 +67,12 @@ func TestReserve_EvacHoldingItsReplacementIsMootWhenTheLineBinIsGone(t *testing.
 		{Action: protocol.ActionDropoff, Node: back.Name},
 	}
 
-	// Sanity: this is a pure evac that secures its own replacement — the exact
-	// shape the old moot test could not see.
+	// Sanity: a pure evac that secures its own replacement.
 	if !legTakesLineBin(steps, front.Name) {
 		t.Fatal("fixture is not a pure evac — the narrowing under test would not apply")
 	}
-	// SPELLED INLINE because legSecuresOwnReplacement is deleted: its last
-	// production caller was Face 2, which is gone. The property still matters to
-	// this fixture — an evac that fetches its own carrier holds a reservation by
-	// the time its line pickup misses, which is what the old moot test could not
-	// see — so the check stays and only its spelling moves here.
+	// The evac fetches its own carrier, so it holds a reservation by the time
+	// its line pickup misses.
 	pickups := 0
 	for _, st := range steps {
 		if st.Action == protocol.ActionPickup {
@@ -122,12 +96,9 @@ func TestReserve_EvacHoldingItsReplacementIsMootWhenTheLineBinIsGone(t *testing.
 	}
 }
 
-// TestReserve_EvacWithBinsPresentStillHolds — the narrowing must not turn a
-// momentary shortage into a skip.
-//
-// When the line node HAS a bin that is merely taken by someone else, the work is
-// not void: whoever holds it will finish. That is reserveHolding, and skipping it
-// would delete real work.
+// TestReserve_EvacWithBinsPresentStillHolds: when the line node has a bin that
+// is merely taken by someone else, the work is not void (whoever holds it will
+// finish), so the reserve holds rather than skips.
 func TestReserve_EvacWithBinsPresentStillHolds(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -170,13 +141,10 @@ func TestReserve_EvacWithBinsPresentStillHolds(t *testing.T) {
 	}
 }
 
-// TestReserve_FillerWithEmptySourceStillHolds pins the pre-existing exception
-// this change must not disturb.
-//
-// A leg that PLACES a bin on the line and finds its source empty means "the
-// replacement is not staged yet" — demand, which is operator-driven and never
-// evaporates. Skipping it is the Hopkinsville 2026-07-22 failure, where every
-// index leg died ~5ms after creation and took its evac sibling with it.
+// TestReserve_FillerWithEmptySourceStillHolds: a leg that places a bin on the
+// line and finds its source empty is waiting for a replacement not yet staged,
+// which is demand, so it holds (TestReserveFillerLegWithEmptySourceHoldsNotMoot
+// tells the incident).
 func TestReserve_FillerWithEmptySourceStillHolds(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

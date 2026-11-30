@@ -11,11 +11,9 @@ import (
 	"shingo/protocol"
 )
 
-// declaredQueueCauses reads the CONSTANT DECLARATIONS out of queue_cause.go.
-//
-// Go cannot enumerate a package's constants, so a totality test needs a list —
-// and a hand-written list is the thing being guarded against, one level up. The
-// declarations are the only enumeration that cannot drift from itself.
+// declaredQueueCauses reads the constant declarations out of queue_cause.go.
+// Go cannot enumerate a package's constants, and a hand-written list is what
+// a totality test guards against, so the declarations are the enumeration.
 type declaredCause struct {
 	name  string // the Go constant identifier
 	value QueueCause
@@ -40,23 +38,14 @@ func declaredQueueCauses(t *testing.T) []declaredCause {
 	return out
 }
 
-// TestEveryQueueCauseHasAReleaser is TOTALITY — the doctrine's (a) and (b) made
-// checkable.
+// TestEveryQueueCauseHasAReleaser is totality: every cause, a wait Core can
+// record, has a causeReleasers row saying what ends it, or the question "what
+// clears this" has no written answer. A row whose releaser cannot be described
+// truthfully carries a `finding` instead, which satisfies the test on purpose:
+// the failure guarded against is a blank, not an ugly truth.
 //
-// A cause is a wait Core can record. If the table has no row for one, then a
-// wait exists that nobody has said how to end, and the omission is invisible:
-// the order sits carrying a cause, the board renders it, and the question "what
-// clears this" has no written answer. That is F-22's shape exactly — the
-// evaluator's doc assumed a next firing existed and nothing checked.
-//
-// A row whose releaser cannot be described truthfully carries a `finding`
-// instead, which SATISFIES this test on purpose. The failure being guarded
-// against is a blank, not an ugly truth: two rows are findings today (the
-// fleet-refusal absence class and one declared-but-never-set cause) and both are
-// data the batch reports rather than gaps it hides.
-//
-// MUTATION: delete any causeReleasers row — this names the cause and says a wait
-// exists with no documented way out.
+// MUTATION: delete any causeReleasers row; this names the cause and says a
+// wait exists with no documented way out.
 func TestEveryQueueCauseHasAReleaser(t *testing.T) {
 	t.Parallel()
 	declared := declaredQueueCauses(t)
@@ -102,16 +91,12 @@ func TestEveryQueueCauseHasAReleaser(t *testing.T) {
 	}
 }
 
-// TestEveryWaitPopulationHasBothPaths is the doctrine stated as an assertion:
-// every population an order can wait in has an EVENT path and a FLOOR.
+// TestEveryWaitPopulationHasBothPaths: every population an order can wait in
+// has an event path and a floor, compared column against column, since a
+// thorough event side hides a missing floor.
 //
-// This is the F-22 guard proper. The gate-staged and compound-leg populations
-// each had a complete, generous, correct event trigger set and no floor, and the
-// gap was invisible precisely because the event side looked so thorough. Nothing
-// compared the two columns.
-//
-// MUTATION: blank the floor on any waitPopulations row — this names it and says
-// a quiesced plant never wakes it, which is the sentence F-22 was written in.
+// MUTATION: blank the floor on any waitPopulations row; this names it and says
+// a quiesced plant never wakes it.
 func TestEveryWaitPopulationHasBothPaths(t *testing.T) {
 	t.Parallel()
 	seen := map[WaitPopulation]bool{}
@@ -121,15 +106,10 @@ func TestEveryWaitPopulationHasBothPaths(t *testing.T) {
 			t.Errorf("population %q has no event releasers — every wait in it depends entirely on a "+
 				"periodic pass, which makes the floor the mechanism rather than the backstop", p.population)
 		}
-		// ── THE OWNER AXIS DECIDES WHETHER A FLOOR IS OWED OR FORBIDDEN ──
-		//
-		// F-22's rule — every population has a floor — is right for the waits
-		// CORE owns, and wrong for the ones it does not. A periodic pass that
-		// released a station wait would drive a robot into a cell somebody is
-		// still working in. So the assertion forks on the owner, and the
-		// station-owned side has to justify the absence rather than merely have
-		// one, which is what keeps "no floor" from drifting back into meaning
-		// "nobody built one yet".
+		// The owner decides whether a floor is owed or forbidden: every wait Core
+		// owns has a floor, and a station wait has none (a periodic release would
+		// drive a robot into a cell somebody is working in); the station side
+		// justifies the absence, so "no floor" cannot mean "nobody built one".
 		switch p.owner {
 		case OwnerCore:
 			if p.floor == "" {
@@ -184,18 +164,11 @@ func TestEveryWaitPopulationHasBothPaths(t *testing.T) {
 	}
 }
 
-// ── The status partition, raised from soakstat to the protocol level ──────
+// ── the status partition ──────────────────────────────────────────────────
 //
-// D4 partitioned the non-terminal statuses across soakstat's three stall
-// THRESHOLDS. That caught the checker's blind spot but says nothing about
-// liveness: a status can be perfectly well watched by a stall report and still
-// have nothing that ends its waits.
-//
-// This is the same technique aimed at the doctrine. Every non-terminal status is
-// classified once, and the classification says WHO ends a wait in it. A new
-// status fails the test until somebody answers that question — which is the
-// property nothing had when `faulted` slipped between three defensible
-// exclusions and blocked changeovers until a person found it.
+// Every non-terminal status is classified once, and the class says who ends
+// a wait in it; a new status fails until somebody answers that. A status can
+// be watched by a stall report and still have nothing that ends its waits.
 
 type statusWaitClass string
 
@@ -203,8 +176,8 @@ const (
 	// classCoreWait — Core owes this order a decision. These are the populations
 	// the doctrine governs, and each must map to a waitPopulations row.
 	classCoreWait statusWaitClass = "core-wait"
-	// classVendorHeld — the fleet has it. The RDS poller drives it and the stuck
-	// sweep bounds it; Core is not deciding anything.
+	// classVendorHeld: the fleet has it. The RDS poller drives it; Core is not
+	// deciding anything.
 	classVendorHeld statusWaitClass = "vendor-held"
 	// classHumanOwned — a person owes the decision. Bounded by a longer timeout,
 	// never by a lane event, and deliberately not floored on a machine cadence.
@@ -251,10 +224,10 @@ var statusWaitClasses = map[protocol.Status]struct {
 			"was before 2026-08-03"},
 }
 
-// TestEveryNonTerminalStatusIsClassifiedOnce is the PARTITION.
+// TestEveryNonTerminalStatusIsClassifiedOnce is the partition.
 //
-// MUTATION: delete the StatusStaged row — the test names it and says nothing on
-// record says who ends a wait in it, which is the state F-22 shipped in.
+// MUTATION: delete the StatusStaged row; the test names it and says nothing on
+// record says who ends a wait in it.
 func TestEveryNonTerminalStatusIsClassifiedOnce(t *testing.T) {
 	t.Parallel()
 	pops := map[WaitPopulation]bool{}
@@ -323,12 +296,9 @@ func TestCoreWaitPopulationsAreAllReachable(t *testing.T) {
 }
 
 // TestQueueCauseCollisionsAreDeclared pins the two known one-string-two-facts
-// pairs as FINDINGS rather than letting them quietly become normal.
-//
-// Both are kept on purpose (re-spelling either rewrites what existing rows in
-// the plant's orders table mean), so the guard is not "make them unique" — it is
-// "if two constants share a value, the table must say so". A future third
-// collision added silently is the failure.
+// pairs as findings. Both stay (re-spelling either rewrites what existing
+// order rows mean), so the guard is "if two constants share a value, the
+// table says so"; a third collision added silently fails.
 func TestQueueCauseCollisionsAreDeclared(t *testing.T) {
 	t.Parallel()
 	byValue := map[QueueCause][]string{}
@@ -350,34 +320,10 @@ func TestQueueCauseCollisionsAreDeclared(t *testing.T) {
 	}
 }
 
-// TestNoCauseDependsOnTheExposeBridge is the AFTER of a test that was written to
-// be deleted, and it is kept as an empty-set assertion rather than removed.
-//
-// ── WHAT IT USED TO SAY, AND WHY THAT MATTERED ───────────────────────────
-//
-// The expose bridge — PlanReshuffleUnburyOnly, lane_lock_extension.go,
-// pending_lane_extensions, and a dig's lane lock outliving its compound — could
-// only be deleted safely if no WAIT depended on it to end. That was a claim, and
-// the only way to check it was to re-read the code and believe the reader. So it
-// was written down as a list: exactly four causes referenced the bridge, and the
-// A batch's argument had to be "here is what re-covers each".
-//
-// It failed, as designed, when the notes came off — naming all four rows — and
-// this is what replaces it. The four are re-covered as follows, and each is now
-// stated on its own row rather than here:
-//
-//	lane-dig-active   ONE release path again. The transfer to the complex parent
-//	lane-held-dig     is gone with the hand-back it existed for, so
-//	lane-locked       unlockLaneForCompound covers every case.
-//	no-shuffle-slot   Frequency only, and still: the shuffle pool's burial
-//	                  exclusion reads CLAIMS now (SlotsBlockedByHardClaims)
-//	                  instead of the bridge's table. Same releaser.
-//
-// THE ASSERTION INVERTS BUT THE JOB DOES NOT. It used to catch a note going
-// missing quietly; it now catches one APPEARING. A future wait that needs a lock
-// to outlive its compound would be re-inventing the bridge, and this is where
-// that gets noticed — which is the reader test the tombstones elsewhere are
-// written against.
+// TestNoCauseDependsOnTheExposeBridge is an empty-set assertion: no
+// causeReleasers row carries a bridgeNote. A wait that needs a lane lock to
+// outlive its compound, or a dig to hand back to a parent, is re-inventing the
+// expose bridge, and this is where it is noticed.
 func TestNoCauseDependsOnTheExposeBridge(t *testing.T) {
 	t.Parallel()
 	for _, r := range causeReleasers {

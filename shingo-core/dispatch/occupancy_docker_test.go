@@ -13,19 +13,15 @@ import (
 )
 
 // TestStepOccupancy_GateAndSlotClaimAgree is the drift pin on binsAtStep's
-// callers. The destination gate and the slot claim judge the same staging node
-// for the same plan, one before the reserve and one after it, and they must
-// give the same answer: a plan the gate lets through and the claim then refuses
-// holds a partial set for ever, and a plan the gate refuses that the claim would
-// have taken never gets asked.
+// callers: the destination gate and the slot claim judge the same staging node
+// for the same plan, one before the reserve and one after, and give the same
+// answer, in the world the claim sees (the plan's own reserve has run). A plan
+// the gate passes and the claim refuses holds a partial set forever.
 //
-// The world in each case is the one the claim sees — the plan's own reserve has
-// run — and the gate is asked of that same world.
-//
-// MUTATIONS: put the steps-only guard back in the gate ("an earlier step picks up
-// here") — "another order holds the kept bin" then passes the gate and is refused
-// at the claim. Put the plain NOT EXISTS back in ClaimSlotTx — "the plan's own
-// bin" passes the gate and is refused at the claim.
+// MUTATION: put the steps-only guard ("an earlier step picks up here") back in
+// the gate; "another order holds the kept bin" passes the gate and is refused.
+// MUTATION: put the plain NOT EXISTS back in ClaimSlotTx; "the plan's own bin"
+// passes the gate and is refused.
 func TestStepOccupancy_GateAndSlotClaimAgree(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

@@ -10,16 +10,13 @@ import (
 	"testing"
 )
 
-// order_census_sites_test.go — the census widened past "who writes an order row"
-// to the other questions that need answering by the tree rather than by memory:
-// who reaches a door because a PERSON pressed something, who asks the
+// Census of the questions answered by the tree rather than by memory: who
+// reaches a door because a person pressed something, who asks the
 // dropoff-capacity gate, who calls the fleet's CreateOrder without writing an
-// order row at all, who writes the block record and appends to the fleet, and
-// who builds an order's blocks.
-//
-// Each is pinned as a set of (file, enclosing function) sites, found by
-// parsing, not by grep — a grep counts a comment that names the call, and a
-// line number moves with every edit above it.
+// order row, who writes the block record and appends to the fleet, and who
+// builds an order's blocks. Each is pinned as a set of (file, enclosing
+// function) sites found by parsing: a grep counts a comment that names the
+// call, and a line number moves with every edit above it.
 
 // callSites returns "file:Func" for every call in sources whose selector or
 // function name is one of names. A call outside any function (a package-level
@@ -132,18 +129,13 @@ func sameSites(t *testing.T, what string, got []string, want map[string]string, 
 	}
 }
 
-// TestCensus_PersonDoors pins every Core UI handler through which a PERSON
-// brings an order into existence, and which door each one reaches.
-//
-// The door census above names the doors by what they are; this names who can
-// open them from Core's own pages. Every one of these reaches a door the census
-// already counts — none writes a row of its own — and that is the property
-// pinned: a new page that creates orders has to arrive here and say which door
-// it is, so the planner phase inherits the complete caller list for each door.
-//
-// The test-order pages that PUBLISH onto the bus reach the wire intake door
-// through messaging.CoreHandler, exactly as an Edge would; they are listed by
-// the helper that publishes.
+// TestCensus_PersonDoors pins every Core UI handler through which a person
+// brings an order into existence, and the door each reaches. Each reaches a
+// door the door census counts (none writes a row of its own), so a new page
+// that creates orders has to arrive here and say which door it is. The
+// test-order pages that publish onto the bus reach the wire intake door
+// through messaging.CoreHandler, as an Edge would; they are listed by the
+// helper that publishes.
 func TestCensus_PersonDoors(t *testing.T) {
 	t.Parallel()
 	www := only(scanCoreSources(t), "www/")
@@ -166,18 +158,13 @@ func TestCensus_PersonDoors(t *testing.T) {
 }
 
 // TestCensus_DropoffCapacityGateSites pins every place that asks the
-// dropoff-capacity gate, directly or through its in-flight count.
-//
-// The gate's count reads HOLDERS, not statuses (orders.InFlightForDropoffSQL:
-// an order counts when it hard-claims a bin bound for the node). So every site
-// below changes behaviour the moment what an order holds while it waits changes
-// — which is exactly what the one-step acquire does. The list is the blast
-// radius of that ruling, written down before it lands.
-//
-// The typed door (CheckDropoffCapacityForType) is the gate's body, in
-// dispatch/plan since B2 (plan.DropoffCapacityForType); its one caller outside
-// the gate is the cancel-return's loader chooser, which knows the carried bin's
-// type.
+// dropoff-capacity gate, directly or through its in-flight count. The count
+// reads holders, not statuses (orders.InFlightForDropoffSQL: an order counts
+// when it hard-claims a bin bound for the node), so every site below changes
+// behaviour when what a waiting order holds changes. The typed door
+// (CheckDropoffCapacityForType) is the gate's body (plan.DropoffCapacityForType);
+// its one caller outside the gate is the cancel-return's loader chooser, which
+// knows the carried bin's type.
 func TestCensus_DropoffCapacityGateSites(t *testing.T) {
 	t.Parallel()
 	got := callSites(t, scanCoreSources(t), "CheckDropoffCapacity", "DropoffCapacity", "DropoffCapacityForType", "CheckDropoffCapacityForType",

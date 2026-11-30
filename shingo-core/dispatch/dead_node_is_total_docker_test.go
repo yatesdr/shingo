@@ -18,40 +18,16 @@ import (
 	"shingocore/store/sourceability"
 )
 
-// dead_node_is_total_docker_test.go — "a switched-off node is dead" as a
-// property of the whole system rather than of whichever reader remembered it.
-//
-// THE RULING (2026-09-19): a switched-off node is dead to automation — no
-// sourcing, no parking, no digging, no delivering, no counting. Only an
-// engineer touches a bin standing there. And DISABLE IS LANE-GRAIN: one switch
-// for a lane and everything under it; nobody can switch off slot 2 of 3.
-//
-// THE PARTS THAT DID NOT HONOUR IT, each pinned below:
-//
-//	(a) disabling a LANE left every slot under it reading enabled=true — the
-//	    toggle was a single-row UPDATE with no cascade, so the lane was off and
-//	    nothing under it was.
-//	(b) the node editor would switch off one slot inside a lane, producing a
-//	    mixed lane the geometry readers and the enabled readers describe
-//	    differently.
-//	(d) findStoreSlot offered a disabled slot as a delivery candidate, so
-//	    automation delivered INTO a dead node.
-//	(e) lineUOPByNode counted stock at a dead node, so a line read as supplied
-//	    by material no automation will ever fetch.
-//	(c) planUnbury emitted an unconditional StepUnbury per blocker, so a dig
-//	    planned a ROBOT lifting a bin off a dead node.
-//
-// ── WHAT DELIBERATELY DOES NOT MOVE ───────────────────────────────────────
-//
-// THE CORRIDOR GEOMETRY. helpers.LaneBlockerPredicate answers "is something
-// physically in front of the target", and a disabled slot with a bin in it is
-// still physically in the way. It is NOT gated on enabled, and
-// TestDeadNode_ReachabilityIsPhysicalNotConfigured below is the assertion that
-// it stays that way: that answer feeds helpers.ReachableSQL —
-// bins.AccessibleEmptyOrder, carried_bin_slots, findStoreSlot — every one of
-// which needs the physical truth. A walled lane reading as reachable is worse
-// than the bug it would be fixing, so the corridor keeps describing itself
-// honestly and the PLANNER declines the job (c).
+// A switched-off node is dead to automation: no sourcing, no parking, no
+// digging, no delivering, no counting; only an engineer touches a bin there.
+// Disable is lane-grain: one switch for a lane and everything under it. Each
+// reader is pinned below: (a) disabling a lane disables its slots, (b) one slot
+// cannot be switched off, (c) a dig is refused when a blocker stands on a dead
+// node, (d) findStoreSlot skips a disabled slot, (e) lineUOPByNode does not
+// count stock at a dead node. The corridor geometry does not move: a disabled
+// slot with a bin in it still walls the lane
+// (TestDeadNode_ReachabilityIsPhysicalNotConfigured), and the planner declines
+// the job (c).
 
 // deadNodeLane is a group with one lane of three slots, packed so that slot 2
 // blocks slot 3: the shape every case below varies one flag on.
@@ -265,9 +241,9 @@ func TestDeadNode_DigIsRefusedWhenABlockerStandsOnADeadNode(t *testing.T) {
 	t.Parallel()
 	f := setupDeadNodeLane(t)
 
-	// The shape the brief named: a disabled mid-slot holding a bin, with a live
-	// target behind it. Written under the grain because the editor can no longer
-	// produce it — this is the legacy row the refusal is belt-and-braces for.
+	// A disabled mid-slot holding a bin, with a live target behind it, written
+	// under the grain because the editor cannot produce it: the legacy row the
+	// refusal guards.
 	blocker := f.putBin(t, f.slots[1], "DEAD-BLOCKER")
 	target := f.putBin(t, f.slots[2], "DEAD-TARGET")
 	_, err := f.db.DB.Exec(`UPDATE nodes SET enabled=false WHERE id=$1`, f.slots[1].ID)
@@ -295,14 +271,11 @@ func TestDeadNode_DigIsRefusedWhenABlockerStandsOnADeadNode(t *testing.T) {
 	}
 }
 
-// TestDeadNode_ReachabilityIsPhysicalNotConfigured is the assertion that the
-// corridor geometry did NOT move, and it is as load-bearing as the five fixes.
-//
-// An occupied slot walls the lane whether or not it is switched on. If this
-// ever goes red because `enabled` was added to helpers.LaneBlockerPredicate,
-// the consequence is not a stricter dig — it is bins.AccessibleEmptyOrder,
-// carried_bin_slots and findStoreSlot all reading a physically walled lane as
-// reachable, and routing robots into it.
+// TestDeadNode_ReachabilityIsPhysicalNotConfigured: an occupied slot walls the
+// lane whether or not it is switched on, so helpers.LaneBlockerPredicate is
+// not gated on enabled. It feeds helpers.ReachableSQL (bins.AccessibleEmptyOrder,
+// carried_bin_slots, findStoreSlot), and gating it would read a physically
+// walled lane as reachable and route robots into it.
 func TestDeadNode_ReachabilityIsPhysicalNotConfigured(t *testing.T) {
 	t.Parallel()
 	f := setupDeadNodeLane(t)

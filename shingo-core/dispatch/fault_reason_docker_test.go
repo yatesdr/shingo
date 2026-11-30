@@ -1,12 +1,8 @@
 //go:build docker
 
-// fault_reason_docker_test.go — the fault's reason reaches the history row.
-//
-// Before 2026-08-22 all 730 faulted rows in a 30-day Springfield window carried
-// the identical detail "fleet state: FAILED", a NULL code, and a ref that said
-// where and had nowhere to say why. These tests pin the three rows a fault can
-// write — the fault, the recovery, and the give-up — and assert what each one
-// records about itself.
+// fault_reason_docker_test.go: the fault's reason reaches the history row.
+// These tests pin the three rows a fault can write (the fault, the recovery,
+// and the give-up) and assert what each records about itself.
 
 package dispatch
 
@@ -91,9 +87,8 @@ func TestMarkFaulted_EmptyRefStillDefaultsToTheOrdersOwnNode(t *testing.T) {
 	}
 }
 
-// The recovery row says it recovered, and says what it recovered from. 706 of
-// 730 faults end here and every one of them used to write the same row an
-// order that was never in trouble writes.
+// The recovery row says it recovered, and what it recovered from, unlike the
+// row an order that was never in trouble writes.
 func TestMarkFaultedRecovered_RowSaysRecoveredAndCarriesTheFaultsRef(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

@@ -16,28 +16,13 @@ import (
 	"shingocore/store/reservations"
 )
 
-// store_burst_docker_test.go — catalog row 4.5: five stores arrive at a group
-// while one of its lanes is being dug.
-//
-// The two halves are each pinned once, in isolation and one bin at a time.
-// Selection diverting off a dug lane is
-// binresolver/group_resolver_dig_divert_test.go, against a FAKE store with no
-// database and no reservations. A single already-resolved store re-aiming is
-// TestStoreRedirect_DugLaneWithAFreeSibling_ReSelects. Neither has ever seen more
-// than one store, and one store cannot exhibit the thing a burst is about: the
-// second store must not be handed the slot the first one just took, and the
-// exhaustion boundary — where diverting stops being possible — is only reachable
-// with enough of them to fill the sibling.
-//
-// The sibling here also carries a MARK, which is the composition the audit found
-// missing: an order that diverts still has to get INTO the lane it diverted to,
-// and on a marked lane that is a second decision made by different code at a
-// different moment. Divert-then-gate had no coverage at all.
-//
-// "NONE PARK BEHIND THE EXCAVATION NEEDLESSLY" is asserted as the negative it is
-// stated as, and the word needlessly is load-bearing: the sixth store parks, and
-// must, because by then there is genuinely nowhere else. A test that only asserted
-// "nobody parks" would be asserting a bug.
+// Five stores arrive at a group while one of its lanes is being dug. Selection
+// diverting off a dug lane (binresolver/group_resolver_dig_divert_test.go) and
+// one resolved store re-aiming (TestStoreRedirect_DugLaneWithAFreeSibling_ReSelects)
+// are pinned one store at a time; a burst adds that the second store is not
+// handed the slot the first just took, and an exhaustion boundary. The sibling
+// carries a mark, so a diverted order still has to get into its new lane past
+// the gate. The sixth store parks, as it must: nowhere else is left.
 
 // storeBurstGroup builds a group with a lane a dig will take and one MARKED
 // sibling of the same depth:
@@ -98,26 +83,16 @@ func laneOf(t *testing.T, db *store.DB, nodeName string) *nodes.Node {
 	return lane
 }
 
-// TestStoreBurst_FiveAtOneDugLane_DivertToDistinctSlots is the burst, and the
-// distinctness is the half a single-order test cannot reach.
+// TestStoreBurst_FiveAtOneDugLane_DivertToDistinctSlots: five stores queued
+// with concrete destinations in one lane; a dig takes that lane; each
+// re-enters through the scanner's door and comes out aimed at a different slot
+// in the sibling.
 //
-// Five stores queued behind inventory with concrete destinations in one lane. A
-// dig takes that lane. Every one of them re-enters through the door the scanner
-// uses on every dispatch attempt, and they must come out aimed at five DIFFERENT
-// slots in the sibling — a re-selection that is correct for one order and hands
-// the same slot to all five would pass
-// TestStoreRedirect_DugLaneWithAFreeSibling_ReSelects exactly as it stands.
-//
-// MUTATION 1 (verified): delete the redirectStoreOffDugLane call from
-// ReserveStorageDropoff (store_slot.go). All five keep destinations inside the dug
-// lane and the "still aimed into the excavation" assertion fires.
-//
-// MUTATION 2 (verified): make resolveStoreLKND call ListChildNodes instead of
-// ListChildNodesUnlocked (binresolver/group_resolver.go) — the same mutation the
-// binresolver unit tests use, reached here through the whole database path
-// instead of a fake store. The re-selection offers the dug lane back and the same
-// assertion fires. Two mutations, one assertion, because the divert has two
-// mechanisms in series and either one alone parks the burst.
+// MUTATION: delete the redirectStoreOffDugLane call from ReserveStorageDropoff;
+// the "still aimed into the excavation" assertion fires.
+// MUTATION: make resolveStoreLKND call ListChildNodes instead of
+// ListChildNodesUnlocked; the re-selection offers the dug lane and the same
+// assertion fires (the divert has two mechanisms in series).
 func TestStoreBurst_FiveAtOneDugLane_DivertToDistinctSlots(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -131,9 +106,8 @@ func TestStoreBurst_FiveAtOneDugLane_DivertToDistinctSlots(t *testing.T) {
 		flock = append(flock, parkedStore(t, db, d, fmt.Sprintf("sb-%d", i), dugSlots[i], bin.ID))
 	}
 
-	// The dig arrives after every destination was chosen. That ordering IS the
-	// case: a store choosing now would never pick this lane, because the candidate
-	// read filters dig-held lanes out in SQL.
+	// The dig arrives after every destination was chosen: a store choosing now
+	// would never pick this lane (the candidate read filters dig-held lanes).
 	digger := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "sb-digger" })
 	if !d.laneLock.TryLock(laneDug.ID, digger.ID) {
 		t.Fatal("TryLock on a free lane must succeed")
@@ -162,9 +136,8 @@ func TestStoreBurst_FiveAtOneDugLane_DivertToDistinctSlots(t *testing.T) {
 		}
 		seen[after.DeliveryNode] = int64(i)
 
-		// The hold follows the destination. A hold left on the abandoned slot is a
-		// slot nobody else in this burst can use — with five in flight that is the
-		// difference between the sibling absorbing the burst and jamming halfway.
+		// The hold follows the destination: a hold left on the abandoned slot is a
+		// slot nobody else in the burst can use.
 		dest, err := db.GetNodeByDotName(after.DeliveryNode)
 		testutil.MustNoErr(t, err, "resolve the new destination")
 		if !holdsSlot(t, db, after.ID, dest.ID) {
@@ -173,9 +146,8 @@ func TestStoreBurst_FiveAtOneDugLane_DivertToDistinctSlots(t *testing.T) {
 		if holdsSlot(t, db, after.ID, dugSlots[i].ID) {
 			t.Errorf("store %d still holds its abandoned slot %s", i, dugSlots[i].Name)
 		}
-		// And the BIN hold is untouched — the scope guard. A destination
-		// re-selection that dropped it would send the order back to a finder that
-		// excludes pending-reserved bins owner-blind.
+		// And the bin hold is untouched: the finders exclude pending-reserved bins
+		// owner-blind, so dropping it would send the order back to double-source.
 		if testdb.OnlyCart(t, after) == nil || !holdsBin(t, db, after.ID, *testdb.OnlyCart(t, after)) {
 			t.Errorf("store %d lost the hold on the material it was already carrying", i)
 		}
@@ -184,10 +156,9 @@ func TestStoreBurst_FiveAtOneDugLane_DivertToDistinctSlots(t *testing.T) {
 		t.Fatalf("the burst landed on %d distinct slots, want %d", len(seen), burst)
 	}
 
-	// ── AND THE SIXTH ONE PARKS, BECAUSE BY NOW IT MUST ───────────────────────
-	// The sibling is full. "None park behind the excavation NEEDLESSLY" is the
-	// ruling; this is the needful case, and it must park under the SHAPE that
-	// already exists rather than half-re-aimed.
+	// ── and the sixth one parks, because by now it must ──────────────────────
+	// The sibling is full: this is the needful park, under the existing shape,
+	// not half re-aimed.
 	extraBin := createTestBinAtNode(t, db, bp.Code, grp.ID, "SB-BIN-EXTRA")
 	extra := parkedStore(t, db, d, "sb-extra", dugSlots[0], extraBin.ID)
 	extraErr := d.ReserveStorageDropoff(extra).Err
@@ -208,25 +179,15 @@ func TestStoreBurst_FiveAtOneDugLane_DivertToDistinctSlots(t *testing.T) {
 	}
 }
 
-// TestStoreBurst_DivertedOntoAMarkedLane_StagesInsteadOfParking is the
-// composition: the burst diverts, and then meets a gate.
+// TestStoreBurst_DivertedOntoAMarkedLane_StagesInsteadOfParking: the divert
+// answers where and the mark answers when; every one of the five is sent (a
+// robot per store, each dwelling at the mark) and exactly one is let into the
+// corridor. A system that parks four pre-dispatch also has one inside, and has
+// put the lane's congestion back on the press.
 //
-// The divert answers WHERE. The mark answers WHEN, at a different moment and in
-// different code, and the two had never been asked in sequence. What the
-// composition has to produce is the gate's whole premise applied to a diverted
-// order: every one of the five is SENT — a robot per store, all of them doing
-// their pre-lane work and then dwelling at the mark — and exactly one is let into
-// the corridor. Neither "all five sent" nor "one inside" is interesting alone; a
-// system that parks four of them pre-dispatch also has one inside, and it has put
-// the lane's congestion back on the press.
-//
-// MUTATION (verified): delete the entryWhenGated arm from admitLane — the
-// `if s.skip.entryWhenGated` early return (admission.go). Store 1 is
-// then refused at DISPATCH with lane-occupied — parked whole, its pre-lane work
-// never sent — and the "refused at DISPATCH on a MARKED lane" assertion fires on
-// the second store of the burst. One store could never show this: the first one is
-// admitted either way, so the arm is only reachable with a second in the same
-// lane.
+// MUTATION: delete the `if s.skip.entryWhenGated` early return from admitLane;
+// the second store is refused at dispatch and the "refused at DISPATCH on a
+// MARKED lane" assertion fires.
 func TestStoreBurst_DivertedOntoAMarkedLane_StagesInsteadOfParking(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -273,7 +234,7 @@ func TestStoreBurst_DivertedOntoAMarkedLane_StagesInsteadOfParking(t *testing.T)
 		}
 	}
 
-	// EVERY ONE OF THEM WAS SENT.
+	// Every one of them was sent.
 	if got := len(backend.CreateRequests()); got != burst {
 		t.Fatalf("%d fleet creates for %d stores — the ones missing never left the press, which is the "+
 			"outcome the mark exists to prevent", got, burst)
@@ -285,8 +246,8 @@ func TestStoreBurst_DivertedOntoAMarkedLane_StagesInsteadOfParking(t *testing.T)
 		}
 	}
 
-	// AND EXACTLY ONE IS INSIDE. The valve was open for the first and shut behind
-	// it; the other four are dwelling at the mark, still theirs to release.
+	// And exactly one is inside: the valve was open for the first and shut
+	// behind it; the other four dwell at the mark.
 	if got := len(backend.ReleaseCalls()); got != 1 {
 		t.Fatalf("%d tails appended, want exactly 1 — one entry per lane-clear is what single-file "+
 			"means, and it is the assertion five concurrent stores exist to make", got)
@@ -304,9 +265,9 @@ func TestStoreBurst_DivertedOntoAMarkedLane_StagesInsteadOfParking(t *testing.T)
 	}
 	inside := occ[0]
 
-	// ── ONE TAIL PER LANE-CLEAR, NOT ONE PER EVENT ────────────────────────────
-	// The evaluator runs on every lane-clearing event, and a burst is precisely
-	// where "it fired again" and "somebody left" get confused.
+	// ── one tail per lane-clear, not one per event ─────────────────────────────
+	// The evaluator runs on every lane-clearing event, and a burst is where "it
+	// fired again" and "somebody left" get confused.
 	for range 3 {
 		d.EvaluateLaneReleases(laneMark.ID)
 	}
@@ -315,12 +276,10 @@ func TestStoreBurst_DivertedOntoAMarkedLane_StagesInsteadOfParking(t *testing.T)
 			"into an occupied corridor", got)
 	}
 
-	// The one inside PLACES ITS BIN and leaves, which is two facts and not one.
-	// Occupancy says "a robot is in the corridor"; the inbound mouth row says "a bin
-	// is still owed to this slot", and the depth tiers read the second — a deeper
-	// store that has not placed holds its place, or a shallower one would wall it.
-	// Both are released on the dropoff block's completion (wiring_block_completed),
-	// and releasing only one here would leave the burst correctly stalled.
+	// The one inside places its bin and leaves, two facts: occupancy (a robot
+	// in the corridor) and the inbound mouth row (a bin still owed to the slot,
+	// which the depth tiers read). Both are released on the dropoff block's
+	// completion (wiring_block_completed).
 	placer, err := db.GetOrder(inside)
 	testutil.MustNoErr(t, err, "reload the order inside the lane")
 	placed, err := db.GetNodeByDotName(placer.DeliveryNode)
@@ -340,8 +299,8 @@ func TestStoreBurst_DivertedOntoAMarkedLane_StagesInsteadOfParking(t *testing.T)
 		t.Errorf("%d orders still gate-staged, want %d — exactly one more should have gone in", staged, burst-2)
 	}
 
-	// AND NOBODY EVER AIMED INTO THE EXCAVATION. The negative, stated last because
-	// it is the one the row asks for and the one an end-state check would miss.
+	// And nobody ever aimed into the excavation, the negative an end-state check
+	// would miss.
 	for i, o := range flock {
 		after, err := db.GetOrder(o.ID)
 		testutil.MustNoErr(t, err, "reload store")

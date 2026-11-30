@@ -77,7 +77,7 @@ func prResolved(steps ...protocol.ComplexOrderStep) []resolvedStep {
 }
 
 // prLegRow inserts one leg of a coordinated pair as intake leaves it: born
-// `pending` (C1), coordinated, naming its partner. Used where the pass, not intake,
+// `pending`, coordinated, naming its partner. Used where the pass, not intake,
 // has to be what meets the condition under test.
 func prLegRow(t *testing.T, db *store.DB, uuid, sibling, processNode, deliveryNode, sourceNode, payload string,
 	steps []resolvedStep) *orders.Order {
@@ -157,18 +157,17 @@ func prAssertHoldsNothing(t *testing.T, db *store.DB, o *orders.Order, when stri
 			"stay available to the pair whose completion would free what this one waits on",
 			when, o.ID, o.EdgeUUID, c, r, l)
 	}
-	// AND IT NAMES NOTHING. orders.bin_id is the pointer half of the same book: a
-	// leg that gave its claim back but still names the bin disagrees with itself,
-	// and every reader of the pointer between this pass and the next is told the
-	// order holds a bin somebody else may already have taken.
+	// And it names nothing: orders.bin_id is the pointer half of the same book,
+	// and a leg that gave its claim back but still names the bin tells every
+	// reader it holds a bin somebody else may have taken.
 	if fresh := prReload(t, db, o.ID); testdb.OnlyCart(t, fresh) != nil {
 		t.Errorf("%s: order %d (%s) released its holds but still points at bin %d — a hold released without "+
 			"its pointer", when, o.ID, o.EdgeUUID, *testdb.OnlyCart(t, fresh))
 	}
 }
 
-// prDigRow reports whether owner holds a mode='dig' mouth row on the lane — the
-// row a §R.91 dig takes in its demand's own name.
+// prDigRow reports whether owner holds a mode='dig' mouth row on the lane, the
+// row a demand's own dig takes in its name.
 func prDigRow(t *testing.T, db *store.DB, laneID, owner int64) bool {
 	t.Helper()
 	hs, err := reservations.ActiveMouthRows(db.DB, laneID)

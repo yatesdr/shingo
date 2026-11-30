@@ -89,7 +89,7 @@ func handRefusedOnClaim(err error) bool {
 	return errors.As(err, &hr) && hr.Cause == CauseClaimFailed
 }
 
-// ── THE #1 LANDMINE: reconcile keeps the order's own held bins ────────────────
+// ── reconcile keeps the order's own held bins ─────────────────────────────────
 
 // TestReserveReconcileKeepsOwnHolds pins the reconcile against the per-bin
 // unique-index landmine: an order holding bin A must NOT report A missing when it
@@ -217,10 +217,8 @@ func TestPartialHoldRetriesToComplete(t *testing.T) {
 // TestConfirmZeroRowsSurfacesClaimFailed pins that the hand never claims without
 // a reservation: if the pending hold vanished (TTL-reaped) between reserve and
 // the hand, the hand is refused on claim_failed and the bin stays unclaimed; the
-// next reserve and hand take it. (Its rider (a), a second confirm of a bin this
-// order already claimed, went with confirmComplexPlan: the hand opens the
-// order's ask in the same transaction, so a dispatched order is never handed
-// twice.)
+// next reserve and hand take it. The hand opens the order's ask in the same
+// transaction, so a dispatched order is never handed twice.
 func TestConfirmZeroRowsSurfacesClaimFailed(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -263,18 +261,15 @@ func TestConfirmZeroRowsSurfacesClaimFailed(t *testing.T) {
 	}
 }
 
-// TestConfirmHealsClaimedButPendingBin is the wedge pin. It reproduces the
-// exact half-state a transient DB error / core restart leaves between the two
-// separate writes ConfirmClaim used to make — the hard claim COMMITTED but the
-// reservation confirm NOT run — and asserts the next hand HEALS it instead of
-// wedging codeClaimFailed forever (the hand's claim is owner-idempotent).
+// TestConfirmHealsClaimedButPendingBin: a bin hard-claimed by the order while
+// its reservation is still pending (a claim committed, its confirm not run) is
+// healed by the next hand, pending to confirmed, because the hand's claim is
+// owner-idempotent and claim and confirm run in one transaction.
 //
-// Pre-fix mechanism: bin is claimed_by=order with the reservation still pending;
-// reconcile matches it (confirmed:false), the alreadyOurs skip was gated on
-// rp.confirmed so it fell through to ConfirmClaim → bins.Claim required
-// claimed_by IS NULL → 0 rows → claim_failed → requeue, every tick, forever (the
-// owner-liveness reaper never fires: the order is live in `sourcing`). Fixed by the
-// owner-idempotent claim CAS + claim/confirm-in-one-tx + the honest claimed-by-us skip.
+// Scar: the claim CAS once required claimed_by IS NULL, so this half-state, left
+// by a transient error or a restart between two writes, refused on claim_failed
+// and requeued every tick; the order stayed live in `sourcing`, so no
+// owner-liveness reaper ever fired.
 func TestConfirmHealsClaimedButPendingBin(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -326,13 +321,12 @@ func TestConfirmHealsClaimedButPendingBin(t *testing.T) {
 	}
 }
 
-// TestConfirmPartialFailureConverges pins the multi-bin confirm (indigo-shrike
-// §4.1). A complex order with three needs takes its hand, and a failure on #2
-// (its pending reservation reaped, the seatbelt's 0-rows path) refuses the whole
-// hand, #1's claim rolled back with it; the next tick re-reserves the reaped need
-// and converges — every bin claimed by the order exactly once, every reservation
-// confirmed, no stray reservations, order.BinID + order_bins correct, nothing
-// double-claimed.
+// TestConfirmPartialFailureConverges pins the multi-bin confirm: a complex
+// order with three needs takes its hand, and a failure on #2 (its pending
+// reservation reaped, the 0-rows path) refuses the whole hand, #1's claim
+// rolled back with it; the next tick re-reserves the reaped need and converges:
+// every bin claimed once, every reservation confirmed, no strays, order.BinID
+// and order_bins correct.
 func TestConfirmPartialFailureConverges(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -445,20 +439,15 @@ func TestReserveMootWhenAllSourcesEmpty(t *testing.T) {
 }
 
 // TestReserveFillerLegWithEmptySourceHoldsNotMoot is the other side of the moot
-// boundary, and the one Hopkinsville fell through on 2026-07-22.
+// boundary: a leg that places a bin on the line (a press-index R2, a two_robot
+// supply) reads like a moot evac at the reserve (nothing reserved, source
+// empty) but means the opposite. The evac's source is empty because its bin is
+// gone; the filler's because the replacement is not staged yet, which is
+// demand. It holds. Filler or evac is read from the steps (legPlacesLineBin).
 //
-// A leg that PLACES a bin on the line (a press-index R2, a two_robot supply) reads
-// IDENTICALLY to a moot evac at the reserve — nothing reserved, source node
-// genuinely empty — but it means the opposite. The evac's source is empty because
-// the bin it came to remove is gone, so the work is void. The filler's source is
-// empty because the replacement has not been STAGED there yet, which is demand,
-// and demand is operator-driven and never evaporates.
-//
-// Skipping it deleted the order ~5ms after creation and took its evac sibling down
-// with it via the swap cascade, leaving nothing on the board to explain why. Worse,
-// it was shape-dependent: a GROUP source falls to SourceFinder and queues
-// (waiting_for_material), so only a CONCRETE source — which is exactly what every
-// press-index and paired-position swap uses — could never wait for material.
+// Scar: at Hopkinsville the skip deleted the order ~5 ms after creation and
+// took its evac sibling down through the swap cascade. Only a concrete source
+// could hit it, which is what every press-index and paired-position swap uses.
 func TestReserveFillerLegWithEmptySourceHoldsNotMoot(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -488,18 +477,14 @@ func TestReserveFillerLegWithEmptySourceHoldsNotMoot(t *testing.T) {
 }
 
 // TestReservePresentButTakenHoldsNotMoot pins the moot/hold boundary: the
-// moot-skip route fires ONLY when every unmet need is a concrete node verified
-// genuinely EMPTY. A node that HOLDS a bin claimed by ANOTHER order is present-but-
-// taken — sourceable once that order finishes — so the reserve HOLDS and retries
-// (operator-driven demand, never aged out), never skips the changeover as moot.
-// This is the exact contrast to TestReserveMootWhenAllSourcesEmpty (empty node → moot).
-//
-// The sibling hold case — a group/NGRP-scoped need that can't resolve (a momentarily-
-// empty supermarket) — is structurally UNREACHABLE at the reserve: reResolveComplexStepsFor
-// runs first (prepareComplexSteps, complex_dispatch.go) and returns on ResolutionCapacity
-// BEFORE reserveComplexPlan (through reserveComplexSources, which runs after it),
-// so the reserve only ever sees concrete nodes. Pinning (a) alone covers the reserve's
-// moot boundary; (b) is pinned upstream by the NGRP re-resolve path.
+// moot-skip fires only when every unmet need is a concrete node verified empty.
+// A node holding a bin another order claimed is present-but-taken, sourceable
+// once that order finishes, so the reserve holds and retries; contrast
+// TestReserveMootWhenAllSourcesEmpty. A group-scoped need that cannot resolve
+// never reaches the reserve: reResolveComplexStepsFor runs first
+// (prepareComplexSteps, complex_dispatch.go) and returns on ResolutionCapacity
+// before reserveComplexPlan (reserveComplexSources runs after it), so the
+// reserve only ever sees concrete nodes.
 func TestReservePresentButTakenHoldsNotMoot(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -572,16 +557,13 @@ func TestStagingRegrabsNotTreatedAsMissing(t *testing.T) {
 	}
 }
 
-// ── the reconcile wire (the split-brain fix) ─────────────────────────
+// ── the reconcile wire ────────────────────────────────────────────────
 
-// TestComplexHoldingSlotsAsReservationsAcrossTicks is the split-brain PIN. An
-// incomplete complex order (its source bin not yet available) holds its destination
-// slot as a revocable RESERVATION while it waits pre-dispatch — NOT as a hard
-// nodes.claimed_by. Before the slot substrate the hard-claim slot loop set
-// nodes.claimed_by at dispatch
-// even while the order held bins only as reservations across ticks: bins soft, slots
-// hard — the split-brain. Now both halves are reservations until the complete set
-// confirms together.
+// TestComplexHoldingSlotsAsReservationsAcrossTicks: an incomplete complex order
+// (its source bin not yet available) holds its destination slot as a revocable
+// reservation while it waits before dispatch, not as a hard nodes.claimed_by,
+// so bins and slots are both reservations until the complete set confirms
+// together.
 func TestComplexHoldingSlotsAsReservationsAcrossTicks(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -610,13 +592,13 @@ func TestComplexHoldingSlotsAsReservationsAcrossTicks(t *testing.T) {
 	}
 	order := mkComplexOrder(t, db, "split-brain-1", src.Name, src.Name, slot.Name, bp.Code, steps)
 
-	// Dispatch: the slot reserve completes, the bin reserve is incomplete (empty
-	// source) → the order HOLDS (`pending` here; no scanner parks it, C1).
+	// Dispatch: the slot reserve completes, the bin reserve is incomplete
+	// (taken source), so the order holds (`pending`; no scanner parks it here).
 	if derr := d.DispatchPreparedComplex(order); derr == nil {
 		t.Fatal("order dispatched; expected a hold (bin source empty)")
 	}
 
-	// THE PIN: the slot is held as a RESERVATION, not a hard claim, while waiting.
+	// The slot is held as a reservation, not a hard claim, while waiting.
 	slotN, _ := db.GetNode(slot.ID)
 	if slotN.ClaimedBy != nil {
 		t.Fatalf("slot claimed_by=%d while acquiring — the split-brain: an incomplete order must hold slots as RESERVATIONS, not hard nodes.claimed_by", *slotN.ClaimedBy)
@@ -636,35 +618,14 @@ func TestComplexHoldingSlotsAsReservationsAcrossTicks(t *testing.T) {
 	}
 }
 
-// TestDeclaredStagingDropoffIsReserved is the staging-declaration fix, both
-// directions.
+// TestDeclaredStagingDropoffIsReserved: a staging dropoff the plan declares
+// (ExclusiveSlot) is reserved like a storage dropoff; undeclared, it is not. A
+// staging node is a station with no parent, which isStorageDropoff never
+// reaches, and Core cannot tell a staging station from a line (the staging
+// designation lives in the Edge's cell config); gating lines re-creates a
+// deadlock, so the author declares it. The arms differ only in the flag.
 //
-// ── THE DEFECT ────────────────────────────────────────────────────────────
-//
-// slotNeedsOver (now slotNeedsOver) gated on a storage predicate that bails at `ParentID == nil`.
-// A staging node is seeded as a station with NO PARENT, so it never reached the
-// LANE/NGRP test and was reserved by nothing and capacity-checked by nothing.
-// Its own docstring claimed "staging/relay included" — the predicate's
-// name and its comment both promised coverage that was not there, which is why
-// nobody re-read it.
-//
-// Reachable without an incident under it: two orders take the same node and the
-// second robot arrives to find it full. (A Springfield attribution stood here;
-// §R.112 falsified it — see protocol.ComplexOrderStep.ExclusiveSlot for the one
-// full record. This test is what holds the fix, which is the point.)
-//
-// ── WHY A DECLARATION AND NOT A WIDER PREDICATE ───────────────────────────
-//
-// Accepting every parentless station would readmit LINE nodes, and gating those
-// re-creates the deadlock 2b05dce fixed. Core cannot tell the two apart: one
-// STATION node type, an advisory plantspec Kind that is never persisted, and the
-// staging designation living in the EDGE cell config. So the author declares it.
-//
-// BOTH ARMS ARE THE POINT. The fixture is identical apart from the flag, so a
-// change that reserved every station dropoff would pass the first arm and fail
-// the second — which is the deadlock coming back.
-//
-// MUTATION (verified): drop the `!s.ExclusiveSlot &&` clause from slotNeedsOver. The
+// MUTATION: drop the `!s.ExclusiveSlot &&` clause from slotNeedsOver; the
 // declared arm stops reserving and fails.
 func TestDeclaredStagingDropoffIsReserved(t *testing.T) {
 	t.Parallel()
@@ -677,9 +638,8 @@ func TestDeclaredStagingDropoffIsReserved(t *testing.T) {
 		_, _, bp := testdb.SetupTestData(t, db)
 		d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
 
-		// A STAGING node, built the way the seeder builds one: a station with NO
-		// PARENT. That nil parent is the whole defect — the storage rule
-		// bails on it before it ever asks about LANE/NGRP.
+		// A staging node, built the way the seeder builds one: a station with no
+		// parent, which the storage rule bails on before it asks about LANE/NGRP.
 		staging := &nodes.Node{Name: tag + "-STAGING", Enabled: true}
 		testutil.MustNoErr(t, db.CreateNode(staging), "create staging node")
 		if staging.ParentID != nil {
@@ -689,9 +649,9 @@ func TestDeclaredStagingDropoffIsReserved(t *testing.T) {
 		src := &nodes.Node{Name: tag + "-SRC", Enabled: true}
 		testutil.MustNoErr(t, db.CreateNode(src), "create src")
 
-		// A bin already taken at the source, so the order HOLDS acquiring rather
-		// than completing — the slot reserve runs first and its result stays
-		// observable. Same device as TestComplexHoldingSlotsAsReservationsAcrossTicks.
+		// A bin already taken at the source, so the order holds acquiring and the
+		// slot reserve's result stays observable (as in
+		// TestComplexHoldingSlotsAsReservationsAcrossTicks).
 		takenBin := testdb.CreateBinAtNode(t, db, bp.Code, src.ID, tag+"-TAKEN")
 		other := testdb.CreateOrder(t, db)
 		testdb.ClaimBinForTest(t, db, takenBin.ID, other.ID)
@@ -730,15 +690,11 @@ func TestDeclaredStagingDropoffIsReserved(t *testing.T) {
 	})
 }
 
-// TestDeclaredStagingSlotConflictHolds is the protection itself: the reservation
-// is worth having only if the SECOND order cannot have the node.
-//
-// A staging dropoff is fixed-concrete — it carries no NGRP group, because there
-// is no group of interchangeable staging nodes to re-resolve within. So the loser
-// takes the HOLD arm rather than the revert arm (the contrast
-// TestSlotConflictRevertsToNGRP draws), and stays queued until the node frees.
-// That is the whole behaviour change: the order waits in a list instead of a
-// robot waiting in an aisle.
+// TestDeclaredStagingSlotConflictHolds: a reservation is worth having only if
+// the second order cannot have the node. A staging dropoff is fixed-concrete
+// (no NGRP group to re-resolve within), so the loser holds rather than reverts
+// (contrast TestSlotConflictRevertsToNGRP) and stays queued until the node
+// frees: the order waits in a list instead of a robot in an aisle.
 func TestDeclaredStagingSlotConflictHolds(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -766,8 +722,7 @@ func TestDeclaredStagingSlotConflictHolds(t *testing.T) {
 	second := mkComplexOrder(t, db, "conf-second", src.Name, src.Name, staging.Name, bp.Code, steps())
 	_ = d.DispatchPreparedComplex(second)
 
-	// THE PIN: exactly one holder. Two orders both believing they own the staging
-	// node is the pre-fix world with extra bookkeeping.
+	// Exactly one holder.
 	owners := 0
 	for _, id := range []int64{first.ID, second.ID} {
 		held, lerr := db.ListReservationsByOrder(id)
@@ -785,29 +740,16 @@ func TestDeclaredStagingSlotConflictHolds(t *testing.T) {
 	}
 }
 
-// TestDeclaredStagingOccupiedByABinQueues is the OTHER gate — the one that reads
-// the floor rather than the reservation table.
+// TestDeclaredStagingOccupiedByABinQueues: the slot reservation arbitrates
+// between orders and cannot see a bin standing on the node with no order behind
+// it (a manual move, a parked blocker); only CheckDropoffCapacity reads the
+// bins, so both gates run. Here the staging node is order.DeliveryNode with
+// nothing after it, which the DeliveryNode arm skips (staging is no storage
+// dropoff); the declared loop composes on what was asked (finalChecked), not on
+// which node it was, so it still checks it.
 //
-// The slot reservation arbitrates between ORDERS. It cannot see a bin that is
-// physically standing on the node with no order behind it: an operator's manual
-// move, a dig parking a blocker, anything that placed a bin outside the order
-// path. Only CheckDropoffCapacity looks at the bins. Dropping either gate leaves
-// a way to arrive at an occupied node, so both run.
-//
-// ── AND THIS FIXTURE IS THE COMPOSITION HOLE ──────────────────────────────
-//
-// The staging node here IS order.DeliveryNode — the BuildStageSteps shape (an
-// older Edge's hand-walked stage order; gone from the Edge with brief J J2),
-// pickup source then dropoff staging with nothing after it. That combination
-// slips through both arms if they are composed carelessly: the DeliveryNode arm
-// skips it (a staging node is no storage dropoff), and a declared-loop
-// that skipped nodes merely for EQUALLING DeliveryNode would skip it too. The
-// arms have to compose on what was ASKED, not on which node it was, which is why
-// the caller carries finalChecked rather than comparing names.
-//
-// MUTATION (verified): change the loop's guard to `s.Node == order.DeliveryNode`
-// without the finalChecked term. This test fails — the order dispatches onto an
-// occupied staging node.
+// MUTATION: guard the loop with `s.Node == order.DeliveryNode` without the
+// finalChecked term; the order dispatches onto an occupied staging node.
 func TestDeclaredStagingOccupiedByABinQueues(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -819,12 +761,10 @@ func TestDeclaredStagingOccupiedByABinQueues(t *testing.T) {
 	src := &nodes.Node{Name: "OCC-SRC", Enabled: true}
 	testutil.MustNoErr(t, db.CreateNode(src), "create src")
 
-	// A bin the order path knows nothing about, standing on the staging node —
-	// the manual-move / dig-blocker case. No reservation exists for it, so the
-	// slot reserve would happily hand the node out.
+	// A bin the order path knows nothing about, standing on the staging node.
+	// No reservation exists for it, so the slot reserve would hand the node out.
 	testdb.CreateBinAtNode(t, db, bp.Code, staging.ID, "OCC-SQUATTER")
-	// And a free source bin, so nothing ELSE holds this order back and a dispatch
-	// would genuinely happen if the gate let it.
+	// And a free source bin, so nothing else holds this order back.
 	testdb.CreateBinAtNode(t, db, bp.Code, src.ID, "OCC-SOURCE")
 
 	steps := []resolvedStep{
@@ -850,40 +790,16 @@ func TestDeclaredStagingOccupiedByABinQueues(t *testing.T) {
 	}
 }
 
-// TestChoreographyRefillsANodeItEmptiesItself is the keep-staged shape, and the
-// self-wedge the capacity gate would otherwise have introduced.
+// TestChoreographyRefillsANodeItEmptiesItself: a plan that empties a node and
+// refills it (the keep-staged shape: pickup staging, dropoff source, pickup
+// source, dropoff staging) dispatches, though the staging node is occupied at
+// dispatch by the bin step 1 removes. The plan is in hand, so binsAtStep counts
+// the node as it will stand at the step; a gate reading the floor as it stands
+// would park the order on a node only it would clear. The reservation still
+// happens: the exemption is about the floor, not other orders.
 //
-// ── THE SHAPE ─────────────────────────────────────────────────────────────
-//
-// BuildKeepStagedCombinedSteps (Edge):
-//
-//  1. pickup  InboundStaging   ← carries the keep-staged bin away
-//  2. dropoff InboundSource        (returns it to the market)
-//  3. pickup  InboundSource        (grabs the changeover material)
-//  4. dropoff InboundStaging   ← puts the NEW bin where the old one was
-//
-// At dispatch, before a robot has moved, the staging node IS occupied — by the
-// bin step 1 exists to remove. A capacity gate that reads the floor and stops
-// there parks the order waiting for a node that only the parked order would have
-// cleared. Nothing else ever will, so it waits forever: strictly worse than the
-// contention this whole change is about, because a collision resolves and a
-// permanent wedge does not.
-//
-// This is the 2b05dce deadlock one rung in — the clearing leg belongs to THIS
-// order rather than a sibling. The difference is that Core can see it: the plan
-// is in hand, so no declaration and no sibling link is needed to know the node
-// will be free on arrival.
-//
-// ── AND THE RESERVATION STILL HAPPENS ─────────────────────────────────────
-//
-// Asserted below, because it is the half that must NOT be relaxed. The exemption
-// is about the FLOOR (a bin standing there now), not about other ORDERS. This
-// order still takes the staging node so a second order cannot have it while the
-// choreography is mid-flight.
-//
-// MUTATION: make the gate's binsAtStep call count the node as it stands now
-// (skip nothing it takes). The order parks on dropoff-occupied and never
-// dispatches. (Verified against the step-only guard this replaced.)
+// MUTATION: make binsAtStep count the node as it stands now (skip nothing the
+// plan takes); the order parks on dropoff-occupied and never dispatches.
 func TestChoreographyRefillsANodeItEmptiesItself(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -895,10 +811,8 @@ func TestChoreographyRefillsANodeItEmptiesItself(t *testing.T) {
 	market := &nodes.Node{Name: "CHOREO-MARKET", Enabled: true}
 	testutil.MustNoErr(t, db.CreateNode(market), "create market")
 
-	// A BIN STANDING ON THE STAGING NODE at dispatch time, which step 1 takes
-	// away. This is the occupancy the naive gate trips over. (The shape was the
-	// old keep-staged combined changeover's; it is pinned here as a binsAtStep
-	// question about any plan that empties a node and refills it.)
+	// A bin standing on the staging node at dispatch, which step 1 takes away:
+	// the occupancy a floor-only gate trips over.
 	testdb.CreateBinAtNode(t, db, bp.Code, staging.ID, "CHOREO-KEPT")
 	// And the changeover material the order picks up at step 3.
 	testdb.CreateBinAtNode(t, db, bp.Code, market.ID, "CHOREO-NEW")
@@ -919,9 +833,8 @@ func TestChoreographyRefillsANodeItEmptiesItself(t *testing.T) {
 			"forever. A choreography that refills what it empties is not a conflict", err)
 	}
 
-	// THE OTHER HALF: the exemption is about the floor, not about other orders.
-	// The staging node must still be reserved, or a second order can walk into
-	// the middle of the choreography.
+	// The exemption is about the floor, not about other orders: the staging
+	// node is still reserved, or a second order can walk into the choreography.
 	held, lerr := db.ListReservationsByOrder(order.ID)
 	testutil.MustNoErr(t, lerr, "list reservations")
 	reserved := false
@@ -987,27 +900,16 @@ func TestSlotConflictRevertsToNGRP(t *testing.T) {
 	}
 }
 
-// TestEvacMismatchedPressBin_DispatchesCompleteAndSurfaces is the reworked
-// Hopkinsville 2026-07-14 pin. The original incident was a PARTIAL dispatch: a
-// two_robot_press_index R1 leg has two pickups — the spent bin on the press and a
-// fresh carrier from the market — and someone re-stamped the press bin's payload
-// (PIA16 press, bin tagged PIA15). Under a payload-filtered pickup only the market
-// bin claimed, so order.BinID fell back to that EMPTY CARRIER, Core shipped a
-// single-bin envelope, and Edge bound the empty tote to the press and drove its
-// UOP tile to 0.
+// TestEvacMismatchedPressBin_DispatchesCompleteAndSurfaces: a two_robot press
+// index R1 leg has two pickups, the spent bin on the press and a fresh carrier
+// from the market. When the press bin carries another payload, the evac binds
+// it by node regardless (an evac removes whatever is resident), so the order
+// dispatches complete with the press pickup bound to the press bin, never the
+// carrier, and the mismatch is surfaced (audit and log).
 //
-// The real invariant that damage violated is "never ship a partial / wrong-bin
-// order", NOT "never touch a mismatched bin". An evac's job is to remove whatever
-// is resident, so the removal binds the press bin BY NODE regardless of its
-// payload — which makes the order COMPLETE (both pickups bound to the RIGHT bins),
-// so there is no fallback-to-empty-carrier BinID at all. Holding on the mismatch
-// (the old behavior) was the wrong lever: it wedges forever on a benign off-style
-// leftover (SPR ALN_006) and stops the line over a mislabel a robot could finish.
-// The mismatch is instead SURFACED (audit + log) for operator follow-up.
-//
-// So this pins the new contract: the evac binds the resident bin, the order
-// dispatches complete with the press pickup bound to the PRESS bin (never the
-// carrier), and the mismatch is surfaced.
+// Scar: under a payload-filtered pickup only the market bin was claimed, so
+// order.BinID fell back to the empty carrier; Edge bound the empty tote to the
+// press and drove its UOP tile to 0 at Hopkinsville.
 func TestEvacMismatchedPressBin_DispatchesCompleteAndSurfaces(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -1037,10 +939,9 @@ func TestEvacMismatchedPressBin_DispatchesCompleteAndSurfaces(t *testing.T) {
 	}
 	order := mkComplexOrder(t, db, "pmm-1", press.Name, press.Name, lineNode.Name, bp.Code, steps)
 
-	// Drive the REAL dispatch entry point. The evac must BIND the resident
-	// off-payload press bin (remove whatever is there), so the order dispatches
-	// COMPLETE instead of shipping a 1-of-2 partial that stamps the empty market
-	// carrier as the press's bin (the original damage).
+	// Drive the real dispatch entry point. The evac binds the resident
+	// off-payload press bin, so the order dispatches complete instead of a 1-of-2
+	// partial that stamps the empty market carrier as the press's bin.
 	if derr := d.DispatchPreparedComplex(order); derr != nil {
 		t.Fatalf("DispatchPreparedComplex returned %v — an evac must bind the resident bin regardless of its payload, not wedge on a mismatch", derr)
 	}
@@ -1057,10 +958,9 @@ func TestEvacMismatchedPressBin_DispatchesCompleteAndSurfaces(t *testing.T) {
 		t.Fatalf("market bin claimed_by = %v, want evac order %d — a complete reserve claims BOTH pickups", mb.ClaimedBy, order.ID)
 	}
 
-	// THE ANTI-DAMAGE: the press pickup is bound to the PRESS bin, never the empty
-	// carrier. On the old build order.BinID fell back to the market tote, which is
-	// what drove the press UOP tile to 0. A complete bind records the right bin
-	// against the press pickup.
+	// The press pickup is bound to the press bin, never the empty carrier
+	// (order.BinID falling back to the market tote is what drove the press UOP
+	// tile to 0).
 	obs, _ := db.ListOrderBins(order.ID)
 	if len(obs) != 2 {
 		t.Fatalf("order_bins rows = %d, want 2 — a complete evac records both pickups; a 1-of-2 partial is exactly the HK damage", len(obs))
@@ -1093,21 +993,16 @@ func TestEvacMismatchedPressBin_DispatchesCompleteAndSurfaces(t *testing.T) {
 	}
 }
 
-// TestReserveHonoursTheStepsOwnPayload is the allocator half of N1-c, and it was
-// the half that did not follow the rule this file is named for.
+// TestReserveHonoursTheStepsOwnPayload is the allocator half of
+// TestResolvedStepPayload_TheStepWinsOverTheOrder: reserveComplexPlan chooses
+// the bin for a leg with the step's payload, as node resolution (plan.StepNode)
+// does. The order carries the outgoing style, right for its opening pickup;
+// the refill leg names the incoming style on the step and claims the incoming
+// bin.
 //
-// resolveStepNode has always resolved WHICH NODE a leg goes to through
-// stepPayload. reserveComplexPlan chose the BIN with order.PayloadCode directly,
-// so the two answered different questions about one step.
-//
-// On a changeover swap that is the whole difference. The order carries the FROM
-// style deliberately — its opening pickup lifts the old bin off the line, and
-// filtering that for the new payload is ALN_001 — while the refill leg names the
-// TO style on the step. Node resolution sent the refill to the slot holding the
-// incoming material; bin selection went to that slot looking for the outgoing
-// part, found the incoming one, and called it unavailable. Measured on EDGE 2:
-// the changeover sat in awaiting_material for its entire window with both
-// incoming carriers unclaimed, unlocked and unreserved in front of it.
+// Scar: bin selection once used order.PayloadCode, found the incoming bin,
+// called it unavailable, and the changeover sat in awaiting_material for its
+// whole window with both incoming carriers unclaimed in front of it.
 func TestReserveHonoursTheStepsOwnPayload(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -1152,14 +1047,12 @@ func TestReserveHonoursTheStepsOwnPayload(t *testing.T) {
 	}
 }
 
-// TestComplexDropOnAStandaloneStorNodeIsHeldAsAPlainDropThereIs is the owner's
-// decision of 2026-10-25: a complex step dropping on a standalone STOR
-// node (STOR-typed, no group parent) reserves its slot exactly as a plain
-// order's drop there does, one rule (storageDropoffOf). The plain half has held
-// since Stage 3; the complex half reserved nothing while slotNeedsOver asked the
-// narrower predicate (a LANE or NGRP parent). The complex fixture is
-// TestDeclaredStagingDropoffIsReserved's: a source bin already taken, so the
-// order holds acquiring and its slot reserve stays observable.
+// TestComplexDropOnAStandaloneStorNodeIsHeldAsAPlainDropThereIs: a complex
+// step dropping on a standalone STOR node (STOR-typed, no group parent)
+// reserves its slot exactly as a plain order's drop there does: one rule,
+// storageDropoffOf. The fixture is TestDeclaredStagingDropoffIsReserved's: a
+// source bin already taken, so the order holds acquiring and its slot reserve
+// stays observable.
 func TestComplexDropOnAStandaloneStorNodeIsHeldAsAPlainDropThereIs(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

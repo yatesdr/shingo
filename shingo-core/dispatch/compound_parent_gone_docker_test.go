@@ -13,15 +13,13 @@ import (
 	"shingocore/store/orders"
 )
 
-// A DIG IS NEVER WRITTEN UNDER A PARENT THAT IS GONE.
-//
-// The scanner plans a buried order's dig from the order row it read; a wire
-// cancel can land between that read and the compound's write. The cascade
-// (CancelOrderWithCascade) cancels the parent and then lists its children once,
-// so children written after that list are nobody's: they dispatch, claim their
-// bins and deliver for an order that no longer exists. In the sim, a cancelled
-// keep-staged refill's dig child landed the incoming part on the spot after the
-// changeover cancel had decided it, and the cell wedged.
+// A dig is never written under a parent that is gone. The scanner plans a
+// buried order's dig from the order row it read, and a wire cancel can land
+// between that read and the compound's write. The cascade
+// (CancelOrderWithCascade) cancels the parent and lists its children once, so
+// children written after that list would be nobody's and deliver for an order
+// that no longer exists. In the sim a cancelled keep-staged refill's dig child
+// landed the incoming part on the spot and the cell wedged.
 
 type parentGoneFixture struct {
 	db      *store.DB
@@ -58,8 +56,8 @@ func (f *parentGoneFixture) cancel(t *testing.T) {
 	}
 }
 
-// endWithoutCascade ends the parent through the lifecycle alone, the way the
-// operations page's terminate did before it cascaded: the legs are not touched.
+// endWithoutCascade ends the parent through the lifecycle alone, as a
+// terminate without cascade does: the legs are not touched.
 func (f *parentGoneFixture) endWithoutCascade(t *testing.T, parentID int64) {
 	t.Helper()
 	o, err := f.db.GetOrder(parentID)
@@ -113,12 +111,10 @@ func TestCompoundDig_ParentCancelledBeforeTheWrite(t *testing.T) {
 	f.cancel(t)
 	ended := testdb.RequireOrder(t, f.db, f.order.EdgeUUID)
 
-	// The first thing the pass takes for the dead parent is its lane lock, and a
-	// lane row is a reservation: its insert refuses an ended owner
-	// (reservations.OwnerLiveSQL), so the pass stops there, a layer before the
-	// compound write would refuse with ErrParentGone (the store pin below holds
-	// that one on its own). Either way it stops: nothing is written or held, and
-	// the order is neither failed nor parked.
+	// The pass's first take for the dead parent is its lane lock, a reservation
+	// whose insert refuses an ended owner (reservations.OwnerLiveSQL), a layer
+	// before the compound write's ErrParentGone (pinned by the store test below):
+	// nothing is written or held, and the order is neither failed nor parked.
 	if err := f.d.PlanBuriedReshuffle(f.order, f.buried); err == nil { // the scanner's stale row
 		t.Fatal("PlanBuriedReshuffle planned a dig for an ended order")
 	}

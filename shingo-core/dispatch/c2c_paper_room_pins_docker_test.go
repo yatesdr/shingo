@@ -15,19 +15,12 @@ import (
 	"shingocore/store/orders"
 )
 
-// c2c_paper_room_pins_docker_test.go — C2c (Lane C), P4 of DESIGN-C2c §9: rank
-// and commitment take paper room (the brief's fourth proof line).
-//
-// Ruling 2: between plan and release a planned drop holds one unit of room in
-// its group, as paper — a pending reservation, the same row count as today's
-// slot row. "It is taken by rank or yields to a committed robot, as paper
-// does." D13 F1: the paper is a pending `slot` row on the chosen slot tagged
-// reserved_by='groupRoom'. D13 F2: commitment wins over rank on a staged
-// robot's paper — an unsent plan never takes it, whatever its rank.
-//
-// THE FIXTURE: X holds the paper on S, the one slot of G any chooser could
-// offer. At the base the store choosers never offer a stranger's pending slot
-// (SlotTakeableSQL, store/nodes/lanes.go), whatever the asker's rank or state.
+// Rank and commitment take paper room. Between plan and release a planned drop
+// holds one unit of room in its group as paper: a pending `slot` row on the
+// chosen slot tagged reserved_by='groupRoom'. It is taken by rank or yields to
+// a committed robot; commitment wins over rank on a staged robot's paper, so an
+// unsent plan never takes it, whatever its rank. The fixture: X holds the paper
+// on S, the one slot of G any chooser could offer.
 
 // c2cPaperHolder is X: a never-sent order whose plan drops into G at S, holding
 // S's paper. priority ranks it.
@@ -100,15 +93,10 @@ func c2cOneFreeSlotGroup(t *testing.T, db *store.DB, prefix, payload string) (c2
 	return g, g.b[0]
 }
 
-// TestC2cPin_RankTakesPaperRoom is P4 (a). X is queued and never sent, holding
-// the paper on S; Y outranks X (higher priority) and asks G at acquiring.
-// Ruling 2 ("taken by rank"): Y's chooser is offered S, Y takes it, X's row is
-// gone, and X's wait names Y (slot-taken, the HolderNote store.TakeSlotByRank
-// already writes for a dig leg; DESIGN-C2c §7.2 generalises that door).
-//
-// RED AT BASE, by reading: Y's intake and acquiring resolve of G both pass over
-// S (a stranger's pending slot is untakeable whatever the rank), so Y parks
-// under ngrp-resolve and X keeps S.
+// TestC2cPin_RankTakesPaperRoom: X is queued and never sent, holding the paper
+// on S; Y outranks X (higher priority) and asks G at acquiring. Y's chooser is
+// offered S and takes it, X's row is gone, and X's wait names Y (slot-taken,
+// the HolderNote store.TakeSlotByRank writes).
 func TestC2cPin_RankTakesPaperRoom(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -141,12 +129,9 @@ func TestC2cPin_RankTakesPaperRoom(t *testing.T) {
 	}
 }
 
-// TestC2cPin_AnEqualRankNeverTakesAnOlderPlansPaper is P4 (a′), the control:
-// the same shape with Y at X's rank and younger. DemandRank.Outranks breaks a
-// priority tie for the incumbent (older wins; the loser never steals back,
-// SYNTH round 1 Fork 2, Rule 2), so X keeps S and Y waits.
-//
-// GREEN AT BASE (nothing pending is offered) and GREEN AFTER (the rank refuses).
+// TestC2cPin_AnEqualRankNeverTakesAnOlderPlansPaper is the control: Y at X's
+// rank and younger. DemandRank.Outranks breaks a priority tie for the
+// incumbent (older wins), so X keeps S and Y waits.
 func TestC2cPin_AnEqualRankNeverTakesAnOlderPlansPaper(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -165,19 +150,12 @@ func TestC2cPin_AnEqualRankNeverTakesAnOlderPlansPaper(t *testing.T) {
 	}
 }
 
-// TestC2cPin_ACommittedRobotTakesAnUnsentPlansPaper is P4 (b). Z is dispatched
-// and staged at G's spot; its pencilled slot A0 filled while it drove, and G
-// has no free slot but S, which X holds as paper and X was never sent. X
-// OUTRANKS Z here on purpose: the take is by commitment, not by rank. Ruling 2
-// ("yields to a committed robot") and the model ("a plan never blocks a
-// committed robot", HANDOFF §5): Z is released into S on the pass, X's row is
-// gone, and X's wait says so (the same door as the rank take, DESIGN-C2c §7.2,
-// with the note "a committed robot") — X re-plans on its next pass.
-//
-// RED AT BASE, by reading: Z's release finds nothing in A (full; A0's own slot
-// is taken, so acceptanceDigNeeded answers no), the widen resolves G and S is
-// untakeable (a stranger's pending row), so Z waits under
-// gate-rebind-unavailable holding the press's bin.
+// TestC2cPin_ACommittedRobotTakesAnUnsentPlansPaper: Z is dispatched and staged
+// at G's spot; its pencilled slot A0 filled while it drove, and G has no free
+// slot but S, which X, never sent, holds as paper. X outranks Z on purpose:
+// the take is by commitment, not rank. A plan never blocks a committed robot:
+// Z is released into S on the pass, X's row is gone, its wait says "a committed
+// robot" (the same door as the rank take), and X re-plans on its next pass.
 func TestC2cPin_ACommittedRobotTakesAnUnsentPlansPaper(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -215,12 +193,10 @@ func TestC2cPin_ACommittedRobotTakesAnUnsentPlansPaper(t *testing.T) {
 	}
 }
 
-// TestC2cPin_AnUnsentPlanNeverTakesAStagedRobotsPaper is P4 (b′), D13 F2's
-// control. X is dispatched and standing at G's spot (committed), holding the
-// paper on S; Y is unsent and OUTRANKS X. F2: commitment wins — a staged
-// order's paper is not offered by rank to an unsent plan. Y waits; X keeps S.
-//
-// GREEN AT BASE (nothing pending is offered) and GREEN AFTER (F2).
+// TestC2cPin_AnUnsentPlanNeverTakesAStagedRobotsPaper is the control for
+// commitment: X is dispatched and standing at G's spot, holding the paper on S;
+// Y is unsent and outranks X. A staged order's paper is not offered by rank to
+// an unsent plan: Y waits and X keeps S.
 func TestC2cPin_AnUnsentPlanNeverTakesAStagedRobotsPaper(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

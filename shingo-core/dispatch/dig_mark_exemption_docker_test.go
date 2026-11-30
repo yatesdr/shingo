@@ -14,34 +14,20 @@ import (
 	"shingocore/store/reservations"
 )
 
-// A ROBOT AT THE MARK IS NOT IN THE CORRIDOR — the order-22 deadlock, closed.
-//
-// ── WHAT WENT WRONG ───────────────────────────────────────────────────────
-//
-// A robot waiting at a lane's mark holds that lane's inbound mouth row, and that
-// row is doing honest work: the release pass reads it as "this one is still
-// coming", so a shallower store cannot wall the dweller in. But admitMouth
-// refused an EXCAVATION on any other owner's row, exempting only the dig's own
-// beneficiary — so the robot standing OUTSIDE the corridor turned away the dig
-// that would have cleared the lane it was waiting for.
-//
-// Gated sim, 2026-08-30. Order 22 held Lane_08's mouth, gate-staged at its mark:
-//
-//	lane gate: release order 22 into lane Lane_08: no empty slot in lane 39:
-//	           lane closed to stores: a claimed bin sits deeper
-//
-// once a minute, forever, while orders 23, 62 and 76 all sat under "Rearranging
-// lane Lane_08" — three digs waiting on a mouth held by an order waiting on
-// those digs. The plant went 7 machines to 5 to 4 to 3.
-//
-// The three tests below are the three claims the exemption makes, and the second
-// is the one that keeps it honest: it must NOT widen past a robot at a mark.
+// A robot at the mark is not in the corridor. A robot waiting at a lane's mark
+// may hold that lane's inbound mouth row, which the release pass reads as "still
+// coming" so a shallower store cannot wall the dweller in; admitMouth lets a
+// dig-mode acquire past it while it stands at a mark, and an in-corridor holder
+// still refuses. The tests below are the exemption's claims; the in-transit one
+// keeps it from widening past a robot at a mark.
 
-// TestDigMarkExemption_StagedDwellerDoesNotRefuseAForeignDig is the deadlock.
+// TestDigMarkExemption_StagedDwellerDoesNotRefuseAForeignDig: a dweller at the
+// mark holding its inbound row does not refuse a dig raised for another order.
 //
-// RED before the mark exemption: the acquire returns ErrReservationConflict and
-// the pre-check returns false, because admitMouth's `mode == ModeDig` arm fires on the
-// dweller's inbound row and nothing exempts it.
+// Scar: admitMouth once refused an excavation on any other owner's row, so a
+// dweller turned away the digs that would clear its own lane; in the gated sim
+// three digs waited on a mouth held by an order waiting on them, and the plant
+// went from 7 machines to 3.
 func TestDigMarkExemption_StagedDwellerDoesNotRefuseAForeignDig(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -52,8 +38,8 @@ func TestDigMarkExemption_StagedDwellerDoesNotRefuseAForeignDig(t *testing.T) {
 
 	dweller := stagedDwellerHoldingItsRow(t, db, d, "DME1", wall, line, w)
 
-	// It really is holding the row — otherwise this test would pass for the
-	// wrong reason, which is exactly how round 12b's deferral looked green.
+	// It really is holding the row; otherwise this test would pass for the
+	// wrong reason.
 	rows, err := reservations.ActiveMouthRows(db.DB, wall.ID)
 	testutil.MustNoErr(t, err, "read mouth rows")
 	held := false
@@ -95,14 +81,11 @@ func TestDigMarkExemption_StagedDwellerDoesNotRefuseAForeignDig(t *testing.T) {
 	}
 }
 
-// TestDigMarkExemption_InTransitHolderStillRefusesTheDig is the arm that keeps
-// the exemption from widening, and it is asserted directly rather than left to
-// the F-11 suite so that a change loosening the predicate goes red HERE, next to
-// the thing it loosened.
-//
-// An `in_transit` holder is a robot working the corridor. It refuses, exactly as
-// it did before — this is byte-for-byte the expectation
-// TestWindow3_OrdinaryMouthHoldRefusesTheHealBeforeMintingAParent pins.
+// TestDigMarkExemption_InTransitHolderStillRefusesTheDig keeps the exemption
+// from widening: an `in_transit` holder is a robot working the corridor and
+// refuses, as TestWindow3_OrdinaryMouthHoldRefusesTheHealBeforeMintingAParent
+// expects. It is asserted here so a change loosening the predicate fails next
+// to the thing it loosened.
 func TestDigMarkExemption_InTransitHolderStillRefusesTheDig(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -111,15 +94,10 @@ func TestDigMarkExemption_InTransitHolderStillRefusesTheDig(t *testing.T) {
 	wall, _, w, _, bp := clearLaneFixture(t, db, "DME2")
 	line := lineNode(t, db, "DME2-LINE")
 
-	// THE HOLDER IS A DWELLER THAT WAS ALREADY LET IN, and that is the only shape
-	// worth testing here.
-	//
-	// A holder with no vendor order and no plan is not an ActiveGateCandidate at
-	// all, so it can never be in the exempt set however wrong the predicate gets —
-	// asserting against one proves nothing. This order has BOTH: it was gate-staged
-	// at this mark, its tail was appended, and it drove in. Vendor id and plan are
-	// still on the row; what changed is that its wait index has moved past its wait,
-	// so IsGateStaged is false. It is in the corridor and it must still refuse.
+	// The holder is a dweller already let in: gate-staged at this mark, its
+	// tail appended, driven in. Vendor id and plan are still on the row, but its
+	// wait index has moved past its wait, so IsGateStaged is false. (A holder
+	// with neither is no ActiveGateCandidate and could never be exempt.)
 	inLane := stagedDwellerHoldingItsRow(t, db, d, "DME2", wall, line, w)
 	testutil.MustNoErr(t, execOne(db, `UPDATE orders SET status='in_transit', wait_index=99 WHERE id=$1`,
 		inLane.ID), "release it into the lane")
@@ -157,12 +135,8 @@ func TestDigMarkExemption_InTransitHolderStillRefusesTheDig(t *testing.T) {
 			"robots in one single-file corridor is what the mouth exists to prevent")
 	}
 
-	// ── AND THE OTHER REQUESTER KIND, because the exemption now covers both ──
-	//
-	// 12d widened the exemption from excavations to every ModeDig acquire, so the
-	// anti-widening arm has to be asked in both voices. A §R.101 source lock is
-	// refused by an in-corridor holder exactly as an excavation is: what changed
-	// is which requesters the exemption protects, never which holders it exempts.
+	// And the other requester kind: the exemption covers every ModeDig acquire,
+	// so a source lock is refused by an in-corridor holder as an excavation is.
 	srcBin := createTestBinAtNode(t, db, bp.Code, w[2].ID, "BIN-DME2-DEEP")
 	sourceLock := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.OrderType = protocol.OrderTypeRetrieve
@@ -172,7 +146,7 @@ func TestDigMarkExemption_InTransitHolderStillRefusesTheDig(t *testing.T) {
 		o.HoldFromBirth(srcBin.ID)
 	})
 	// It holds the bin it points at (EntryHeldBin): a pending order pointing at a
-	// bin it holds nothing on is a pointer wedge (C1 sweeps pending too).
+	// bin it holds nothing on is a pointer wedge.
 	testdb.ReserveBin(t, db, sourceLock.ID, srcBin.ID)
 	admitted, cause, _, err := d.AcquireLanesForOrder(sourceLock, w[2], line, EntryHeldBin)
 	if err != nil {
@@ -186,19 +160,13 @@ func TestDigMarkExemption_InTransitHolderStillRefusesTheDig(t *testing.T) {
 	}
 }
 
-// TestDigMarkExemption_DwellerIsNotReleasedWhileTheDigHoldsTheLane is the other
-// direction, and it is why the exemption is safe.
-//
-// Letting the dig PAST the dweller's row must not let the dweller INTO the lane
-// while that dig works. It does not, and nothing here had to be built: a foreign
-// dig-mode row refuses lane entry in admitLane (admission.go: `digOwner != 0 &&
-// !d.ownsDig(...)` → CauseLaneDigActive), which is asked on every evaluator pass
-// through gateEntryVerdict. The exemption changed admitMouth and DigAdmissible;
-// it did not touch DigOwner, which is what that arm reads.
-//
-// When the dig finishes, the dweller is re-evaluated by existing wiring:
-// unlockLaneForCompound (dispatch/compound.go) releases each held lane and then
-// calls EvaluateLaneReleases and EvaluateDwellersSharingGroupWith on it.
+// TestDigMarkExemption_DwellerIsNotReleasedWhileTheDigHoldsTheLane: letting the
+// dig past the dweller's row does not let the dweller into the lane while the
+// dig works. A foreign dig-mode row refuses lane entry in admitLane (`digOwner != 0 &&
+// !d.ownsDig(...)` → CauseLaneDigActive), asked on every pass through
+// gateEntryVerdict; the exemption is in admitMouth and DigAdmissible, not in
+// DigOwner, which that arm reads. When the dig finishes, unlockLaneForCompound
+// calls EvaluateLaneReleases and EvaluateDwellersSharingGroupWith on each lane.
 func TestDigMarkExemption_DwellerIsNotReleasedWhileTheDigHoldsTheLane(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -233,59 +201,30 @@ func TestDigMarkExemption_DwellerIsNotReleasedWhileTheDigHoldsTheLane(t *testing
 	}
 }
 
-// stagedDwellerHoldingItsRow builds the production state this exemption is about:
-// an order gate-staged at lane `wall`'s mark, holding its own inbound mouth row,
-// and the ONLY holder on that lane.
-//
-// Three steps, and each one is here because the state cannot be reached without
-// it:
-//
-//  1. A deeper store takes the lane first. A gated order released with nothing in
-//     its way has its tail appended immediately and stops being gate-staged, so
-//     something has to hold the lane while it dispatches. This is how the F-11
-//     fixtures build a dweller too (Tier 2).
-//  2. The dweller takes its OWN mouth row before the fleet create. stageGatedStore
-//     calls DispatchDirect directly and skips admitLanes, so it does not model
-//     this — but production does: the scanner's admitLanes runs before the fleet
-//     commit (AcquireLanesForOrder → resolveOrderLaneHolds), and that row is
-//     precisely what refused the digs in the order-22 deadlock. A fixture without
-//     it would test the exemption against a lane nobody holds.
-//  3. The deeper store PLACES — its row is released, which is what happens when a
-//     bin lands. Leaving it would mean the dig below is refused by IT rather than
-//     by the dweller, and the test would pass while proving nothing.
-//
-// What is left is one robot standing at one mark holding one inbound row: order
-// 22 on Lane_08.
+// stagedDwellerHoldingItsRow builds the state the exemption is about: an order
+// gate-staged at lane `wall`'s mark, holding its own inbound mouth row, the
+// only holder on that lane. A deeper store takes the lane first, since a gated
+// order released with nothing in its way is appended at once and stops being
+// gate-staged; the dweller's own mouth row is written; then the deeper store
+// places and its row goes, so a dig is refused by the dweller and not by it.
 func stagedDwellerHoldingItsRow(t *testing.T, db *store.DB, d *Dispatcher, name string,
 	wall, line *nodes.Node, w []*nodes.Node) *orders.Order {
 	t.Helper()
 
 	deep := stageDeeperBlocker(t, db, d, line, w[2], name+"-deep")
 
-	// CONVERTED (C2c §3.2): a plain store is a group drop; PARK declares another
-	// payload so the wall lane is the only one its group offers the dweller.
+	// A plain store is a group drop; PARK declares another payload so the wall
+	// lane is the only one its group offers the dweller.
 	keep := onlyItsLaneTakes(t, db, wall)
 	o := testdb.CreateOrder(t, db, func(ord *orders.Order) {
 		ord.DeliveryNode = w[1].Name
 		ord.Status = "pending"
 		keep(ord)
 	})
-	// STATED, NOT PRODUCED, and the reason is the whole subject of this file.
-	//
-	// The dweller's inbound row used to come from AcquireLanesForOrder. It cannot
-	// any more: a gated lane defers its destination hold to the mark
-	// (resolveOrderLaneHolds), precisely because a robot standing at a group's
-	// waiting spot has not chosen a slot yet. So the deadlock this exemption was
-	// built for — a dweller's own row excluding the digs that would free it — is
-	// no longer CONSTRUCTIBLE through any plain door.
-	//
-	// The exemption is kept and kept pinned anyway. It is recent code, its
-	// property is correct, and "I believe this population is now empty" is a
-	// claim for an owner to retire rather than for a test to assume: an
-	// unpinned exemption is one nobody notices going wrong if a door ever
-	// produces the shape again. So the fixture asserts the row as a fact and
-	// asks admitMouth what it does with it, which is what the test was always
-	// really about.
+	// Stated, not produced: a gated lane defers its destination hold to the
+	// mark (resolveOrderLaneHolds), so no plain door writes this row. The
+	// fixture asserts the row as a fact and asks admitMouth what it does with
+	// it; the exemption stays pinned in case a door produces the shape again.
 	if adm := d.acquireOrderLanes(o.ID,
 		[]laneHold{{laneID: wall.ID, mode: reservations.ModeInbound}}); adm.err != nil || !adm.admitted {
 		t.Fatalf("fixture: the dweller must take its own inbound mouth row: adm=%v err=%v",
@@ -312,28 +251,14 @@ func execOne(db *store.DB, q string, args ...any) error {
 	return err
 }
 
-// TestDigMarkExemption_AMarkStagesForTheWholeGroup pins the owner's ruling of
-// 2026-08-31, and it is the one that says what a wait point IS.
-//
-// A wait point is staging for the node GROUP. It is not a doorway onto the lane
-// whose name it carries: "DME4-WALL-WAIT" is a map point painted near that lane,
-// and a robot standing on it has not entered a corridor and has not been
-// committed to one — the oracle can still send it into any lane in the group. So
-// it obstructs an excavation in NONE of them.
-//
-// The predicate must therefore answer for the whole group. Matching on
-// w.WaitLane == laneID would be reading the paint rather than the geometry, and
-// would go on refusing a dig on a sibling lane for a robot standing still,
-// several lanes away, in the shared staging area.
-//
-// RED under a lane-match: the dweller is staged at WALL's mark, and this asserts
-// it is exempt on PARK — its sibling — which a lane-match never reports.
-//
-// NOTE ON REACH. No production path currently puts a gate-staged order's INBOUND
-// mouth row on a lane other than the one its own wait names, so on today's tree
-// this changes no dispatch outcome; it is asserted at the predicate because that
-// is where the model lives. It becomes load-bearing the moment wait points are
-// genuinely shared across a group's lanes, which is the group-mouth work.
+// TestDigMarkExemption_AMarkStagesForTheWholeGroup: a wait point is staging
+// for the node group, not a doorway onto the lane whose name it carries, so a
+// robot standing on it obstructs an excavation in none of the group's lanes:
+// stagedAtMarkOnLane answers for the whole group, and not across groups. A
+// lane-match (w.WaitLane == laneID) would report the dweller staged at WALL's
+// mark as not exempt on PARK, its sibling. No production path puts a
+// gate-staged order's inbound mouth row on a lane its wait does not name, so
+// this is asserted at the predicate, where the model lives.
 func TestDigMarkExemption_AMarkStagesForTheWholeGroup(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -348,7 +273,7 @@ func TestDigMarkExemption_AMarkStagesForTheWholeGroup(t *testing.T) {
 		t.Fatalf("the dweller %d is not reported at %s's own mark", dweller.ID, wall.Name)
 	}
 
-	// THE SIBLING. Same group, different lane, and the robot is standing in the
+	// The sibling: same group, different lane, the robot standing in the
 	// staging area in front of both.
 	if !stagedAtMarkOnLane(db, park.ID).Has(dweller.ID) {
 		t.Errorf("order %d is standing at %s's wait point, which is staging for the whole group, "+
@@ -357,8 +282,8 @@ func TestDigMarkExemption_AMarkStagesForTheWholeGroup(t *testing.T) {
 			"reads the paint on the floor instead of the geometry.", dweller.ID, wall.Name, park.Name)
 	}
 
-	// AND NOT ACROSS GROUPS. A different group's staging area is a different
-	// place, and an order standing in it is not outside these corridors.
+	// And not across groups: an order standing in another group's staging area
+	// is not outside these corridors.
 	otherWall, _, _, _, _ := clearLaneFixture(t, db, "DME5")
 	if stagedAtMarkOnLane(db, otherWall.ID).Has(dweller.ID) {
 		t.Errorf("order %d is staged in %s's group but was reported as outside %s, which is in a "+
@@ -367,27 +292,17 @@ func TestDigMarkExemption_AMarkStagesForTheWholeGroup(t *testing.T) {
 	}
 }
 
-// TestDigMarkExemption_SourceLockRetrieveIsAdmittedPastAMarkHolder is the 12c
-// wedge, reproduced and closed.
+// TestDigMarkExemption_SourceLockRetrieveIsAdmittedPastAMarkHolder: a retrieve
+// whose source is one slot deeper than a mark holder's destination takes the
+// lane in ModeDig (its source lock) and is admitted past the holder.
 //
-// ── WHAT WENT WRONG, AND IT IS THE ORDER-22 DEADLOCK IN A NEW COSTUME ─────
+// MUTATION: pass a nil asker from acquireOrderLanes; the acquire returns
+// admitted=false with CauseLaneHeldTraffic.
 //
-// The exemption first shipped scoped to EXCAVATIONS: a dig raised by the heal
-// path or by planBuriedReshuffle was admitted past a robot at a mark, and a
-// §R.101 source lock was not, because a source lock is not an excavation. The
-// vocabulary was right and the physics were wrong.
-//
-// Gated sim, 2026-08-31, ~4,158 orders in. Order 22 gate-staged at Lane_08's
-// mark, holding that lane's inbound row. Order 23, a RETRIEVE, wanted the bin
-// one slot deeper; its source hold takes Lane_08 in ModeDig and was refused
-// `lane-held-traffic`. Order 22's own re-bind was then refused BECAUSE order 23
-// was coming for that bin — storing at the mouth would seal it in. Each was the
-// other's only releaser, and the plant stopped.
-//
-// RED with the mark exemption removed: the acquire below returns
-// admitted=false with CauseLaneHeldTraffic, because acquireOrderLanes passed nil.
-// Drop the asker through and it goes green — that mutation is the test's proof,
-// and it does not depend on any particular fixture carrying a mark.
+// Scar: the exemption first covered excavations only. In the gated sim a
+// retrieve's source lock was refused by a dweller at the mark, and the
+// dweller's re-bind was refused because the retrieve was coming for that bin:
+// each was the other's only releaser, and the plant stopped.
 func TestDigMarkExemption_SourceLockRetrieveIsAdmittedPastAMarkHolder(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -396,11 +311,11 @@ func TestDigMarkExemption_SourceLockRetrieveIsAdmittedPastAMarkHolder(t *testing
 	wall, _, w, _, bp := clearLaneFixture(t, db, "DME6")
 	line := lineNode(t, db, "DME6-LINE")
 
-	// Order 22: a dweller at the mark, holding the lane's inbound row.
+	// A dweller at the mark, holding the lane's inbound row.
 	dweller := stagedDwellerHoldingItsRow(t, db, d, "DME6", wall, line, w)
 
-	// Order 23: a retrieve coming for the bin one slot DEEPER than the dweller's
-	// destination. Its source is in the lane, so §R.101 takes the lane in ModeDig.
+	// A retrieve coming for the bin one slot deeper than the dweller's
+	// destination: its source is in the lane, so it takes the lane in ModeDig.
 	deeper := createTestBinAtNode(t, db, bp.Code, w[2].ID, "BIN-DME6-DEEP")
 	retrieve := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.OrderType = protocol.OrderTypeRetrieve
@@ -409,9 +324,9 @@ func TestDigMarkExemption_SourceLockRetrieveIsAdmittedPastAMarkHolder(t *testing
 		o.Status, o.AskedVendorOrderID = protocol.StatusPending, "sg-dme6-retrieve"
 		o.HoldFromBirth(deeper.ID)
 	})
-	// It holds the bin it points at (EntryHeldBin): an order pointing at a bin it
-	// holds nothing on is a pointer wedge. (C1.5: the lane hold below is taken in
-	// its hand, so the order rests `pending` with its ask open, its bin claimed.)
+	// It holds the bin it points at (EntryHeldBin); the lane hold below is taken
+	// in its hand, so the order rests `pending` with its ask open, its bin
+	// claimed.
 	testdb.ClaimBinForTest(t, db, deeper.ID, retrieve.ID)
 
 	admitted, cause, laneName, err := d.AcquireLanesForOrder(retrieve, w[2], line, EntryHeldBin)

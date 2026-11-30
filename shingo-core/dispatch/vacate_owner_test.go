@@ -131,11 +131,11 @@ func TestWidenStopsAtAStationOrVacateWait(t *testing.T) {
 	}
 }
 
-// TestOnlyCoreOwnsWaitReadsTheHeldStamp: ownership is decided in one function
-// (ruled 2026-10-18). A held vacate stamp is the only part of plan.Vacate that
-// speaks to ownership, so its readers in this package are pinned by name: the
-// owner function itself and the hold's own machinery, which writes the stamp
-// and releases it. Any other file reading HeldAt is a second owner question.
+// TestOnlyCoreOwnsWaitReadsTheHeldStamp: ownership is decided in one function.
+// A held vacate stamp is the only part of plan.Vacate that speaks to
+// ownership, so its readers in this package are pinned by name: the owner
+// function itself and the hold's own machinery, which writes the stamp and
+// releases it. Any other file reading HeldAt is a second owner question.
 func TestOnlyCoreOwnsWaitReadsTheHeldStamp(t *testing.T) {
 	t.Parallel()
 	allowed := map[string]bool{

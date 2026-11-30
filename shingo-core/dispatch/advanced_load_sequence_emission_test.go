@@ -8,10 +8,9 @@ import (
 )
 
 // TestStepsToBlocks_UnconfiguredByteIdentical pins the default path: a nil load
-// sequence yields exactly today's blocks — same ids, locations, and binTasks —
-// so an unconfigured payload emits a byte-identical wire order (no behavior
-// change). This is the snapshot the "empty = today's single load block" contract
-// rests on.
+// sequence yields one JackLoad and one JackUnload block with fixed ids,
+// locations, binTasks and actions, so an unconfigured payload's wire order is
+// the plain transport.
 func TestStepsToBlocks_UnconfiguredByteIdentical(t *testing.T) {
 	t.Parallel()
 
@@ -33,11 +32,11 @@ func TestStepsToBlocks_UnconfiguredByteIdentical(t *testing.T) {
 	}
 }
 
-// TestStepsToBlocks_ConfiguredExpandsLoadLeg pins the golden wire shape from the
-// evidence doc: a configured payload's LOAD leg becomes N same-location blocks
-// named by the sequence, in registry order, with unique ids — while the delivery
-// leg is untouched. Matches the RDS team's working Postman order (four
-// same-location named blocks) embedded in a normal transport.
+// TestStepsToBlocks_ConfiguredExpandsLoadLeg pins the configured wire shape: a
+// configured payload's load leg becomes N same-location blocks named by the
+// sequence, in registry order, with unique ids, and the delivery leg is
+// untouched (the RDS team's working order: four same-location named blocks in
+// a normal transport).
 func TestStepsToBlocks_ConfiguredExpandsLoadLeg(t *testing.T) {
 	t.Parallel()
 

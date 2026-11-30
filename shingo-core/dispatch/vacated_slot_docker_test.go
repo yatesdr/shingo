@@ -19,17 +19,14 @@ import (
 	"shingocore/store/reservations"
 )
 
-// vacated_slot_docker_test.go — the vacated-slot rule against a real database.
+// The vacated-slot rule against a real database: a swap's return lands on the
+// buffer its supply empties; the home is never cleared. The tests are labelled
+// by case (P1, P2, ...); where a case says what happens without the rule, that
+// is what the tree did before it.
 //
-// SPR 2026-09-28, pairs 7060/7061 and 7062/7063: the supply was widened FIFO
-// onto a buffer partial, the return found its home holding a bin nobody lifts
-// and every buffer full, and the pair parked on loader-park-no-slot every pass.
-// The fix is the return landing on the buffer the supply empties; the home is
-// never cleared.
-//
-// The P-numbers are the brief's (BRIEF-builder-swap-return-vacated-slot, v3.5).
-// A DEFECT pin names what it did at 6a590181, where the rule does not exist; a
-// COVERAGE pin passes there too and says what it holds unchanged.
+// Scar: at Springfield the supply was widened FIFO onto a buffer partial, the
+// return found its home holding a bin nobody lifts and every buffer full, and
+// the pair parked on loader-park-no-slot every pass.
 
 // ── fixtures ────────────────────────────────────────────────────────────────
 
@@ -77,11 +74,10 @@ func vsPairRows(t *testing.T, db *store.DB, prefix, line, supplySrc, home string
 	return supply, ret, retSteps
 }
 
-// vsLift hands the pass context a partner that claimed bin at node at step 0 —
-// what the supply leaves behind when it acquires first. (C1.5: the pair's hand
-// takes the claim with the partner's ask, so the partner rests `pending` asking
-// the fleet, and its claim is not a hold at rest; placement reads the pass
-// context, not the partner's status.)
+// vsLift hands the pass context a partner that claimed bin at node at step 0,
+// what the supply leaves behind when it acquires first. The pair's hand takes
+// the claim with the partner's ask, so the partner rests `pending` asking the
+// fleet; placement reads the pass context, not the partner's status.
 func vsLift(t *testing.T, db *store.DB, partner *orders.Order, binID int64, node string) *pairPass {
 	t.Helper()
 	testdb.ClaimBinForTest(t, db, binID, partner.ID)
@@ -143,8 +139,8 @@ func vsBinAt(t *testing.T, db *store.DB, binID, nodeID int64, claimedBy *int64, 
 
 // ── P1, P3, P12: the incident, whole passes ─────────────────────────────────
 
-// P1 — THE INCIDENT. DEFECT PIN: at 6a590181 the pair parks on
-// loader-park-no-slot, and parks again every pass.
+// P1, the incident: without the rule the pair parks on loader-park-no-slot,
+// and parks again every pass.
 func TestVacatedSlot_P1_IncidentReturnLandsOnTheBufferTheSupplyEmpties(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -182,11 +178,11 @@ func TestVacatedSlot_P1_IncidentReturnLandsOnTheBufferTheSupplyEmpties(t *testin
 	vsBinAt(t, db, full.ID, home.ID, nil, "the home's full is untouched")
 }
 
-// P3 — the incident with the RETURN ingested first (outbox inversion).
-// DEFECT PIN, written in advance: at 6a590181 the return runs first, reads its
-// supply's plan from before this pass's widen (pickup at the home), holds the
-// home; the supply then widens to the buffer; both dispatch, and the return is
-// sent at a home holding a full nobody lifts.
+// P3, the incident with the return ingested first (outbox inversion): without
+// the rule the return reads its supply's plan from before this pass's widen
+// (pickup at the home) and holds the home; the supply then widens to the
+// buffer, both dispatch, and the return is sent at a home holding a full
+// nobody lifts.
 func TestVacatedSlot_P3_InvertedPairNeverTargetsTheHome(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -228,15 +224,12 @@ func (f *failCreateFor) CreateOrder(req fleet.CreateOrderRequest) (fleet.Transpo
 	return f.MockTrackingBackend.CreateOrder(req)
 }
 
-// P12 — the lifter's fleet create fails, so the dropper is never created.
-// DEFECT PIN: at 6a590181 an inverted pair creates in id order, the return
-// first; the supply's create then fails and the return is left committed on a
-// lift that never happened.
-//
-// AND NEITHER LEG WAITS HOLDING. The pair is one hand (C2b A.2): both legs'
-// claims are taken in one transaction, and a lifter the fleet refuses takes the
-// return back with it, through the one door (commitPairToFleet). At the base the
-// return was left `pending` holding the bin claim its stage-1 phase took.
+// P12: the lifter's fleet create fails, so the dropper is never created, and
+// neither leg waits holding: the pair is one hand, both legs' claims taken in
+// one transaction, and a lifter the fleet refuses takes the return back with
+// it through the one door (commitPairToFleet). Without that, an inverted pair
+// creates in id order and the return is left committed on a lift that never
+// happened.
 func TestVacatedSlot_P12_LifterCreateFailsDropperNotCreated(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -245,8 +238,8 @@ func TestVacatedSlot_P12_LifterCreateFailsDropperNotCreated(t *testing.T) {
 	d, _ := newTestDispatcher(t, db, backend)
 	line, stage := prNode(t, db, "VS12-LINE"), prNode(t, db, "VS12-STAGE")
 	now := time.Now().UTC()
-	// An ordinary home swap: the supply lifts the home's own full, so today's
-	// code dispatches both legs — the shape in which create order matters.
+	// An ordinary home swap: the supply lifts the home's own full, so both legs
+	// dispatch, the shape in which create order matters.
 	makeLoaderBin(t, db, "PART-X", home.ID, "vs12-home-full", 10, now)
 	makeLoaderBin(t, db, "PART-X", line.ID, "vs12-resident", 3, now)
 
@@ -263,8 +256,8 @@ func TestVacatedSlot_P12_LifterCreateFailsDropperNotCreated(t *testing.T) {
 
 // ── P2, P4, P5, P13, P25: the other shapes the rule covers ───────────────────
 
-// P2 — the older full on a SECOND home of the same payload (D1). DEFECT PIN:
-// at 6a590181 the pair parks on loader-park-no-slot.
+// P2, the older full on a second home of the same payload: without the rule
+// the pair parks on loader-park-no-slot.
 func TestVacatedSlot_P2_OlderFullOnASecondHome(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -290,9 +283,9 @@ func TestVacatedSlot_P2_OlderFullOnASecondHome(t *testing.T) {
 	}
 }
 
-// P4 — a two-robot swap into a full market it also pulls from. DEFECT PIN: at
-// 6a590181 the evac's group drop re-resolves to capacity every pass
-// (ngrp-resolve) and the pair parks.
+// P4, a two-robot swap into a full market it also pulls from: without the
+// rule the evac's group drop re-resolves to capacity every pass (ngrp-resolve)
+// and the pair parks.
 func TestVacatedSlot_P4_TwoRobotIntoItsOwnFullMarket(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -325,9 +318,8 @@ func TestVacatedSlot_P4_TwoRobotIntoItsOwnFullMarket(t *testing.T) {
 	_ = fresh
 }
 
-// P5 — a single-robot swap into its own full source market. DEFECT PIN,
-// observed at the NGRP re-resolve asker: at 6a590181 step 9 re-resolves to
-// capacity every pass.
+// P5, a single-robot swap into its own full source market: without the rule
+// step 9 re-resolves to capacity every pass at the NGRP re-resolve asker.
 func TestVacatedSlot_P5_SingleRobotIntoItsOwnSourceMarket(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -364,9 +356,9 @@ func TestVacatedSlot_P5_SingleRobotIntoItsOwnSourceMarket(t *testing.T) {
 	}
 }
 
-// P13 — an NGRP-child home, on the Edge's own unwidened plan. DEFECT PIN: at
-// 6a590181 the final-drop gate reads the home as it is now — the full the
-// supply is lifting — and the pair parks dropoff-occupied every pass.
+// P13, an NGRP-child home, on the Edge's own unwidened plan: the final-drop
+// gate reads the home as it will stand, not as it is now (the full the supply
+// is lifting), so the pair does not park dropoff-occupied every pass.
 func TestVacatedSlot_P13_NGRPChildHomeUnwidenedPlan(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -395,9 +387,9 @@ func TestVacatedSlot_P13_NGRPChildHomeUnwidenedPlan(t *testing.T) {
 	}
 }
 
-// P25 — the incident with the loader's slots as NGRP children: the vacated arm,
-// then the final-drop ordering and the slot claim's partner arm. DEFECT PIN: at
-// 6a590181 the pair parks on loader-park-no-slot.
+// P25, the incident with the loader's slots as NGRP children: the vacated arm,
+// then the final-drop ordering and the slot claim's partner arm. Without the
+// rule the pair parks on loader-park-no-slot.
 func TestVacatedSlot_P25_IncidentWithGroupChildLoaderSlots(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -429,9 +421,9 @@ func TestVacatedSlot_P25_IncidentWithGroupChildLoaderSlots(t *testing.T) {
 
 // ── P6, P7, P10, P14, P14b, P17: the loader arm's refusals and its edges ────
 
-// The loader-arm refusals, each equal to today's WAIT (P6), plus the in-flight
-// third order (P17) and the one-leg slice (P10: no pass context, whatever the
-// partner's state). COVERAGE PIN for each: 6a590181 also waits.
+// The loader-arm refusals, each the same wait as without the rule (P6), plus
+// the in-flight third order (P17) and the one-leg slice (P10: no pass context,
+// whatever the partner's state).
 func TestVacatedSlot_P6_LoaderArmRefusalsWait(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -504,9 +496,9 @@ func TestVacatedSlot_P6_LoaderArmRefusalsWait(t *testing.T) {
 	}
 }
 
-// P6 — a foreign carrier onto a pinned home stays refused on the vacated arm
-// too: a PART-Y carrier is not put on PART-X's second home just because the
-// supply empties it. COVERAGE PIN.
+// P6: a foreign carrier onto a pinned home stays refused on the vacated arm
+// too: a PART-Y carrier is not put on PART-X's second home because the supply
+// empties it.
 func TestVacatedSlot_P6_ForeignCarrierNotOntoAVacatedPinnedHome(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -529,7 +521,7 @@ func TestVacatedSlot_P6_ForeignCarrierNotOntoAVacatedPinnedHome(t *testing.T) {
 	}
 }
 
-// P7 — a free buffer wins over a vacated one, and is not stamped. COVERAGE PIN.
+// P7: a free buffer wins over a vacated one, and is not stamped.
 func TestVacatedSlot_P7_AFreeBufferStillWins(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -554,11 +546,11 @@ func TestVacatedSlot_P7_AFreeBufferStillWins(t *testing.T) {
 	}
 }
 
-// P14 — a vacated placement, a park, and a partner that lifts elsewhere next
-// pass: the return re-derives from its real home. Also P24's anchor row: the
-// stamp for the slot it left is gone from the persisted plan. Since the owner's
-// ruling Q1 (2026-11-29) the home carries a stamp of its own: the sibling's
-// lift of the home's full, sent at dispatch, held for the release.
+// P14: a vacated placement, a park, and a partner that lifts elsewhere next
+// pass: the return re-derives from its real home, and the stamp for the slot
+// it left is gone from the persisted plan (P24's anchor row). The home carries
+// a stamp of its own: the sibling's lift of the home's full, sent at dispatch,
+// held for the release.
 func TestVacatedSlot_P14_ReplacesFromTheRealHomeAfterAPark(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -602,8 +594,7 @@ func TestVacatedSlot_P14_ReplacesFromTheRealHomeAfterAPark(t *testing.T) {
 	}
 }
 
-// P14b — a return placed on a FREE buffer, whose pair then parks: today's
-// stickiness, unchanged. COVERAGE PIN.
+// P14b: a return placed on a free buffer, whose pair then parks, stays on it.
 func TestVacatedSlot_P14b_OrdinaryBufferPlacementStaysSticky(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -629,9 +620,8 @@ func TestVacatedSlot_P14b_OrdinaryBufferPlacementStaysSticky(t *testing.T) {
 
 // ── P23, P24: the final-drop ordering and the stamp's writers ────────────────
 
-// P23 — an unstamped fungible drop blocked while a free child exists reverts to
-// its group exactly as today, and the rule is not consulted even though it would
-// admit. COVERAGE PIN.
+// P23: an unstamped fungible drop blocked while a free child exists reverts to
+// its group, and the rule is not consulted though it would admit.
 func TestVacatedSlot_P23_UnstampedFungibleDropStillReverts(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -763,13 +753,10 @@ func swapAtVacatedBuffer(t *testing.T, r releaseRig, prefix string, yStatus prot
 	return z, y, b1, carrier, partial.ID
 }
 
-// P9 — the stamped drop is held while its bin stands there, and goes once it
-// has been lifted. DEFECT PIN: at 6a590181 there is no stamp and no fence; the
+// P9: the stamped drop is held while its bin stands there and goes once it has
+// been lifted: the release is taken and held, and Core appends it on the lift
+// with no second press (vacate_hold.go). Without the stamp and fence the
 // release appends and the robot drives at an occupied slot.
-//
-// RULED 2026-10-18 (the vacate kind): the release used to be REFUSED and pressed
-// again once the bin was lifted. It is now taken and held, and Core appends it
-// on the lift with no second press (vacate_hold.go).
 func TestVacatedSlot_P9_ReleaseFenceHoldsUntilTheLift(t *testing.T) {
 	t.Parallel()
 	r := newReleaseRig(t)
@@ -788,8 +775,8 @@ func TestVacatedSlot_P9_ReleaseFenceHoldsUntilTheLift(t *testing.T) {
 	}
 }
 
-// P9b — the ordinary SPR home swap is not fenced: unstamped, released exactly as
-// today even though the supply has not lifted the home's bin. COVERAGE PIN.
+// P9b: the ordinary home swap is not fenced: unstamped, it is released though
+// the supply has not lifted the home's bin.
 func TestVacatedSlot_P9b_OrdinaryHomeSwapReleasesAsToday(t *testing.T) {
 	t.Parallel()
 	r := newReleaseRig(t)
@@ -805,11 +792,10 @@ func TestVacatedSlot_P9b_OrdinaryHomeSwapReleasesAsToday(t *testing.T) {
 	}
 }
 
-// P18 / P19 — Y must not go while Z is held: deferred and refired when it stages
-// (P18), or already in transit before its wait (P19). DEFECT PINS against v3:
-// Y's release appends and it drops a fresh bin onto a line still holding Z's.
-// Since the vacate kind (2026-10-18) Z and Y are held rather than refused; the
-// assertion — nothing appended — is the same.
+// P18 / P19: Y does not go while Z is held, whether deferred and refired when
+// it stages (P18) or already in transit before its wait (P19): both are held,
+// and nothing is appended. Otherwise Y drops a fresh bin onto a line still
+// holding Z's.
 func TestVacatedSlot_P18_P19_PartnerHeldWithTheStampedLeg(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -832,9 +818,9 @@ func TestVacatedSlot_P18_P19_PartnerHeldWithTheStampedLeg(t *testing.T) {
 	}
 }
 
-// P20 — press-index, unflipped and 3-position, on a normal click: R1 then R2
-// both released; the Y check never fires (no stamps). COVERAGE PIN — and the
-// reason the stamp condition is load-bearing.
+// P20: press-index, unflipped and 3-position, on a normal click: R1 then R2
+// both released; the Y check never fires (no stamps), which is why the stamp
+// condition matters.
 func TestVacatedSlot_P20_PressIndexReleasesAsToday(t *testing.T) {
 	t.Parallel()
 	for _, threePos := range []bool{false, true} {
@@ -868,8 +854,8 @@ func TestVacatedSlot_P20_PressIndexReleasesAsToday(t *testing.T) {
 	}
 }
 
-// P21 — Y's release published before Z's (outbox inversion): Y is refused; once
-// the lift has happened the next click releases both. DEFECT PIN against v3.
+// P21: Y's release published before Z's (outbox inversion): Y is held; once
+// the lift has happened both go.
 func TestVacatedSlot_P21_InvertedReleaseRefusesYThenBothGo(t *testing.T) {
 	t.Parallel()
 	r := newReleaseRig(t)
@@ -881,8 +867,7 @@ func TestVacatedSlot_P21_InvertedReleaseRefusesYThenBothGo(t *testing.T) {
 	if !r.released(t, prReload(t, r.db, z.ID)) {
 		t.Fatal("next click: Z must go once its slot is empty")
 	}
-	// RULED 2026-10-18: Y is no longer refused and pressed again; it was taken
-	// and held on Z's bin on the line, and goes when Z lifts it.
+	// Y is taken and held on Z's bin on the line, and goes when Z lifts it.
 	resident := binOnNode(t, r.db, "VS21-LINE")
 	before := len(r.backend.ReleaseCalls())
 	vhLift(t, r.db, resident)
@@ -892,8 +877,7 @@ func TestVacatedSlot_P21_InvertedReleaseRefusesYThenBothGo(t *testing.T) {
 	}
 }
 
-// P22 — an unstamped two-robot pair on a normal click: both released, unchanged.
-// COVERAGE PIN.
+// P22: an unstamped two-robot pair on a normal click: both released.
 func TestVacatedSlot_P22_UnstampedTwoRobotReleasesAsToday(t *testing.T) {
 	t.Parallel()
 	r := newReleaseRig(t)

@@ -7,17 +7,16 @@ import (
 	"shingocore/dispatch/plan"
 )
 
-// N1-c — a leg may name the payload its bin selection resolves against.
+// TestStepPayload_StepOverridesTheOrder: a leg may name the payload its bin
+// selection resolves against. A changeover swap lifts the outgoing style's bin
+// off the line (so the order carries the from-style payload) and fetches the
+// incoming style's carrier on the same trip. `Empty` drops the full-bin content
+// match, not bin-type compatibility, which resolves against the payload that
+// reaches PayloadBinTypeRuleArm; so the refill leg names the incoming payload.
 //
-// The case is one order doing two jobs: a changeover swap lifts the outgoing
-// style's bin off the line (so the order carries the from-style payload, or its
-// opening pickup finds nothing) and fetches the incoming style's carrier on the
-// same trip. `Empty` drops the full-bin content match; it does NOT drop
-// bin-type compatibility, which resolves against the payload that reaches
-// PayloadBinTypeRuleArm. So the refill fetched a carrier of the type the
-// press was LEAVING — wrong carrier one direction, and in the other an
-// unsatisfiable wait for a type the plant had none of, which parked two supply
-// legs on the sim until an operator abandoned them.
+// Scar: the refill once fetched a carrier of the type the press was leaving,
+// and in the other direction waited for a type the plant had none of, parking
+// two supply legs on the sim until an operator abandoned them.
 func TestStepPayload_StepOverridesTheOrder(t *testing.T) {
 	t.Parallel()
 	step := protocol.ComplexOrderStep{
@@ -34,8 +33,8 @@ func TestStepPayload_StepOverridesTheOrder(t *testing.T) {
 	}
 }
 
-// The default is unchanged for every leg that says nothing, which is all of
-// them but one.
+// TestStepPayload_SilentStepUsesTheOrder: every leg that names no payload
+// uses the order's.
 func TestStepPayload_SilentStepUsesTheOrder(t *testing.T) {
 	t.Parallel()
 	step := protocol.ComplexOrderStep{Action: protocol.ActionPickup, Node: "MARKET"}
@@ -49,18 +48,14 @@ func TestStepPayload_SilentStepUsesTheOrder(t *testing.T) {
 	}
 }
 
-// A LEG'S PAYLOAD MUST SURVIVE THE REPLAY, which is the half the first fix
-// missed and the sim caught on 2026-08-25.
+// TestResolvedStep_CarriesPayloadThroughReplay: a leg's payload survives the
+// replay. resolvedStep carries what a replay needs, Empty and PayloadCode both,
+// and the round trip resolvedStep to wire step keeps it.
 //
-// The first resolution honoured the incoming style's carrier type and parked
-// correctly when none was free — "no empty in group SYN_PRESS_EMPTIES for
-// payload=PANEL-C, waiting". Then the retry rebuilt the step from resolvedStep,
-// which mirrored Empty but not PayloadCode, resolved against the ORDER's payload
-// (the outgoing style's), found a carrier of the type the press was leaving, and
-// delivered it. Right until it retried.
-//
-// resolvedStep carries what a replay needs. Empty was threaded through for this
-// exact reason and its comment says so; the payload is the same argument.
+// Scar: the first resolution honoured the incoming carrier type and parked
+// correctly; the retry rebuilt the step from resolvedStep, which mirrored Empty
+// but not PayloadCode, resolved against the order's outgoing payload, and
+// delivered a carrier of the type the press was leaving.
 func TestResolvedStep_CarriesPayloadThroughReplay(t *testing.T) {
 	t.Parallel()
 	wire := []protocol.ComplexOrderStep{{
@@ -95,21 +90,16 @@ func TestResolvedStep_CarriesPayloadThroughReplay(t *testing.T) {
 	}
 }
 
-// TestResolvedStepPayload_TheStepWinsOverTheOrder pins the half of this rule that
-// bin SELECTION uses, and it was the half that did not follow it.
+// TestResolvedStepPayload_TheStepWinsOverTheOrder pins the half of the rule
+// bin selection uses: the step's payload wins over the order's. Node resolution
+// (plan.StepNode) asks plan.StepPayload, and reserveComplexPlan's bin choice
+// asks the same rule, so a changeover's refill leg looks in the slot holding
+// the incoming material for the incoming part. The order's payload is the from
+// style on such a swap, right for its opening pickup and wrong for the refill.
 //
-// resolveStepNode has always resolved WHICH NODE a leg goes to through
-// stepPayload. reserveComplexPlan then chose the BIN with order.PayloadCode
-// directly, so the two answered different questions about the same step: node
-// resolution sent a changeover's refill leg to the slot holding the INCOMING
-// material, and bin selection went to that slot looking for the OUTGOING part.
-// It found the incoming bin, called it unavailable, and the changeover waited
-// forever with its material in front of it.
-//
-// The order's payload is deliberately the FROM style on such a swap — its
-// opening pickup lifts the old bin off the line, and filtering that for the new
-// payload is ALN_001 — so the order-level answer is right for one leg and wrong
-// for the other. Only the step can tell them apart.
+// Scar: bin selection once used order.PayloadCode: it found the incoming bin,
+// called it unavailable, and the changeover waited with its material in front
+// of it.
 func TestResolvedStepPayload_TheStepWinsOverTheOrder(t *testing.T) {
 	t.Parallel()
 

@@ -18,11 +18,10 @@ import (
 	"shingocore/store/reservations"
 )
 
-// promiseHolder is an order holding a bin the way a demand holds one BEFORE a
-// robot is committed: a pending reservation and the pointer, no claimed_by. That
-// is the population §7's ranked take contests — the record calls it a promise,
-// and it is exactly the holder the claim CAS cannot see (it refuses claimed
-// bins, and a promise-holder has none).
+// promiseHolder is an order holding a bin the way a demand holds one before a
+// robot is committed: a pending reservation and the pointer, no claimed_by.
+// It is the holder the ranked take contests and the claim CAS cannot see (it
+// refuses claimed bins, and a promise-holder has none).
 func promiseHolder(t *testing.T, db *store.DB, uuid string, priority int, binID int64) *orders.Order {
 	t.Helper()
 	o := testdb.CreateOrder(t, db, func(o *orders.Order) {
@@ -95,12 +94,9 @@ func blockerBin(t *testing.T, db *store.DB, prefix string) *bins.Bin {
 	return testdb.CreateBinAtNode(t, db, sd.Payload.Code, node.ID, prefix+"-BLOCKER")
 }
 
-// TestRankedTake_AnOutrankedDigBacksOutWhole is §7: a dig is not a privileged
-// move, and one that has to wait for a complex or a move waits.
-//
-// The steal was unconditional, on the reasoning that a blocker is positional.
-// That is an argument about WHICH bin, not about whose turn — so the take now
-// goes by the demand ranking and a dig that loses backs out whole.
+// TestRankedTake_AnOutrankedDigBacksOutWhole: a dig is not a privileged move: a
+// blocker is positional, which says which bin, not whose turn, so the take goes
+// by the demand ranking and a dig that loses backs out whole.
 func TestRankedTake_AnOutrankedDigBacksOutWhole(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -125,14 +121,10 @@ func TestRankedTake_AnOutrankedDigBacksOutWhole(t *testing.T) {
 			refused.HolderID, holder.ID)
 	}
 
-	// ── THE T3 ZOMBIE PIN ──────────────────────────────────────────────────
-	//
-	// A rank check that merely DECLINED to un-point one holder would fall
-	// through: the claim CAS only refuses CLAIMED bins and a promise-holder has
-	// none, so the CAS passes and supersedeBinLedger then wipes the ledger for
-	// the whole bin — shredding the book of the order that WON the contest, and
-	// leaving it pointing at a bin it no longer holds. The pointer wedge,
-	// manufactured for the winner. So the refusal must abort the transaction.
+	// The refusal aborts the transaction: declining to un-point one holder
+	// would fall through the claim CAS (which refuses only claimed bins), and
+	// supersedeBinLedger would wipe the winner's ledger for the bin, leaving
+	// the winner pointing at a bin it no longer holds.
 	after := holdsOf(t, db, holder.ID)
 	if after != before {
 		t.Errorf("the holder's holds changed across a REFUSED steal: before %+v, after %+v.\n"+
@@ -159,10 +151,9 @@ func TestRankedTake_AnOutrankedDigBacksOutWhole(t *testing.T) {
 	}
 }
 
-// TestRankedTake_TheWinningPathIsUnchanged is the other half: an outranking dig
-// steals exactly as before — set-valued, pointer cleared, ledger superseded.
-// Asserted from the gate's side so a future tightening of the comparator cannot
-// quietly stop digs plant-wide.
+// TestRankedTake_TheWinningPathIsUnchanged: an outranking dig steals
+// set-valued, pointer cleared, ledger superseded, asserted from the gate's side
+// so a tightening of the comparator cannot stop digs plant-wide.
 func TestRankedTake_TheWinningPathIsUnchanged(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -179,7 +170,7 @@ func TestRankedTake_TheWinningPathIsUnchanged(t *testing.T) {
 			"through the finder to re-resolve; left pointed it re-enters through dispatchHeldBin, "+
 			"which never re-acquires.", after.binID)
 	}
-	// The leg claims the blocker at its handover, not at birth (C2b A.1).
+	// The leg claims the blocker at its handover, not at birth.
 	var claimedBy *int64
 	testutil.MustNoErr(t, db.DB.QueryRow(
 		`SELECT claimed_by FROM bins WHERE id=$1`, blocker.ID).Scan(&claimedBy), "read the blocker's claim")
@@ -198,10 +189,9 @@ func TestRankedTake_TheWinningPathIsUnchanged(t *testing.T) {
 	}
 }
 
-// TestRankedTake_ALegRanksOnItsParent is T2 proved at the gate: the same leg
-// wins or loses depending on whose demand it presents. On its own row a leg is
-// priority 0 and the youngest timestamp in the plant, so it loses to any
-// promise-holder with a priority.
+// TestRankedTake_ALegRanksOnItsParent: the same leg wins or loses by whose
+// demand it presents. On its own row a leg is priority 0 and the youngest
+// timestamp in the plant, so it would lose to any promise-holder.
 func TestRankedTake_ALegRanksOnItsParent(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -299,9 +289,9 @@ func TestRankedTake_TheParkNamesItsOwnCause(t *testing.T) {
 		t.Errorf("queue_code = %q, want %q", got.QueueCode, protocol.QueueStorageRearranging)
 	}
 
-	// A WAITING DIG HOLDS NOTHING — it leaves so the holder can actually get in.
-	// The lane lock IS a mouth row in dig mode (binresolver.LaneLock →
-	// reservations.AcquireLanesFor), so one count answers both halves.
+	// A waiting dig holds nothing, so the holder can get in. The lane lock is a
+	// mouth row in dig mode (reservations.AcquireLanesFor), so one count
+	// answers both halves.
 	var mouths int
 	testutil.MustNoErr(t, db.DB.QueryRow(
 		`SELECT COUNT(*) FROM reservations WHERE resource_kind='mouth' AND node_id=$1`,
@@ -311,9 +301,8 @@ func TestRankedTake_TheParkNamesItsOwnCause(t *testing.T) {
 			"want none. A dig that waits while squatting on the corridor is a deadlock with extra "+
 			"steps: the holder cannot get in to remove the very bin the dig is waiting on.", mouths)
 	}
-	// AND IT SAYS WHO IS AHEAD. The promised wait's whole distinction from the
-	// claimed one is that nothing is moving, so "rearranging lane X" is true and
-	// useless on its own — the holder's id is what an operator can act on.
+	// And it says who is ahead: nothing is moving, so the holder's id is what an
+	// operator can act on.
 	if want := FormatQueueSentence(protocol.QueueStorageRearranging,
 		QueueParams{Lane: lane.Name, Payload: bp.Code, HolderOrderID: holder.ID}); got.QueueReason != want {
 		t.Errorf("the planner's park reads %q, want %q — the holder is the one fact this wait has "+
@@ -321,21 +310,13 @@ func TestRankedTake_TheParkNamesItsOwnCause(t *testing.T) {
 	}
 }
 
-// TestRankedTake_ThePromisedCauseSurvivesTheWaitError is the SAME park as the
-// test above, taken through the door the plant actually uses.
-//
-// planBuriedReshuffle writes the promised cause itself, so a test that calls the
-// planner directly sees the right answer and stops. The scanner does not call
-// the planner: it calls Dispatcher.PlanBuriedReshuffle, and parks from the
-// ReshuffleWaitError that comes back (fulfillment/scanner.go, Scanner.fulfill) — re-deriving
-// the cause and OVERWRITING what the planner just wrote. That rebuild reads the
-// planning CODE, and both refusals carry codeBlockerClaimed because the code
-// serializes into orders.queue_reason and is a persisted contract that cannot
-// split. So the promise/claim distinction has to travel on the error.
-//
-// Without that, the whole unit is undone one layer out: the operator is told to
-// wait for a robot's drive that has not started and is not coming, which is the
-// wrong-name defect class the cause vocabulary exists to prevent.
+// TestRankedTake_ThePromisedCauseSurvivesTheWaitError: the same park through
+// the door the scanner uses: Dispatcher.PlanBuriedReshuffle returns a
+// ReshuffleWaitError and the scanner parks from it (Scanner.fulfill),
+// re-deriving the cause over what the planner wrote. Both refusals carry codeBlockerClaimed
+// (a persisted code that cannot split), so the promise/claim distinction
+// travels on the error; without it the operator is told to wait for a robot's
+// drive that is not coming.
 func TestRankedTake_ThePromisedCauseSurvivesTheWaitError(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -370,29 +351,14 @@ func TestRankedTake_ThePromisedCauseSurvivesTheWaitError(t *testing.T) {
 	}
 }
 
-// TestSummonOwnDigs_AGateStagedDigYieldsWithoutCallingAHuman is the ranked take
-// at the OTHER door: a robot standing at a lane's mark, digging its own corridor
-// open, whose blocker is promised to a demand that outranks it.
-//
-// The gate is in the one compound-creation door (CreateCompoundOrder →
-// writeCompoundChildren → store.HoldLegTx), and a gate-staged dig goes
-// through it like every other, so §7 governs this shape too — the scope comment
-// that said otherwise was describing a second door that does not exist.
-//
-// Three things have to be true and each one was wrong before:
-//
-//   - THE WAIT NAMES ITS OWN RELEASER. The lane-clear arm dropped the typed
-//     error's fields, so both refusals arrived as bare "blocked" and parked under
-//     dig-blocker-claimed — whose sentence promises a robot carrying the wall out.
-//     No robot is carrying anything here.
-//   - NO HUMAN IS CALLED. parkOnClaimedBlocker asks whether the holder's ROBOT
-//     has stopped and files a RESOLVE-BY-HAND recovery row when it has. A
-//     promise-holder has no robot, so that question is meaningless and its answer
-//     (claimantStopped on an order that has simply been sitting in the queue) is
-//     an engineer called out for a demand that is merely ahead in line.
-//   - THE CORRIDOR IS KEPT (§R.104). Releasing a lane with a robot in its mouth
-//     is the deadlock the lock exists to prevent, and the yield is not a reason to
-//     do it — the dweller is still standing there when the wait ends.
+// TestSummonOwnDigs_AGateStagedDigYieldsWithoutCallingAHuman: a robot at a
+// lane's mark digging its own corridor, whose blocker is promised to a demand
+// that outranks it, goes through the one compound-creation door
+// (CreateCompoundOrder, writeCompoundChildren, store.HoldLegTx) and yields.
+// Its wait names its own releaser (dig-blocker-promised, not -claimed, whose
+// sentence promises a robot carrying the wall out); no human is called
+// (claimantStopped means nothing for a holder with no robot); and the corridor
+// its robot stands in is kept.
 func TestSummonOwnDigs_AGateStagedDigYieldsWithoutCallingAHuman(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -401,9 +367,9 @@ func TestSummonOwnDigs_AGateStagedDigYieldsWithoutCallingAHuman(t *testing.T) {
 	lane, _, w, _, bp := clearLaneFixture(t, db, "GSYIELD")
 	wall := testdb.CreateBinAtNode(t, db, bp.Code, w[0].ID, "GSYIELD-WALL")
 
-	// The blocker is PROMISED, not claimed: claimed_by is NULL, so the plan-time
-	// pre-check waves it through and the refusal comes from the ranked gate inside
-	// the transaction. Priority 9 against the dweller's 0 — the holder wins.
+	// The blocker is promised, not claimed: claimed_by is NULL, so the plan-time
+	// pre-check passes it and the refusal comes from the ranked gate inside the
+	// transaction. Priority 9 against the dweller's 0: the holder wins.
 	holder := promiseHolder(t, db, "gsyield-holder", 9, wall.ID)
 
 	steps := []resolvedStep{
@@ -429,9 +395,9 @@ func TestSummonOwnDigs_AGateStagedDigYieldsWithoutCallingAHuman(t *testing.T) {
 		t.Fatal("fixture: the dweller is not gate-staged, so this is not the acceptance arm's shape")
 	}
 
-	// It took the corridor at RESOLVE (§R.101), in its own hand, and its robot is
-	// standing in it: the source hold its hand took, dig MODE, tagged as the
-	// gate's. The fixture writes that row the way the hand does.
+	// It took the corridor at resolve, in its own hand, and its robot stands in
+	// it: the source hold its hand took, dig mode, tagged as the gate's, written
+	// the way the hand writes it.
 	testutil.MustNoErr(t, reservations.AcquireLanesFor(db.DB, dweller.ID, reservations.ModeDig,
 		digAskerFor(dweller), nil, laneGateReservedBy, lane.ID), "fixture: the dweller's own source hold")
 
@@ -448,12 +414,9 @@ func TestSummonOwnDigs_AGateStagedDigYieldsWithoutCallingAHuman(t *testing.T) {
 			"no robot to have stopped — it is a demand ahead in the queue. RESOLVE-BY-HAND is for a "+
 			"machine that should be moving.", len(filed), holder.ID)
 	}
-	// THE YIELD KEEPS WHAT THE DWELLER'S HAND TOOK, AND ADDS NOTHING (C2b A.1).
-	// The dig's lane is taken in the transaction that writes its legs, so the
-	// ranked refusal rolled that transaction back: no excavation row is written
-	// for a dig that did not start. The dweller still holds the corridor its
-	// robot stands in, by its own hand's row — which is what §R.104 asked the old
-	// keep-the-lock arm to guarantee.
+	// The yield keeps what the dweller's hand took and adds nothing: the dig's
+	// lane is taken in the transaction that writes its legs, which the ranked
+	// refusal rolled back, and the dweller keeps its own hand's row.
 	rows, err := reservations.ActiveMouthRows(db.DB, lane.ID)
 	testutil.MustNoErr(t, err, "read the lane's mouth rows")
 	if len(rows) != 1 || rows[0].OrderID != dweller.ID || rows[0].ReservedBy != laneGateReservedBy {
@@ -463,23 +426,12 @@ func TestSummonOwnDigs_AGateStagedDigYieldsWithoutCallingAHuman(t *testing.T) {
 	}
 }
 
-// TestRankedTake_TheHoldersPickupWakesTheParkedDig is the releaser half of §7,
-// and the twin of TestDig_BlockerLeavesTheLane_ThenDigs one file over.
-//
-// The unit tests above prove a dig YIELDS: it backs out whole, holds nothing,
-// and parks under dig-blocker-promised. None of them proves the wait ENDS, and a
-// wait with no releaser is a stall wearing a queue reason. The releaser row for
-// this cause promises two machine arms — "the demand holding the promise takes
-// its bin (pickup → _TRANSIT, arrival clears the hold) or ends" — so both are
-// driven here.
-//
-// SAME LEVEL AS THE TWIN: the planner is called, the state the releaser event
-// announces is written, and the planner is called again with no reset. No engine
-// is started. The subscriptions themselves are pinned elsewhere
-// (engine's TestDeclaredReleaserEventsAreSubscribed, and engine/wiring.go
-// registers triggerFulfillment on EventBinEnteredTransit, EventBinUpdated and
-// the order-terminal events); what is unproven without this is that the state
-// those events announce actually unblocks the plan.
+// TestRankedTake_TheHoldersPickupWakesTheParkedDig is the releaser half, the
+// twin of TestDig_BlockerLeavesTheLane_ThenDigs: the dig-blocker-promised row
+// promises two machine arms (the holder takes its bin, or ends), and both are
+// driven: the planner is called, the state the releaser event announces is
+// written, and the planner is called again with no reset. The subscriptions
+// are TestDeclaredReleaserEventsAreSubscribed's.
 func TestRankedTake_TheHoldersPickupWakesTheParkedDig(t *testing.T) {
 	t.Parallel()
 
@@ -532,10 +484,8 @@ func TestRankedTake_TheHoldersPickupWakesTheParkedDig(t *testing.T) {
 		t.Parallel()
 		d, db, dig, holder, blocker, buried, shuffle := parkedOnAPromise(t, "WAKEPICK")
 
-		// THE PICKUP, at the grain the planner reads: the bin leaves the lane. The
-		// holder is NOT terminalized — it is mid-job, still holding its paper — so
-		// this arm proves the wait ends on the bin moving alone, which is what the
-		// releaser sentence claims and the weaker of the two to rely on.
+		// The pickup: the bin leaves the lane. The holder is not terminalized (it
+		// is mid-job, holding its paper), so the wait ends on the bin moving alone.
 		testutil.MustNoErr(t, db.MoveBinClearingStaging(blocker.ID, shuffle[3].ID, false),
 			"the holder picks its bin out of the lane")
 		if after := reloadOrder(t, db, holder.ID); protocol.IsTerminal(after.Status) {
@@ -550,11 +500,9 @@ func TestRankedTake_TheHoldersPickupWakesTheParkedDig(t *testing.T) {
 		t.Parallel()
 		d, db, dig, holder, _, buried, _ := parkedOnAPromise(t, "WAKEEND")
 
-		// THE OTHER ARM, and the stronger one: the bin does not move at all. The
-		// blocker is still sitting in the lane, so the dig re-plans against the same
-		// geometry and the only thing that changed is that the promise is gone —
-		// TerminalizeOrder releases the holder's reservations in its own
-		// transaction. That isolates the RANK contest as what was refusing the dig.
+		// The other arm: the bin does not move, and the promise goes
+		// (TerminalizeOrder releases the holder's reservations), isolating the rank
+		// contest as what refused the dig.
 		_, err := db.TerminalizeOrder(holder.ID, protocol.StatusConfirmed, "delivered")
 		testutil.MustNoErr(t, err, "the holder's demand ends")
 
@@ -562,20 +510,12 @@ func TestRankedTake_TheHoldersPickupWakesTheParkedDig(t *testing.T) {
 	})
 }
 
-// TestRankedTake_ThePromisedSentenceIsTheSameFromEveryDoor is the "one cause,
-// one sentence" pin for the wait §7 created.
-//
-// dig-blocker-promised is written by FOUR sites: the planner's own park, the
-// wait error the SCANNER parks from (which lands on top of the planner's), the
-// acceptance arm when a gate-staged dweller yields, and the complex reshuffle
-// arm. They build their params separately, and a field that reaches three of
-// them is a wait that reads differently depending on which code path parked it —
-// the same split that "the promised cause survives the trip through the wait
-// error" closed for the CAUSE, one field over.
-//
-// The holder is the field that matters here: it is the one fact this wait has
-// that the claimed one does not, so a door that drops it renders a sentence
-// indistinguishable from "some lane is being rearranged".
+// TestRankedTake_ThePromisedSentenceIsTheSameFromEveryDoor: dig-blocker-promised
+// is written by four sites (the planner's park, the scanner's park from the
+// wait error, the acceptance arm when a gate-staged dweller yields, and the
+// complex reshuffle arm), each building its params, and all four render the
+// same sentence with the holder in it, the one fact this wait has that the
+// claimed one does not.
 func TestRankedTake_ThePromisedSentenceIsTheSameFromEveryDoor(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

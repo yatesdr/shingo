@@ -10,55 +10,24 @@ import (
 	"shingocore/store/orders"
 )
 
-// lane_gate_authority_docker_test.go — which orders a station may command at all.
-//
-// The wait fence (complex_release.go) answers "which wait may be popped". This
-// answers the question underneath it, and it fixes the family rather than the
-// instance: FOUR handlers sit behind getOwnedOrder — HandleOrderRelease,
-// HandleOrderCancel, HandleOrderReceipt, HandleOrderRedirect — and every one of
-// them accepted a station's command for a Core-created compound child.
-//
-// ── Why a station can reach a leg at all ──────────────────────────────────
-// A reshuffle leg inherits its station from its parent (compound.go, legNeed),
-// and the parent is a real station-originated retrieve. So checkOwnership's
-// station comparison passed for a leg; it now refuses any order with a parent
-// before it compares (dispatcher.go, checkOwnership).
-//
-// The grounding pass claimed legs were unexposed because Edge holds no row for
-// them. That is wrong, and this is the finding that makes this step load-bearing
-// rather than theoretical: CoreDataService.unlistedFor
-// (messaging/core_data_service.go) heals an Edge with every active order for the
-// asking station, filtering only on nil / empty EdgeUUID / already-asked. It calls
-// ListActiveOrdersByStation, whose query carries no parent_order_id filter
-// (store/orders/orders.go ListActiveByStation). Legs carry a Core-minted EdgeUUID
-// (compound.go, legNeed), so the reconcile sends them down and Edge's
-// ApplyOrderProjection CREATES rows for them. After one reconcile a station has a
-// row for a reshuffle leg it never asked for.
-//
-// ── Why ParentOrderID and not station_id ──────────────────────────────────
-// station_id is carrying three jobs at once: authorization (this), addressing
-// (which Edge gets the status), and attribution (whose demand caused it). Only the
-// first is wrong for a leg. Blanking it would lose the audit actor on the
-// Fail/Cancel paths (dissolveCompound, cancelCompoundChildren), and a new
-// originating-station column would duplicate origin_id/origin_class, which is
-// already copied parent→child in writeCompoundChildren (dispatch/compound.go). ParentOrderID != nil already means exactly
-// "Core created this", structurally and durably.
+// Which orders a station may command at all. The four handlers behind
+// getOwnedOrder (HandleOrderRelease, HandleOrderCancel, HandleOrderReceipt,
+// HandleOrderRedirect) refuse a station's command for a Core-created order:
+// checkOwnership refuses any order with a ParentOrderID. A reshuffle leg
+// inherits StationID from its parent and carries a Core-minted EdgeUUID
+// (compound.go, legNeed), and CoreDataService.unlistedFor heals an Edge with
+// every active order for its station (no parent_order_id filter), so a station holds rows
+// for legs it never asked for. ParentOrderID, not station_id, is the test:
+// station_id also addresses the status and attributes the demand.
 
-// TestAuthority_StationCannotCancelAReshuffleLeg is the red, and cancel is chosen
-// over release because acceptance here has an effect the fence in
-// complex_release.go cannot mask: it cancels a leg mid-dig, and cancelCompoundChildren
-// plus CancelOrder then unwind a reshuffle that Core is in the middle of running.
+// TestAuthority_StationCannotCancelAReshuffleLeg: a station's cancel of a leg
+// is refused (cancel, because acceptance would unwind a reshuffle mid-dig).
+// The test first shows the leg is reachable (a Core-role envelope cancels it),
+// then that the station envelope does not: two envelopes, one order, one
+// difference.
 //
-// Vacuity: asserting "the leg was not cancelled" would also pass if the handler
-// never reached the leg — if the UUID did not resolve, or ownership failed for some
-// unrelated reason. So the test first asserts the leg IS reachable the ordinary
-// way (a Core-role envelope cancels it fine), then asserts the STATION envelope
-// does not. Two envelopes, one order, one difference.
-//
-// MUTATION (verified): remove the ParentOrderID arm from checkOwnership. The
-// station cancel then succeeds and this test's own "still non-terminal" assertion
-// fires. The status precondition does not shield it — the leg is pending, which is
-// exactly the state a station could catch it in.
+// MUTATION: remove the ParentOrderID arm from checkOwnership; the station
+// cancel succeeds and the "still non-terminal" assertion fires.
 func TestAuthority_StationCannotCancelAReshuffleLeg(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -95,8 +64,8 @@ func TestAuthority_StationCannotCancelAReshuffleLeg(t *testing.T) {
 			"asked for and cannot correctly reason about", after.Status)
 	}
 
-	// Non-vacuity: the leg IS cancellable — by Core, which is who owns it. If this
-	// arm failed, the assertion above would be proving the UUID does not resolve.
+	// The leg is cancellable by Core, which owns it; otherwise the assertion
+	// above would only prove the UUID does not resolve.
 	coreEnv := &protocol.Envelope{Src: protocol.Address{Role: protocol.RoleCore, Station: "core"}}
 	d.HandleOrderCancel(coreEnv, &protocol.OrderCancel{OrderUUID: leg.EdgeUUID, Reason: "core cancel"})
 
@@ -113,10 +82,9 @@ func TestAuthority_StationCannotCancelAReshuffleLeg(t *testing.T) {
 // TestAuthority_StationStillCommandsItsOwnOrder is the other half: the fence is
 // scoped to Core-created orders, not to stations.
 //
-// MUTATION (verified): drop the `order.ParentOrderID != nil` condition and refuse
-// every non-Core envelope. This test's "must remain cancellable" assertion fires —
-// which is the failure mode worth guarding, since a fence that refuses everything
-// looks identical to a correct one in the test above.
+// MUTATION: drop the `order.ParentOrderID != nil` condition and refuse every
+// non-Core envelope; the "must remain cancellable" assertion fires, since a
+// fence that refuses everything looks correct in the test above.
 func TestAuthority_StationStillCommandsItsOwnOrder(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -145,11 +113,9 @@ func TestAuthority_StationStillCommandsItsOwnOrder(t *testing.T) {
 // TestAuthority_ForeignStationStillRefused pins the check the new arm sits in front
 // of, so a rewrite cannot drop it silently while the two tests above stay green.
 //
-// MUTATION (verified): return true unconditionally for RoleEdge. This test fires —
-// and so does the reshuffle-leg one, because that mutation drops both arms at once.
-// A cleaner mutation isolating this arm alone would have to invent a third
-// discriminator; what matters is that no mutation of the ParentOrderID arm on its
-// own touches this test, so the two are not proving the same thing.
+// MUTATION: return true unconditionally for RoleEdge; this test fires (and so
+// does the reshuffle-leg one, since that drops both arms). No mutation of the
+// ParentOrderID arm alone touches this test.
 func TestAuthority_ForeignStationStillRefused(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

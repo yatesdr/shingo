@@ -26,35 +26,19 @@ func setSteps(t *testing.T, db *store.DB, o *orders.Order, steps []resolvedStep)
 	return reloaded
 }
 
-// TestPickupSlot_AsksWhichBinTHISSTEPWants is F-25.
+// TestPickupSlot_AsksWhichBinTHISSTEPWants holds that the lane gate resolves
+// the bin a lane entry is for from the entry's step (wantedBin): a swap
+// fetching a fresh bin from storage finds it in the lane, though the order's
+// other cart sits at the process node. The fixture is the shape that breaks:
+// more than one cart, one at the process node, and a lane entry that is a
+// pickup at a different node.
 //
-// ── THE DEFECT ────────────────────────────────────────────────────────────
+// MUTATION: answer wantedBin with the cart at the process node; (a) fails.
 //
-// The gate asks the right question before opening a lane — "where is the bin
-// you are coming in for?" — of the wrong source. It read orders.bin_id, which is
-// one column with two meanings: the SOURCE bin for a plain retrieve, and "the
-// bin claimed at the process node" for a complex order, i.e. the bin at the
-// MACHINE.
-//
-// So a swap parked at a lane's mark to fetch a FRESH bin from storage was
-// checked against the bin at the machine, found to be somewhere else — correctly,
-// that is where it belongs — and refused entry. Forever: the answer never
-// changes, it arrived as an ERROR rather than a refusal, and a gate-staged order
-// is exempt from the abandon sweep. Ten hours on the rig, holding a bin, a robot
-// and a lane, with the plant starving behind it.
-//
-// ── THE FIXTURE IS THE SHAPE THAT BREAKS ──────────────────────────────────
-//
-// Three conditions have to coincide, and this builds exactly them: more than one
-// cart, one of them AT the process node (the one orders.bin_id named), and a
-// lane entry that is a PICKUP at a different node.
-//
-// MUTATIONS RUN (both fire):
-//  1. answer wantedBin with the cart at the process node → (a) the storage cart
-//     is never found and the entry is refused for a cart it was not coming for.
-//  2. return a bare error instead of ErrPickupNotInLane → (c) the verdict is an
-//     error rather than a refusal, so the order carries no usable cause and the
-//     evaluator can only log and skip it.
+// Scar: the gate once read orders.bin_id, the process node's bin for a complex
+// order, and refused a swap at a lane's mark, as an error, every pass, for a
+// cart it was not coming for. Core reaps no waiting order on a timer, so it
+// held a bin, a robot and a lane for ten hours on the rig.
 func TestPickupSlot_AsksWhichBinTHISSTEPWants(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -63,9 +47,9 @@ func TestPickupSlot_AsksWhichBinTHISSTEPWants(t *testing.T) {
 	lane, _, w, _, bp := clearLaneFixture(t, db, "STEPBIN")
 	cell := lineNode(t, db, "STEPBIN-CELL")
 
-	// The FRESH bin, in the lane — what the robot is actually coming in for.
+	// The fresh bin, in the lane: what the robot is coming in for.
 	fresh := createTestBinAtNode(t, db, bp.Code, w[0].ID, "BIN-STEPBIN-FRESH")
-	// The ACTIVE bin, at the machine — where it belongs.
+	// The active bin, at the machine, where it belongs.
 	active := createTestBinAtNode(t, db, bp.Code, cell.ID, "BIN-STEPBIN-ACTIVE")
 
 	order := testdb.CreateOrder(t, db, func(o *orders.Order) {
@@ -89,7 +73,7 @@ func TestPickupSlot_AsksWhichBinTHISSTEPWants(t *testing.T) {
 	order, err := db.GetOrder(order.ID)
 	testutil.MustNoErr(t, err, "reload")
 
-	// (a) THE GATE RESOLVES THE BIN THE ENTRY IS FOR.
+	// (a) The gate resolves the bin the entry is for.
 	got := wantedBin(order)
 	if !got.known {
 		t.Fatal("no bin resolved for the lane entry — the gate cannot answer 'where is the thing " +
@@ -101,7 +85,7 @@ func TestPickupSlot_AsksWhichBinTHISSTEPWants(t *testing.T) {
 			got.binID, fresh.ID, active.ID)
 	}
 
-	// (b) AND FINDS IT IN THE LANE, so the entry is admissible.
+	// (b) And finds it in the lane, so the entry is admissible.
 	slot, _, err := d.pickupSlotNow(order, lane)
 	if err != nil {
 		t.Fatalf("pickupSlotNow: %v — the fresh bin is sitting in %s, which is a slot of this lane; "+
@@ -112,13 +96,12 @@ func TestPickupSlot_AsksWhichBinTHISSTEPWants(t *testing.T) {
 	}
 }
 
-// TestPickupSlot_BinElsewhereIsARefusalNotAnError pins the second half: when the
-// answer really is "not here", it must be a fact the caller can refuse on.
+// TestPickupSlot_BinElsewhereIsARefusalNotAnError holds that a bin outside the
+// lane is ErrPickupNotInLane, a fact the caller can refuse on. A bare error
+// reads as a failed read: the evaluator logs and skips, with no cause on the
+// row and no heal-dig proposal, and Core reaps no waiting order on a timer.
 //
-// A bare error is indistinguishable from a failed read, so the evaluator logs and
-// skips — no usable cause on the row, no heal-dig proposal, and no abandon-sweep
-// bound, because a gate-staged order is exempt from it by design. That is the
-// difference between an order that waits and one that is lost.
+// MUTATION: return a bare error instead of ErrPickupNotInLane; this fails.
 func TestPickupSlot_BinElsewhereIsARefusalNotAnError(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

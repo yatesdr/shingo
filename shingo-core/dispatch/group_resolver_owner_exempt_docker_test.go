@@ -14,47 +14,21 @@ import (
 	"shingocore/store/reservations"
 )
 
-// ── THE OWNER EXEMPTION, AGAINST A REAL DATABASE ──────────────────────────
-//
-// THE OWNER-AWARE CHANGE pointed resolveStoreLKND and resolveStoreDPTH at the
-// owner-aware selector (FindStoreSlotInLaneExcluding, asker.OrderID) instead of the blind
-// one. It shipped with no test of the case that matters, and the reason it had
-// none is worth stating: every unit fixture in binresolver/ passes
-// reservations.Anyone, which carries OrderID 0 and reproduces the blind form
-// exactly — so the arm the commit changed was never entered. The only other
-// route into it is rebindGatedDropoff, which needs a lane gate mark, and no
-// fixture in the tree that runs these resolvers has one.
-//
-// So the behaviour change shipped uncertified on five live call sites, on every
-// ungated plain store at both plants. This is the certification.
-//
-// WHAT GOES WRONG WITHOUT IT, in the selector's own words
-// (FindStoreSlotInLaneExcluding's doc, store/nodes/lanes.go): the blind guards
-// are owner-BLIND, so an order that already holds a slot "matches all three NOT
-// EXISTS clauses against ITSELF
-// and its own slot is invisible. Re-resolving with the blind version therefore
-// never returns the slot the order already holds; it returns the next-best one,
-// which is SHALLOWER. Re-binding to that would silently undo back-to-front
-// packing ... while looking like it worked."
-//
-// That is a lane bubble being built one re-resolve at a time, and it is exactly
-// the entombment shape the lane seam exists to prevent.
+// The owner exemption, against a real database: resolveStoreLKND and
+// resolveStoreDPTH ask the owner-aware selector (FindStoreSlotInLaneExcluding,
+// asker.OrderID). Every unit fixture in binresolver/ passes
+// reservations.Anyone (OrderID 0, the blind form), so only a real asker enters
+// the owner-aware arm. Blind, an order that holds a slot is invisible to itself
+// (FindStoreSlotInLaneExcluding's doc) and a re-resolve returns a shallower slot,
+// undoing back-to-front packing one re-resolve at a time.
 
 // ownerExemptFixture builds a group where exactly one slot is the right answer
-// and the asking order is the only reason it is available.
-//
-// Lane A is empty and the order holds its DEEPEST slot — a pending slot
-// reservation plus delivery_node, which is the shape a plain store carries
-// between resolve and dispatch (simple stores set delivery_node and do not
-// reserve; complex ones reserve; a gate-staged order has both, so holding both
-// here covers every caller of these resolvers).
-//
-// Lane B is packed solid, so it can offer no slot at all. It exists so the
-// answer has to come from lane A under BOTH storage algorithms: LKND ranks a
-// matching-payload lane first and finds it full, DPTH walks it and finds it
-// full, and both fall through to lane A. Without it, a shallower slot in a
-// sibling lane would be a legitimate answer and the test would be asserting the
-// resolver's lane RANKING rather than its slot exemption.
+// and the asking order is the only reason it is available. Lane A is empty and
+// the order holds its deepest slot (a pending slot reservation plus
+// delivery_node, which covers every caller of these resolvers). Lane B is
+// packed solid, so under both storage algorithms the answer comes from lane A
+// (LKND ranks the matching-payload lane first and finds it full; DPTH walks it
+// full), and the test asserts the slot exemption, not the lanes' ranking.
 func ownerExemptFixture(t *testing.T, db *store.DB, algo string) (grp *nodes.Node, laneASlots []*nodes.Node, holder *orders.Order) {
 	t.Helper()
 	group, _, slots, bp := setupNodeGroup(t, db)
@@ -88,20 +62,15 @@ func testdbCreateStore(t *testing.T, db *store.DB, deliveryNode string) *orders.
 	return o
 }
 
-// TestGroupResolveStore_OwnerGetsItsOwnDeepSlotBack is the case that change made
-// and did not pin. It runs both storage algorithms, because both arms moved and they reach the selector by different routes.
+// TestGroupResolveStore_OwnerGetsItsOwnDeepSlotBack runs both storage
+// algorithms, which reach the selector by different routes. Each subtest
+// asserts both arms in one run:
 //
-// Each subtest asserts the fix and the defect in one run:
+//	owner-aware (AskerFor(holder))    -> the holder's own deepest slot
+//	blind       (reservations.Anyone) -> a shallower slot
 //
-//	OWNER-AWARE (AskerFor(holder))  -> the holder's OWN deepest slot
-//	BLIND       (reservations.Anyone) -> a SHALLOWER slot
-//
-// The blind arm is not decoration. reservations.Anyone carries OrderID 0 and
-// FindStoreSlotInLaneExcluding documents 0 as reproducing the blind behaviour
-// exactly, so that arm IS the pre-change resolver, exercised through the same
-// production code path. It fails the way the old code failed,
-// which means this test cannot pass for the wrong reason if somebody quietly
-// drops asker.OrderID again.
+// The blind arm (OrderID 0, documented by FindStoreSlotInLaneExcluding as the
+// blind form) keeps the test from passing for the wrong reason.
 func TestGroupResolveStore_OwnerGetsItsOwnDeepSlotBack(t *testing.T) {
 	t.Parallel()
 	for _, algo := range []string{"LKND", "DPTH"} {
@@ -130,10 +99,9 @@ func TestGroupResolveStore_OwnerGetsItsOwnDeepSlotBack(t *testing.T) {
 					own.Node.Name, deepest.Name)
 			}
 
-			// 2. BLIND, through the same call path: OrderID 0 is the pre-change
-			//    behaviour, and it must still be broken. If this arm starts agreeing
-			//    with the one above, the fixture has stopped holding the slot and the
-			//    assertion above is passing for free.
+			// 2. Blind, through the same call path: OrderID 0 still returns the
+			//    shallower slot. If it agrees with the arm above, the fixture has
+			//    stopped holding the slot and that assertion passes for free.
 			blind, err := gr.ResolveStore(grp, "", binresolver.UnknownBinType("test: caller names no carrier"), reservations.Anyone)
 			if err != nil {
 				t.Fatalf("ResolveStore(blind): %v — expected it to succeed and pick the WRONG slot; "+

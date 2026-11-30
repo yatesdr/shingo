@@ -15,15 +15,14 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestReserveConfirm_EmptyLegClaimsEmptyCarrier is the produce-node fix, ported to
-// the reserve/confirm split: a complex swap stores the produced full and
-// fetches an EMPTY carrier to refill the press. The empty pickup leg (step.Empty)
-// must reserve+claim an empty carrier, NOT a payload-matching full sitting in the
-// same source — the Hopkinsville bug where the press kept being handed full bins.
+// TestReserveConfirm_EmptyLegClaimsEmptyCarrier: a complex swap stores the
+// produced full and fetches an empty carrier to refill the press, and its empty
+// pickup leg (step.Empty) reserves and claims the empty carrier, not a
+// payload-matching full at the same source. The source holds both; the empty
+// filter is findAvailableForNeed's (binresolver.EmptyBinsOnly), so the reserve
+// selects the empty and the confirm claims exactly it.
 //
-// Source node holds BOTH a full PART-A bin and an empty carrier. The empty-leg
-// filter lives in reserveComplexPlan.findAvailableForNeed (binresolver.EmptyBinsOnly), so the
-// reserve selects the empty and confirm claims exactly it.
+// Scar: at Hopkinsville the press was handed full bins by this leg.
 func TestReserveConfirm_EmptyLegClaimsEmptyCarrier(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -71,8 +70,8 @@ func TestReserveConfirm_EmptyLegClaimsEmptyCarrier(t *testing.T) {
 	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(order.ID, string(stepsJSON)), "persist the plan")
 	plan := BuildComplexPlan(steps)
 	// The store drop first, as DispatchPreparedComplex does (slots before bins):
-	// it is a standalone STOR node, a slot need since 2026-10-25 (slotNeedsOver asks
-	// the plain path's storage rule), so the hand below claims its slot.
+	// it is a standalone STOR node, a slot need (slotNeedsOver asks the plain
+	// path's storage rule), so the hand below claims its slot.
 	if out, err := d.allocator.reserveComplexSlots(order, steps, d.db); err != nil || out != reserveComplete {
 		t.Fatalf("reserveComplexSlots: %v (outcome %v), want the store drop %s reserved", err, out, storeNode.Name)
 	}
@@ -110,16 +109,13 @@ func TestReserveConfirm_EmptyLegClaimsEmptyCarrier(t *testing.T) {
 }
 
 // TestDispatcher_ComplexOrder_QueuesOnDryEmptyPool is the produce-side dual of
-// TestDispatcher_ComplexOrder_QueuesOnSaturatedNGRP. A produce swap's empty-fetch
-// leg (step.Empty) resolves a fresh EMPTY carrier from an NGRP pool. When that pool
-// is momentarily dry, resolveStepNode returns "cannot resolve empty in group X".
+// TestDispatcher_ComplexOrder_QueuesOnSaturatedNGRP: a produce swap whose
+// empty-fetch leg (step.Empty) meets a dry empty pool at intake ("cannot
+// resolve empty in group X") is queued, retryable, and dispatches once an empty
+// returns to the pool.
 //
-// Pre-fix that error was classified ResolutionFatal and terminal-rejected at intake
-// — no Core row, no retry — so a transiently-dry empty pool aborted the produce swap
-// and left its supply sibling to half-strand the press (2026-07-14 sim run). The
-// consume-side full dual ("no available slot / no bin of requested payload in node
-// group") already queued-and-retried; this pins the symmetry: dry empty pool at
-// intake → QUEUED (retryable), and it dispatches once an empty returns to the pool.
+// Scar: the error was once classified fatal and rejected at intake with no Core
+// row and no retry, and the swap's supply sibling half-stranded the press.
 func TestDispatcher_ComplexOrder_QueuesOnDryEmptyPool(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -178,7 +174,7 @@ func TestDispatcher_ComplexOrder_QueuesOnDryEmptyPool(t *testing.T) {
 		t.Fatalf("get order: %v — a dry empty pool must create the order waiting, not reject it at intake", err)
 	}
 	// `queued` is the rung: a dry pool is a hand that is short, and the intake
-	// already knows it waits, so it parks with its cause (C1).
+	// knows it waits, so it parks with its cause.
 	if order.Status != StatusQueued {
 		t.Errorf("status = %q, want %q (a dry empty pool is sourceable-eventually — it must wait, not fail)", order.Status, StatusQueued)
 	}
@@ -187,12 +183,8 @@ func TestDispatcher_ComplexOrder_QueuesOnDryEmptyPool(t *testing.T) {
 	if order.QueueCode != string(protocol.QueueWaitingForMaterial) {
 		t.Errorf("queue_code = %q, want %q (dry empty pool → material wait)", order.QueueCode, protocol.QueueWaitingForMaterial)
 	}
-	// The sentence names an EMPTY CARRIER, not the payload. This leg is the
-	// "bring a fresh carrier to fill the press" fetch: it is blocked on an empty
-	// returning to the pool, not on that payload arriving. It used to render
-	// "Waiting for material: <payload>" because the intake call site passed the
-	// order's payload for every capacity shape — a payload the order was not in
-	// fact waiting for.
+	// The sentence names an empty carrier, not the payload: this leg waits on an
+	// empty returning to the pool, not on that payload arriving.
 	if !strings.Contains(order.QueueReason, "Waiting for an empty bin") {
 		t.Errorf("queue_reason = %q, want the empty-carrier sentence", order.QueueReason)
 	}

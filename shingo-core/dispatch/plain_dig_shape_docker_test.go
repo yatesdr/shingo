@@ -12,27 +12,12 @@ import (
 	"shingocore/store/orders"
 )
 
-// plain_dig_shape_docker_test.go — CHARACTERIZATION, written before the A batch
-// changes anything, so that "the plain path is untouched" is a measurement
-// rather than an intention.
-//
-// ── WHY THIS PIN AND NOT ANOTHER ──────────────────────────────────────────
-//
-// The A batch turns COMPLEX burials into service digs: the demand stops being
-// re-parented, stays `queued` with its cause, and something else does the
-// digging. The ruling carves out exactly one exception — a PLAIN retrieve, where
-// the dig's last leg IS the demand's whole job, so re-parenting the demand costs
-// nothing and saves a hand-off (round-1 synthesis §1.3, plan §12.40).
-//
-// That carve-out is the whole reason the two paths must diverge, and it was
-// asserted nowhere by name. `TestPlanReshuffle_*` pin the PLANNER's geometry and
-// `TestPlanBuriedReshuffle_*` pin its dispositions; none of them says "and the
-// demand becomes its own dig's parent", which is the property the batch is about
-// to remove from the other path. A refactor that accidentally converted plain to
-// the service shape too would pass every existing test in this package.
-//
-// So: three assertions, all about SHAPE rather than geometry, and all of them
-// things the complex path will stop doing.
+// TestPlainBuriedRetrieve_KeepsDemandAsItsOwnDigParent: a plain buried retrieve
+// becomes its own dig's parent, goes `reshuffling`, and its dig carries the
+// demand's own job: PlanReshuffle ends by retrieving the target, so when the
+// last leg lands the work is done and nothing resumes. The planner tests
+// (TestPlanReshuffle_*, TestPlanBuriedReshuffle_*) pin geometry and
+// dispositions; this pins the shape.
 func TestPlainBuriedRetrieve_KeepsDemandAsItsOwnDigParent(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -49,9 +34,8 @@ func TestPlainBuriedRetrieve_KeepsDemandAsItsOwnDigParent(t *testing.T) {
 		t.Fatalf("fixture: the plain dig did not plan: %s: %s", pe.Code, pe.Detail)
 	}
 
-	// (1) THE DEMAND IS THE PARENT. Every leg hangs off the retrieve that
-	// discovered the burial — there is no separate service order, and the demand
-	// did not stay at the top of the tree with a dig beside it.
+	// (1) The demand is the parent: every leg hangs off the retrieve that
+	// discovered the burial, with no separate service order.
 	kids, err := db.ListChildOrders(demand.ID)
 	testutil.MustNoErr(t, err, "list the dig's legs")
 	if len(kids) == 0 {
@@ -64,9 +48,8 @@ func TestPlainBuriedRetrieve_KeepsDemandAsItsOwnDigParent(t *testing.T) {
 		}
 	}
 
-	// (2) THE DEMAND MOVED TO `reshuffling`. This is the status excursion the
-	// complex path is losing; here it is correct, because the demand really is
-	// being re-planned and no vehicle is committed to it yet.
+	// (2) The demand moved to `reshuffling`: it is being re-planned and no
+	// vehicle is committed to it yet.
 	got, err := db.GetOrder(demand.ID)
 	testutil.MustNoErr(t, err, "reload the demand")
 	if got.Status != protocol.StatusReshuffling {
@@ -74,11 +57,8 @@ func TestPlainBuriedRetrieve_KeepsDemandAsItsOwnDigParent(t *testing.T) {
 			got.Status, protocol.StatusReshuffling)
 	}
 
-	// (3) THE DIG CARRIES THE DEMAND'S OWN JOB. PlanReshuffle ends by retrieving
-	// the target; PlanReshuffleUnburyOnly (the complex planner) deliberately emits
-	// no retrieve step at all. A leg that moves the TARGET bin is therefore the
-	// difference between the two planners, and it is why the plain demand needs no
-	// resumption: when the last leg lands, the work is done.
+	// (3) The dig carries the demand's own job: a leg that moves the target bin,
+	// which is why the plain demand needs no resumption.
 	movesTarget := false
 	for _, k := range kids {
 		if testdb.OnlyCart(t, k) != nil && *testdb.OnlyCart(t, k) == target.ID {
@@ -99,35 +79,17 @@ func TestPlainBuriedRetrieve_KeepsDemandAsItsOwnDigParent(t *testing.T) {
 	}
 }
 
-// laneClearFor finds the lane-clear dig raised on a demand's behalf, which is
-// USUALLY THE DEMAND ITSELF now.
-//
-// ── THE LOOKUP KEY WAS THE RULING, AND THE RULING CHANGED ─────────────────
-//
-// It used to say: "There is no requester column and there will not be one (PLAN
-// §R.40): a dig is a service to a LANE and one dig frees every demand waiting
-// behind the same wall, so a 1:1 pointer would assert something false and would
-// go stale the moment that one requester cancelled. What ties a dig to the work
-// that caused it is the EPISODE... So a test cannot follow a pointer, because
-// deliberately there is none. It identifies the dig by its SHAPE instead: a
-// top-level Move order that is not the demand and that owns legs."
-//
-// §R.91 gives most digs an owner: the demand that caused it re-parents onto it.
-// So the first question is no longer "which other order is the dig" but "is this
-// demand its own dig", and the answer is its child rows.
-//
-// THE FOLDER SEARCH IS KEPT, not as a fallback but as the other half of a
-// two-shape world: the gate-dweller heal still mints a folder, on physics, and
-// its dig genuinely is a different order with no pointer back. Everything the
-// quoted paragraph says about episodes and 1:many is still true of THAT shape,
-// and the shape-based search below is still how a test finds it.
+// laneClearFor finds the lane-clear dig raised on a demand's behalf, usually
+// the demand itself: a demand that causes a dig is re-parented onto it, so the
+// first question is whether the demand owns legs. Otherwise it searches by
+// shape (a top-level Move that is not the demand and owns legs, in the
+// demand's episode), since no column points a dig back at a requester.
 func laneClearFor(t *testing.T, db *store.DB, demand *orders.Order) *orders.Order {
 	t.Helper()
 
-	// THE DEMAND IS ITS OWN DIG (§R.91) — the ordinary case. Asked first, because
-	// under the re-parent there is frequently no other order at all to find, and
-	// falling through to the folder search would report "no dig was raised" about
-	// a demand that is at that moment excavating.
+	// The demand is its own dig, the ordinary case, asked first: falling
+	// through to the shape search would report no dig for a demand that is
+	// excavating.
 	if kids, err := db.ListChildOrders(demand.ID); err == nil && len(kids) > 0 {
 		return demand
 	}
@@ -165,11 +127,8 @@ func laneClearFor(t *testing.T, db *store.DB, demand *orders.Order) *orders.Orde
 	return nil
 }
 
-// laneClearChildren is the legs of the dig raised for this demand. Its own
-// header used to read "what used to be ListChildOrders(demand.ID) before the
-// demand stopped being its own dig" — under §R.91 that is what it is again for
-// every shape but the gate-dweller folder, and laneClearFor is what tells them
-// apart.
+// laneClearChildren is the legs of the dig raised for this demand
+// (laneClearFor tells the shapes apart).
 func laneClearChildren(t *testing.T, db *store.DB, demand *orders.Order) []*orders.Order {
 	t.Helper()
 	dig := laneClearFor(t, db, demand)

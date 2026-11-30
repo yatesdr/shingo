@@ -16,13 +16,10 @@ import (
 	"shingocore/store/reservations"
 )
 
-// store_redirect_docker_test.go — a destination is a plan too.
-//
-// Selection already diverts off dig-locked lanes, so a store CHOOSING now never
-// picks one. The gap was the store that chose EARLIER: intake resolved a group to
-// a concrete slot, the order queued behind inventory, and a dig took that lane
-// while it waited. Nothing re-selected, admission refused it at dispatch, and it
-// sat out the whole excavation with a sibling lane standing empty.
+// A destination is a plan too: a store that chose a concrete slot at intake
+// and queued is re-aimed off a lane a dig took while it waited
+// (redirectStoreOffDugLane), rather than waiting out the excavation beside an
+// empty sibling lane.
 
 // twoLaneGroup builds an NGRP with two 2-deep lanes, both empty.
 func twoLaneGroup(t *testing.T, db *store.DB, prefix string) (grp *nodes.Node, laneA, laneB *nodes.Node, slotsA, slotsB []*nodes.Node, bp *payloads.Payload) {
@@ -103,13 +100,12 @@ func holdsBin(t *testing.T, db *store.DB, orderID, binID int64) bool {
 	return false
 }
 
-// TestStoreRedirect_DugLaneWithAFreeSibling_ReSelects is the residual 3b left,
-// closed.
+// TestStoreRedirect_DugLaneWithAFreeSibling_ReSelects: a dig takes the lane
+// after the destination was chosen, and the re-entry re-aims the store into
+// the free sibling.
 //
-// MUTATION (verified): delete the redirectStoreOffDugLane call from
-// ReserveStorageDropoff. The order keeps its destination in the dug lane, and the
-// assertion on the new delivery node fires — the store waits out the excavation
-// with a free sibling lane beside it.
+// MUTATION: delete the redirectStoreOffDugLane call from ReserveStorageDropoff;
+// the new-delivery-node assertion fires.
 func TestStoreRedirect_DugLaneWithAFreeSibling_ReSelects(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -133,11 +129,9 @@ func TestStoreRedirect_DugLaneWithAFreeSibling_ReSelects(t *testing.T) {
 	after, err := db.GetOrder(order.ID)
 	testutil.MustNoErr(t, err, "reload order")
 
-	// THE RETURNED NODE IS THE RE-AIMED ONE. The row being right was never the
-	// whole job: the callers read the destination BEFORE this call and used to
-	// keep it, so a re-aimed order declared the old lane, confirmed the slot whose
-	// reservation this just released, and planned the robot into the dug lane the
-	// re-aim exists to avoid — with the record showing the new one throughout.
+	// The returned node is the re-aimed one: the callers read the destination
+	// from this call, so a re-aimed order declares the new lane and confirms the
+	// slot it now holds.
 	if settled == nil {
 		t.Fatal("re-entry returned no destination; a nil settle makes the caller keep its stale node")
 	}
@@ -156,16 +150,15 @@ func TestStoreRedirect_DugLaneWithAFreeSibling_ReSelects(t *testing.T) {
 		t.Errorf("re-aimed to %s, which is not in the free sibling lane %s", after.DeliveryNode, laneB.Name)
 	}
 
-	// THE OLD SLOT IS GIVEN BACK. A hold on a slot the order is no longer going to
+	// The old slot is given back: a hold on a slot the order no longer goes to
 	// is a slot nobody else can use.
 	if holdsSlot(t, db, order.ID, slotsA[1].ID) {
 		t.Error("the order still holds its reservation on the abandoned slot")
 	}
 
-	// AND THE BIN HOLD IS UNTOUCHED — the scope guard. The keep-your-holds
-	// discipline exists because the finders exclude pending-reserved bins
+	// And the bin hold is untouched: the finders exclude pending-reserved bins
 	// owner-blind, so an order that dropped its bin hold to re-shop would
-	// double-source. Slots were never that hazard; bins still are.
+	// double-source.
 	if !holdsBin(t, db, order.ID, bin.ID) {
 		t.Error("the order's BIN hold was released by a DESTINATION re-selection — it will now " +
 			"re-shop for material it already had, and the finder cannot see the bin it just let go")
@@ -210,8 +203,8 @@ func TestStoreRedirect_EveryLaneDug_ParksUnderTheExistingShape(t *testing.T) {
 		t.Error("the bin hold was released")
 	}
 
-	// AND THE DIG COMPLETING RE-DRIVES IT. Releasing the lane is what the compound
-	// terminal does; the next re-entry then finds its own lane usable again.
+	// And the dig completing re-drives it: the compound terminal releases the
+	// lane, and the next re-entry finds its own lane usable.
 	d.laneLock.Unlock(laneA.ID, digA.ID)
 	clearedErr := d.ReserveStorageDropoff(order).Err
 	testutil.MustNoErr(t, clearedErr, "re-entry after the dig cleared")
@@ -223,12 +216,9 @@ func TestStoreRedirect_EveryLaneDug_ParksUnderTheExistingShape(t *testing.T) {
 	}
 }
 
-// TestStoreRedirect_LeavesAnOperatorsChoiceAlone is the narrowness assertion.
-//
-// An order stamped no-demand had its destination named by a human at a door — the
-// bin move, the spot order. Re-aiming that is not a recalculation, it is Core
-// overruling somebody who picked a node on purpose. Those wait, which is the
-// honest outcome for a destination Core did not choose.
+// TestStoreRedirect_LeavesAnOperatorsChoiceAlone: an order stamped no-demand
+// had its destination named by a person at a door (the bin move, the spot
+// order), and re-aiming it would overrule a deliberate choice, so it waits.
 func TestStoreRedirect_LeavesAnOperatorsChoiceAlone(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -262,17 +252,14 @@ func TestStoreRedirect_LeavesAnOperatorsChoiceAlone(t *testing.T) {
 	}
 }
 
-// TestSettle_ResolvesASyntheticDestinationToAChild is the scanner gap, closed.
+// TestSettle_ResolvesASyntheticDestinationToAChild: intake defers resolution
+// when a group is full and leaves the group's name on the order;
+// ReserveStorageDropoff narrows it to a child on the scanner's path
+// (resolveSyntheticDropoff), since GetNodeByDotName finds a group (it is a
+// real row) and a create naming it goes to a node no robot can drive to.
 //
-// Intake defers resolution when a group is full: it leaves the group name on the
-// order and queues it, on the promise dispatch narrows it to a child. That
-// promise was kept on the planning path and not on the scanner's, which has no
-// resolver — GetNodeByDotName FINDS a group, because it is a real row, so there
-// was no error to catch and the create went out naming a node no robot can drive
-// to. HK: 26 such orders since June, none completed.
-//
-// MUTATION: drop the resolveSyntheticDropoff call from ReserveStorageDropoff.
-// The row keeps the group name and both assertions below fire.
+// MUTATION: drop the resolveSyntheticDropoff call from ReserveStorageDropoff;
+// the row keeps the group name and both assertions fire.
 func TestSettle_ResolvesASyntheticDestinationToAChild(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

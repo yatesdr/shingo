@@ -14,30 +14,17 @@ import (
 	"shingocore/store/reservations"
 )
 
-// lane_clear_end_to_end_docker_test.go — THE A BATCH'S PROOF.
-//
-// Everything else in this batch pins a piece: the demand keeps its status, the
-// legs hang off the dig, the causes are right, the bridge is gone. None of them
-// says the thing the ruling is actually about, which is that the whole cycle
-// completes WITHOUT A HUMAN and WITHOUT THE DEMAND EVER LEAVING THE ACQUIRING
-// SET.
-//
-// The shape the batch replaced, for contrast: the demand became the compound's
-// parent, went to `reshuffling`, and had to be brought back by ResumeCompound to
-// re-run its own first pickup — a status excursion on an order nothing was wrong
-// with, plus a resumption path that existed only for this case, plus a lane lock
-// that had to outlive the compound so the parent could still get in when it
-// returned. That last one was the expose bridge, and every bridge-dependent
-// releaser hung off it.
+// A buried complex demand's whole cycle completes without a human: the demand
+// takes its own dig and goes `reshuffling`, the excavation completes, the
+// demand comes back through ResumeCompound with its own plan intact, and the
+// scanner dispatches that plan against the corridor it opened.
 
 // TestServiceDig_BuriedComplexDemand_DigsThenDispatchesItsOwnPlan is the
 // end-to-end.
 //
-// MUTATION (verified): make proposeLaneClearDig return early with
-// laneClearLaneBusy — i.e. suppress the proposal. The demand parks with
-// CauseIntakeBuried and never moves; the "a dig was raised" assertion fires, and
-// the parked row is exactly what the stall checker would report, which is the
-// honest failure mode rather than a wedge.
+// MUTATION: make proposeLaneClearDig return early with laneClearLaneBusy; the
+// demand parks with CauseIntakeBuried and never moves, and the "a dig was
+// raised" assertion fires.
 func TestServiceDig_BuriedComplexDemand_DigsThenDispatchesItsOwnPlan(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -48,11 +35,8 @@ func TestServiceDig_BuriedComplexDemand_DigsThenDispatchesItsOwnPlan(t *testing.
 
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 	demand := mkQueuedComplexParent(t, db, "uuid-e2e-service-dig", bp.Code)
-	// AN ORIGIN, because production always stamps one and the corridor handoff
-	// needs it: a service dig inherits the origin of the demand that could not
-	// move, and that episode is the only tie between the two rows. An order
-	// created without one is its own defect (origin_class 'orphan'), and what it
-	// costs here is a corridor released a scan early rather than handed over.
+	// An origin, as production stamps one: a service dig inherits the origin of
+	// the demand that could not move, the only tie between the two rows.
 	_, err := db.Exec(`UPDATE orders SET origin_id = $1, origin_class = 'demand' WHERE id = $2`,
 		"55555555-5555-5555-5555-555555555555", demand.ID)
 	testutil.MustNoErr(t, err, "stamp the demand's origin")
@@ -62,11 +46,8 @@ func TestServiceDig_BuriedComplexDemand_DigsThenDispatchesItsOwnPlan(t *testing.
 	// ── THE BURIAL ────────────────────────────────────────────────────────
 	d.handleComplexBuriedOnReplay(demand, &BuriedError{Bin: target, Slot: slots[1], LaneID: lane.ID})
 
-	// (1) THE DEMAND TOOK THE DIG (§R.91). This assertion is inverted; it read
-	// `want StatusQueued` — "it was re-parented into its own dig again, which is
-	// the status excursion the two-shape ruling deletes". The owner's ruling
-	// restores the excursion deliberately: a demand that creates a dig becomes
-	// its parent, and comes back through `queued` when the corridor opens.
+	// (1) The demand took the dig: a demand that creates a dig becomes its
+	// parent, and comes back through `queued` when the corridor opens.
 	parked, err := db.GetOrder(demand.ID)
 	testutil.MustNoErr(t, err, "reload the demand after the burial")
 	if parked.Status != StatusReshuffling {
@@ -86,8 +67,8 @@ func TestServiceDig_BuriedComplexDemand_DigsThenDispatchesItsOwnPlan(t *testing.
 			"for it and its wait has no releaser")
 	}
 
-	// (2) A SERVICE DIG EXISTS, and it belongs to the demand's episode — which is
-	// the only tie between them now that there is no requester pointer (§R.40).
+	// (2) A service dig exists, and it belongs to the demand's episode, the
+	// only tie between them (there is no requester pointer).
 	dig := laneClearFor(t, db, demand)
 	if dig.OriginID != demand.OriginID || dig.OriginClass != demand.OriginClass {
 		t.Errorf("dig origin = (%q, %q), want the demand's (%q, %q) — the cost of digging belongs to "+
@@ -107,36 +88,14 @@ func TestServiceDig_BuriedComplexDemand_DigsThenDispatchesItsOwnPlan(t *testing.
 			legs[0].QueueCause)
 	}
 
-	// (3) THE EXCAVATION COMPLETES. The blocker lands in its shuffle slot and the
-	// dig goes terminal, which is the ordinary compound path — nothing about this
-	// batch changes how legs pipeline.
+	// (3) The excavation completes: the blocker lands in its shuffle slot and
+	// the dig goes terminal on the ordinary compound path.
 	driveDigToCompletion(t, db, d, dig)
 
-	// (4) THE TARGET IS REACHABLE, AND THE CORRIDOR HAS CHANGED HANDS.
-	//
-	// This assertion has been through three shapes and the differences are the
-	// argument, so all three are here:
-	//
-	//	THE EXPOSE BRIDGE transferred the lock to the COMPLEX PARENT, parked the
-	//	fact in pending_lane_extensions, and released it when a re-parented demand
-	//	came back through ResumeCompound. A side table, and a resumption path that
-	//	existed only for this case.
-	//
-	//	THE DIG-SIDE HOLD kept the lock on the dig until the bin left, keyed on a
-	//	physical fact so no order's death could strand it. It closed the exposure
-	//	and opened a worse hole: the dig never terminated, and when the episode
-	//	ended without collecting the bin, the corridor was shut with no releaser in
-	//	the world. Five at once on the lane-stress rig.
-	//
-	//	THE HANDOFF. The lane went to the live demand in the dig's episode as that
-	//	demand's OWN outbound hold, and the dig finished. Outbound excluded exactly
-	//	what had to be excluded — a drop into the lane — but for a demand not yet
-	//	sent it was a hold at rest (v4 §2.6).
-	//
-	//	THE SOFT HOLD, which is this (C2b A.1b). The demand soft-reserved the bin
-	//	at the dig's birth, the burial guards read that row, and the lane is
-	//	released with the dig. The demand takes the lane in its own hand when it
-	//	dispatches.
+	// (4) The target is reachable, and the lane is released with the dig: the
+	// demand soft-reserved the bin at the dig's birth, the burial guards read
+	// that row, and the demand takes the lane in its own hand when it
+	// dispatches.
 	acc, err := db.IsSlotAccessible(slots[1].ID)
 	testutil.MustNoErr(t, err, "ask whether the target is reachable now")
 	if !acc {
@@ -155,32 +114,20 @@ func TestServiceDig_BuriedComplexDemand_DigsThenDispatchesItsOwnPlan(t *testing.
 			"sent, and a wait keeps soft holds only", lane.Name, holders, demand.ID)
 	}
 	requireSoftHoldCovers(t, db, demand.ID, slots[1].ID)
-	// THE DIG IS THE DEMAND, so it does not terminate — it RESUMES. This assertion
-	// read `IsTerminal(finished.Status)`, under: "the dig is %q with its corridor
-	// already handed over. It owes nothing and holds nothing, and a row parked in
-	// `reshuffling` forever is one every census and every stall checker has to
-	// learn to ignore."
-	//
-	// That was right about a FOLDER, which is exactly what owes nothing once its
-	// corridor is handed over. A re-parented demand owes its own pickup, so
-	// ResumeCompound puts it back in the acquiring set and the concern the old
-	// text names — a row parked in `reshuffling` forever — is answered by it
-	// LEAVING reshuffling rather than by terminating.
+	// The dig is the demand, so it does not terminate: it resumes, and
+	// ResumeCompound puts it back in the acquiring set, since a re-parented
+	// demand owes its own pickup.
 	finished, err := db.GetOrder(dig.ID)
 	testutil.MustNoErr(t, err, "reload the dig")
-	// (C1: ResumeCompound is `reshuffling → pending`.)
+	// ResumeCompound is `reshuffling → pending`.
 	if finished.Status != StatusPending {
 		t.Fatalf("the demand is %q after its own excavation finished, want %q — it still owes its "+
 			"own pickup and must go back to the acquiring set for the scanner to re-resolve it",
 			finished.Status, StatusPending)
 	}
 
-	// (5) THE DEMAND IS BACK IN THE ACQUIRING SET WITH ITS OWN PLAN INTACT. This
-	// block used to read "THE DEMAND IS STILL EXACTLY WHERE IT WAS ... It was
-	// never touched by any of the above: no resume, no status change, no
-	// re-parenting." Under §R.91 it was re-parented, excursed and resumed — and
-	// the half that matters is unchanged: its own steps are untouched, and the
-	// scanner dispatches ITS OWN plan against the corridor it just opened.
+	// (5) The demand is back in the acquiring set with its own steps intact,
+	// and the scanner dispatches its own plan against the corridor it opened.
 	after, err := db.GetOrder(demand.ID)
 	testutil.MustNoErr(t, err, "reload the demand after the dig finished")
 	if after.Status != StatusPending {
@@ -191,15 +138,7 @@ func TestServiceDig_BuriedComplexDemand_DigsThenDispatchesItsOwnPlan(t *testing.
 		t.Fatal("the demand owns no legs — it did not take the excavation")
 	}
 
-	// THE EXCURSION IS THE POINT, and this loop used to forbid it. Its text:
-	// "ZERO STATUS EXCURSIONS, asserted against the history rather than the row:
-	// the row only shows where it ended up, and the claim is about the whole
-	// trip", failing on any history row at `reshuffling` with "a complex demand
-	// is a CUSTOMER of a dig now and must never be re-planned into one".
-	//
-	// §R.91: it must be. The history is still the right place to look, because
-	// the row only shows where it ended up — but what it has to show is the round
-	// TRIP, reshuffling and back, rather than the absence of one. A demand that
+	// The history shows the round trip, reshuffling and back: a demand that
 	// never entered reshuffling never took its own dig.
 	history, err := db.ListOrderHistory(demand.ID)
 	testutil.MustNoErr(t, err, "list the demand's history")
@@ -222,10 +161,9 @@ func driveDigToCompletion(t *testing.T, db *store.DB, d *Dispatcher, dig *orders
 	legs, err := db.ListChildOrders(dig.ID)
 	testutil.MustNoErr(t, err, "list legs to drive")
 	for _, leg := range legs {
-		// CORE CHOOSES THE DESTINATION FIRST. An unbury leg is dispatched with none
-		// and dwells in the lane it is digging until the release picks a slot, so a
-		// harness that "drives the dig" has to drive that step too — otherwise it is
-		// resolving an empty node name and reporting it as a missing row.
+		// Core chooses the destination first: an unbury leg is dispatched with none
+		// and dwells in the lane it is digging until the release picks a slot, so
+		// the harness drives that step too.
 		leg = releaseDwell(t, d, db, leg)
 		// The blocker physically arrives at the leg's destination.
 		dest, err := db.GetNodeByDotName(leg.DeliveryNode)
@@ -233,31 +171,19 @@ func driveDigToCompletion(t *testing.T, db *store.DB, d *Dispatcher, dig *orders
 		if testdb.OnlyCart(t, leg) != nil {
 			testutil.MustNoErr(t, db.MoveBinClearingStaging(*testdb.OnlyCart(t, leg), dest.ID, false), "land the blocker")
 		}
-		// CONFIRMED, not merely completed. AdvanceCompoundOrder's terminal block
-		// asks whether every child reached a TERMINAL STATUS; setting completed_at
-		// without moving the status leaves the compound looking unfinished, so the
-		// terminal block never runs and the lane is never unlocked — which reads,
-		// from the outside, exactly like the lock-outliving-its-compound bug this
-		// test is here to prove is gone. Direct write because the harness is
-		// fast-forwarding through several legal states at once.
+		// Confirmed, not merely completed: AdvanceCompoundOrder's terminal block
+		// asks whether every child reached a terminal status, so a leg with only
+		// completed_at set leaves the compound unfinished and the lane locked. A
+		// direct write, fast-forwarding through several legal states at once.
 		testdb.SeedOrderStatus(t, db, leg.ID, string(StatusConfirmed), "test harness")
 	}
 	testutil.MustNoErr(t, d.AdvanceCompoundOrder(dig.ID), "advance the dig past its last leg")
 }
 
-// TestServiceDig_StaleDigDissolves_DemandUntouched is the isolation property, and
-// it is the other half of "a dig is a service".
-//
-// A service that fails must fail ALONE. Under the old shape this question could
-// not even be asked: the demand WAS the compound, so dissolving the dig and
-// dissolving the demand were the same act. Now a dig can be dissolved — by the
-// stale-compound sweep, by an operator, by its own re-plan — and the demand it
-// was serving must be exactly as it was, still waiting, still readable, and free
-// to have another dig proposed for it on the next scan.
-//
-// MUTATION (verified): give the demand the dig's parentage back — i.e. re-parent
-// it — and the dissolve takes the demand's status with it, failing the first
-// assertion.
+// TestServiceDig_StaleDigDissolves_DemandUntouched: a dig that fails fails
+// alone. A dig dissolved (by the stale-compound sweep, an operator, or its own
+// re-plan) leaves the demand it served as it was, still waiting and readable,
+// and free to have another dig proposed on the next scan.
 func TestServiceDig_StaleDigDissolves_DemandUntouched(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -295,17 +221,9 @@ func TestServiceDig_StaleDigDissolves_DemandUntouched(t *testing.T) {
 			after.Status)
 	}
 
-	// (2) AND IT RE-PROPOSES. The isolation claim is only half a claim without
-	// this: a demand nothing will dig for again is stranded, however untouched.
-	// The lane is quiet now (the dissolve released it), so the next scan plans a
-	// fresh dig — which is what the scanner does on every lane-clearing event.
-	//
-	// IT CANNOT BE IDENTIFIED BY BEING A DIFFERENT ORDER any more. The check used
-	// to be `fresh.ID == dig.ID` → "the re-proposal found the dissolved dig %d
-	// rather than a new one", which worked while the dig was a separate row.
-	// Under §R.91 the demand IS the dig, so both generations live under the same
-	// id and the new chapter is identified by its LEGS instead: a fresh
-	// non-terminal leg that was not in the dissolved set.
+	// (2) And it re-proposes: the dissolve released the lane, so the next scan
+	// plans a fresh dig. The demand is the dig, so both chapters share an id;
+	// the new chapter is a fresh non-terminal leg not in the dissolved set.
 	dissolvedLegs, err := db.ListChildOrders(dig.ID)
 	testutil.MustNoErr(t, err, "list the dissolved chapter's legs")
 	wasThere := map[int64]bool{}

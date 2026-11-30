@@ -15,19 +15,17 @@ import (
 // claimed bin bound for a node, not orders in a status. Helpers are
 // pair_rule_helpers_docker_test.go's.
 
-// ── census 17: two born-`sourcing` orders to one exclusive dropoff ──────────
+// ── two born-`sourcing` orders to one exclusive dropoff ─────────────────────
 
 // TestDropoffGate_TwoShoppersForOneExclusiveDropoffOneGoes: two complex orders,
 // each able to source, both finishing at the same declared-exclusive staging
-// node. The gate exists to let exactly one of them go at a time. It must not let
-// NEITHER go.
+// node. The gate lets exactly one go at a time, never neither:
+// InFlightForDropoffSQL counts orders that physically hold a claimed bin bound
+// for the node, not orders in a status.
 //
-// DEFECT PIN. Fails at bcbde0d2: both are born `sourcing`, InFlightForDropoffSQL
-// counts every non-terminal order except `queued`, so each counts the other as
-// already on its way and both park on dropoff-inflight with nothing that will
-// ever release either (ochre-marten F3; SYNTH B2). Before the birth-rung move the
-// `queued` exclusion was the tie-break; the fix counts only what an order
-// physically holds.
+// Scar: when it counted every non-terminal order but `queued`, two orders born
+// `sourcing` each counted the other and both parked on dropoff-inflight with
+// nothing to release either.
 func TestDropoffGate_TwoShoppersForOneExclusiveDropoffOneGoes(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -68,13 +66,12 @@ func TestDropoffGate_TwoShoppersForOneExclusiveDropoffOneGoes(t *testing.T) {
 	prAssertHoldsNothing(t, db, waited, "the order refused at the dropoff gate")
 }
 
-// TestDropoffGate_APlanIsNotAHolder pins the other half of the holder count: a
-// reservation is a plan, and an order that has only planned is not bringing a bin.
-// The gate refuses a second carrier once the first order has CLAIMED its bin —
-// not while it merely holds a reservation on it.
+// TestDropoffGate_APlanIsNotAHolder: a reservation is a plan, and an order that
+// has only planned is not bringing a bin. The gate refuses a second carrier
+// once the first order has claimed its bin, not while it holds a reservation.
 //
-// COVERAGE PIN for the holder re-home. MUTATION: count a pending reservation as a
-// holder — the gate refuses behind a plan, which is the two-shoppers wait again.
+// MUTATION: count a pending reservation as a holder; the gate refuses behind a
+// plan.
 func TestDropoffGate_APlanIsNotAHolder(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -99,20 +96,17 @@ func TestDropoffGate_APlanIsNotAHolder(t *testing.T) {
 	}
 }
 
-// ── extra (synth): the gate still counts a robot that IS coming ────────────
+// ── the gate still counts a robot that is coming ─────────────────────────────
 
-// TestDropoffGate_RefusesBehindTheABPressRefillingRobot is the other side of the
-// re-home: counting holders instead of statuses must not stop counting an order
-// that is on its way. A sequential (A/B press) position's changeover Order A is a
-// round trip — it lifts the old carrier and brings the new style's back to the
-// same position — so while it is out, anything else aimed at that position is a
-// second carrier for one slot. The gate must refuse it at dispatch, naming one
-// inbound order: the refilling robot.
+// TestDropoffGate_RefusesBehindTheABPressRefillingRobot: counting holders must
+// not stop counting an order on its way. A sequential (A/B press) position's
+// changeover Order A lifts the old carrier and brings the new style's back to
+// the same position, so while it is out anything else aimed at that position is
+// a second carrier for one slot: the gate refuses it at dispatch, naming the
+// refilling robot as the one inbound order.
 //
-// COVERAGE PIN for the holder re-home. Passes at bcbde0d2 (Order A is
-// `in_transit`, which the status count includes). MUTATION: count only bins
-// present at the node — the position reads empty, the move is admitted, and this
-// fails on the first assertion.
+// MUTATION: count only bins present at the node; the position reads empty,
+// the move is admitted, and the first assertion fails.
 func TestDropoffGate_RefusesBehindTheABPressRefillingRobot(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
