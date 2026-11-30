@@ -36,7 +36,6 @@ type BinsFeed struct {
 	core *coremessaging.CoreDataService
 	edge *edgeharness.Edge
 	bus  *Bus
-	rec  *Recorder
 	beat time.Time
 }
 
@@ -49,7 +48,7 @@ const heartbeatEvery = 60 * time.Second
 // when the Edge's copy is not then actable.
 func StartBinsFeed(t *testing.T, bus *Bus, core *coremessaging.CoreDataService, edge *edgeharness.Edge) *BinsFeed {
 	t.Helper()
-	f := &BinsFeed{t: t, core: core, edge: edge, bus: bus, rec: RecorderFor(t)}
+	f := &BinsFeed{t: t, core: core, edge: edge, bus: bus}
 	bus.feed = f
 	if err := edge.SendBinWatch(); err != nil {
 		t.Fatalf("harness: the Edge's watch list: %v", err)
@@ -76,16 +75,14 @@ func (f *BinsFeed) heartbeat() {
 // nothing, a heartbeat first when one is due; pump false runs the pushes and
 // leaves what they sent in Core's outbox (PumpEdgeOutbox). It returns the
 // messages it delivered.
-func (f *BinsFeed) settle(caller string, pump bool) int {
+func (f *BinsFeed) settle(pump bool) int {
 	n := 0
 	if pump && time.Since(f.beat) >= heartbeatEvery {
 		f.heartbeat()
 		n += f.bus.pumpBoth()
 	}
 	for i := 0; i < 100; i++ {
-		start := time.Now()
 		ran := f.core.FlushPushes()
-		f.rec.feedPushes("flush-"+caller, ran, time.Since(start))
 		if ran == 0 || !pump {
 			return n
 		}

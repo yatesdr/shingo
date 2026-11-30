@@ -34,9 +34,6 @@ shingoedge/engine TestBudget_EdgeChangeoverTwoRobot measurement instrument that 
 shingoedge/engine TestBudget_EdgeSourcingStateReplace measurement instrument that asserts nothing | a cost instrument; BUDGET_COUNTS=1 runs it by hand
 shingoedge/engine TestArmIntentCost measurement instrument that asserts nothing | a cost instrument; BUDGET_COUNTS=1 runs it by hand
 shingoedge/engine TestReleaseCosts measurement instrument; run with RELEASE_COUNTS=1 | a cost instrument; RELEASE_COUNTS=1 runs it by hand
-shingo/integration/harness TestRecordReport SHINGO_SCENARIO_RECORD_REPORT names no recorder directories | a report over recorder directories a person names; no tier records any
-shingo/integration/harness TestRecordCompare SHINGO_SCENARIO_RECORD_COMPARE names no bands | a comparison of recorded bands a person names; no tier records any
-shingo/integration/harness TestRecordRenormalise SHINGO_SCENARIO_RECORD_RENORM names no recorder directories | a rewrite of recorder directories a person names; no tier records any
 
 shingocore/engine TestBudget_ScannerPass measurement instrument that asserts nothing | a cost instrument; BUDGET_COUNTS=1 runs it by hand
 shingocore/engine TestBudget_C2cQueuedGroupDrops measurement instrument that asserts nothing | a cost instrument; BUDGET_COUNTS=1 runs it by hand

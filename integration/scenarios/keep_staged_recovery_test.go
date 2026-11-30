@@ -170,11 +170,7 @@ func startKsrCoreOnDeck(t *testing.T, fl *deckFleet) kscCore {
 	cfg := coreconfig.Defaults()
 	cfg.Messaging.StationID = "core"
 	eng := coreengine.New(coreengine.Config{AppConfig: cfg, DB: db, Fleet: fl, LogFunc: t.Logf})
-	if rec := harness.RecorderFor(t); rec.On() {
-		fl.onPoll = rec.RobotPoll
-	}
 	eng.Start()
-	harness.RecorderFor(t).CoreStarted()
 	t.Cleanup(eng.Stop)
 	return kscCore{eng: eng, sim: fl.SimulatorBackend}
 }
@@ -642,7 +638,6 @@ func (c *ksrCell) breached() int {
 // window misses is not lost; the next tick pumps it, and the waits on an
 // outcome go through eventually.
 func (c *ksrCell) settle() {
-	harness.RecorderFor(c.t).Inc("settle")
 	for i := 0; i < 40; i++ {
 		if c.bus.PumpAll() == 0 {
 			time.Sleep(10 * time.Millisecond)
@@ -687,7 +682,7 @@ const ksrPasses = 60
 // The poll is short so a met condition is seen at once.
 func (c *ksrCell) eventually(what string, ok func() bool) {
 	c.t.Helper()
-	c.wait("eventually", what, false, ok)
+	c.wait(what, false, ok)
 }
 
 // driveUntil is eventually for an ok that moves the world itself (it steps
@@ -697,38 +692,32 @@ func (c *ksrCell) eventually(what string, ok func() bool) {
 // move in (attack-jade-condor-6267 F2 §4b).
 func (c *ksrCell) driveUntil(what string, ok func() bool) {
 	c.t.Helper()
-	c.wait("driveUntil", what, true, ok)
+	c.wait(what, true, ok)
 }
 
 // wait is eventually and driveUntil: tickFirst is driveUntil's order. Its pass
 // count is ticks, so a check that held after the first settle is 0 passes.
-func (c *ksrCell) wait(kind, what string, tickFirst bool, ok func() bool) {
+func (c *ksrCell) wait(what string, tickFirst bool, ok func() bool) {
 	c.t.Helper()
-	w := harness.RecorderFor(c.t).Wait(kind, what)
 	start := time.Now()
 	pass := 0
 	if !tickFirst {
 		c.settle()
 		if ok() {
-			w.Done(pass, true)
 			return
 		}
-		w.Missed()
 	}
 	for {
 		pass++
 		c.tick()
 		if ok() {
-			w.Done(pass, true)
 			return
 		}
-		w.Missed()
 		if pass >= ksrPasses && time.Since(start) >= 15*time.Second {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	w.Done(pass, false)
 	c.dump("timed out: " + what)
 	c.t.Fatalf("timed out waiting for: %s (%d passes, %s)", what, pass, time.Since(start).Round(time.Millisecond))
 }
@@ -948,18 +937,15 @@ func (c *ksrCell) fleetStep() int {
 // Core's scanner passes, the fleet carries what it has, until nothing moves.
 func (c *ksrCell) quiet() {
 	c.t.Helper()
-	w := harness.RecorderFor(c.t).Wait("quiet", "")
-	still, i := 0, 0
-	for ; i < 80 && still < 2; i++ {
+	still := 0
+	for i := 0; i < 80 && still < 2; i++ {
 		c.tick()
 		if c.fleetStep() == 0 {
 			still++
 		} else {
 			still = 0
-			w.Missed()
 		}
 	}
-	w.Done(i, still >= 2)
 }
 
 // ── what stands where ───────────────────────────────────────────────────────
@@ -1046,18 +1032,14 @@ func (c *ksrCell) levelKeeper() {
 	}
 	// The produce request's Core reads have taken several seconds on a loaded
 	// docker host; give the pass room.
-	w := harness.RecorderFor(c.t).Wait("levelKeeper", "the level keeper's legs")
 	for i := 0; i < 600; i++ {
 		for _, o := range c.newRows(before) {
 			if o.OrderType == protocol.OrderTypeComplex {
-				w.Done(i+1, true)
 				return
 			}
 		}
-		w.Missed()
 		time.Sleep(30 * time.Millisecond)
 	}
-	w.Done(600, false)
 	c.dump("the level keeper asked for nothing")
 	if active, err := c.edge.DB.ListActiveOrdersByProcessNode(c.nodeID); err == nil {
 		for _, o := range active {
@@ -1643,7 +1625,6 @@ func (c *ksrCell) cancelPath(co ksrCO) string {
 			c.t.Errorf("%s: leg %d's vendor order reads %q at the fleet, want STOPPED", p, l.ID, st)
 		}
 	}
-	harness.RecorderFor(c.t).Note("cancel_path", path)
 	c.t.Logf("moment b: the changeover's %d leg(s) %s", len(co.legs), path)
 	return path
 }

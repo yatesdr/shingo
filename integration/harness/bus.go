@@ -42,9 +42,6 @@ type Bus struct {
 	// feed, when set, runs Core's own bins pushes after every pump
 	// (StartBinsFeed).
 	feed *BinsFeed
-
-	// rec is the cell's scenario recorder (RecordEnv), nil when it is off.
-	rec *Recorder
 }
 
 // EdgeSide collects the Edge-process objects the Bus needs to route
@@ -117,11 +114,6 @@ func NewBus(t *testing.T, edge EdgeSide, core CoreSide) *Bus {
 	// corePub does the reverse.
 	b.edgePub = newMemPublisher(core.CoreIngestor)
 	b.corePub = newMemPublisher(edge.EdgeIngestor)
-	if b.rec = RecorderFor(t); b.rec != nil {
-		n := b.rec.attachBus()
-		b.edgePub.tap = func(p []byte) { b.rec.msg(n, "E>C", p) }
-		b.corePub.tap = func(p []byte) { b.rec.msg(n, "C>E", p) }
-	}
 	return b
 }
 
@@ -135,7 +127,7 @@ func (b *Bus) PumpEdgeOutbox() int {
 	b.t.Helper()
 	n := pump(b.edgeOut, b.edgePub, "edge→core")
 	if b.feed != nil {
-		b.feed.settle("pump-edge", false)
+		b.feed.settle(false)
 	}
 	return n
 }
@@ -160,14 +152,8 @@ func (b *Bus) PushBins() {
 func (b *Bus) PumpAll() int {
 	b.t.Helper()
 	n := b.pumpBoth()
-	if b.rec != nil {
-		b.rec.Inc("pump_all")
-		if n == 0 {
-			b.rec.Inc("pump_all_idle")
-		}
-	}
 	if b.feed != nil {
-		n += b.feed.settle("pump-all", true)
+		n += b.feed.settle(true)
 	}
 	return n
 }

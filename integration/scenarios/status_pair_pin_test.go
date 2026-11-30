@@ -246,25 +246,17 @@ func (c *sppCell) settle() {
 // settle.
 func (c *sppCell) eventually(what string, ok func() bool) {
 	c.t.Helper()
-	w := harness.RecorderFor(c.t).Wait("eventually", what)
-	pass := 0
 	if ok() {
-		w.Done(pass, true)
 		return
 	}
-	w.Missed()
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
-		pass++
 		c.settle()
 		if ok() {
-			w.Done(pass, true)
 			return
 		}
-		w.Missed()
 		time.Sleep(50 * time.Millisecond)
 	}
-	w.Done(pass, false)
 	c.t.Fatalf("timed out waiting: %s", what)
 }
 
