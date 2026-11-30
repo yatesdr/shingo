@@ -94,13 +94,6 @@ shingo-core/internal/schemadump/release_cache.go pin-claims 1
 shingo-core/internal/schemadump/release_cache_test.go comment-length 2
 shingo-core/internal/schemadump/schemadump.go comment-dates 2
 shingo-core/internal/schemadump/schemadump.go comment-outside-refs 2
-shingo-core/internal/testdb/seeded.go comment-dates 2
-shingo-core/internal/testdb/seeded.go comment-length 23
-shingo-core/internal/testdb/seeded.go comment-outside-refs 1
-shingo-core/internal/testdb/template_smoke_test.go comment-dates 1
-shingo-core/internal/testdb/template_smoke_test.go comment-outside-refs 1
-shingo-core/internal/testdb/testdb.go comment-dates 8
-shingo-core/internal/testdb/testdb.go comment-outside-refs 2
 shingo-core/messaging/bins_feed.go comment-dates 1
 shingo-core/messaging/bins_feed_docker_test.go comment-dates 1
 shingo-core/messaging/client.go comment-outside-refs 3
