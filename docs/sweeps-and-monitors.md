@@ -114,6 +114,24 @@ none of them will notice a problem on their own if the path is never taken.
 | `noteUngatedDigProposal` / `UngatedDigTally` | `dispatch/ungated_dig_tripwire.go` | a dig proposed without passing the gate |
 | `refuseArrival` / `ArrivalRefusal` | `engine/arrival_guard.go` | an arrival that cannot be applied, carrying a reason and context |
 
+## Core — BinUpdatedEvent's two reader classes
+
+`BinUpdatedEvent`'s subscribers split by what being wrong costs them, not by what
+they read, and a new subscriber says which class it joins where it subscribes.
+
+- **Nudge** subscribers re-read authoritative state: the fulfillment scanner
+  trigger, the lane gate, the sourceability monitor, SSE and the threshold
+  monitor. A duplicate event is harmless and a miss costs latency. Each but the
+  threshold monitor has a periodic floor (the scanner's pass, the lane gate's
+  waiter sweep, the sourceability full recompute); the threshold monitor re-reads
+  on the payload's next bin event (`ThresholdMonitor.handleBinUpdated`).
+- **Record** subscribers write a fact: the audit journal and the CMS ledger
+  (`RecordMovementTransactions`). A duplicate is a false journal row or a phantom
+  transfer at the plant's inventory boundary, and a miss is a permanent hole,
+  since nothing re-derives a physical move. The event can fire more than once for
+  one move, so a record subscriber carries its own dedup: for CMS, the event's
+  `Replay` flag and the `idx_cms_txn_one_movement` unique index.
+
 ## Edge — background loops
 
 Every loop Edge's `Engine.Start` starts, in the order it starts them.
