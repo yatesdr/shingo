@@ -10,3 +10,4 @@
 shingo-edge/www
 shingo-edge/store/...
 shingo-core/store/reservations
+shingo-core/store/plantclaims
