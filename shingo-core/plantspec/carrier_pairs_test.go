@@ -11,9 +11,9 @@ import (
 
 // carrier_pairs_test.go — the A/B two-container rule (carrier_pairs.go).
 //
-// The owner's ruling is the spec: "if a process wants to run an A/B swap it
-// needs at least two containers in the system. Two nodes lineside holding the
-// same part — it can't function with less than 2."
+// The rule: "if a process wants to run an A/B swap it needs at least two
+// containers in the system. Two nodes lineside holding the same part — it
+// can't function with less than 2."
 
 // abPlant builds a spec with one paired (style, payload) and n carriers of the
 // payload's bin type, over the validPlant skeleton so nothing else refuses.
@@ -84,7 +84,7 @@ func TestCarrierPairs_RedOnAViolatingFixture(t *testing.T) {
 }
 
 // TestCarrierPairs_ExactTwoMarginPasses: two paired positions, two carriers —
-// the ruling's own minimum, and it must load.
+// the rule's own minimum, and it must load.
 func TestCarrierPairs_ExactTwoMarginPasses(t *testing.T) {
 	t.Parallel()
 	p := abPlant(t, 2, 2)

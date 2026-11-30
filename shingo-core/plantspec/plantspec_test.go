@@ -102,9 +102,9 @@ func TestValidate_CatchesProblems(t *testing.T) {
 		{"marks on a loader", func(p *Plant) {
 			p.Claims[0].ChangeoverEvacNodes = []string{"LOADER-1"}
 		}, "a manual_swap loader has no positions to clear"},
-		// No staging (brief J J1), the Edge's save rule: the supply waits at
-		// the source, so the source is one node or a group (brief M answer 1a),
-		// not a lane, and no keep-staged spot is set.
+		// No staging, the Edge's save rule: the supply waits at the source, so
+		// the source is one node or a group, not a lane, and no keep-staged spot
+		// is set.
 		{"two_robot with no staging from a lane", func(p *Plant) {
 			c := &p.Claims[1]
 			c.SwapMode, c.InboundStaging, c.OutboundStaging, c.InboundSource, c.OutboundDestination = "two_robot", "", "", "SM-A-LANE-1", "SM-A"
@@ -142,11 +142,11 @@ func TestValidate_TwoRobotWithDestinationPasses(t *testing.T) {
 	p.Claims[1].OutboundStaging = ""
 	p.Claims[1].OutboundDestination = "SM-A"
 	testutil.MustNoErr(t, p.Validate(), "a complete two_robot claim was refused")
-	// No staging (brief J J1): the supply waits at a one-node source, as the
+	// No staging: the supply waits at a one-node source, as the
 	// sim plant's [two-robot-home] line does at its loader home.
 	p.Claims[1].InboundStaging, p.Claims[1].InboundSource, p.Claims[1].OutboundDestination = "", "LOADER-1", "LOADER-1"
 	testutil.MustNoErr(t, p.Validate(), "a two_robot claim with No staging from one node was refused")
-	// From a group (brief M answer 1a): Core sends the wait to the member the
+	// From a group: Core sends the wait to the member the
 	// pickup after it resolves (dispatch's wait-at-a-group rule).
 	p.Claims[1].InboundSource, p.Claims[1].OutboundDestination = "SM-A", "SM-A"
 	testutil.MustNoErr(t, p.Validate(), "a two_robot claim with No staging from a group was refused")
@@ -166,8 +166,8 @@ func TestValidate_MarksOnAnyLineModePass(t *testing.T) {
 // A kept spare on its own staging, named by nothing else, is a valid spec: the
 // claim's inbound_staging is its spot. So is a spot on a sequential claim's
 // inbound staging: every swap mode may keep one. A spot beside the claim's
-// inbound staging is refused: keep staged is a switch on it (owner,
-// 2026-11-28; claimrules.KeptSpotRefused); it used to pass.
+// inbound staging is refused: keep staged is a switch on it
+// (claimrules.KeptSpotRefused).
 func TestValidate_KeepStagedAlonePasses(t *testing.T) {
 	p := validPlant()
 	p.Claims[1].KeepStagedNode = p.Claims[1].InboundStaging
@@ -392,8 +392,11 @@ func TestValidate_SourceKindRefusals(t *testing.T) {
 	}
 }
 
-// AN UNKNOWN KEY REFUSES THE PLANT, NAMED. A renamed field's old key used to
-// load as if the field were unset (the 2026-10-03 sim plant's keep_staged).
+// TestLoad_UnknownKeyRefusesNamed: an unknown key refuses the plant, named.
+//
+// Scar: a renamed field's old key once loaded as if the field were unset, so a
+// sim plant's `keep_staged: true` seeded no spot and the run looked like a
+// plain line.
 func TestLoad_UnknownKeyRefusesNamed(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "plant.yaml")

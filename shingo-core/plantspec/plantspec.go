@@ -1,17 +1,12 @@
 // Package plantspec is the declarative plant description the dev-env seed tool
 // (cmd/seeddev) loads to populate a demo plant across the core (Postgres) and
-// edge (SQLite) databases (brief T4.1, decision D2).
-//
-// The spec mirrors the seed inventory: a storage hierarchy (NGRP zones → LANE
-// lanes → depth-ordered slots — load-bearing, threshold replenishment only sees nodes under that
-// hierarchy), non-storage stations (line/press/weld/loader/unloader/staging),
-// payloads + bin types, initial bin placement, the edge process/style/claim
-// topology, demand registry, reporting points and cell configs. Validate() rejects the mistakes that silently break the demo
-// (dangling node references, missing swap staging, no LANE/NGRP hierarchy,
-// payloads with no bin type).
-//
-// This package is pure data + validation — it performs no I/O against the
-// databases; seeddev does that through the store/domain layer.
+// edge (SQLite) databases. The spec mirrors the seed inventory: a storage
+// hierarchy (NGRP zones, LANE lanes, depth-ordered slots; threshold
+// replenishment sees only nodes under it), stations, payloads and bin types,
+// initial bins, the Edge's process/style/claim topology, the demand registry,
+// reporting points and cell configs. Validate rejects the mistakes that
+// silently break the demo. The package is data and validation only; seeddev
+// does the I/O through the store and domain layers.
 package plantspec
 
 import (
@@ -64,21 +59,14 @@ type Plant struct {
 	// by loader name: the anchor node a claim names, or a window_of / home_of
 	// label. Absent = the column defaults, which is every loader today.
 	LoaderSettings map[string]LoaderSettings `yaml:"loader_settings,omitempty"`
-	// Headroom is the storage-slack rule the census at birth asserts (§R.78).
+	// Headroom is the storage-slack rule the census at birth asserts.
 	Headroom Headroom `yaml:"headroom,omitempty"`
-	// BaselineFrozenAt names the ruling that froze this spec as a MEASUREMENT
-	// BASELINE, and it is provenance rather than a setting.
-	//
-	// A/B comparisons are only meaningful against an unchanged seed, so a spec
-	// that a published number was measured on cannot be corrected without
-	// invalidating the number. Setting this records that the spec is knowingly
-	// preserved with whatever defects it has, and downgrades the census at birth
-	// from a refusal to a loud report — the findings are still printed in full,
-	// because the point is that they are KNOWN, not that they are acceptable.
-	//
-	// NOT A SETTING TO REACH FOR. A new spec that will not pass the census is a
-	// spec to fix. This exists for seeds that already have numbers attached, and
-	// the value must name the ruling so a reader can go and find out which.
+	// BaselineFrozenAt names what froze this spec as a measurement baseline:
+	// provenance, not a setting. A spec a published number was measured on
+	// cannot be corrected without invalidating the number, so setting this
+	// keeps it with its defects and turns the census at birth from a refusal
+	// into a report printed in full. A new spec that fails the census is one to
+	// fix; this is for seeds that already have numbers attached.
 	BaselineFrozenAt string `yaml:"baseline_frozen_at,omitempty"`
 }
 
@@ -86,14 +74,10 @@ type Plant struct {
 // INTO: a group filled to the brim cannot conduct an excavation at all, because
 // there is nowhere to stand a blocker while the lane is opened.
 //
-// Owner's number (§R.78): one full lane's worth, always free. Eleven lanes of
-// five is fifty-five slots and fifty bins, not fifty-five.
-//
-// It is config rather than a constant because the right slack is a property of a
-// plant's traffic, not of the software, and because a number in a spec is a
-// number somebody can argue with. The DEFAULT is one lane's worth — a spec that
-// says nothing gets the rule, which is the polarity that matters: headroom has
-// to be opted OUT of explicitly, never forgotten into.
+// The default is one full lane's worth, always free (eleven lanes of five is
+// fifty-five slots and fifty bins). It is config because the right slack is a
+// property of a plant's traffic, and the default applies to a spec that says
+// nothing: headroom is opted out of explicitly, not forgotten into.
 type Headroom struct {
 	// FreeLanes is how many of the group's deepest lane's worth of slots must be
 	// left empty at birth. Nil means the default of one. Zero is legal and means
@@ -175,13 +159,10 @@ type Payload struct {
 	// needs RobotGroup while loaded but may go to NearEmptyRobotGroup once the
 	// bin is at or below NearEmptyThresholdPct percent of capacity.
 	//
-	// Same reason RobotGroup is here. A simulated plant that cannot drain a bin
-	// past a threshold and watch the requested group change cannot show the one
-	// thing this feature does, and a sim run would pass whether or not dispatch
-	// ever consulted the count.
-	//
-	// NearEmptyEnabled is separate from the group being set because a BLANK
-	// group is meaningful — relax to the vendor default, any robot.
+	// A sim that cannot drain a bin past a threshold and watch the requested
+	// group change cannot show what the feature does. NearEmptyEnabled is
+	// separate from the group being set because a blank group is meaningful:
+	// relax to the vendor default, any robot.
 	NearEmptyEnabled      bool   `yaml:"near_empty_enabled,omitempty"`
 	NearEmptyRobotGroup   string `yaml:"near_empty_robot_group,omitempty"`
 	NearEmptyThresholdPct int    `yaml:"near_empty_threshold_pct,omitempty"`
@@ -192,10 +173,8 @@ type Payload struct {
 //
 // A zone holds LANES (the deep-storage shape: aisles of depth-ordered slots), or
 // POSITIONS (the flat shape: slots hanging directly off the group), or both. The
-// flat shape exists because a KANBAN is refused at save time unless it
-// is depth-1 — no lanes, no nested groups — and until now a spec had no way to
-// write one down, which would have left phase 2's soak unable to stage the very
-// shape it is soaking.
+// flat shape exists because a kanban is refused at save time unless it is
+// depth-1 (no lanes, no nested groups).
 type Zone struct {
 	Name              string `yaml:"name"`
 	RetrieveAlgorithm string `yaml:"retrieve_algorithm"`
@@ -210,26 +189,11 @@ type Zone struct {
 	// the group node's group_wait_points property, and their existence is the
 	// enablement for every lane in the zone at once.
 	//
-	// ── THIS REPLACED Lane.GatePoint, AND THE MOVE IS THE POINT ───────────
-	//
-	// A robot at a waiting spot owns nothing, so the spot never belonged to one
-	// lane. Tying it there is what stopped the release from re-asking the whole
-	// group: a robot standing at lane A's own mark had already committed to lane
-	// A before anybody asked whether A was the right answer.
-	//
-	// MORE THAN ONE IS ALLOWED AND MODELS NOTHING IN CORE. The splicer picks one
-	// per order deterministically; Core allocates none of them and counts nobody
-	// standing at one. If more robots want to wait than there are spots, the
-	// fleet queues them.
-	//
-	// The values are handed to the fleet as block locations verbatim and are
-	// never resolved against nodes, so on a real plant they must exist in the RDS
-	// map. A zone with lanes needs at least one: the store refuses a lane whose
-	// group has none (nodes.ErrLaneUnmarked), and Validate refuses the plant
-	// first. A zone of positions only may leave it empty.
-	//
-	// A point may not be shared with another zone — seeding refuses it, naming
-	// both zones. The spot is a physical place beside ONE block of lanes.
+	// The spot is the zone's, not a lane's: a robot at one lane's mark would
+	// have committed to it before the release asked which lane. The splicer
+	// picks one per order and Core counts nobody at one. The values go to the
+	// fleet verbatim (RDS map points on a real plant); a zone with lanes needs
+	// one (nodes.ErrLaneUnmarked), and a point is one zone's.
 	WaitPoints []string `yaml:"wait_points,omitempty"`
 }
 
@@ -238,26 +202,12 @@ type Zone struct {
 type Lane struct {
 	Name  string `yaml:"name"`
 	Slots []Slot `yaml:"slots"`
-	// GatePoint is the LEGACY per-lane mark, superseded by Zone.WaitPoints and
-	// scheduled for deletion after one green cycle. It still becomes the lane
-	// node's lane_gate_point property and still wins over the zone's list, so a
-	// plant mid-migration keeps working — Core logs each read as legacy and the
-	// startup census counts them per group.
-	//
-	// DO NOT SET IT IN A NEW SPEC. An override is a set-of-one: it silently
-	// disables the group's widening for that lane, which makes a part-migrated
-	// zone the worst possible regression fixture — its numbers are an average of
-	// two behaviours and belong to neither.
-	//
-	// The value is handed to the fleet as a block location verbatim and is never
-	// resolved against nodes, so on a real plant it must exist in the RDS map.
-	// Under the simulator nothing resolves it either, which is what lets a seed
-	// name points freely.
-	//
-	// Empty means an unmarked lane, and that is a POSITION rather than a default
-	// worth avoiding: a rig that marks every lane cannot show the two
-	// dispositions living side by side, which is most of what a lane-stress seed
-	// is for.
+	// GatePoint is the legacy per-lane mark, superseded by Zone.WaitPoints. It
+	// becomes the lane node's lane_gate_point property and wins over the zone's
+	// list, so a plant mid-migration works (Core logs each read as legacy). A
+	// new spec should not set it: it disables the group's widening for that
+	// lane, so a part-migrated zone's numbers belong to neither behaviour. The
+	// value goes to the fleet verbatim. Empty means an unmarked lane.
 	GatePoint string `yaml:"gate_point,omitempty"`
 }
 
@@ -363,7 +313,7 @@ type Process struct {
 	Name        string `yaml:"name"`
 	ActiveStyle string `yaml:"active_style"` // the running style (drives active_style_id)
 	// Parts is the engineer's part set beyond what the claims already name:
-	// parts the process may run with no style yet (pick-a-part brief R-I). The
+	// parts the process may run with no style yet. The
 	// seeder writes the union of these and the claims' payloads into the Edge's
 	// process_payloads; the station's part list reads it.
 	Parts []string `yaml:"parts,omitempty"`
@@ -397,7 +347,7 @@ type Claim struct {
 	AutoReorder  bool   `yaml:"auto_reorder"`
 	// InboundSource names the node group empty carriers are RETRIEVED FROM, and
 	// OutboundDestination the group full ones are SENT TO. Between them they are
-	// the whole of a loader's flow configuration (ledger §J).
+	// the whole of a loader's flow configuration.
 	//
 	// Partials are a different mechanism and do not appear here. A carrier
 	// orphaned by a changeover parks in a MEMBER SLOT of the loader — a home row
@@ -425,8 +375,8 @@ type Claim struct {
 	RefillBy protocol.RefillBy `yaml:"refill_by,omitempty"`
 	// KeepStagedNode is the keep-staged node: the node this line's full or
 	// empty comes from instead of InboundSource, with a spare kept standing on
-	// it. Blank is off. Any swap mode; it is the claim's InboundStaging (owner,
-	// 2026-11-28: keep staged is a switch on it; claimrules.KeptSpotRefused),
+	// it. Blank is off. Any swap mode; it is the claim's InboundStaging (keep
+	// staged is a switch on it: claimrules.KeptSpotRefused),
 	// and dedicated to this line (Validate's keep-staged check).
 	KeepStagedNode string `yaml:"keep_staged_node,omitempty"`
 	// PartialDestination is where this claim's carrier goes when it leaves the
@@ -434,14 +384,9 @@ type Claim struct {
 	// where a full goes. Produce claims only.
 	PartialDestination string   `yaml:"partial_destination,omitempty"`
 	AllowedPayloads    []string `yaml:"allowed_payloads,omitempty"`
-	// ── THE ROUND-3/4 CLAIM CONFIG, SEEDABLE FOR THE SAME REASON THE FLIP IS ──
-	//
-	// These five were added to style_node_claims and to the claim editor, and
-	// left out of here — so staged tooling evacuation, evacuation destination
-	// precedence, the loader card and key routes could not be expressed by any
-	// scenario. Not "were not covered by a test": could not be SET, anywhere but
-	// by hand in a browser, which means those features have never executed on a
-	// sim and there was no way to make them.
+	// The claim config below is seedable so a scenario can express staged
+	// tooling evacuation, evacuation destination precedence, the loader card
+	// and key routes.
 	//
 	// ChangeoverEvacNodes names the CORE NODES whose bins block the tooling
 	// change — e.g. ["PLN_001", "PLN_002"]. Validation refuses a node the claim
@@ -481,25 +426,12 @@ type Claim struct {
 	// is the loader's spare parking, and is what a returning partial falls back to
 	// when the home it belongs to is busy.
 	//
-	// WITHOUT A FREE BUFFER A RETURN TO A BUSY HOME WAITS. placeForLoader offers
-	// another free home pinned to the cart's payload first (since brief H), then
-	// only the positions whose kind is buffer, so a loader declared with one home
-	// per payload and no buffer has no fallback: a return pointed at its occupied
-	// home is queued loader-park-no-slot until the home or a buffer frees
-	// (shingo-core/dispatch TestLoaderPark_TheBriefsRows, "Sequential removal
-	// through its home, no buffer free", and the two-homes rows;
-	// TestPlaceForDedicatedLoader_ForeignCarrier_BufferFull_Waits).
-	// It used to be dispatched onto the home, where the arrival evicted the record
-	// already there (2026-08-26). Springfield's loader 7 runs 22 pinned homes
-	// against 11 buffer slots for this reason.
-	//
-	// The sim could not express one until 2026-08-26 — seeddev called UpsertLoaderHome
-	// with no kind at all, so every seeded position was a home and the buffer arm of
-	// placeForLoader was unreachable in every plant spec in the repo.
-	//
-	// A buffer carries no payload: it takes whatever comes back. InSourcePool()
-	// returns true on kind==buffer before it looks at the payload, so a partial
-	// parked in one is still re-sourced by the next demand.
+	// Without a free buffer a return to a busy home waits: placeForLoader
+	// offers another free home pinned to the cart's payload, then only buffers,
+	// so a return to an occupied home queues loader-park-no-slot until one
+	// frees. A buffer carries no payload and takes whatever comes back
+	// (InSourcePool answers true on kind==buffer first), so a partial parked in
+	// one is still re-sourced. PIN: TestPlaceForDedicatedLoader_ForeignCarrier_BufferFull_Waits
 	HomeKind string `yaml:"home_kind,omitempty"`
 	// OperatorStation, when set, assigns this node's Edge process_node to its OWN
 	// operator station (created on the claim's process) instead of the process's
@@ -541,15 +473,10 @@ func (c Claim) FlowPayloads() []string {
 // IsLoader reports whether this claim describes a forklift-managed
 // loader/unloader window rather than a robot-served line cell.
 //
-// THE ONE PLACE THE LOADER QUESTION IS DERIVED, Core side — the counterpart of
-// domain.NodeClaim.IsLoaderNode on the Edge. It was already the property; it was
-// named after the mode it reads rather than the thing it answers, so every
-// caller said "manual swap" while meaning "loader". See the swap-mode law on
-// protocol.SwapMode: node kind is not a swap mode, and the mode field is the
-// STORAGE for this fact, not the question.
-//
-// Operator-driven, so counter ticks skip it — that consequence is why most of
-// the callers below exist.
+// It is where the loader question is derived on the Core side, the
+// counterpart of domain.NodeClaim.IsLoaderNode on the Edge: node kind is not a
+// swap mode (protocol.SwapMode), and the mode field stores this fact rather
+// than asks it. A loader is operator-driven, so counter ticks skip it.
 func (c Claim) IsLoader() bool {
 	return protocol.SwapMode(c.SwapMode) == protocol.SwapModeManualSwap
 }
@@ -594,12 +521,9 @@ type CellConfig struct {
 // Load reads and parses a plant spec YAML file. It does NOT validate — call
 // Validate separately so callers can choose how to surface errors.
 //
-// AN UNKNOWN KEY REFUSES THE FILE, NAMED. A key the spec does not have used to
-// be dropped without a word, so a plant written for a renamed field loaded as
-// if the field were unset: the 2026-10-03 keep-staged sim plant's
-// `keep_staged: true` seeded no spot at all on 2026-10-16, and the run looked
-// like a plain line. yaml.v3's error names the key, its line and the struct it
-// was not found in.
+// An unknown key refuses the file, named: yaml.v3's error names the key, its
+// line and the struct it was not found in.
+// PIN: TestLoad_UnknownKeyRefusesNamed
 func Load(path string) (*Plant, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {

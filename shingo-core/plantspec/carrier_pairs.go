@@ -19,24 +19,14 @@ import (
 // one part means a minimum of two carriers of its type, because the pair only
 // ever works by holding one carrier's worth of slack between the two positions.
 
-// THE MOTIVATING INCIDENT IS NOT A BIRTH DEFECT, AND SAYING SO IS THE HONEST
-// LIMIT OF THIS CHECK. The demo STANDARD-SM jam every number in this file's
-// neighbourhood traces to (13 carriers, 12 full, zero empty at end of run) is a
-// RUNTIME drain — at birth the same pool holds 13 carriers with 9 empty, which
-// passes here. The rule as ruled refuses a seed that STARTS without enough
-// containers to rotate; it does not and cannot see a pool that drains to that
-// state while running. The runtime half is soakstat's carrier check (0401b897)
-// and simcalc's coupling drain (4128462d, 13a07441).
-//
-// THE PAIR IS MEASURED, NOT NAMED. The arm does not switch on the mode string:
-// it counts, per (style, payload), the distinct core nodes of claims that name
-// a paired_core_node — the measured position geometry. Any mode that pairs two
-// lineside positions inherits the check by construction, and a mode name that
-// does not pair positions cannot trip it. Two modes measure as paired today:
-// sequential (the A/B pair, two claims naming each other) and
-// two_robot_press_index (one claim naming its back position — bins index
-// C→B→A, so both positions hold the part simultaneously, which is "two nodes
-// lineside holding the same part" exactly as ruled).
+// It refuses a seed that starts without enough containers to rotate, and
+// cannot see a pool that drains to that state while running (a run's demo jam
+// was such a drain); the runtime half is soakstat's carrier check and
+// simcalc's coupling drain. The pair is measured, not named: per (style,
+// payload) it counts the distinct core nodes of claims naming a
+// paired_core_node, so any mode that pairs two lineside positions inherits the
+// check (sequential, two_robot_press_index, whose bins index C→B→A so both
+// positions hold the part at once).
 
 // CarrierShortage is one (style, payload) whose paired positions outnumber the
 // seeded carriers of the payload's bin type.
@@ -57,7 +47,7 @@ type CarrierPairs struct {
 // Clean reports whether every paired (style, payload) has its carriers.
 func (c CarrierPairs) Clean() bool { return len(c.Shortages) == 0 }
 
-// Findings renders the shortage lines, quoting the ruling.
+// Findings renders the shortage lines, quoting the rule.
 func (c CarrierPairs) Findings() []string {
 	var out []string
 	for _, s := range c.Shortages {

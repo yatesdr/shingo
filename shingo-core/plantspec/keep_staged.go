@@ -8,11 +8,8 @@ import (
 )
 
 // keepStagedFindings is the twin of the Edge's dedicated-spot check
-// (shingo-edge store/processes.CheckKeepStagedSpots), over the spec's claims.
-//
-// WHY A TWIN. seeddev writes claims with a raw INSERT, because it cannot
-// import the Edge module, so a seeded plant never meets the Edge's check. The
-// rule is restated here and run before anything is seeded:
+// (shingo-edge store/processes.CheckKeepStagedSpots), over the spec's claims:
+// seeddev writes claims with a raw INSERT, so a seeded plant would not meet it.
 //
 //   - keep_staged_node is for the four swap modes, the ones that fetch a
 //     fresh carrier for a swap (the shared table's answer, claimrules.Steady:

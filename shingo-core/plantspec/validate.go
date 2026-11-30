@@ -17,17 +17,10 @@ func (p *Plant) Validate() error {
 	var errs []string
 	add := func(format string, args ...any) { errs = append(errs, fmt.Sprintf(format, args...)) }
 
-	// ── THE CENSUS AT BIRTH (§R.78) ───────────────────────────────────────
-	//
-	// A seed that ships pre-fragmented, or with no room to dig in, is a defect
-	// in the spec and not a condition of the plant — see census.go for what the
-	// rig cost before anything asked.
-	//
-	// A FROZEN BASELINE REPORTS INSTEAD OF REFUSING, and the findings are still
-	// printed in full. A spec that a published measurement was taken on cannot be
-	// corrected without invalidating the measurement, so the honest handling is to
-	// say exactly what is wrong with it and let it run — not to fall silent, which
-	// would let the defects be forgotten, and not to refuse, which would delete
+	// The census at birth (census.go): a seed that ships pre-fragmented, or with
+	// no room to dig in, is a defect in the spec. A frozen baseline prints its
+	// findings in full and runs, since a spec a published measurement was taken
+	// on cannot be corrected without invalidating it, and refusing would delete
 	// the comparison the number exists for.
 	if census := p.CensusAtBirth(); !census.Clean() {
 		if p.BaselineFrozenAt != "" {
@@ -40,13 +33,10 @@ func (p *Plant) Validate() error {
 		}
 	}
 
-	// ── THE A/B TWO-CONTAINER RULE ───────────────────────────────────────
-	//
-	// "If a process wants to run an A/B swap it needs at least two containers
-	// in the system. Two nodes lineside holding the same part — it can't
-	// function with less than 2." Paired positions are counted from the
-	// claims' own geometry (see carrier_pairs.go); a frozen baseline reports
-	// instead of refusing, same polarity as the census above.
+	// The A/B two-container rule: a process running an A/B swap needs at least
+	// two containers of the part in the system. Paired positions are counted from
+	// the claims' own geometry (carrier_pairs.go); a frozen baseline reports
+	// instead of refusing, as for the census above.
 	if cp := p.CarrierPairsAtBirth(); !cp.Clean() {
 		if p.BaselineFrozenAt != "" {
 			for _, f := range cp.Findings() {
@@ -198,12 +188,11 @@ func (p *Plant) Validate() error {
 		kanbans[mg.Group] = true
 	}
 
-	// loaderIdentities are SYNTHETIC loader-aggregate ids named by window_of claims
-	// that are not themselves declared nodes — a multi-window loader with no physical
-	// anchor node (the clean shape: its windows are its only nodes). Its demand-registry
-	// entry keys on this label, so a demand may reference a loader identity even though
-	// it is not a physical node. A window_of that DOES name a declared node is the
-	// legacy anchor shape and is already a valid ref.
+	// loaderIdentities are synthetic loader-aggregate ids named by window_of
+	// claims that are not declared nodes: a multi-window loader with no anchor
+	// node, its windows its only nodes. Its demand-registry entry keys on this
+	// label, so a demand may name it. A window_of naming a declared node (the
+	// anchor shape) is already a valid ref.
 	loaderIdentities := map[string]bool{}
 	for _, c := range p.Claims {
 		if c.WindowOf != "" && !ref(c.WindowOf) {
@@ -336,12 +325,11 @@ func (p *Plant) Validate() error {
 		if c.PartialDestination != "" && c.Role != "produce" {
 			add("%s: partial_destination is a produce claim's; a %s claim has no unfinished carrier to route", where, c.Role)
 		}
-		// NO SOURCE OR DESTINATION IS A LANE (owner, 2026-10-03). A need that
-		// names a lane searches that lane only, so a bin put back anywhere else
-		// in its group is one that need never finds. The same refusal as the
-		// loader save check (service.ErrSourceIsALane); the Edge's save refuses
-		// a lane on every leg (domain.CoreNodeKinds LegRefusal), the partial
-		// destination included. Pinned by TestValidate_SourceKindRefusals.
+		// No source or destination is a lane: a need naming a lane searches that
+		// lane only, so a bin put back elsewhere in its group is never found. The
+		// loader save check refuses it too (service.ErrSourceIsALane), and the
+		// Edge's save on every leg (domain.CoreNodeKinds LegRefusal).
+		// PIN: TestValidate_SourceKindRefusals
 		for _, leg := range []struct{ field, name string }{
 			{"inbound_source", c.InboundSource}, {"outbound_destination", c.OutboundDestination},
 			{"partial_destination", c.PartialDestination},
@@ -350,13 +338,11 @@ func (p *Plant) Validate() error {
 				add("%s: %s %q is a lane; a lane is not a source — name its group", where, leg.field, leg.name)
 			}
 		}
-		// Nor one member of a group, where Core picks (claimrules.CorePicks: a
-		// line's source, its outbound destination and its partial destination,
-		// the rule the Edge's save asks too). Core picks a group's member
-		// (owner, 2026-11-11), a loader's window, home or buffer slot included
-		// (owner, 2026-11-28 19:22). A loader claim keeps the loader's own
-		// rules. Pinned by the shared save-rules golden's group_member_* and
-		// loader_home_member_* rows (TestSaveRules_CoresColumn).
+		// Nor one member of a group where Core picks (claimrules.CorePicks: a
+		// line's source, outbound destination and partial destination, as the
+		// Edge's save asks): Core picks a group's member, a loader's window, home
+		// or buffer slot included. A loader claim keeps the loader's own rules.
+		// PIN: TestSaveRules_CoresColumn (its group_member_* and loader_home_member_* rows)
 		for _, leg := range []struct {
 			field claimrules.Field
 			name  string
@@ -380,30 +366,12 @@ func (p *Plant) Validate() error {
 		if c.PairedCoreNode != "" && !ref(c.PairedCoreNode) {
 			add("%s: unknown paired_core_node %q", where, c.PairedCoreNode)
 		}
-		// ── WHAT THE CLAIM'S TYPE REQUIRES AND FORBIDS: THE SHARED TABLE ─────
-		//
-		// The per-type field rules are the one table Core and the Edge's save
-		// both read (shared/claimrules; the owner's ruling, brief M, 2026-11-28:
-		// unify and extract). This checker keeps its own sentences and the
-		// checks the table cannot say: node kinds and lanes, the cross-field
-		// rules below, the spec-only fields, the loader's own rules.
-		//
-		// A type with no row is refused by name, as the Edge refuses it, and so
-		// is the retired "simple" (the Edge's upsert allowlist rejects it too;
-		// it survives only as a runtime downgrade descriptor).
-		//
-		// MANUAL_SWAP IS THE NAMED EXCEPTION (the owner's ruling: it stays one
-		// for now). The Edge's save refuses it as not configurable (a loader is
-		// Core-owned topology); here it is a loader claim, and its rules are
-		// the loader's own further down (an outbound destination unless a
-		// dedicated produce home, no marks, no key route), not the table's
-		// manual_swap row. Pinned by the golden's manual_swap rows, whose core
-		// column takes the claims the Edge refuses.
-		//
-		// The golden (shared/saverules, this side TestSaveRules_CoresColumn)
-		// holds this checker's answer for every type beside the Edge save's.
-		// Where they still part: the manual_swap exception, and the Edge store's
-		// own holds (D4).
+		// The per-type field rules are the one table Core and the Edge's save both
+		// read (shared/claimrules); this checker adds what it cannot say (node
+		// kinds, cross-field rules, the loader's rules). A type with no row is
+		// refused by name, as is the retired "simple"; manual_swap is a loader
+		// claim here, held to the loader's rules, where the Edge's save refuses it.
+		// PIN: TestSaveRules_CoresColumn (the golden's manual_swap rows)
 		mode := protocol.SwapMode(c.SwapMode)
 		switch {
 		case mode == protocol.SwapModeSimple:
@@ -421,8 +389,8 @@ func (p *Plant) Validate() error {
 		switch mode {
 		case protocol.SwapModeSingleRobot:
 			// Both stagings, or neither (No staging: one robot takes the old bin
-			// out, then fetches the new one from its source, the Edge's save rule
-			// shingo-edge domain SingleRobotStagingRefusal; brief M answer 2).
+			// out, then fetches the new one from its source; the Edge's save rule,
+			// shingo-edge domain SingleRobotStagingRefusal).
 			switch {
 			case (c.InboundStaging == "") != (c.OutboundStaging == ""):
 				add("%s: single_robot requires inbound_staging and outbound_staging (distinct nodes), or neither (No staging)", where)
@@ -446,40 +414,29 @@ func (p *Plant) Validate() error {
 				}
 			}
 		}
-		// ── WHO BRINGS THE NEXT CARRIER ─────────────────────────────────────
-		//
-		// Robot 2 bringing it is press-index choreography; nothing else has
-		// two robots to swap between, and a spec that sets it on another mode
-		// describes a cell that cannot exist. Asked of every claim, a loader's
-		// and a type with no row included, by the table's answer for the field
+		// Who brings the next carrier: robot 2 bringing it is press-index
+		// choreography, so another mode setting it describes a cell that cannot
+		// exist. Every claim is asked, by the table's answer for the field
 		// (Forbidden on every row but the Index Swap's), as the Edge's
-		// ValidateNodeClaim asks it; whether the value names a robot at all is
-		// this checker's own question.
+		// ValidateNodeClaim asks; whether the value names a robot is this checker's.
 		if c.RefillBy != "" && !c.RefillBy.Valid() {
 			add("%s: refill_by %q is not a robot that brings the next carrier (want one of %v)", where, c.RefillBy, protocol.RefillBys())
 		} else if has, _ := c.tableHas(claimrules.RefillBy); has &&
 			claimrules.Steady(protocol.ClaimRole(c.Role), mode)[claimrules.RefillBy] == claimrules.Forbidden {
 			add("%s: refill_by %q applies to two_robot_press_index only", where, c.RefillBy)
 		}
-		// ── A TOOL CHANGE'S MARKS ───────────────────────────────────────────
-		//
-		// Every line mode a robot serves may mark positions; a manual_swap
-		// loader has none to clear. A tool change holds the incoming carrier
-		// until the operator's Tooling done: at the claim's inbound staging when
-		// one is picked, else at its source (the owner's fifth answers,
-		// af1ca3dd), so marks need no staging. The Edge's save answers the same
+		// A tool change's marks: every line mode a robot serves may mark
+		// positions; a manual_swap loader has none to clear. The incoming carrier
+		// waits for Tooling done at the inbound staging if one is picked, else at
+		// its source, so marks need no staging, as the Edge's save answers
 		// (shared/saverules, tool_change_marks_no_staging).
 		if len(c.ChangeoverEvacNodes) > 0 && c.IsLoader() {
 			add("%s: changeover_evac_nodes applies to a line a robot serves; a manual_swap loader has no positions to clear", where)
 		}
-		// ── A MARKED NODE MUST BE ONE THIS CLAIM HOLDS ─────────────────────
-		//
-		// The marks name core nodes. A node the claim does not hold is not an
-		// unlikely configuration, it is a reference to nothing — and the
-		// clearance it asks for silently never happens, which is the failure
-		// mode hardest to notice on a sim. Same rule the Edge's
-		// ValidateNodeClaim applies; stated here too because a spec is written
-		// long before an Edge sees it.
+		// A marked node must be one this claim holds: a node it does not hold is
+		// a reference to nothing, and the clearance it asks for silently never
+		// happens. The Edge's ValidateNodeClaim applies the same rule; a spec is
+		// written long before an Edge sees it.
 		held := map[string]bool{}
 		for _, n := range c.Positions() {
 			held[n] = true
@@ -494,24 +451,18 @@ func (p *Plant) Validate() error {
 			}
 			seenMark[node] = true
 		}
-		// ── A CARRY-OVER OUT AND BACK NEEDS SOMEWHERE TO STEP OUT TO ────────
-		//
-		// Out and back walks a marked position's bin, when its part stays, to
-		// the claim's outbound staging and back after Tooling done. With none
-		// named the plan falls back to Fresh bin and nobody is told, so the
-		// spec is refused by name, as both of the Edge's save doors refuse it
-		// (the owner's eighth answers; shared/saverules, out_and_back_blank).
+		// A carry-over out and back needs somewhere to step out to: it walks a
+		// marked position's bin to the outbound staging and back after Tooling
+		// done, and with none named the plan falls back to Fresh bin unannounced,
+		// so it is refused by name, as both Edge save doors refuse it
+		// (shared/saverules, out_and_back_blank).
 		if c.ChangeoverCarryoverDisposition == "outbound_staging" && c.OutboundStaging == "" {
 			add("%s: changeover_carryover_disposition is Out and back with no \"Out and back to\": name the outbound staging the bin steps out to", where)
 		}
-		// ── KEY ROUTE ───────────────────────────────────────────────────────
-		//
-		// Shape only. The POINTS are deliberately not resolved against the
-		// scenario's nodes: a key route names points in the vendor's MAP, which
-		// is a superset of the nodes Shingo gave jobs to, and a corridor
-		// waypoint is the feature's primary use. Refusing a spec because a
-		// waypoint is not a node is the exact mistake the Edge validator was
-		// just corrected for; the sim has no map to check against at all.
+		// Key route: shape only. The points are not resolved against the
+		// scenario's nodes: a key route names points in the vendor's map, a
+		// superset of Shingo's nodes, and a corridor waypoint is its main use; the
+		// sim has no map to check against.
 		seenPoint := map[string]bool{}
 		for _, pt := range c.KeyRoute {
 			switch {
@@ -534,8 +485,8 @@ func (p *Plant) Validate() error {
 		if c.InboundStaging != "" && !ref(c.InboundStaging) {
 			add("%s: unknown inbound_staging %q", where, c.InboundStaging)
 		}
-		// Keep staged is a switch on the inbound staging (owner, 2026-11-28;
-		// claimrules.KeptSpotRefused, the rule the Edge's save asks too): the
+		// Keep staged is a switch on the inbound staging
+		// (claimrules.KeptSpotRefused, the rule the Edge's save asks too): the
 		// spare stands on the claim's inbound staging, so a claim that keeps
 		// one names that node. A loader claim keeps the loader's own rules.
 		if !c.IsLoader() && claimrules.KeptSpotRefused(c.KeepStagedNode, c.InboundStaging) {
@@ -545,30 +496,11 @@ func (p *Plant) Validate() error {
 		if c.OutboundStaging != "" && !ref(c.OutboundStaging) {
 			add("%s: unknown outbound_staging %q", where, c.OutboundStaging)
 		}
-		// manual_swap needs an outbound destination (claims.go enforces this) —
-		// EXCEPT a dedicated home, which must not have one.
-		//
-		// A produce loader pushes every carrier it fills to its OutboundDestination:
-		// createLoaderOutbound fires unconditionally at the tail of LoadBin. For a
-		// dedicated_positions loader whose LINE swaps directly against the home,
-		// that push is wrong — the carrier is supposed to sit on its home until the
-		// line's supply leg comes for it (Springfield: `complex SMN_016 -> ALN_002`,
-		// with no L2 move anywhere in the chain). Springfield's loader 7 expresses
-		// that by leaving the destination blank.
-		//
-		// PRODUCE ONLY. The consume side is the opposite and still needs one: an
-		// unloader receives direct from the press and sends its drained carriers OUT,
-		// to a node group — Springfield's loader 9 outbounds to SMN_BUF_100, an NGRP.
-		// Exempting on home_of alone would have let an unloader declare no
-		// destination and silently have nowhere to put what it drains.
-		//
-		// Requiring one unconditionally made that shape inexpressible here. Given a
-		// destination to satisfy this rule, the loader shuffles carriers straight
-		// back off the homes — pointed into its own pool it ping-pongs
-		// (`move PLK_H1 -> PLK_H2`, `move PLK_B2 -> PLK_B1`) and the homes stand
-		// empty while the pool sources from buffers; pointed at a market it drains
-		// the loop outright. Either way the plant cannot model a dedicated loader
-		// feeding a line, which is the shape the park side exists to serve.
+		// manual_swap needs an outbound destination, except a dedicated produce
+		// home: a loader pushes every carrier it fills there, and a home's line
+		// swaps directly against it. An unloader still needs one, to send its
+		// drained carriers out.
+		// Scar: plantspec-dedicated-home-forced-outbound
 		if c.IsLoader() && c.OutboundDestination == "" && !(c.HomeOf != "" && c.Role == "produce") {
 			add("%s: manual_swap requires outbound_destination", where)
 		}
@@ -634,15 +566,11 @@ func (p *Plant) Validate() error {
 			builtStations[c.OperatorStation] = true
 		}
 	}
-	// EVERY DECLARED STATION MUST BE BUILDABLE, and this is the reverse of the
-	// check above rather than a restatement of it.
-	//
+	// Every declared station must be buildable, the reverse of the check above:
 	// seed_edge creates operator_stations from cell_configs and from claims that
-	// pin their own window. A name that appears in `operator_stations` and in
-	// neither of those is declared and never created: the node that would render
-	// on it keeps operator_station_id NULL and every surface bound to that
-	// station is unreachable, silently. UNLOADER-B-OPS was in exactly that state,
-	// so nothing bound to it rendered and no run noticed (N3, sim 2026-08-24).
+	// pin their own window, so a name in `operator_stations` and in neither is
+	// never created, and every surface bound to it is unreachable, silently.
+	// Scar: plantspec-declared-station-never-built
 	for _, s := range p.OperatorStations {
 		if !builtStations[s] {
 			add("operator station %q is declared but nothing builds it — add a cell_config for "+
@@ -651,7 +579,7 @@ func (p *Plant) Validate() error {
 		}
 	}
 
-	// --- payload parity (G6): every payload must have both a producer and a consumer ---
+	// --- payload parity: every payload must have both a producer and a consumer ---
 	// Producers are produce claims with an outbound_destination (sends material to a
 	// market). Consumers are consume claims with an inbound_source (pulls material from
 	// a market). manual_swap nodes are included — they're legitimate producers (loaders)
@@ -659,15 +587,11 @@ func (p *Plant) Validate() error {
 	type payloadFlow struct{ produce, consume int }
 	flowByPayload := make(map[string]*payloadFlow)
 	for i, c := range p.Claims {
-		// A LOADER THAT NAMES NO PAYLOAD. An unloader's shared window may name
-		// none: the second stage of a two-stage unloader is fed an empty carrier
-		// directly by stage 1, has nothing to pull and no part to name, so it is
-		// in no payload's flow and parity has nothing to say about it. Counting
-		// it as a consumer of payload "" refused the shape the Edge allows
-		// (TestValidate_AZeroPayloadUnloaderIsAllowed). A LOADER still needs a
-		// payload, because it is what the loader loads; that is said as its own
-		// finding rather than as parity on "". A dedicated position (home_of) is
-		// one payload by definition and stays under parity.
+		// An unloader's shared window may name no payload: a two-stage
+		// unloader's second stage is fed an empty by stage 1 and has no part,
+		// so parity has nothing to say about it. A loader still needs one (its
+		// own finding); a dedicated position is one payload and stays under
+		// parity. PIN: TestValidate_AZeroPayloadUnloaderIsAllowed
 		if c.IsLoader() && c.Payload == "" && len(c.AllowedPayloads) == 0 && c.HomeOf == "" {
 			if c.Role == "produce" {
 				add("claim[%d] %s/%s: a loader needs at least one payload — only an unloader's window may declare none",
@@ -684,18 +608,14 @@ func (p *Plant) Validate() error {
 				fl = &payloadFlow{}
 				flowByPayload[code] = fl
 			}
-			// A dedicated home produces without an outbound: the line's swap lifts the
-			// carrier off it. Counting only claims that push meant such a loader read as
-			// "not a producer", and its payload as consumed-but-never-produced.
+			// A dedicated home produces without an outbound: the line's swap lifts
+			// the carrier off it, so it counts as a producer.
 			if c.Role == "produce" && (c.OutboundDestination != "" || c.HomeOf != "") {
 				fl.produce++
 			}
-			// The mirror of the produce case above. An unloader can receive DIRECT from
-			// the cell it serves and name no inbound source at all — Springfield's
-			// loader 9 is exactly that: blank inbound_source, outbound_dest to the node
-			// group SMN_BUF_100. Counting only claims that name an inbound made such an
-			// unloader invisible as a consumer, so its payload read as produced-but-
-			// never-consumed and the plant was refused for a shape the plant actually runs.
+			// The mirror: an unloader can receive direct from the cell it serves
+			// and name no inbound source, so a window or a home counts as consuming.
+			// Scar: plantspec-direct-unloader-not-a-consumer
 			if c.Role == "consume" && (c.InboundSource != "" || c.WindowOf != "" || c.HomeOf != "") {
 				fl.consume++
 			}
@@ -710,17 +630,10 @@ func (p *Plant) Validate() error {
 		}
 	}
 
-	// ── Kanbans ────────────────────────────────────────────────────
-	//
-	// MIRRORS THE SAVE-TIME REFUSALS, one for one. A spec that can declare a
-	// configuration the settings modal refuses would seed a plant nobody could
-	// then edit — the first save of an untouched screen would come back with a
-	// reason, and the operator would be right to read it as a bug.
-	//
-	// Only the refusals. The two save-time WARNINGS (a level filling every
-	// position, a supported position with no carrier types) stay warnings there
-	// and are absent here: a seed is allowed to be in a state a plant is allowed
-	// to be in.
+	// Kanbans: mirrors the save-time refusals one for one, or a seed could declare what
+	// the settings modal refuses. The save-time warnings (a level filling every
+	// position, a supported position with no carrier types) stay warnings there:
+	// a seed may be in any state a plant may be in.
 	seenGroup := map[string]bool{}
 	for _, mg := range p.Kanbans {
 		if mg.Group == "" {

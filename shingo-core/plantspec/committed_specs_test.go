@@ -10,14 +10,9 @@ import (
 // TestCommittedSpecsValidate runs the validator over every plant spec in the
 // repository.
 //
-// NOTHING DID THIS BEFORE. Validate() has thorough unit tests over hand-built
-// Plant values, and the specs the sim actually runs were checked only by
-// running seeddev against them — which needs Postgres and SQLite up, so in
-// practice a broken spec was found by a person waiting for a stack to come up.
-//
 // The specs are the sim's fixtures, and a fixture that cannot be seeded is a
-// scenario nobody can run. This catches that in milliseconds, on every push,
-// with no containers.
+// scenario nobody can run; this catches one in milliseconds, with no
+// containers, where seeddev needs Postgres and SQLite up.
 func TestCommittedSpecsValidate(t *testing.T) {
 	t.Parallel()
 	specs, err := filepath.Glob(filepath.Join("..", "..", "plants", "*.yaml"))
