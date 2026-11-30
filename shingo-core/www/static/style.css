@@ -656,9 +656,6 @@ textarea { resize: vertical; min-height: 60px; }
   background: var(--surface);
   z-index: var(--z-sticky);
 }
-.debug-row.debug-error { background: #fff5f5; color: #842029; }
-.debug-row.debug-warn { background: #fffbeb; color: #856404; }
-.debug-row.debug-debug { color: var(--text-muted); }
 
 /* Theme toggle */
 .theme-toggle {
@@ -716,9 +713,6 @@ textarea { resize: vertical; min-height: 60px; }
 [data-theme="dark"] .badge-robot-offline { background: #2d333b; color: #8b949e; }
 
 [data-theme="dark"] .alert-ok { background: #0d3321; color: #3fb950; }
-
-[data-theme="dark"] .debug-row.debug-error { background: #3b1219; color: #f85149; }
-[data-theme="dark"] .debug-row.debug-warn { background: #3d2e00; color: #d29922; }
 
 [data-theme="dark"] .modal { box-shadow: 0 8px 30px rgba(0,0,0,0.6); }
 /* .robot-battery dark override removed: the track is var(--bg-dark), which is
