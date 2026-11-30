@@ -10,21 +10,17 @@ import (
 	"shingoedge/store/orders"
 )
 
-// orders_live_delivery_node_index_test.go — the read of live orders bound for a
-// node goes through idx_orders_live_delivery_node, not a scan of every order the
-// Edge has ever held.
-//
-// The index is partial (WHERE status NOT IN terminal), and SQLite only chooses
-// a partial index when the query carries the same term. The queries spell their
-// term with protocol.TerminalStatusSQLList; the migration spells it as a
-// literal. This test is what notices the two drifting apart: a status added to
-// or dropped from the terminal set leaves the index unused and the read back to
-// a full scan, with no error anywhere else.
+// orders_live_delivery_node_index_test.go: the reads of live orders by node go
+// through the partial live indexes, not a scan of every order the Edge has held.
+// SQLite uses a partial index only when the query carries the same term; the
+// queries spell it with protocol.TerminalStatusSQLList and the schema as a
+// literal (store/schema/baseline.sql), so a status added to or dropped from the
+// terminal set leaves the index unused, with no error anywhere else.
 
-// TestLiveDeliveryNodeIndex_ServesTheBoundForLineRead asserts the PLAN for the
-// set shape orders.ListActiveByDeliveryNodeSet issues, and the single-name
-// shape (its last reader, the legacy empty request, is gone; the plan is kept
-// so a read of one node that comes back does not scan).
+// TestLiveDeliveryNodeIndex_ServesTheBoundForLineRead asserts the plan for the
+// set shape orders.ListActiveByDeliveryNodeSet issues, and for the single-name
+// shape, which nothing issues now, so a read of one node that comes back does
+// not scan.
 func TestLiveDeliveryNodeIndex_ServesTheBoundForLineRead(t *testing.T) {
 	t.Parallel()
 	db, err := Open(filepath.Join(t.TempDir(), "idx.db"))
@@ -75,8 +71,8 @@ func TestLiveDeliveryNodeIndex_ServesTheBoundForLineRead(t *testing.T) {
 	}
 }
 
-// TestLiveOrderPlacing_ReadsTheLiveRowsThroughTheLiveIndex — the produce hold's
-// question, "is a live order placing a carrier at this node", is one statement
+// TestLiveOrderPlacing_ReadsTheLiveRowsThroughTheLiveIndex pins that the produce
+// hold's question, "is a live order placing a carrier at this node", is one statement
 // that walks only the live rows: through idx_orders_live_process_node, the
 // partial index whose WHERE is the terminal list, never a scan of every order
 // the Edge has held. The statement is taken from the counting driver as issued.
@@ -115,7 +111,7 @@ func TestLiveOrderPlacing_ReadsTheLiveRowsThroughTheLiveIndex(t *testing.T) {
 	}
 }
 
-// TestLiveOrderPlacing_Answers — what the statement answers, row by row, at
+// TestLiveOrderPlacing_Answers pins what the statement answers, row by row, at
 // node A, keyed on the row's type. A leg's places come from its persisted
 // release facts; a plain order places at its delivery node, with or without a
 // plan; a leg with no facts (steps never stored, as a row Core projected down,
@@ -173,7 +169,7 @@ func TestLiveOrderPlacing_Answers(t *testing.T) {
 	}
 }
 
-// TestLiveOrderPlacing_OneStatementAnswersEachNode — the set form, as REQUEST
+// TestLiveOrderPlacing_OneStatementAnswersEachNode pins the set form, as REQUEST
 // asks a press's dependent positions: one statement, an answer per asked node,
 // each node judged on its own (a leg's places name B and not A; a plain order
 // is at A only), and a node nothing places at reads none.

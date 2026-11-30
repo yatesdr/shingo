@@ -9,9 +9,9 @@ import (
 )
 
 // runBackfillOnce seeds routing sets from the live claims as every database at
-// v59 got them: the statements of the retired chain's v25, kept as a test
-// seed for the tests that read what they leave (TestRoutingNodes_*, and the
-// retired-claim pin).
+// v59 got them: the statements of the retired chain's v25, kept as a test seed
+// for the routing tests in routing_set_test.go and
+// TestClaim_DeleteRetiresWhenHistoryReferencesIt.
 func runBackfillOnce(t *testing.T, db *DB) {
 	t.Helper()
 	tx, err := db.Begin()
@@ -49,10 +49,8 @@ func backfillRoutingSetsOnce(tx *sql.Tx) error {
 		{"inbound_staging", "staging"},
 		{"outbound_staging", "staging"},
 	}
-	// The tool change's own clearance destination is read only where the column
-	// still stands. v47 drops it, and the style_node_claims rebuild an aged
-	// database crosses before this step no longer carries it, so on such a
-	// database there is nothing of it to backfill.
+	// The tool change's clearance destination is read where the column
+	// still stands; v47 drops it, so a database born on the baseline has none.
 	var evacDest int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('style_node_claims')
 		WHERE name = 'changeover_evac_destination'`).Scan(&evacDest); err != nil {

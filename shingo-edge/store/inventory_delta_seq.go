@@ -2,32 +2,17 @@ package store
 
 import "fmt"
 
-// AllocateInventoryDeltaSeq returns the next monotonically-increasing
-// SequenceID for an inventory-delta scope, and the scope's running net after
-// adding netAdd to it.
-//
-// scopeKind is "bin" here; scopeKey is the same stable string Core's dedup
-// table uses (strconv(BinID)); epoch labels the bin's load-lifecycle. A pile
-// level has no net and allocates through AllocateInventoryLevelSeq.
-//
-// PK is (scope_kind, scope_key, epoch). Per-epoch rows mean a new bin load
-// (epoch bump on Core) starts the seq stream at 1 and the net at 0.
-//
-// THE NET RIDES THE SEQ STATEMENT. net is the signed sum of every delta this
-// Edge has flushed for the scope; the flush puts it on the message, and Core
-// applies it minus what it has already applied, so a message lost, reordered or
-// muted by Core's high-water mark is healed by the next one (SYNTH-round2 §3).
-// Adding it here, in the UPSERT that already returns the seq, is what keeps the
-// running total free on the Pi: still one statement per flushed scope.
-//
-// The caller passes only what this row has not already absorbed. A flush whose
-// outbox INSERT fails after this statement succeeded has burned the seq and
-// added its delta to net; the accumulator remembers that and adds only the new
-// part on the retry (see accumulator.flushBins).
-//
-// Survives Edge restarts — the row is durable. Old-epoch rows linger
-// after a load-lifecycle bump (cheap: a handful of bytes each), no
-// retention sweep required.
+// AllocateInventoryDeltaSeq returns the next SequenceID for an inventory-delta
+// scope and the scope's running net after adding netAdd, in one UPSERT on
+// (scope_kind, scope_key, epoch). scopeKey is the key Core's dedup table uses
+// (the BinID as text); a new epoch (a bin load) starts the seq at 1 and the net
+// at 0. net is the signed sum of every delta flushed for the scope, so Core,
+// applying it less what it has applied, heals a lost, reordered or muted
+// message with the next. The caller passes only what the row has not absorbed:
+// a flush whose outbox INSERT fails after this has burned the seq and added its
+// delta (accumulator.flushBins). Rows are durable; old epochs are not swept.
+// PIN: TestRunningNet_AllocateSeqIsOneStatement
+// PIN: TestRunningNet_FailedEnqueueDoesNotDoubleTheNet
 func (db *DB) AllocateInventoryDeltaSeq(scopeKind, scopeKey string, epoch, netAdd int64) (seq, net int64, err error) {
 	err = db.QueryRow(`
 		INSERT INTO inventory_delta_seq (scope_kind, scope_key, epoch, next_seq, net, updated_at)

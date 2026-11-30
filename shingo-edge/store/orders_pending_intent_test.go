@@ -9,10 +9,9 @@ import (
 	"shingo/protocol"
 )
 
-// Edge v4 (orders_pending_intent) and the order-row intent doors.
-
-// Exactly-once: take-twice returns false the second time, a stale expected
-// value never takes, and of N racers on one intent exactly one wins.
+// TestPendingIntentTakeIsExactlyOnce pins the order row's pending_intent take:
+// a stale expected value takes nothing, a second take returns false, and of N
+// racers on one intent exactly one wins.
 func TestPendingIntentTakeIsExactlyOnce(t *testing.T) {
 	t.Parallel()
 	db, err := Open(filepath.Join(t.TempDir(), "take.db"))

@@ -1,9 +1,5 @@
 package store
 
-// Phase 5b delegate file: process CRUD now lives in store/processes/.
-// This file preserves the *store.DB method surface so external callers
-// do not need to change.
-
 import (
 	"shingoedge/store/process_groups"
 	"shingoedge/store/processes"
@@ -14,7 +10,8 @@ import (
 // importing the sub-package.
 type ProcessGroup = process_groups.Group
 
-// ListProcesses returns every process row sorted by name.
+// ListProcesses returns every live process sorted by name, tombstones left
+// out (processes.List).
 func (db *DB) ListProcesses() ([]processes.Process, error) {
 	return processes.List(db.DB)
 }
@@ -35,7 +32,8 @@ func (db *DB) CreateProcess(name, description string, counterPLC, counterTag str
 	return processes.Create(db.DB, name, description, counterPLC, counterTag, counterEnabled)
 }
 
-// UpdateProcess modifies a process row.
+// UpdateProcess modifies a live process's name and description; a name
+// another process holds is refused (processes.Update).
 func (db *DB) UpdateProcess(id int64, name, description string) error {
 	return processes.Update(db.DB, id, name, description)
 }
@@ -64,12 +62,16 @@ func (db *DB) ProcessCounterOwner(plcName, tagName string, exceptID int64) (int6
 	return processes.CounterOwner(db.DB, plcName, tagName, exceptID)
 }
 
-// DeleteProcess removes a process row.
+// DeleteProcess tombstones a process and retires the rows that mean nothing
+// without it (processes.Delete). A person's delete goes through
+// Engine.DeleteProcess, which closes the open demand episodes with Core first.
 func (db *DB) DeleteProcess(id int64) error {
 	return processes.Delete(db.DB, id)
 }
 
-// SetActiveStyle changes the active_style_id on a process.
+// SetActiveStyle changes the active_style_id on a live process. A flip goes
+// through Engine.flipActiveStyle, which strands the piles and publishes
+// plant.claims (forbidigo in .golangci.yml holds the bypass).
 func (db *DB) SetActiveStyle(processID int64, styleID *int64) error {
 	return processes.SetActiveStyle(db.DB, processID, styleID)
 }
@@ -124,8 +126,8 @@ func (db *DB) UpdateProcessGroup(id int64, name, description string) error {
 }
 
 // DeleteProcessGroup removes a process_group. Member processes revert to
-// Ungrouped via the explicit transactional UPDATE inside DeleteGroup —
-// foreign_keys is OFF, so the ON DELETE SET NULL FK never fires.
+// Ungrouped through the UPDATE inside process_groups.DeleteGroup's
+// transaction: foreign keys are off, so the ON DELETE SET NULL does not fire.
 func (db *DB) DeleteProcessGroup(id int64) error {
 	return process_groups.DeleteGroup(db.DB, id)
 }

@@ -1,13 +1,11 @@
 package store
 
-// Phase 5b delegate file: edge reconciliation queries now live in
-// store/reconciliation/. This file preserves the *store.DB method
-// surface so external callers do not need to change.
+// reconciliation.go: the *DB doors onto store/reconciliation.
 
 import "shingoedge/store/reconciliation"
 
-// ListReconciliationAnomalies returns anomalies for stuck active
-// orders and for delivered-but-unconfirmed orders.
+// ListReconciliationAnomalies returns anomalies for stuck active orders and
+// for delivered-but-unconfirmed orders (reconciliation.ListAnomalies).
 func (db *DB) ListReconciliationAnomalies() ([]*reconciliation.Anomaly, error) {
 	return reconciliation.ListAnomalies(db.DB)
 }

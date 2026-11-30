@@ -8,7 +8,7 @@ import (
 )
 
 // v61File is a database as the release before v62 leaves it: born on this
-// build, then `migrate down 63` and `migrate down 62`. rows is SQL run on it
+// build, then brought down one version at a time to v61. rows is SQL run on it
 // at v61, each statement on its own.
 func v61File(t *testing.T, rows ...string) string {
 	t.Helper()
@@ -91,7 +91,7 @@ func TestV62_ALiveThirdPositionRefusesTheUpgrade(t *testing.T) {
 		{"no style can run them", []string{
 			claim(1, "L2", "L2-C", "datetime('now')"), // a retired claim
 			claim(2, "L3", "L3-C", "NULL"),            // a deleted style's
-			claim(9, "L4", "L4-C", "NULL"),            // a style row that is gone (a plant has one)
+			claim(9, "L4", "L4-C", "NULL"),            // a claim whose style row is gone
 			recipe("REC-OLD", "datetime('now')"),      // an archived recipe
 			claim(1, "L5", "", "NULL"),                // a live two-position press
 		}, nil},

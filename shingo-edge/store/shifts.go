@@ -1,8 +1,6 @@
 package store
 
-// Phase 5b delegate file: shift CRUD now lives in store/shifts/.
-// This file preserves the *store.DB method surface so external
-// callers do not need to change.
+// shifts.go: the *DB doors onto store/shifts.
 
 import "shingoedge/store/shifts"
 
@@ -11,7 +9,8 @@ func (db *DB) ListShifts() ([]shifts.Shift, error) {
 	return shifts.List(db.DB)
 }
 
-// UpsertShift inserts or replaces a shift by shift_number.
+// UpsertShift inserts a shift, or updates the one with its shift_number in
+// place.
 func (db *DB) UpsertShift(shiftNumber int, name, startTime, endTime string) error {
 	return shifts.Upsert(db.DB, shiftNumber, name, startTime, endTime)
 }

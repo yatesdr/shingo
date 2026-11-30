@@ -6,14 +6,12 @@ import (
 	"shingo/protocol"
 )
 
-// The operator's arrangement had to survive four hops to matter: an admin
-// screen that persists it, a wire that carries it, a cache column that stores
-// it, and a read that honours it. Three of the four existed. The wire had no
-// ordinal field and the cache had no ordinal column, so the read sorted by name
-// and the arrangement was accepted, stored, transmitted and thrown away.
+// TestCachedWindowsComeBackInTheOperatorArrangement pins the last two hops of
+// the operator's window arrangement (admin screen, wire, cache column, read):
+// the cache stores each window's ordinal and the read returns that order.
 //
-// These tests are the last two hops.
-
+// Scar: the wire once had no ordinal field and the cache no column, so the read
+// sorted by name and an arrangement was accepted, stored, sent and thrown away.
 func TestCachedWindowsComeBackInTheOperatorArrangement(t *testing.T) {
 	db := testDB(t)
 
@@ -38,6 +36,8 @@ func TestCachedWindowsComeBackInTheOperatorArrangement(t *testing.T) {
 			"treats the first one as the funnel target and fills the rest in sequence")
 }
 
+// TestCachedWindowsFallBackToNaturalNameOrder pins the number-aware name order
+// (W2 before W10) when no window carries an ordinal.
 func TestCachedWindowsFallBackToNaturalNameOrder(t *testing.T) {
 	db := testDB(t)
 
@@ -83,10 +83,10 @@ func assertWindows(t *testing.T, got []CoreLoaderPosition, want []string, why st
 	}
 }
 
-// TestTheSyncCachesNoFactTheEdgeDoesNotRead pins what the loader sync leaves out
-// of the cache: the loader's config generation. Nothing on the Edge reads it,
-// and neither it nor the position kind and carrier mix has a place in the
-// schema (Edge v27 and v60; TestBaselineIsCurrent).
+// TestTheSyncCachesNoFactTheEdgeDoesNotRead writes a loader through the sync and
+// reads back its two windows and one payload. The loader wire (protocol.LoaderInfo)
+// carries no config generation, position kind or carrier mix, and the cache has
+// no column for them (TestBaselineIsCurrent holds the schema).
 func TestTheSyncCachesNoFactTheEdgeDoesNotRead(t *testing.T) {
 	db := testDB(t)
 

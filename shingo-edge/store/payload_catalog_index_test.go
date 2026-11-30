@@ -15,8 +15,8 @@ import (
 // correlated scalar subquery in the SELECT list, so the lookup happens once per
 // claim ROW inside whatever query is reading claims. That makes it invisible to
 // anyone reading the Go, and it makes an unindexed payload_catalog.code one
-// full catalog scan per claim — on a store pinned to one SQLite connection on a
-// Pi, in the set-returning read the three per-node walkers now use.
+// full catalog scan per claim, on a store held to one SQLite connection on a
+// Pi, in the set-returning read (processes.ClaimsByNodeForStyles).
 
 // TestPayloadCatalogCodeIndex_ServesTheCapacitySubquery asserts the PLAN, not
 // just the index's existence. An index nothing chooses is not a fix, and the

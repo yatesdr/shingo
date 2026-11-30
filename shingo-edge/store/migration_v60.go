@@ -11,18 +11,14 @@ import (
 )
 
 // Migration 60: the plants' Edge files converge on the baseline, and the
-// columns and tables nothing reads are dropped. One transaction (the runner's).
-//
-// What it drops is what RetiredChainRelease runs without: that release boots
-// and reads orders, processes and claims on what v60 leaves
-// (TestRetiredChainReleaseRunsOnThisSchema). Its own chain adds the nine claim
-// columns back when it starts; Verify sees them and v60 runs again at this
-// build's next start. There is no down step: a delete has no undo, so
-// `shingoedge migrate down 60` refuses, and the way back across v60 is the
-// database the installer backed up before it ran.
-//
-// It is frozen once shipped: the DDL below is what v60 left, and the baseline
-// moves on without it.
+// columns and tables nothing reads are dropped, in the runner's one
+// transaction. RetiredChainRelease runs on what it leaves, reading orders,
+// processes and claims (TestRetiredChainReleaseRunsOnThisSchema); that
+// release's chain adds the nine claim columns back, and Verify then re-runs
+// v60 at this build's next start. A delete has no undo, so v60 has no down
+// step: `shingoedge migrate down 60` refuses, and the way back is the database
+// the installer backed up before it ran. Its DDL is frozen with it, what v60
+// left, while the baseline moves on.
 
 // v60Columns is every column v60 drops, where it stands.
 var v60Columns = []struct {

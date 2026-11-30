@@ -1,9 +1,5 @@
 package store
 
-// The process routing set lives in store/processes/; these keep the *store.DB
-// method surface the services and tests use. PutRoutingNodes is the set's one
-// transaction.
-
 import (
 	"database/sql"
 	"errors"
@@ -14,20 +10,22 @@ import (
 )
 
 // ListRoutingNodes returns a process's routing set in source / staging /
-// destination order, without style counts.
+// destination order, without style counts (processes.ListRoutingNodes).
 func (db *DB) ListRoutingNodes(processID int64) ([]processes.RoutingNode, error) {
 	return processes.ListRoutingNodes(db.DB, processID)
 }
 
-// ListRoutingNodesWithCounts is ListRoutingNodes with the Routing panel's
-// per-role style counts filled in. Unused: the panel reads RoutingSet, which
-// makes the same two reads.
+// ListRoutingNodesWithCounts is ListRoutingNodes with the per-role style
+// counts filled in. The Routing panel reads RoutingSet, which makes the same
+// two reads; this one's caller, service ProcessService.ListRoutingNodes, has
+// none outside tests.
 func (db *DB) ListRoutingNodesWithCounts(processID int64) ([]processes.RoutingNode, error) {
 	return processes.ListRoutingNodesWithCounts(db.DB, processID)
 }
 
 // UpsertRoutingNode inserts or updates one (process, node, role) row,
-// refusing a lane (kinds, Core's lane set).
+// refusing a lane (kinds, Core's lane set) and a name that is one of the
+// process's own positions (processes.UpsertRoutingNode).
 func (db *DB) UpsertRoutingNode(kinds domain.CoreNodeKinds, in processes.RoutingNodeInput) (int64, error) {
 	return processes.UpsertRoutingNode(db.DB, kinds, in)
 }
@@ -53,22 +51,16 @@ func (db *DB) RoutingSet(processID int64) ([]processes.RoutingNode, error) {
 	return processes.RoutingSet(db.DB, processID)
 }
 
-// PutRoutingNodes is the routing set's one write: it adds or adopts every row
+// PutRoutingNodes is the routing set's batch write: it adds or adopts every row
 // of rows, in the order given, and takes out every row of remove (by name and
-// role), in ONE transaction. All of it lands or none of it does: a row refused
-// halfway (a lane, or a name that is one of the process's own positions)
-// leaves the set as it was, removals included. It returns what each removal
-// leaves behind; a removal of a row that is not there is nothing to do.
-//
-// ADD-AND-ADOPT PLUS NAMED REMOVALS, NOT A SET-TO, because a removal warns
-// what it orphans, by name. A set-to would drop a row nobody touched and warn
-// about a name the engineer never asked to take out.
-//
-// THE INDEX IS THE SEQUENCE. composer-model's defaultRouting opens a new
-// position on the LOWEST sequence of each role, so the order the engineer
-// picked names in is the order that decides their defaults.
-//
-// kinds is Core's lane set; a row naming a lane is refused by the store.
+// role), in one transaction, so a row refused halfway (a lane, or one of the
+// process's own positions) leaves the set as it was, removals included. It
+// returns what each removal leaves behind; removing a row that is not there is
+// nothing to do. Named removals, not a set-to, so a removal warns about a name
+// the engineer asked to take out and no other. A row's index in its role is
+// its sequence: composer-model.js's defaultRouting opens a new position on the
+// lowest sequence of each role.
+// PIN: TestPutRoutingNodes_AllOrNothing
 func (db *DB) PutRoutingNodes(kinds domain.CoreNodeKinds, processID int64, rows, remove []domain.RoutingNodeInput, calledBy string) ([]processes.RoutingDeletion, error) {
 	seq := map[string]int{}
 	for i := range rows {
@@ -81,10 +73,9 @@ func (db *DB) PutRoutingNodes(kinds domain.CoreNodeKinds, processID int64, rows,
 	}
 	var gone []processes.RoutingDeletion
 	err := db.InTx(func(tx *sql.Tx) error {
-		// NAMING A ROW IN THIS LIST IS ADOPTING IT, and the upsert already says
-		// so: its ON CONFLICT writes enabled, origin and called_by from the
-		// input, so a backfilled row named here comes back on, stamped
-		// 'engineer', with the session user on it.
+		// Naming a row here adopts it: the upsert's ON CONFLICT writes enabled,
+		// origin and called_by from the input, so a backfilled row named here
+		// comes back on, stamped 'engineer', with the session user on it.
 		for _, in := range rows {
 			if _, err := processes.UpsertRoutingNode(tx, kinds, in); err != nil {
 				return err

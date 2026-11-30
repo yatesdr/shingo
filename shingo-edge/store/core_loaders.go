@@ -1,11 +1,10 @@
 package store
 
-// Edge persistent cache of Core's bin_loaders aggregate. Written full-state on
-// each node-list sync from NodeListResponse.Loaders; read by the aggregate
-// LoaderStore. Persistent so an Edge reboot during a Core partition keeps loaders
-// configured. Keyed by loader_key — the loader's surrogate identity token
-// ("loader:<id>"). The loader has no node of its own (a multi-window loader spans
-// many nodes), so only its members (positions/windows) carry real node names.
+// core_loaders.go: the Edge's persistent cache of Core's bin_loaders, written
+// whole on each node-list sync (NodeListResponse.Loaders) and read by the
+// engine's aggregate LoaderStore, so an Edge restarted during a Core partition
+// keeps its loaders. Keyed by loader_key ("loader:<id>"): a loader has no node
+// of its own, and only its members (positions, windows) name nodes.
 
 import (
 	"database/sql"
@@ -28,9 +27,8 @@ type CoreLoader struct {
 	OutboundDest  string
 	InboundSource string
 	// FunnelWindows: take one window at a time rather than spreading empties
-	// across all of them. Synced from Core, which owns the setting; false (spread)
-	// on a row written by a Core that predates the field, which is the behaviour
-	// every loader had when it was a plant-wide config key.
+	// across all of them. Core owns it; false (spread) is also what a row from
+	// a Core predating the field reads as.
 	FunnelWindows bool
 	// LeavesBare: this unloader is the stage-1 half of a two-stage unloader;
 	// its CLEAR leaves the cart with no bin on it and Core stamps the cart's
@@ -72,9 +70,10 @@ type CoreLoader struct {
 
 // BoardWindows is the cached loader's members a board works as tiles, in
 // Core's order (domain.IsBoardWindow, the one rule): every window of a
-// shared_window loader, every home of a dedicated one, never a buffer spot.
+// shared_window loader, every home of a dedicated one, not a buffer spot.
 // "Make a screen" puts these on the new screen, and the loader gaps count
 // them; the projected aggregate answers the same (Loader.BoardWindows).
+// PIN: TestBoardWindows_TheCacheAndTheAggregateAgree
 func (l CoreLoader) BoardWindows() []string {
 	var out []string
 	for _, p := range l.Positions {
@@ -108,11 +107,6 @@ type CoreLoaderPayload struct {
 // ReplaceCoreLoaders fully replaces the cached Core loader config (full-state
 // sync: delete all, re-insert) atomically. On any error the tx rolls back, so
 // the previous last-known-good cache is preserved rather than half-written.
-//
-// Four facts Core's loader wire carried are not cached: the loader's config
-// generation, each position's kind and window bin types, and the carrier mix.
-// Nothing on the Edge reads them. Edge v27 dropped the position kind column
-// and the two carrier-mix tables, and v60 the loader's config generation.
 func (db *DB) ReplaceCoreLoaders(loaders []protocol.LoaderInfo) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -212,20 +206,13 @@ func scanCoreLoaders(rows *sql.Rows) ([]CoreLoader, error) {
 
 // attachCoreLoaderChildren loads a cached loader's positions and payloads.
 //
-// THE POSITION ORDER IS THE DELIVERY DECISION, not presentation. The funnel
-// case delivers to "the first window" and spreading fills free windows in
-// order, so the sequence this returns decides which window a carrier physically
-// goes to — and it has to match the order Core computes for the same loader, or
-// the two sides send carriers to different places.
-//
-// It is sorted in Go rather than in the query because the rule is
-// shared/windoworder, which both sides import: the operator's arrangement
-// first, then a number-aware name sort (so W2 comes before W10). SQL can order
-// by the ordinal but cannot do the number-aware half, and having the tiebreak
-// in one place matters more than doing the whole thing in one statement.
-//
-// This read used to be `ORDER BY position_node` — plain name order, with the
-// operator's arrangement discarded because there was no column to put it in.
+// The position order is the delivery decision: the funnel delivers to the
+// first window and spreading fills free windows in order, so it has to match
+// the order Core computes for the same loader. It is sorted in Go by
+// shared/windoworder, the rule both sides import: the operator's arrangement
+// first, then a number-aware name sort (W2 before W10), which SQL cannot do.
+// PIN: TestCachedWindowsComeBackInTheOperatorArrangement
+// PIN: TestCachedWindowsFallBackToNaturalNameOrder
 func (db *DB) attachCoreLoaderChildren(l *CoreLoader) error {
 	prows, err := db.Query(`SELECT position_node, payload_code, home_kind, ordinal FROM core_loader_positions WHERE loader_key=?`, l.LoaderKey)
 	if err != nil {

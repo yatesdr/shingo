@@ -5,15 +5,11 @@ import (
 	"testing"
 )
 
-// supply_refusals_test.go — the storage half of the supplier→customer channel.
-//
-// LAYOUT-AGNOSTIC BY CONSTRUCTION, which is why these do NOT run twice. §6 asks
-// for every strand A test to run once per board layout, and that is right for
-// the view and the endpoint — a shared window's payload card and a dedicated
-// home's position card reach the key differently. They reach the SAME key
-// though, and this file is below that join: nothing here can tell the layouts
-// apart, so a second pass would assert the same rows twice and imply a
-// distinction that does not exist. The layout tests belong on the card.
+// supply_refusals_test.go: the storage half of the loader-to-cell refusal
+// channel. These run once, not once per board layout: a shared window's payload
+// card and a dedicated home's position card reach the same key, and nothing
+// below that join can tell the layouts apart. The layout tests belong on the
+// card.
 
 func TestSupplyRefusal_OpenIsIdempotentOnTheCard(t *testing.T) {
 	t.Parallel()
@@ -89,9 +85,7 @@ func TestSupplyRefusal_AckRecordsFirstAnswerOnly(t *testing.T) {
 		t.Fatalf("refuse: %v", err)
 	}
 
-	// ack_at IS NULL is a real state — told, not answered — and it is the state
-	// the whole project started from: the information was on a screen and nobody
-	// had acted on it.
+	// ack_at IS NULL is a real state: told, not answered.
 	before, _ := db.GetSupplyRefusal("SMN_014", "PART-A")
 	if before.Answered() {
 		t.Fatal("a fresh refusal reports as answered")

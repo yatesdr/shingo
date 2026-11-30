@@ -9,11 +9,12 @@ import (
 // feed_copy.go — what this Edge holds of each Core feed, across a restart.
 //
 // One row per Core feed key (protocol.FeedContainment, ...). The digest is kept
-// only where the data is kept: containment carries its body here, the catalog's
-// rows live in payload_catalog. The node list is memory-only and the scene
-// revision lives with the geometry, so their rows keep only the two times;
-// refusals are digested from their own table. The times are what the screens
-// say "as of" with after a restart while Core is unreachable.
+// where the data is kept (the engine's persistDigest): containment carries its
+// body here, the catalog's rows live in payload_catalog. The node list is
+// memory-only and the scene revision lives with the geometry, so their rows
+// keep the two times alone; refusals are digested from their own table. The
+// times are what the screens say "as of" with after a restart while Core is
+// unreachable.
 
 // FeedCopy is one feed_copy row. A zero time is stored as NULL.
 type FeedCopy struct {
@@ -46,8 +47,9 @@ func (db *DB) ListFeedCopies() ([]FeedCopy, error) {
 	return out, rows.Err()
 }
 
-// SaveFeedCopy writes one feed row whole. The engine calls it only when the
-// digest changed or a confirmation is due to be persisted, never per heartbeat.
+// SaveFeedCopy writes one feed row whole. The engine calls it when the digest
+// changed or a confirmation is due to be persisted (Engine.holdFeed and the
+// heartbeat ack), not on every heartbeat.
 func (db *DB) SaveFeedCopy(fc FeedCopy) error {
 	_, err := db.Exec(`
 		INSERT INTO feed_copy (feed, digest, body, received_at, confirmed_at)

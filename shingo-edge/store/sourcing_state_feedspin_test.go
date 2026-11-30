@@ -10,9 +10,7 @@ import (
 // sourcing_state_feedspin_test.go — what a full sourcing snapshot writes over
 // one already held: nothing when no verdict changed (computed_at is ignored by
 // the compare and the held one kept), one row per changed verdict, one per row
-// that left. Before "perf(edge): sourcing writes only what changed, status
-// shows the Core link, one stream per page" every snapshot deleted and
-// re-inserted every row; the per-case comments give those counts.
+// that left.
 //
 // Measured with SQLite's total_changes(): the store holds one connection
 // (SetMaxOpenConns(1)), so the difference across a call is every row the call
@@ -48,28 +46,28 @@ func TestFeedsPin_SourcingSnapshotRewrites(t *testing.T) {
 		{
 			name:       "unchanged snapshot",
 			second:     []protocol.SourcingState{at(a, t0), at(b, t0)},
-			wantWrites: 0, // was DELETE 2 + INSERT 2
+			wantWrites: 0,
 			wantRows:   2,
 			wantA:      t0,
 		},
 		{
 			name:       "same verdicts, newer computed_at",
 			second:     []protocol.SourcingState{at(a, t1), at(b, t1)},
-			wantWrites: 0, // computed_at is ignored by the compare; was 4
+			wantWrites: 0, // computed_at is ignored by the compare
 			wantRows:   2,
-			wantA:      t0, // computed_at is the last verdict change; was t1
+			wantA:      t0, // computed_at is the last verdict change
 		},
 		{
 			name:       "one verdict changed",
 			second:     []protocol.SourcingState{at(a, t0), at(bGreen, t0)},
-			wantWrites: 1, // was 4
+			wantWrites: 1,
 			wantRows:   2,
 			wantA:      t0,
 		},
 		{
 			name:       "one row left",
 			second:     []protocol.SourcingState{at(a, t0)},
-			wantWrites: 1, // was DELETE 2 + INSERT 1
+			wantWrites: 1,
 			wantRows:   1,
 			wantA:      t0,
 		},

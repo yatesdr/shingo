@@ -1,12 +1,9 @@
 package store
 
-// Delegate file: flow presets live in store/processes/. This preserves the
-// *store.DB method surface the services and tests use.
-
 import "shingoedge/store/processes"
 
 // ListFlowPresets returns a process's presets, newest version of each name
-// first; archived versions only when includeArchived.
+// first; archived versions when includeArchived.
 func (db *DB) ListFlowPresets(processID int64, includeArchived bool) ([]processes.FlowPreset, error) {
 	return processes.ListFlowPresets(db.DB, processID, includeArchived)
 }
@@ -34,7 +31,8 @@ func (db *DB) ArchiveFlowPreset(id int64) error {
 }
 
 // StampClaimPresetProvenance records which preset version a style's flow came
-// from, on the two provenance columns and nothing else.
+// from, on its live claims' two provenance columns and nothing else
+// (processes.StampClaimPresetProvenance).
 func (db *DB) StampClaimPresetProvenance(styleID, presetID int64, version int) (int64, error) {
 	return processes.StampClaimPresetProvenance(db.DB, styleID, presetID, version)
 }

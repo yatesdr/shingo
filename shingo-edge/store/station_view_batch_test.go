@@ -184,27 +184,14 @@ func equalOrderUUIDs(a, b []orders.Order) bool {
 	return reflect.DeepEqual(ua, ub)
 }
 
-// TestListActiveByNodeKeys_LaneHeldDerivation pins the signal the operator
-// board's RELEASE button now branches on.
+// TestListActiveByNodeKeys_LaneHeldDerivation pins the LaneHeld derivation the
+// board's RELEASE button branches on (domain.Order.LaneHeld says why it is
+// exact): a staged order with no Edge-authored plan is lane-held, a staged one
+// with a plan is the station's own wait, and a plan-less order in transit is
+// neither.
 //
-// LaneHeld is derived, never stored: an order is lane-held exactly when it is
-// `staged` and carries no Edge-authored step plan. The derivation is exact rather
-// than a heuristic, and the two halves are worth stating separately because each
-// is doing work:
-//
-//   - a STATION wait exists only inside a plan this Edge wrote, so a plan-less
-//     order has no wait of its own to be parked on;
-//   - a plan-less order's fleet waybill is [pickup, dropoff] with no Wait block,
-//     so the fleet never reports WAITING for it and it never reaches `staged` by
-//     any other route.
-//
-// The one thing that puts a plan-less order at `staged` is Core parking it at a
-// lane's gate point — which is precisely the wait no station can satisfy.
-//
-// MUTATION (verified): drop the `status = 'staged'` half of the CASE expression
-// in selectCols. The in_transit assertion fires — a plan-less order that is
-// merely driving would read as lane-held and lose a button it should never have
-// been offered in the first place, which is the quiet failure this pins.
+// MUTATION (verified): drop the `status = 'staged'` half of the CASE in
+// selectCols; the in_transit assertion fires.
 func TestListActiveByNodeKeys_LaneHeldDerivation(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

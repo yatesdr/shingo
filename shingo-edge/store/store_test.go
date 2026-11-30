@@ -23,19 +23,18 @@ import (
 	"shingoedge/store/stations"
 )
 
-// coverageDB hands out a fresh migrated DB from a once-per-binary template.
-//
-// It is the same pool as shingo-edge/internal/testdb.Open, kept here because
-// this package's in-package tests cannot import internal/testdb: testdb
-// imports store, so the import would be a cycle. testDB (outbox_test.go) is
-// this pool too. The migration test files still call Open directly — they are
-// ABOUT the chain.
+// coverageTplOnce builds coverageDB's template once per test binary.
 var (
 	coverageTplOnce sync.Once
 	coverageTplPath string
 	coverageTplErr  error
 )
 
+// coverageDB hands out a fresh migrated DB copied from a once-per-binary
+// template, as shingo-edge/internal/testdb.Open does; this package's tests
+// cannot import internal/testdb, which imports store. testDB (outbox_test.go)
+// is this pool too. The migration tests call Open directly: they are about
+// the chain.
 func coverageDB(t *testing.T) *DB {
 	t.Helper()
 	db, err := OpenMigrated(coveragePath(t))
@@ -203,9 +202,9 @@ func TestProcesses_CreateListGetUpdateDelete(t *testing.T) {
 	}
 }
 
-// A created process carries no stored state word: the state the screens
-// show derives from the style pointers (migration v16 dropped the column),
-// and a fresh process reads "No part running" until a style goes active.
+// TestProcesses_CreateStoresNoStateWord pins that a created process has
+// neither style pointer set: the state word the screens show derives from
+// them, and reads "No part running" until a style goes active.
 func TestProcesses_CreateStoresNoStateWord(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -304,10 +303,10 @@ func TestStyles_CRUDAndListing(t *testing.T) {
 	}
 }
 
-// TestStyles_ExpectedCATIDRoundTrip pins the A5 schema plumbing: a style's
-// expected_catid defaults to ” (inert guard), survives a Set, is readable back
-// through every style read path, and can be cleared. Guards the scan column
-// order in styleSelectColumns against silent drift.
+// TestStyles_ExpectedCATIDRoundTrip pins a style's expected_catid: empty by
+// default (the guard is inert), kept by a Set and by a plain Update, read back
+// through GetStyle and ListStylesByProcess, and cleared by an empty Set. It
+// holds the scan order of processes' styleSelectColumns.
 func TestStyles_ExpectedCATIDRoundTrip(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -324,7 +323,7 @@ func TestStyles_ExpectedCATIDRoundTrip(t *testing.T) {
 		t.Fatalf("fresh expected_catid = %q, want empty", got.ExpectedCATID)
 	}
 
-	// Set it, then confirm it reads back through every path.
+	// Set it, then read it back through GetStyle and ListStylesByProcess.
 	testutil.MustNoErr(t, db.SetStyleExpectedCATID(sid, "70000001"), "set catid")
 	got, _ = db.GetStyle(sid)
 	if got.ExpectedCATID != "70000001" {
@@ -486,7 +485,7 @@ func TestReportingPoints_CreateReadUpdate(t *testing.T) {
 	if list[0].PLCName != "PLC1" || list[0].TagName != "COUNTER_A" {
 		t.Errorf("got %+v", list[0])
 	}
-	// Default created with enabled=false per schema; confirm fields.
+	// A new point's last_count is 0.
 	if list[0].LastCount != 0 {
 		t.Errorf("default last_count = %d", list[0].LastCount)
 	}
@@ -496,7 +495,7 @@ func TestReportingPoints_CreateReadUpdate(t *testing.T) {
 		t.Errorf("get: %v %+v", err, got)
 	}
 
-	// Enable + rename + change style
+	// Enable, rename and move to another style.
 	_, sid2 := seedProcessStyle(t, db, "P2", "S2")
 	testutil.MustNoErr(t, db.UpdateReportingPoint(id, "PLC2", "COUNTER_B", sid2, true), "update")
 	got2, _ := db.GetReportingPoint(id)
@@ -598,10 +597,9 @@ func TestReportingPoints_LookupMissingReturnsError(t *testing.T) {
 // counter_snapshots.go
 // ============================================================================
 
-// TestCounterSnapshots_InsertKeepsTheAnomalyAsARecord: every row is written
-// with operator_confirmed = 1 — there is nothing to confirm (close-out 2b),
-// and 1 keeps a rolled-back build's bell from offering units this build
-// already counted — and the anomaly is stored as given, NULL for none.
+// TestCounterSnapshots_InsertKeepsTheAnomalyAsARecord pins that every row is
+// written with operator_confirmed = 1 (counters.InsertSnapshot says why) and
+// the anomaly is stored as given, NULL for none.
 func TestCounterSnapshots_InsertKeepsTheAnomalyAsARecord(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -929,8 +927,7 @@ func TestOrders_UpdateMutations(t *testing.T) {
 	// Steps JSON
 	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(id, `{"step":1}`), "steps")
 
-	// Staged expire
-	// Nothing writes it any more; an old row's value is still read.
+	// Staged expire: nothing writes it; an old row's value is still read.
 	_, err := db.Exec(`UPDATE orders SET staged_expire_at = '2026-04-19 12:10:00' WHERE id = ?`, id)
 	testutil.MustNoErr(t, err, "an old row's expire")
 
@@ -1126,11 +1123,6 @@ func TestOperatorStations_MoveUpDown(t *testing.T) {
 	testutil.MustNoErr(t, db.MoveOperatorStation(b, "down"), "move down")
 }
 
-// TestOperatorStations_SetStationNodes* moved to
-// service/station_service_test.go in Phase 6.4a after the
-// (db *DB).SetStationNodes method was retired in favor of
-// StationService.SetNodes.
-
 // ============================================================================
 // process_nodes.go
 // ============================================================================
@@ -1287,9 +1279,10 @@ func TestProcessNodeRuntime_EnsureGetSet(t *testing.T) {
 	}
 }
 
-// A dead order must release only its own slot. The two-robot swap case is
-// the one that matters: when the supply leg is skipped and the evac leg is
-// still running, blanket-nulling both pointers would strand the live leg.
+// TestProcessNodeRuntime_ClearOrderRefs pins that a dead order clears only its
+// own slot. The fixture is a two-robot swap's two legs on one node: with one
+// leg dead and the other running, nulling both pointers would strand the live
+// leg.
 func TestProcessNodeRuntime_ClearOrderRefs(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -1343,8 +1336,7 @@ func TestStyleNodeClaims_InsertUpdateGetList(t *testing.T) {
 	db := coverageDB(t)
 	_, sid := seedProcessStyle(t, db, "P", "S")
 
-	// swap_mode is required — a blank now fails loud (the retired "simple"
-	// default was dropped with the ingress lockdown).
+	// swap_mode is required: a blank is refused, not defaulted.
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: sid, CoreNodeName: "N1", PayloadCode: "PL-1",
 	}); !errors.Is(err, protocol.ErrInvalidSwapMode) {
@@ -1407,10 +1399,9 @@ func TestStyleNodeClaims_InsertUpdateGetList(t *testing.T) {
 	}
 }
 
-// The press_position SwapMode is the in-memory marker used by the
-// per-position fan-out post-processor. Persisting it to style_node_claims
-// would surface synthesized fragments as if they were real configured
-// claims, so UpsertClaim rejects it (and any other unknown SwapMode).
+// TestUpsertClaim_RejectsPressPositionSwapMode pins that UpsertClaim refuses
+// press_position (domain.SwapModePressPosition), the in-memory marker of a
+// claim synthesized per position: stored, it would read as a configured claim.
 func TestUpsertClaim_RejectsPressPositionSwapMode(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -1427,9 +1418,9 @@ func TestUpsertClaim_RejectsPressPositionSwapMode(t *testing.T) {
 	}
 }
 
-// Any unknown swap_mode value (typo, stale import, future-mode) should
-// be rejected at config time so the dispatcher doesn't see surprise
-// modes at plan time.
+// TestUpsertClaim_RejectsUnknownSwapMode pins that a swap_mode outside the
+// allowlist (a typo, a stale import) is refused at save, so the planner does
+// not meet it.
 func TestUpsertClaim_RejectsUnknownSwapMode(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -1443,22 +1434,12 @@ func TestUpsertClaim_RejectsUnknownSwapMode(t *testing.T) {
 	}
 }
 
-// TestStyleNodeClaims_ManualSwapCannotBePersisted replaces
-// TestStyleNodeClaims_ManualSwapRequiresOutboundDestination, and the swap is the
-// point rather than a fixture detail.
-//
-// That test pinned the two standing rules for a STORED loader claim: it needs an
-// outbound_destination, and it auto-confirms whatever the caller says. Both are
-// still written down in UpsertClaim, but nothing can reach them any more — Core
-// owns loader configuration, SynthClaim serves it, and manual_swap has left
-// protocol.ConfigurableSwapModes(), so the allowlist refuses the mode several
-// lines before either rule is consulted. A test that kept the old assertions
-// alive would have to bypass the allowlist to get there, which is a test of a
-// path production cannot take.
-//
-// What is reachable is the refusal, and that is what this pins: BOTH shapes the
-// old test used — with an outbound destination and without — are rejected, with
-// ErrInvalidSwapMode so the HTTP layer still maps it to a 400 rather than a 500.
+// TestStyleNodeClaims_ManualSwapCannotBePersisted pins that UpsertClaim
+// refuses a manual_swap claim, with an outbound destination and without, with
+// ErrInvalidSwapMode (the HTTP layer's 400), and stores no row. Core owns
+// loader configuration (Loader.SynthClaim), so a stored loader claim would be
+// a second authority. The allowlist refuses both shapes before UpsertClaim's
+// loader arm, which no input reaches.
 func TestStyleNodeClaims_ManualSwapCannotBePersisted(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -1515,10 +1496,9 @@ func TestStyleNodeClaims_AllowedPayloads(t *testing.T) {
 	}
 }
 
-// TestStyleNodeClaims_LinesideSoftThreshold_Roundtrip verifies the
-// phase-6 column roundtrips cleanly through insert, update, get, and
-// get-by-node. Default is zero ("off"); explicit values must survive
-// both INSERT and UPDATE paths.
+// TestStyleNodeClaims_LinesideSoftThreshold_Roundtrip pins that
+// lineside_soft_threshold round-trips through insert, update, get and
+// get-by-node: 0 ("off") by default, an explicit value kept on both writes.
 func TestStyleNodeClaims_LinesideSoftThreshold_Roundtrip(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -1581,31 +1561,13 @@ func TestStyleNodeClaims_Delete(t *testing.T) {
 	}
 }
 
-// ============================================================================
-// process_changeovers.go
-// ============================================================================
-
-// The changeover tests moved to service/changeover_service_test.go in
-// Phase 6.4a after the (db *DB).CreateChangeover method was retired in
-// favor of ChangeoverService.Create: TestProcessChangeovers_CreateAtomic
-// was renamed TestChangeover_CreateAtomic, NodeAndStationTaskMutations is
-// TestChangeover_NodeAndStationTaskMutations, and StateTransitionsAndListing
-// gave way to TestChangeover_ListingExclusionByCompletedState and
-// TestChangeover_ListingExclusionByCancelledState.
-
-// TestUpsertClaim_EnforcesFlowspec — D4 resolved for single_robot. The store
-// used to have arms for manual_swap, two_robot and two_robot_press_index
-// only, so a non-API writer could store a single_robot claim with no staging,
-// or one carrying the index-robot flip the API refuses, and the store said
-// nothing. It now reads flowspec.Steady through domain.SteadyViolations,
-// exactly as ValidateNodeClaim does: every Required entry refused blank and
-// every Forbidden entry refused populated. The two_robot case is D2 at the
-// store: the API required the destination first, and a store that did not
-// would still let an import write the claim the planner refuses. The
-// sequential half of D4 is held — see TestStoreStillAcceptsWhatFlowspecRefuses.
-//
-// The cases that used to be "accepted today" pins are the same inputs; the
-// expectation flipped in the commit that gave the store the rule.
+// TestUpsertClaim_EnforcesFlowspec pins the store's per-mode arms
+// (modeArmViolation): a single_robot claim is held to its whole flowspec.Steady
+// row through domain.SteadyViolations, as the API's ValidateNodeClaim holds
+// it, and a two_robot claim needs its destination, so an import cannot store
+// a claim the planner refuses. Each refusal names its field; the accepted rows
+// are the positive controls. The store has no sequential arm
+// (TestStoreStillAcceptsWhatFlowspecRefuses).
 func TestUpsertClaim_EnforcesFlowspec(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -1617,8 +1579,8 @@ func TestUpsertClaim_EnforcesFlowspec(t *testing.T) {
 		field flowspec.Field
 	}{
 		{
-			// Brief M answer 2: both stagings or neither. One set is refused on
-			// the blank one; neither (No staging) needs a source for its trip.
+			// Both stagings or neither: one set is refused on the blank one;
+			// neither (No staging) needs a source for its trip.
 			name: "single_robot_one_staging",
 			in: processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SR-ONE", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
 				OutboundStaging: "OUT", OutboundDestination: "OD", InboundSource: "SRC"},
@@ -1655,7 +1617,7 @@ func TestUpsertClaim_EnforcesFlowspec(t *testing.T) {
 			field: flowspec.PairedCoreNode,
 		},
 		{
-			// Brief M, M6.3: the new bin and the parked old one on one node.
+			// Equal stagings: the new bin and the parked old one on one node.
 			name: "single_robot_equal_stagings",
 			in: processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SR-EQ", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
 				InboundStaging: "STG", OutboundStaging: "STG", OutboundDestination: "OD"},
@@ -1687,7 +1649,7 @@ func TestUpsertClaim_EnforcesFlowspec(t *testing.T) {
 	accepted := []processes.NodeClaimInput{
 		{StyleID: sid, CoreNodeName: "SR-OK", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
 			InboundStaging: "IN", OutboundStaging: "OUT", OutboundDestination: "OD"},
-		// No staging (brief M answer 2): the direct trip, from its source.
+		// No staging: the direct trip, from its source.
 		{StyleID: sid, CoreNodeName: "SR-NOSTG", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
 			OutboundDestination: "OD", InboundSource: "SRC"},
 		{StyleID: sid, CoreNodeName: "TR-OK", SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "PL",
@@ -1700,18 +1662,12 @@ func TestUpsertClaim_EnforcesFlowspec(t *testing.T) {
 	}
 }
 
-// TestStoreStillAcceptsWhatFlowspecRefuses pins the half of D4 that is HELD: the
-// store has no sequential arm.
-//
-// NAMED APART FROM domain/flowspec's TestFlowspecPinsKnownDisagreements. The two
-// used to share a name across packages, which reads like one test duplicated and
-// is two halves: that one pins what the TABLE says, this one pins what the STORE
-// does about it. flowspec.Steady requires a destination and a source for a
-// sequential claim; the API refuses accordingly; the store accepts. (The paired
-// position is Used since final brief 2b, a blank one a one-node line; inbound
-// staging is Used since a tool change holds the incoming carrier there.) The
-// measurement behind the hold is on domain.StrictSteadyModes. Each case MUST GO
-// RED when the store gains the arm — that commit flips it into
+// TestStoreStillAcceptsWhatFlowspecRefuses pins that the store has no
+// sequential arm: flowspec.Steady requires a destination and a source for a
+// sequential claim and the API refuses a blank one, but the store saves it.
+// domain/flowspec's TestFlowspecPinsKnownDisagreements pins the table's half;
+// claimrules.StrictModes says why the arm is held. A case goes red when the
+// store gains the arm, and that change moves it into
 // TestUpsertClaim_EnforcesFlowspec.
 func TestStoreStillAcceptsWhatFlowspecRefuses(t *testing.T) {
 	t.Parallel()
@@ -1733,11 +1689,11 @@ func TestStoreStillAcceptsWhatFlowspecRefuses(t *testing.T) {
 // TestUpsertClaim_StoresNoPairOnAModeThatNamesNone: the save stores a claim's
 // paired position only on a mode whose flowspec row names it
 // (two_robot_press_index: its back position; sequential: its partner). A
-// two_robot claim sent one stores none, on its insert and
-// on the next save of a row stored before the rule; the model of the write
-// (domain.MaterializeClaim) says the same. The two modes that pair keep what
-// they were sent. A single_robot claim sent one is refused before the rule is
-// asked (D4, TestUpsertClaim_EnforcesFlowspec).
+// two_robot claim sent one stores none, on its insert and on the next save of
+// a row stored before the rule; the model of the write (domain.MaterializeClaim)
+// says the same. The two modes that pair keep what they were sent. A
+// single_robot claim sent one is refused before the rule is asked
+// (TestUpsertClaim_EnforcesFlowspec).
 func TestUpsertClaim_StoresNoPairOnAModeThatNamesNone(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -1783,7 +1739,7 @@ func TestUpsertClaim_StoresNoPairOnAModeThatNamesNone(t *testing.T) {
 // (absent means untouched, updateClaim) must not leave a stored Out and back
 // with no "Out and back to": the plan would fall back to Fresh bin and nobody
 // would be told. The store door reads the stored disposition beside the row's
-// other prior columns (one statement, as before) and refuses as it does a blank
+// other prior columns, in one statement, and refuses as it does a blank
 // written with Out and back named (the shared save golden's out_and_back_blank
 // rows). Naming another carry-over with it saves.
 func TestUpsertClaim_AnUpdateCannotLeaveOutAndBackWithNowhereToGo(t *testing.T) {
@@ -1814,13 +1770,12 @@ func TestUpsertClaim_AnUpdateCannotLeaveOutAndBackWithNowhereToGo(t *testing.T) 
 }
 
 // TestFedShapeIsTheDependentPositions_ThroughTheSave: over the shared table
-// (shared/fedshape), each case's claims saved through the store under the mode
-// the Edge runs it in, the shape Core reads (domain.FedShape, the Go twin of
-// bins.FedClaimSQL, both pinned to the same table) and the Edge chain's
-// mode-gated positions (NodeClaim.DependentPositions) give the case's answer,
-// so FedClaimSQL and DependentPositions agree over every case. The table's
-// row is what the save stores: its stale case is a two_robot claim sent a
-// paired position, which the save drops (NodeClaimInput.SavedPair).
+// (shared/fedshape), each case's claims saved through the store under the
+// mode the Edge runs it in, the shape Core reads (domain.FedShape, the Go twin
+// of bins.FedClaimSQL, both held to the same table) and the Edge chain's
+// mode-gated positions (NodeClaim.DependentPositions) give the case's answer.
+// The table's row is what the save stores: its stale case is a two_robot claim
+// sent a paired position, which the save drops (NodeClaimInput.SavedPair).
 //
 // ADDING A CASE to the table: name the mode the Edge saves it under in
 // edgeMode; a case with none fails here.
@@ -1879,6 +1834,12 @@ func TestFedShapeIsTheDependentPositions_ThroughTheSave(t *testing.T) {
 // styles.go — CloneStyle
 // ============================================================================
 
+// TestCloneStyle_CopiesClaimsVerbatim pins that a clone copies each claim onto
+// the new style with its choreography (paired node, outbound destination), its
+// part and its carry-over answer.
+//
+// Scar: the clone's column list once left out the carry-over answer, so every
+// clone of a keep_lineside press came back as replace.
 func TestCloneStyle_CopiesClaimsVerbatim(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -1889,10 +1850,7 @@ func TestCloneStyle_CopiesClaimsVerbatim(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed consume claim: %v", err)
 	}
-	// Press-index produce claim exercises the choreography fields that must
-	// survive the copy (paired node + outbound destination), and the cell's
-	// carry-over answer — the column the clone list silently dropped until
-	// U0, so every clone of a keep_lineside press came back as replace.
+	// A press-index produce claim, with the choreography and the carry-over.
 	keep := domain.CarryoverKeepLineside
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: baseID, CoreNodeName: "OUT_L", Role: "produce", SwapMode: "two_robot_press_index",
@@ -1930,8 +1888,8 @@ func TestCloneStyle_CopiesClaimsVerbatim(t *testing.T) {
 	if out.SwapMode != "two_robot_press_index" || out.PairedCoreNode != "OUT_L_B" || out.OutboundDestination != "SMN" {
 		t.Errorf("press-index choreography not copied verbatim: %+v", out)
 	}
-	// Capacity is not among the copied columns any more: it is resolved from
-	// the payload catalog, so it follows the payload the clone did copy.
+	// Capacity is not a copied column: it is resolved from the payload
+	// catalog, so it follows the payload the clone copies.
 	if out.PayloadCode != "FIN-1L" {
 		t.Errorf("payload not copied: %+v", out)
 	}
@@ -1941,16 +1899,12 @@ func TestCloneStyle_CopiesClaimsVerbatim(t *testing.T) {
 	}
 }
 
-// TestCloneStyle_LeavesWithheldConfigurationBehind: Clone and Generate copy claims
-// with a raw INSERT that never meets UpsertClaim, so a stored value the write
-// gate refuses has to be left behind at the copy: a manual_swap claim (retired as
-// a persisted mode: loaders are Core's, and the first loader sync quarantines the
-// row) must not reach a brand-new style.
-//
-// keep_staged_node is the other half, and it flipped: the option is configurable, so
-// a clone CARRIES the kept spare. The clone is in the same process, where a
-// second style may reuse a kept spot, so the dedicated-spot check at the end of
-// the clone's transaction accepts it.
+// TestCloneStyle_LeavesWithheldConfigurationBehind pins the copy's filter
+// (notLoaderClaim): the copy's INSERT never meets UpsertClaim, so a stored
+// manual_swap claim, which UpsertClaim refuses and the first loader sync
+// quarantines, is left behind rather than reach a new style. The kept spare
+// is copied: the clone is in the same process, and the dedicated-spot check
+// at the end of the clone's transaction allows a spot across its styles.
 func TestCloneStyle_LeavesWithheldConfigurationBehind(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -1958,8 +1912,8 @@ func TestCloneStyle_LeavesWithheldConfigurationBehind(t *testing.T) {
 
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: baseID, CoreNodeName: "LINE", Role: "consume", SwapMode: "single_robot", PayloadCode: "RAW-1", UOPCapacity: 100,
-		// Required at save since flowspec D1/D2 — the seed satisfies the mode
-		// so the copy is the only thing under test.
+		// Required at save: the seed satisfies the mode, so the copy is the
+		// only thing under test.
 		InboundStaging: "LINE-IN", OutboundStaging: "LINE-OUT", OutboundDestination: "LINE-DEST",
 		KeepStagedNode: domain.Ptr("LINE-IN"),
 	}); err != nil {
@@ -2032,30 +1986,16 @@ func TestGetProcessNodeByCoreNodeName(t *testing.T) {
 	}
 }
 
-// TestReconciliationAnomalies_MaterialWaitGetsTheLongerBound pins the two-threshold
-// split: an order WAITING ON MATERIAL is given two hours before it counts as
-// stuck, every other runtime-stuck row keeps thirty minutes.
+// TestReconciliationAnomalies_MaterialWaitGetsTheLongerBound pins the anomaly
+// board's two bounds through the store door (docs/sweeps-and-monitors.md,
+// "Edge — the anomaly board's staleness bounds"): a material wait is stuck
+// after two hours, every other live row after thirty minutes, keyed on
+// queue_code; the pending order with the code and the queued one without are
+// the cases a bound keyed on the status rung gets wrong.
 //
-// Both halves matter and they fail in opposite directions. Give a material wait
-// the short bound and every loop waiting on a part lights up the board within
-// half an hour, which trains people to ignore it. Give EVERY row the long bound
-// and a dispatched leg that stopped moving goes unreported for two hours.
-//
-// IT USED TO KEY ON `queued`, and the rung was never what the two hours was
-// about: a wait may last a shift because nobody has the part, which is a fact
-// about the WAIT, not about which rung the order is standing on. Keyed on the
-// rung it was wrong both ways — `sourcing` took the 30-minute alarm on the
-// grounds that it is transient, which is false of complex orders (they rest
-// there while re-shopping, and are now born there), while a `queued` order
-// carrying no wait at all got two hours of silence.
-//
-// The Edge keys on queue_code because the fine-grained cause never crosses the
-// wire, so this board cannot separate a shortage from an outage the way Core's
-// can — see the query for that trade, stated rather than hidden.
-//
-// Springfield 2026-08-03 is why a waiting order is on the board at all: it was in
-// neither the sweep set nor the anomaly set, so 290 duplicate orders accumulated
-// at one window over three and a half hours and the system reported nothing.
+// Scar: at Springfield a waiting order was in neither the sweep set nor the
+// anomaly set, so duplicate orders piled up at one window for hours and the
+// system reported nothing; that is why a waiting order is on the board.
 func TestReconciliationAnomalies_MaterialWaitGetsTheLongerBound(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -2080,7 +2020,7 @@ func TestReconciliationAnomalies_MaterialWaitGetsTheLongerBound(t *testing.T) {
 	youngMaterial := mk("m-young", "queued", material, 1*time.Hour) // under 2h — must stay quiet
 	oldMaterial := mk("m-old", "queued", material, 3*time.Hour)     // over 2h  — must be flagged
 	submitted := mk("s-old", "submitted", "", 1*time.Hour)          // 30m bound still applies
-	// The two the rung-keyed bound got wrong, one in each direction.
+	// The two a rung-keyed bound gets wrong, one in each direction.
 	pendingMaterial := mk("p-mat", "pending", material, 1*time.Hour)
 	queuedNoCode := mk("q-bare", "queued", "", 1*time.Hour)
 
@@ -2116,15 +2056,12 @@ func TestReconciliationAnomalies_MaterialWaitGetsTheLongerBound(t *testing.T) {
 	}
 }
 
-// TestOrders_LatestHistoryTimesForStatus pins the board's wait clock at the
-// layer that answers it.
-//
-// The question is "how long has this order been waiting", and the tempting
-// answer — orders.updated_at — is the wrong one: it means TOUCHED, not
-// PROGRESSED, and every push about an order moves it. So the clock reads the
-// order's own history, and the row it wants is the LATEST entry into the status
-// the order is resting in, because an order that queued, went sourcing and
-// queued again is on its second wait, not still on its first.
+// TestOrders_LatestHistoryTimesForStatus pins the board's wait clock: an
+// instant for each order with a history row into the status, none for an
+// order that never reached it, and nil for no ids. The clock reads the
+// order's history, not orders.updated_at, which every push about an order
+// moves, and takes the latest entry (orders.LatestHistoryTimesForStatus): an
+// order that queued, went sourcing and queued again is on its second wait.
 func TestOrders_LatestHistoryTimesForStatus(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -2155,8 +2092,8 @@ func TestOrders_LatestHistoryTimesForStatus(t *testing.T) {
 	}
 
 	// The rows above land inside one clock second, so which of the two queued
-	// rows won cannot be asserted by value here. What CAN be asserted is the
-	// shape that makes the newest one win, which is the whole claim.
+	// rows won cannot be asserted by value here; this checks all three rows
+	// were written.
 	rows, err := db.ListOrderHistory(waiting)
 	testutil.MustNoErr(t, err, "list history")
 	if len(rows) != 3 {

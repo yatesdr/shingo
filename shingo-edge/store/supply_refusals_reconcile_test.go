@@ -8,9 +8,9 @@ import (
 	"shingo/protocol"
 )
 
-// ReconcileSupplyRefusals is one transaction: the merge sees the table as read
-// inside it, and the rewrite and the enqueued messages commit together or not
-// at all.
+// TestReconcileSupplyRefusals_OneTransaction pins that ReconcileSupplyRefusals
+// is one transaction: the merge sees the table as read inside it, and the
+// rewrite and the enqueued messages commit together or not at all.
 func TestReconcileSupplyRefusals_OneTransaction(t *testing.T) {
 	t.Parallel()
 	ack := time.Date(2026, 1, 2, 3, 5, 0, 0, time.UTC)

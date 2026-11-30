@@ -1,8 +1,8 @@
 package store
 
-// release_paperwork.go — the release ledger (SHAPE §3.6): what a release has
-// already applied for an order, keyed (order_id, kind), so a repeated release
-// applies nothing twice. Each row is written in the same transaction as the
+// release_paperwork.go: the release ledger, what a release has already applied
+// for an order, keyed (order_id, kind), so a repeated release applies nothing
+// twice. Each row is written in the same transaction as the
 // effect it records — the lineside capture's pile writes, the ingest's outbox
 // row — so a crash between the two leaves neither: a retry finds no row and
 // applies the effect once.
@@ -60,7 +60,7 @@ func EnqueueOutboxIn(tx *sql.Tx, payload []byte, msgType string) (int64, error) 
 // ReleaseCaptureRecord is what a release has already captured to lineside for
 // one order: the per-part quantities applied, and the bin and epoch they were
 // applied against, recorded as data. A later attempt at the same release
-// applies only the per-part difference (see engine's capture step).
+// applies the per-part difference (see engine's capture step).
 type ReleaseCaptureRecord struct {
 	BinID int64          `json:"bin_id"`
 	Epoch int64          `json:"epoch"`

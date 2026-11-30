@@ -8,17 +8,10 @@ import (
 	"shingoedge/store/processes"
 )
 
-// claim_resolution_set_test.go — the batched resolver must answer exactly what
-// the per-node one answers.
-//
-// NodeClaimSet replaces a point query per node in three walkers. It is only a
-// replacement if it gives the same claim for every node in every state the
-// point query could be asked about, INCLUDING the mid-changeover one where two
-// styles claim the same node and the precedence decides. A single-style fixture
-// cannot see a reversed precedence, so this drives both.
-
 // TestNodeClaimSet_MatchesThePerNodeResolver walks every node under both
-// precedences and compares the two resolvers row for row.
+// precedences and compares NodeClaimSet.Resolve with ResolveNodeClaim row for
+// row. The fixture has a node both styles claim, because a single-style fixture
+// cannot see a reversed precedence, plus a retired claim and a bare node.
 func TestNodeClaimSet_MatchesThePerNodeResolver(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -57,10 +50,10 @@ func TestNodeClaimSet_MatchesThePerNodeResolver(t *testing.T) {
 	}
 
 	// BOTH: both styles claim it — the precedence case.
-	// ACTIVEONLY: only the outgoing style, the ordinary steady state.
-	// TARGETONLY: only the incoming style, the add-node changeover case whose
-	//   fallback the 2026-05-12 plant report is about.
-	// RETIRED: a claim that exists but is retired — must read as absent.
+	// ACTIVEONLY: the outgoing style alone, the ordinary steady state.
+	// TARGETONLY: the incoming style alone, the add-node changeover case whose
+	//   fallback ActiveStyleFirst takes.
+	// RETIRED: a claim that exists but is retired, read as absent.
 	// BARE: a node no style claims at all.
 	mkNode("SET_BOTH", 1)
 	mkNode("SET_ACTIVEONLY", 2)
@@ -119,13 +112,9 @@ func TestNodeClaimSet_MatchesThePerNodeResolver(t *testing.T) {
 }
 
 // TestNodeClaimSet_SharesOneClaimPerRow pins the aliasing the level sweep
-// depends on: two process_nodes naming one core node get the SAME claim
-// pointer, because the sweep's evaluators write to the struct they are handed.
-//
-// Under the per-node reads the second node re-read the row and saw the first
-// node's falling-edge stamp already in it, so it did not stamp again. Copies
-// would each start from the pre-stamp snapshot and the second one would
-// re-stamp — moving the episode's recorded start time.
+// depends on: two process_nodes naming one core node get the same claim
+// pointer, because the sweep's evaluateCellLevel stamps the claim it is handed
+// and a copy would let the second node re-stamp the falling edge.
 func TestNodeClaimSet_SharesOneClaimPerRow(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -161,9 +150,8 @@ func TestNodeClaimSet_SharesOneClaimPerRow(t *testing.T) {
 
 // TestResolveExact_EqualsActiveFirstPlusGuard: the counter walk resolves a
 // node under the tick's own style (ExactStyle). With the tick's style the
-// active one — every tick the poll makes today — it answers exactly what the
-// walk did before: ActiveStyleFirst, then the drop of a claim of another style.
-// Every node shape, mid-changeover and not.
+// active one, it answers what ActiveStyleFirst answers with any other style's
+// claim dropped, for every node shape, mid-changeover and not.
 func TestResolveExact_EqualsActiveFirstPlusGuard(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)

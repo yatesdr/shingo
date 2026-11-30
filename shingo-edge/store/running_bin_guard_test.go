@@ -10,29 +10,6 @@ import (
 	"shingoedge/store/processes"
 )
 
-// running_bin_guard_test.go — the store refuses to strand a carrier, at every
-// door.
-//
-// SaveFlow refuses a position move on the running style, and it was the ONLY
-// door that did: the retired POST/DELETE /api/style-node-claims and the
-// replenishment page's write both reach DeleteStyleNodeClaim without passing
-// it. A rule enforced at one of three doors is a rule the other two break.
-//
-// GATED ON THE BIN, not on "is this style running", and that distinction is
-// what lets it live in the store. The hazard is a stranded CARRIER — take the
-// position off the flow while a bin stands on it and nothing refills it,
-// nothing counts the parts made off it, and every delivered handler looks past
-// it, because they all resolve by (active_style_id, core_node_name). With no
-// bin there is nothing to strand, and refusing anyway would forbid the
-// ordinary setup sequence every seeder, the sim and 500-odd tests use: create
-// the process, set its active style, then edit its positions.
-//
-// The composer's own guard stays and stays STRICTER: it sees the whole flow,
-// so it refuses the move before anything is written and can say "PLN_01 holds
-// BIN-7. Move the bin in Core first (Bins → Move to PLN_03), then change the
-// position here." This is the half
-// that cannot be bypassed.
-
 // seedRunningCell builds a process running one style on PLN_01, with a
 // runtime row for the position and no carrier on it yet.
 func seedRunningCell(t *testing.T, db *DB) (processID, styleID, nodeID int64) {
@@ -66,6 +43,14 @@ func claimOn(t *testing.T, db *DB, styleID int64, payload string) int64 {
 	return id
 }
 
+// TestDeleteClaim_RefusesToStrandARunningBin: the store's delete refuses to
+// take a running style's position off while a bin stands on it, at every door
+// that reaches DeleteStyleNodeClaim, and the refusal changes nothing. Nothing
+// would refill that bin or count it, and the delivered handlers would look past
+// it: they resolve by (active_style_id, core_node_name). It is gated on the
+// bin, so setting up a running process's positions with no bin is allowed. The
+// composer's stricter guard (engine refuseRunningPositionMove) sees the whole
+// flow before anything is written.
 func TestDeleteClaim_RefusesToStrandARunningBin(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -93,8 +78,8 @@ func TestDeleteClaim_RefusesToStrandARunningBin(t *testing.T) {
 		t.Errorf("the refusal does not name the position: %v", err)
 	}
 
-	// A REFUSAL WITH A SIDE EFFECT IS WORSE THAN NO REFUSAL: the caller reads
-	// an error and the flow has changed anyway.
+	// A refusal with a side effect is worse than none: the caller reads an
+	// error and the flow has changed anyway.
 	got, err := db.GetStyleNodeClaim(id)
 	if err != nil || got == nil || got.RetiredAt != nil {
 		t.Errorf("the refused delete removed or retired the claim anyway (err=%v, claim=%+v)", err, got)
@@ -102,20 +87,12 @@ func TestDeleteClaim_RefusesToStrandARunningBin(t *testing.T) {
 }
 
 // TestDeleteClaim_ScopedToTheRunningStyleNotTheBin: the guard is on the
-// CLAIM'S STYLE, not on "this position has a carrier".
-//
-// The sharp case, and the one the other two do not separate: the running style
-// claims PLN_01 AND has a bin standing on it, and a DIFFERENT style — one the
-// press is not running — also claims PLN_01. Dropping that other style's claim
-// strands nothing: the runtime resolves by (active_style_id, core_node_name),
-// so the bin on PLN_01 belongs to the running flow and stays on it, refilled,
-// counted and evacuated exactly as before.
-//
-// Refusing here would be the broad rule that cost 527 tests: an engineer
-// cannot edit ANY part's flow while the press is running, which is most of the
-// day and is the work the composer exists for. The move that IS refused is the
-// running style's own, and that is refused one layer up with the whole flow in
-// view (engine.refuseRunningPositionMove).
+// claim's style, not on "this position has a carrier". The running style
+// claims PLN_01 with a bin on it, and a style the press is not running also
+// claims PLN_01: dropping the other style's claim strands nothing, since the
+// runtime resolves by (active_style_id, core_node_name), while the running
+// style's own claim is still refused. A broader rule would stop an engineer
+// editing any part's flow while the press runs.
 func TestDeleteClaim_ScopedToTheRunningStyleNotTheBin(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

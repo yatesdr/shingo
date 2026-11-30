@@ -8,42 +8,28 @@ import (
 	"shingo/protocol/migrate"
 )
 
-// Migration 62: the three-position index press is gone (owner, 2026-11-26:
-// "just gut 3 position press index all together no one uses it"), so
-// style_node_claims.second_paired_core_node, its third position, is dropped,
-// with the same column of style_node_claims_quarantine, its mirror
-// (TestClaimQuarantine_MirrorsEveryClaimColumn).
-//
-// IT REFUSES BEFORE IT DROPS. A claim of a style not deleted, not retired,
-// that names a third position is a three-position press someone can run, and
-// dropping the column would turn it into a two-position one without a word.
-// So v62 names every such claim, and every recipe or preset not archived whose
-// cells name one, and fails: its transaction rolls back, the Edge does not
-// start, and the file stays at v61, which the release before this one runs
-// on. The person installing re-saves each as two positions on that release
-// and installs again. Pinned by TestV62_ALiveThirdPositionRefusesTheUpgrade.
-//
-// What it drops without a word is a third position no style can run: a
-// retired claim, a claim of a deleted style (or of a style row that is gone:
-// a plant had one on 2026-11-26), an archived recipe's cell, and the
-// quarantine's loader rows, which name none.
-//
-// Its down step (`shingoedge migrate down 62`, v62Down) adds both columns
-// back, blank on every row: the release before this one reads every claim as
-// a two-position press, which is what every live claim was when v62 ran (it
-// refused otherwise). The dropped values of rows no style could run are
-// not put back (TestV62_DownLeavesWhatV61Runs).
+// Migration 62: the three-position index press is gone, so
+// style_node_claims.second_paired_core_node, its third position, is dropped
+// from the claims and their quarantine mirror. It refuses first: a live claim
+// or an unarchived recipe or preset naming a third position is a press
+// someone can run, so v62 names each and fails, leaving the file at v61 for
+// the release before, where each is re-saved as two positions. A third
+// position no style can run (a retired claim, a deleted or gone style's, an
+// archived recipe's) drops without a word. Its down step (v62Down) adds both
+// columns back blank, what every live claim was when v62 ran.
+// PIN: TestV62_ALiveThirdPositionRefusesTheUpgrade
+// PIN: TestV62_DownLeavesWhatV61Runs
 
 // v62Columns is each table v62 drops the column from, with its type as v62Down
-// adds it back: the claims' own column was added NOT NULL DEFAULT ”, the
-// quarantine's (v60's mirror) TEXT.
+// adds it back: the claims' own NOT NULL with an empty default, the
+// quarantine's (v60's mirror) plain TEXT.
 var v62Columns = []struct{ table, decl string }{
 	{"style_node_claims", `second_paired_core_node TEXT NOT NULL DEFAULT ''`},
 	{ClaimQuarantineTable, `second_paired_core_node TEXT`},
 }
 
-// v62HasColumn counts table's second_paired_core_node: 1 while v62 has not
-// run on it.
+// v62HasColumn reports whether table has second_paired_core_node: true while
+// v62 has not run on it.
 func v62HasColumn(q migrate.Querier, table string) (bool, error) {
 	var n int
 	err := q.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = 'second_paired_core_node'`, table).Scan(&n)

@@ -12,7 +12,7 @@ const (
 )
 
 // TestV63_DownLeavesWhatV62Runs pins v63's way back: a born database with a
-// paired position's pick on a claim, brought down by `migrate down 63`, is at
+// paired position's pick on a claim, brought down through `migrate down 63`, is at
 // v62 with the column gone from both tables and the claim kept (the pick is
 // what the down step loses: the release before plans the paired position at
 // its source, which is what a blank pick plans here); this build's start puts

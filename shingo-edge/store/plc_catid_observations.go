@@ -6,29 +6,15 @@ import (
 )
 
 // RecordPLCCATIDObservation records that a press's PLC declared this part
-// identity, and when. One row per (process, cat id), with a first-seen, a
-// last-seen and a count.
-//
-// NOBODY HAS EVER BEEN ABLE TO SAY WHAT A PLC ACTUALLY SENDS, and every
-// argument about the wrong-part guard has had to work around that. The cat
-// ids persisted anywhere else (Core's parts.catid, the payload catalog the Edge
-// syncs, a style's pin) are typed by people, not read off a line. A live reading was
-// consulted, compared, logged and dropped — the mismatch path stored one on
-// process_changeovers.verify_live_catid, but only when the reading DISAGREED,
-// so the record was of exceptions and never of the norm.
-//
-// This is that record. It stores every CONFIRMED value — post-debounce, so a
-// flicker on the wire does not become a fact — including the ones that match,
-// which are the ones that certify the configuration is right.
-//
-// IT DECIDES ONE THING. It is evidence for a person: the health strip lists
-// the values no style holds, with the styles to pin them to. The one decision
-// read from it is whether the running style's set is "proven" (holds a value
-// the process has emitted). Unproven, every stroke stays today's; proven, a
-// stroke on another style's part is attributed off-plan (charged there or
-// held, and it can switch the process to a pinned style) — so a missing row
-// only keeps things as they were. 0 and negative values are recorded as sent;
-// readers filter them (isIdentity).
+// identity, and when: one row per (process, cat id), with a first-seen, a
+// last-seen and a count. The monitor records every confirmed (debounced)
+// value, matching or not (catidMonitor.onConfirmedCATID), where every other
+// stored cat id was typed by a person. It is evidence for a person (the health
+// strip lists values no style holds) and feeds one decision: whether the
+// running style's set is proven, which gates off-plan attribution
+// (shingo-edge/engine/catid_attribute.go); a missing row keeps attribution as
+// it was. 0 and negative values are recorded as sent; readers filter them
+// (isIdentity).
 func (db *DB) RecordPLCCATIDObservation(processID int64, plcName, catid string) error {
 	if processID <= 0 || catid == "" {
 		return nil

@@ -32,7 +32,7 @@ func connectSQLite(dsn string) (*sql.DB, error) { return sql.Open("sqlite", dsn)
 
 // checkFile reads what a start decides on and returns the newest version
 // recorded, 0 for a file with no tables (it is born on the baseline), or the
-// *Refusal. It only reads.
+// *Refusal. It writes nothing.
 //
 //   - Tables and no schema_migrations: refused. Nothing can tell what shape
 //     that is, and born on the baseline it would fail on "already exists".
@@ -105,9 +105,9 @@ func checkFile(path string, connect connector) (cur int, err error) {
 //
 // A plain read-only open of a WAL database still writes beside it: it creates
 // -wal and -shm where there are none, and marks the -shm where there is one.
-// So a WAL file with no -wal is read as immutable (a running Edge always has
-// one, so nothing is writing to this file), and one with both sidecars is read
-// through a read-only -shm.
+// So a WAL file with no -wal is read as immutable (a running Edge's open
+// connection keeps one, so nothing is writing to this file), and one with both
+// sidecars is read through a read-only -shm.
 func openReadOnly(path string, connect connector) (*sql.DB, error) {
 	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) || (err == nil && info.Size() == 0) {

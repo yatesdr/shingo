@@ -7,16 +7,13 @@ import (
 	"shingoedge/store/processes"
 )
 
-// The set path was never hardened the way the clear path was.
-// ClearRuntimeOrderRefs carries the warning in prose — "a blanket (nil, nil)
-// write would drop the live sibling too" — and UpdateRuntimeOrders, thirty
-// lines above it, is exactly that blanket write. Twelve production sites called
-// it as `(&order.ID, nil)` to mean "the active order is now N", which also said
-// "and there is no staged order", a claim none of them was in a position to make:
-// a two-robot swap's sibling leg lives in that slot.
+// TestSetRuntimeActiveOrder_LeavesTheSiblingAlone pins the partial setter by
+// behaviour: seat both order pointers, write the active one, and the staged
+// one (a two-robot swap's sibling leg) is still there.
 //
-// These pin the partial setters. Behaviour, not spelling: seat both pointers,
-// write one, and require the other to still be there.
+// Scar: production sites once wrote UpdateRuntimeOrders(&order.ID, nil) to
+// mean "the active order is now N", which also said "and there is no staged
+// order" and would drop a two-robot swap's sibling leg seated there.
 func TestSetRuntimeActiveOrder_LeavesTheSiblingAlone(t *testing.T) {
 	t.Parallel()
 	db, nodeID, supply, evac := seedRuntimeWithBothOrders(t, "PARTIAL-ACTIVE")
@@ -59,7 +56,8 @@ func TestSetRuntimeStagedOrder_LeavesTheSiblingAlone(t *testing.T) {
 	}
 }
 
-// A partial setter must also be able to clear just its own slot.
+// TestSetRuntimeActiveOrder_NilClearsOnlyActive: a partial setter clears its
+// own slot alone.
 func TestSetRuntimeActiveOrder_NilClearsOnlyActive(t *testing.T) {
 	t.Parallel()
 	db, nodeID, _, evac := seedRuntimeWithBothOrders(t, "PARTIAL-NIL")
@@ -81,10 +79,9 @@ func TestSetRuntimeActiveOrder_NilClearsOnlyActive(t *testing.T) {
 	}
 }
 
-// ClearRuntimeOrders keeps the blanket behaviour on purpose. It exists so that
-// throwing away a slot you may not own is a decision with a word for it, and so
-// the sites that mean it can be told from the sites that meant to set one
-// pointer and took the other with them.
+// TestClearRuntimeOrders_DropsBoth: ClearRuntimeOrders drops both pointers on
+// purpose, so throwing away a slot you may not own is a decision with a word
+// for it, told apart from a write that meant to set one pointer.
 func TestClearRuntimeOrders_DropsBoth(t *testing.T) {
 	t.Parallel()
 	db, nodeID, _, _ := seedRuntimeWithBothOrders(t, "PARTIAL-CLEAR")

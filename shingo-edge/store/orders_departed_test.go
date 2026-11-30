@@ -7,14 +7,10 @@ import (
 	"shingo/protocol"
 )
 
-// TestMarkOrderDeparted_StampsOnce is the idempotence pin the review asked for.
-//
-// Core's rds.Poller keeps its per-block FINISHED states in memory, so a Core
-// restart re-fires every already-finished block once. The same BinPickedUp
-// therefore arrives twice, and the second arrival can be hours after the robot
-// left. A last-write-wins update would move the departure instant forward to a
-// time the robot was nowhere near the cell; the changed=false return is also
-// what keeps the handler's log line to one.
+// TestMarkOrderDeparted_StampsOnce pins the departure stamp to the first
+// instant: the replay, three hours later as after a Core restart re-fires its
+// finished blocks (orders.MarkDeparted), reports changed=false and moves
+// nothing, which also keeps the handler's log line to one.
 func TestMarkOrderDeparted_StampsOnce(t *testing.T) {
 	db := coverageDB(t)
 	id := seedDepartureOrder(t, db, "uuid-departs-once")
@@ -62,10 +58,10 @@ func TestMarkOrderDeparted_StampsOnce(t *testing.T) {
 	}
 }
 
-// TestMarkOrderDeparted_SurvivesTheListReads pins that the column is carried by
-// every scan path the guards and the board use, not just the single-row Get.
-// The two must agree: the slot check reads GetOrder, the durable-row arm reads
-// ListActiveOrdersByProcessNode, and a board tile reads ListActiveByNodeKeys.
+// TestMarkOrderDeparted_SurvivesTheListReads pins that ListActiveOrdersByProcessNode,
+// the durable-row arm's read, carries the departure as GetOrder, the slot
+// check's, does (TestMarkOrderDeparted_StampsOnce). The board's
+// orders.ListActiveByNodeKeys is not read here.
 func TestMarkOrderDeparted_SurvivesTheListReads(t *testing.T) {
 	db := coverageDB(t)
 	nodeID := seedDepartureNode(t, db)
@@ -91,15 +87,12 @@ func TestMarkOrderDeparted_SurvivesTheListReads(t *testing.T) {
 	}
 }
 
-// TestMarkOrderLeftCell_IsIndependentOfDeparture pins the v40 column against the
-// mistake it exists to prevent being re-made: cell_left_at is NOT departed_at
-// under a new name.
-//
-// The robot leaving the cell's nodes and the leg's placement being recorded are
-// two facts. cell_left_at carries the first; departed_at is the conjunction. A
-// row that has one and not the other is the whole point — it is a leg that put a
-// carrier on the line and cannot yet prove it, and it must still read as working
-// the cell.
+// TestMarkOrderLeftCell_IsIndependentOfDeparture pins that cell_left_at is not
+// departed_at under another name. The robot leaving the cell's nodes and the
+// leg's placement being recorded are two facts: cell_left_at carries the first,
+// departed_at both. A row with one and not the other is a leg that put a
+// carrier on the line and cannot yet prove it, and it still reads as working
+// the cell. Each stamp is once, and neither clears the other.
 func TestMarkOrderLeftCell_IsIndependentOfDeparture(t *testing.T) {
 	db := coverageDB(t)
 	id := seedDepartureOrder(t, db, "uuid-left-cell")

@@ -10,18 +10,12 @@ import (
 	"shingoedge/store/processes"
 )
 
-// claimEditorBody is the request body the claim editor sent: every field the
-// modal owned a control for, and nothing else — processes.js's claimBody /
-// claimToBody, expressed in Go so the round-trip is testable without a browser.
-//
-// THE EDITOR IS GONE (U9d took the three-tab page and processes.js with it).
-// The /api/style-node-claims routes went with Generate (pick-a-part U6). What
-// survives is the store's write: these pin what UpsertStyleNodeClaim does with
-// a body of this shape, which is the store's door, not a page's.
-//
-// The three columns it does NOT carry — sequence, keep_staged_node,
-// auto_reorder — are the point. The editor has no control for any
-// of them, so it must not be able to change them.
+// claimEditorBody is the request body the retired claim editor sent: every
+// field the modal had a control for, and no other. The editor and its routes
+// are gone; the tests pin what UpsertStyleNodeClaim does with a body of this
+// shape. The pointer fields it leaves out (sequence, keep_staged_node,
+// auto_reorder, refill_by, among others) are the point: a write that says
+// nothing of a field should leave it as stored.
 func claimEditorBody(c *processes.NodeClaim) processes.NodeClaimInput {
 	return processes.NodeClaimInput{
 		StyleID:               c.StyleID,
@@ -43,26 +37,23 @@ func claimEditorBody(c *processes.NodeClaim) processes.NodeClaimInput {
 		PackTolerancePct:      c.PackTolerancePct,
 		PairedCoreNode:        c.PairedCoreNode,
 		AutoConfirm:           c.AutoConfirm,
-		// Round 3: the editor owns the marks' control, so the body carries them.
+		// The editor had the marks' control, so the body carries them.
 		ChangeoverEvacNodes: &c.ChangeoverEvacNodes,
-		// Round 4: the Routing fieldset owns both, so the body carries them.
+		// The Routing fieldset had both, so the body carries them.
 		KeyRoute: &c.KeyRoute,
 		KeyTask:  &c.KeyTask,
 	}
 }
 
-// TestUpsertStyleNodeClaim_EditorSaveIsANoOp is the characterization test for
-// the save-stomp.
+// TestUpsertStyleNodeClaim_EditorSaveIsANoOp: fetch, claimEditorBody, save,
+// fetch is the identity on every persisted column. The seed is distinctive
+// non-default values throughout, so a column that gets reset says so instead
+// of matching its zero value.
 //
-// fetch -> claimEditorBody -> save -> fetch must be the identity on EVERY
-// persisted column. Before the pointer contract it was not: updateClaim wrote
-// all 22 columns unconditionally, so the ones the editor does not send were
-// reset on every save of an unrelated field — board order to 0, both flags to
-// false. An engineer changing an
-// inbound source silently reordered the board.
-//
-// Distinctive non-default values throughout, so a column that gets reset says
-// so instead of coincidentally matching its zero value.
+// Scar: updateClaim once wrote every column unconditionally, so the ones the
+// editor did not send were reset on every save of an unrelated field (board
+// order to 0, both flags to false): an engineer changing an inbound source
+// silently reordered the board.
 func TestUpsertStyleNodeClaim_EditorSaveIsANoOp(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -99,12 +90,12 @@ func TestUpsertStyleNodeClaim_EditorSaveIsANoOp(t *testing.T) {
 		// Pointer-typed and NOT sent by the editor body below, so an editor
 		// save must leave it alone: it describes the press's hardware.
 		RefillBy: domain.Ptr(protocol.RefillByIndexRobot),
-		// Round 4: distinctive on both counts — a TWO-point route so a
-		// truncation shows, and in an order that is not sorted, so a store
-		// that treated the route as a set would say so.
+		// Distinctive on both counts: a two-point route so a truncation shows,
+		// in an order that is not sorted, so a store that treated the route as
+		// a set would say so.
 		KeyRoute: domain.Ptr([]string{"RT-AISLE-B", "RT-AISLE-A"}),
 		KeyTask:  domain.Ptr("unload"),
-		// The ones the editor never sends, seeded to values that are NOT the
+		// The ones the editor does not send, seeded to values that are NOT the
 		// zero value, so a stomp is visible.
 		Sequence:    domain.Ptr(7),
 		AutoReorder: domain.Ptr(true),
@@ -163,10 +154,8 @@ func TestUpsertStyleNodeClaim_EditorSaveIsANoOp(t *testing.T) {
 			before.ChangeoverEvacNodes, after.ChangeoverEvacNodes)
 	}
 
-	// And the seeded values really were distinctive — a test that seeded zeros
-	// would pass no matter what updateClaim did.
-	// The round-3 columns must have taken too, or their assertions above are
-	// comparing two blanks and proving nothing.
+	// And the seeded values took and were distinctive: a test that seeded
+	// zeros, or blanks that did not store, would pass whatever updateClaim did.
 	if len(before.ChangeoverEvacNodes) != 2 {
 		t.Fatalf("round-3 seed did not take: positions=%v", before.ChangeoverEvacNodes)
 	}
@@ -193,16 +182,17 @@ func TestUpsertStyleNodeClaim_EditorSaveIsANoOp(t *testing.T) {
 // "absent means untouched" is tested on a stored name whichever door wrote it.
 func setLegacyKeepStaged(t *testing.T, db *DB, claimID int64) {
 	t.Helper()
-	// On the claim's inbound staging: keep staged is a switch on it (owner,
-	// 2026-11-28; claimrules.KeptSpotRefused), so a spot of its own would
-	// refuse every later save of the row.
+	// On the claim's inbound staging: keep staged is a switch on it
+	// (claimrules.KeptSpotRefused), so a spot of its own would refuse every
+	// later save of the row.
 	_, err := db.DB.Exec(`UPDATE style_node_claims SET keep_staged_node=inbound_staging WHERE id=?`, claimID)
 	testutil.MustNoErr(t, err, "set keep_staged_node")
 }
 
-// A writer that DOES speak about them still changes them. "Absent means
-// untouched" must not become "unchangeable" — the replenishment admin page and
-// the board reorder both depend on being able to write them.
+// TestUpsertStyleNodeClaim_ExplicitOptionalFieldsStillWrite: a writer that
+// does name sequence, auto_reorder, keep_staged_node or refill_by still
+// changes them, false and blank included. Absent means untouched, not
+// unchangeable: the flow composer writes them (domain/flow.go).
 func TestUpsertStyleNodeClaim_ExplicitOptionalFieldsStillWrite(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -216,9 +206,8 @@ func TestUpsertStyleNodeClaim_ExplicitOptionalFieldsStillWrite(t *testing.T) {
 		StyleID:      styleID,
 		CoreNodeName: "RT2-NODE",
 		Role:         protocol.ClaimRoleConsume,
-		// A press-index cell: its row USES the index-robot flip this test
-		// writes explicitly below; single_robot's row refuses it at the store
-		// since flowspec D4.
+		// A press-index cell: its row uses the index-robot flip this test
+		// writes below, which single_robot's row refuses at the store.
 		SwapMode:            protocol.SwapModeTwoRobotPressIndex,
 		PairedCoreNode:      "RT2-B",
 		PayloadCode:         "PART-RT2",
@@ -257,14 +246,10 @@ func TestUpsertStyleNodeClaim_ExplicitOptionalFieldsStillWrite(t *testing.T) {
 	}
 }
 
-// TestUpsertStyleNodeClaim_EvacFieldsAreEditable is the other half of the
-// round-trip, and the no-op test cannot stand in for it.
-//
-// That test asserts these columns do not CHANGE across a save. A store that
-// stopped writing them on UPDATE entirely would satisfy it perfectly — the
-// seeded values would simply sit there. This asserts the opposite direction:
-// an editor that CHANGES the selection persists the change. A column is not
-// done until something reads back a value it actually wrote.
+// TestUpsertStyleNodeClaim_EvacFieldsAreEditable: a write that changes
+// changeover_evac_nodes persists the change, and an empty set clears it. The
+// no-op test cannot stand in: a store that stopped writing the column on
+// UPDATE would leave the seeded values sitting there and pass it.
 func TestUpsertStyleNodeClaim_EvacFieldsAreEditable(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -299,11 +284,9 @@ func TestUpsertStyleNodeClaim_EvacFieldsAreEditable(t *testing.T) {
 		t.Errorf("changeover_evac_nodes = %q, want EV-PRESS-B,EV-PRESS", got)
 	}
 
-	// Clearing the selection has to persist too — an empty set is a real
-	// answer ("no position blocks the tool"), not an absent one. Under the pointer
-	// contract that distinction is expressible: a non-nil pointer to an empty
-	// value CLEARS, while nil leaves the stored value alone. Sending nil here
-	// would be the writer saying nothing, and would correctly change nothing.
+	// Clearing persists too: an empty set is a real answer ("no position blocks
+	// the tool"). A non-nil pointer to an empty value clears; nil would be the
+	// writer saying nothing, and change nothing.
 	clr := base
 	clr.ChangeoverEvacNodes = domain.Ptr([]string{})
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, clr); err != nil {
@@ -316,12 +299,12 @@ func TestUpsertStyleNodeClaim_EvacFieldsAreEditable(t *testing.T) {
 	}
 }
 
-// TestUpsertStyleNodeClaim_ThePairedPickIsStoredAndRead pins the column of the
-// owner's fifth answers, rule 2 (changeover_paired_staging, v63): where an
-// Index Swap's paired position's new bin waits in a tool change is written,
-// read back, left alone by a write that says nothing of it, cleared by one that
-// says blank, and carried by a style clone. Its one reader is the tool change
-// (engine toolChangeHoldAt, TestToolChange_ThePairedPositionWaitsAtItsPick).
+// TestUpsertStyleNodeClaim_ThePairedPickIsStoredAndRead pins
+// changeover_paired_staging (v63), where an Index Swap's paired position's new
+// bin waits in a tool change: written, read back, left alone by a write that
+// says nothing of it, carried by a style clone, and cleared by a write that
+// says blank. The tool change reads it (engine toolChangeHoldAt,
+// TestToolChange_ThePairedPositionWaitsAtItsPick).
 func TestUpsertStyleNodeClaim_ThePairedPickIsStoredAndRead(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -369,8 +352,9 @@ func TestUpsertStyleNodeClaim_ThePairedPickIsStoredAndRead(t *testing.T) {
 	}
 }
 
-// A new claim still gets its defaults: absent means untouched only on UPDATE,
-// because only UPDATE has a prior value to leave alone.
+// TestUpsertStyleNodeClaim_InsertDefaultsForAbsentOptionals: a new claim
+// still gets its defaults (the next board slot, auto_reorder off, no kept
+// spot). Absent means untouched on UPDATE, which has a prior value to leave.
 func TestUpsertStyleNodeClaim_InsertDefaultsForAbsentOptionals(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

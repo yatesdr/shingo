@@ -8,10 +8,10 @@ import (
 	"shingoedge/store/catalog"
 )
 
-// The catalog sync path: one transaction for the whole loop, a conditional
-// upsert that leaves unchanged rows (and their updated_at) alone, and a prune
-// that is atomic with the upserts.
-
+// TestSyncPayloadCatalog_OneTxConditionalUpsertAndPrune pins the catalog sync:
+// one transaction for the whole loop, a conditional upsert that leaves
+// unchanged rows (and their updated_at) alone, and a prune atomic with the
+// upserts.
 func TestSyncPayloadCatalog_OneTxConditionalUpsertAndPrune(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -82,8 +82,8 @@ func TestSyncPayloadCatalog_OneTxConditionalUpsertAndPrune(t *testing.T) {
 	}
 }
 
-// The re-sync of an identical catalog must be a pure no-op — updated_at
-// untouched on every row.
+// TestSyncPayloadCatalog_IdenticalResyncIsANoOp pins that a re-sync of an
+// identical catalog leaves updated_at untouched on every row.
 func TestSyncPayloadCatalog_IdenticalResyncIsANoOp(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

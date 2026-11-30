@@ -1,8 +1,6 @@
 package store
 
-// Phase 5b delegate file: admin-user CRUD now lives in store/admin/.
-// This file preserves the *store.DB method surface so external callers
-// do not need to change.
+// admin_users.go: the *DB doors onto store/admin.
 
 import "shingoedge/store/admin"
 

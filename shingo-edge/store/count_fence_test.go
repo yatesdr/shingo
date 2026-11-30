@@ -10,9 +10,10 @@ import (
 )
 
 // TestReleaseCountWithCursor_WritesTheCountAndReadsTheCursorInOneStatement:
-// the release's count write returns the carrier's stream position (Lane H,
-// DECISIONS D11 (i)): zero for a scope that has flushed nothing, the last seq
-// and the running net once it has. A count of 0 marks the seat released-empty.
+// the release's count write returns the carrier's stream position, zero for a
+// scope that has flushed nothing and the last seq and running net once it has
+// (a window of another generation is not counted). A count of 0 marks the seat
+// released-empty, and a node with no runtime row writes nothing.
 func TestReleaseCountWithCursor_WritesTheCountAndReadsTheCursorInOneStatement(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -60,11 +61,11 @@ func TestReleaseCountWithCursor_WritesTheCountAndReadsTheCursorInOneStatement(t 
 }
 
 // TestReleaseCountWithCursor_NoCountDeclaresTheSeatsOwn: with no declared
-// count the statement writes the seat's count as it stands (decision 44a), so
-// the count and the fence are read in the one instant; a cart drawn below 0
-// declares what it reads (decision 55: no floor), with released_empty
-// following the value written (0 or below); and the release is recorded at the
-// seat, the bin, the count and when, for a stroke logged with no cart after it.
+// count the statement writes the seat's count as it stands, so the count and
+// the fence are read in the one instant; a cart drawn below 0 declares what it
+// reads (no floor), with released_empty following the value written (0 or
+// below); and the release is recorded at the seat, the bin, the count and
+// when, for a stroke logged with no cart after it.
 func TestReleaseCountWithCursor_NoCountDeclaresTheSeatsOwn(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

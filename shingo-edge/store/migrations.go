@@ -21,21 +21,16 @@ const (
 	RetiredChainRelease = "v0.19.0"
 )
 
-// edgeMigrations is every migration above RetiredChain, ascending
-// (TestEdgeMigrations_Shape). It is the only place an Edge schema change goes.
-// A new entry's Version is the one before it plus one, and the baseline is
-// regenerated after it (make schema-baseline). A
-// migration that adds a style_node_claims column adds the same column to
-// style_node_claims_quarantine (TestClaimQuarantine_MirrorsEveryClaimColumn).
-//
-// Every entry after v60 carries its down step, as Core's do
-// (TestEdgeMigrations_Shape): a start refuses a database newer than its
-// build (checkFile), so the way back to the
-// release before a migration is `shingoedge migrate down N` (MigrateDown),
-// then that release's binary. v60 has none: it deleted columns and tables,
-// and a delete has no undo; the way back across it is the database the
-// installer backed up before it. RetiredChainRelease predates the refusal and
-// runs on what v60 leaves (TestRetiredChainReleaseRunsOnThisSchema).
+// edgeMigrations is every migration above RetiredChain, ascending, each with
+// its down step but v60 (TestEdgeMigrations_Shape): the Edge schema's one home
+// above the baseline (docs/ground-rules.md, "The Edge's schema has the same
+// one home"). A new entry takes the next version, the baseline is regenerated
+// after it (make schema-baseline), and a style_node_claims column it adds goes
+// on style_node_claims_quarantine too
+// (TestClaimQuarantine_MirrorsEveryClaimColumn). v60 has no down step: it
+// deleted columns and tables, so the way back across it is the installer's
+// backup, and RetiredChainRelease runs on what it leaves
+// (TestRetiredChainReleaseRunsOnThisSchema).
 func edgeMigrations() []migrate.Migration {
 	return []migrate.Migration{
 		{Version: 60, Name: "converge_and_drop_dead_columns", Fn: v60Up, Verify: v60Verify},

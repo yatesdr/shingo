@@ -103,7 +103,7 @@ func TestOutbox_PurgeOld(t *testing.T) {
 	id, _ := db.EnqueueOutbox([]byte(`{}`), "test")
 	db.AckOutbox(id)
 
-	// Purge with a very short duration won't catch it (just created)
+	// A 24h delivered window does not catch a row acked just now.
 	deleted, err := db.PurgeOldOutbox(24*time.Hour, outbox.DeadLetterRetentionPeriod)
 	if err != nil {
 		t.Fatalf("purge: %v", err)

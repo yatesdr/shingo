@@ -1,12 +1,6 @@
 package store
 
-// Phase 5b delegate file: operator_station CRUD lives in
-// store/stations/. This file preserves the *store.DB method surface
-// so external callers do not need to change.
-//
-// Phase 6.0b extracted SetStationNodes (cross-aggregate orchestration:
-// stations + processes + orders) to its own top-level file
-// station_nodes.go.
+// operator_stations.go: the *DB doors onto store/stations.
 
 import (
 	"shingoedge/store/processes"
@@ -79,5 +73,3 @@ func (db *DB) MoveOperatorStation(id int64, direction string) error {
 func (db *DB) GetStationNodeNames(stationID int64) ([]string, error) {
 	return stations.GetNodeNames(db.DB, stationID)
 }
-
-// SetStationNodes lives at top-level store/station_nodes.go.

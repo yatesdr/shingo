@@ -9,11 +9,11 @@ import (
 	"shingoedge/store/processes"
 )
 
-// orders_page_pins_test.go — LC2 (R25). The Orders page's All tab and status
-// pills read every order the Edge ever made and filtered the pill in Go; the
-// Edge never deletes orders, so that grew for the life of the Pi. They now read
-// one page (newest 100) with the status filter in the SQL, through ListPage.
-// List and ListByProcess are unchanged: engine tests call them.
+// orders_page_pins_test.go: the Orders page's All tab and status pills read one
+// page (newest 100) with the status filter in the SQL (orders.ListPage), not
+// every order the Edge holds: nothing deletes an order, so that set grows for
+// the life of the Pi. List and ListByProcess still read every row
+// (service.OrderService calls them).
 
 // pageFixture seeds 250 orders, one second apart (id 1 oldest), across two
 // processes: process A gets i%5 != 0 (200 rows), process B the rest (50).

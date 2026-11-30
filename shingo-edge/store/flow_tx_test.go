@@ -10,17 +10,8 @@ import (
 	"shingoedge/store/processes"
 )
 
-// flow_tx_test.go — the claim and routing readers and writers accept a
-// transaction.
-//
-// SaveFlow writes a whole flow in ONE transaction and checks the fingerprint
-// inside it. On a store pinned to a single SQLite connection a tx holds that
-// connection, so everything the save reads or writes has to go through the
-// tx handle — a call on *sql.DB from inside would wait on itself. The
-// processes-package functions the save needs therefore take a DBTX, which
-// both *sql.DB and *sql.Tx satisfy; every existing caller still passes the
-// *sql.DB it always did.
-
+// seedTxStyle is a process with one style, for the tests that drive the claim
+// writers through a transaction (processes.DBTX says why they take one).
 func seedTxStyle(t *testing.T, db *DB) (processID, styleID int64) {
 	t.Helper()
 	var err error

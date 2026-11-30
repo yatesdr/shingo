@@ -10,18 +10,16 @@ import (
 	"shingoedge/store/processes"
 )
 
-// live_reads_skip_retired_test.go — the two PROCESS-WIDE reads must not see a
-// retired claim.
+// TestRetiredClaim_IsInvisibleToTheOneQueryReads: a retired claim reads as
+// absent to the two process-wide reads, ListLiveClaimsByProcess (Core's
+// plant-claims mirror) and ListStylePartIdentitiesByProcess (the CATID
+// derivation). The claim is retired the real way, DeleteStyleNodeClaim with a
+// changeover node task naming it.
 //
-// ListLiveClaimsByProcess feeds Core's plant-claims mirror and
-// ListStylePartIdentitiesByProcess feeds the CATID derivation. Both were
-// written on a tree that had no retired_at, on the same day retirement landed
-// on a sibling branch, so neither carried the liveClaims filter every other
-// list read applies. A retired claim is one changeover history still points
-// at; to everything that decides live behaviour it must read as absent,
-// exactly as a deleted one did — otherwise a part the engineer removed keeps
-// reaching Core's demand registry and keeps matching the PLC's CATID.
-
+// Scar: both reads were written on a tree without retired_at while retirement
+// landed on a sibling branch, so neither carried the liveClaims filter; a part
+// the engineer removed would have kept reaching Core's demand registry and
+// matching the PLC's CATID.
 func TestRetiredClaim_IsInvisibleToTheOneQueryReads(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

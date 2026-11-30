@@ -1,8 +1,8 @@
 package store
 
-// catid_holds.go — the ledger of cart draws no cart took (engine
+// catid_holds.go: the ledger of cart draws no cart took (the engine's
 // catid_holds.go has the rules): a stroke Shingo could not place by the PLC's
-// part, and a stroke with no cart of its part at its position (decision 55).
+// part, and a stroke with no cart of its part at its position.
 // One open row per (process, CATID, node, part, last cart off), grown stroke
 // by stroke; a person's Charge or Write off latches resolved_at before
 // anything moves.
@@ -87,8 +87,7 @@ func (db *DB) HoldCatidDraw(processID int64, catid string, nodeID int64, payload
 // (processes.SeatUnchanged): a seat changed since — a cart landed, left or was
 // released under the count lock — refuses the write, and the tick re-reads
 // the seat. written reports whether the row took the stroke, opened whether
-// this stroke opened it. The hold write it replaces was one statement on the
-// tick path; so is this.
+// this stroke opened it. One statement on the tick path.
 func (db *DB) LogNoCartStroke(processID int64, catid string, nodeID int64, payload, reason string, qty int64, at time.Time,
 	seat processes.SeatAsRead) (written, opened bool, err error) {
 	ts := at.UTC().Format(helpers.TimeLayout)
@@ -143,7 +142,7 @@ func (db *DB) GetCatidHold(id int64) (*CatidHold, error) {
 	return &h, nil
 }
 
-// ResolveCatidHold latches a hold's release: written only while it is open.
+// ResolveCatidHold latches a hold's release, guarded on resolved_at IS NULL.
 // Returns the quantity it latched — a stroke may have grown the row since the
 // release read it, and the release charges what it resolved — and whether
 // this call resolved it; a second release writes nothing.

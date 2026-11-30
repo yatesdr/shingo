@@ -7,12 +7,7 @@ import (
 	"shingoedge/store/processes"
 )
 
-// deleted_process_claims_test.go — a deleted process's claims stop answering.
-//
-// Deleting a process soft-deleted its styles and left their claims live, so a
-// claim of a process that no longer exists was still read as live, and published
-// to Core with the plant's claims. The delete now retires the claims.
-
+// seedStagingClaim is a process with one style and one two_robot claim.
 func seedStagingClaim(t *testing.T, db *DB, name, node, payload string) (pid, sid, cid int64) {
 	t.Helper()
 	pid, sid = seedClaimProcess(t, db, name)
@@ -27,6 +22,12 @@ func seedStagingClaim(t *testing.T, db *DB, name, node, payload string) (pid, si
 	return pid, sid, cid
 }
 
+// TestDeleteProcess_RetiresItsClaims: a process delete retires its styles'
+// claims (retired_at set, the row kept), so none reads as live.
+//
+// Scar: the delete once soft-deleted the styles and left their claims live, so
+// a claim of a process that no longer existed was still published to Core with
+// the plant's claims.
 func TestDeleteProcess_RetiresItsClaims(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

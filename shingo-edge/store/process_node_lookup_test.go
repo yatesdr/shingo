@@ -8,21 +8,9 @@ import (
 	"shingoedge/store/processes"
 )
 
-// process_node_lookup_test.go — resolving a Core node name to an Edge row when
-// the name names more than one row.
-//
-// core_node_name is plant-unique on CORE (nodes.name is TEXT NOT NULL UNIQUE).
-// It is NOT unique in process_nodes: one physical slot is legitimately named by
-// several processes, which is what a shared loader window IS. The lookup was a
-// bare QueryRow with no ORDER BY, so it took whatever row the engine handed back
-// first — not merely unscoped but UNSTABLE, able to answer differently across
-// restarts or an index change, while six callers believed they had THE node.
-//
-// One of those callers is the UOP adjustment handler. An adjustment resolved to
-// the wrong process's row is a count written to the wrong slot.
-
 // twoProcessesOneSlot builds the shared-window shape: two processes, each with a
-// process_node naming the same Core slot.
+// process_node naming the same Core slot. A Core node name is unique on Core
+// but not in process_nodes, where a shared loader window has a row per process.
 func twoProcessesOneSlot(t *testing.T, db *DB, coreNodeName string) (firstID, secondID int64) {
 	t.Helper()
 	mk := func(procName, nodeName string) int64 {
@@ -42,31 +30,18 @@ func twoProcessesOneSlot(t *testing.T, db *DB, coreNodeName string) (firstID, se
 	return mk("SHARED-A", "A-WINDOW"), mk("SHARED-B", "B-WINDOW")
 }
 
-// TestGetProcessNodeByCoreNodeName_IsStableWhenTheNameIsAmbiguous pins the
-// deterministic answer.
+// TestGetProcessNodeByCoreNodeName_IsStableWhenTheNameIsAmbiguous: the two
+// rows tie on every rule of processes.GetNodeByCoreNodeName but the last (no
+// order names either process, neither is on a screen), so the test asserts no
+// "right" process, just that the answer does not move and is the lowest id.
+// MUTATION: ORDER BY n.id DESC fails it. Removing the ORDER BY does not: SQLite
+// returns these rows in rowid order anyway, so this pins the tie-break's
+// direction, and the clause is what guarantees an order no index change or
+// VACUUM can move.
 //
-// Its two rows tie on every rule but the last (no order names either process,
-// neither is on a screen: processes.GetNodeByCoreNodeName's rules), so it does
-// NOT assert which process is "right": there is no right one. (This said the
-// lookup has no process to scope by; since brief M's eighth answers a caller
-// naming its order binds at that order's process, pinned in the engine by
-// TestLanding_BindsAtTheProcessWhoseOrderItIs.) What it asserts is that the
-// answer does not move: the same question gets the same row, so a UOP
-// adjustment cannot land on process A today and process B after a restart.
-//
-// MUTATION, AND THE HONEST RESULT. Reversing the tie-break (ORDER BY n.id DESC)
-// fails this, so the lowest-id assertion is real. REMOVING the ORDER BY entirely
-// does NOT fail it — SQLite happens to return these rows in rowid order today,
-// which is the same order the clause asks for.
-//
-// That is worth writing down rather than hiding, because it is the whole reason
-// the clause is there. The old behaviour was not wrong on this machine on this
-// day; it was UNGUARANTEED. A query with no ORDER BY is entitled to answer in
-// any order, and the entitlement is cashed by an index change, a schema rebuild
-// (which the FK repair performs), a VACUUM, or a different engine. This test
-// cannot demonstrate that difference, because the incidental behaviour and the
-// guaranteed one coincide — so what it pins is the tie-break's DIRECTION, and
-// the ORDER BY is what turns today's coincidence into tomorrow's contract.
+// Scar: the lookup was once a bare QueryRow with no ORDER BY, unstable across
+// restarts while its callers, the UOP adjustment among them, believed they had
+// the node: a count could land on another process's slot.
 func TestGetProcessNodeByCoreNodeName_IsStableWhenTheNameIsAmbiguous(t *testing.T) {
 	db := testDB(t)
 	firstID, secondID := twoProcessesOneSlot(t, db, "SHARED_SLOT")
@@ -100,15 +75,11 @@ func TestGetProcessNodeByCoreNodeName_IsStableWhenTheNameIsAmbiguous(t *testing.
 	}
 }
 
-// TestGetProcessNodeByCoreNodeName_MissStaysErrNoRows pins the disposition two
-// callers branch on.
-//
-// resolveProjectionNode and the delivered fallback both treat sql.ErrNoRows as
-// the ORDINARY answer — "we do not own this destination" — rather than a fault,
-// and both say so at length. Most deliveries land at a supermarket or staging
-// node that is not an Edge process node at all. Swapping the miss for a
-// different error, or for a nil-nil, would turn the commonest correct answer
-// into either an alarm or a nil dereference.
+// TestGetProcessNodeByCoreNodeName_MissStaysErrNoRows: a name no row carries
+// is sql.ErrNoRows. resolveProjectionNode reads that as the ordinary "not ours"
+// (most deliveries land at a node that is no Edge process node) and logs any
+// other error as a read failure, so a miss reported another way would log
+// every such delivery as a fault.
 func TestGetProcessNodeByCoreNodeName_MissStaysErrNoRows(t *testing.T) {
 	db := testDB(t)
 	twoProcessesOneSlot(t, db, "SHARED_SLOT")
@@ -120,19 +91,14 @@ func TestGetProcessNodeByCoreNodeName_MissStaysErrNoRows(t *testing.T) {
 	}
 }
 
-// TestGetProcessNodeByCoreNodeName_PrefersTheLiveRow closes the retired-row
-// arm: a position removed and re-added under the same Core name leaves a
-// tombstone and a live row, and the lookup answered the TOMBSTONE — the
-// lowest-id rule was applied across both classes together. Every caller turns
-// the name into a row to act on the live position, so an adjustment landed on
-// a slot nobody can see, while the live row's tile read a count that never
-// moved.
+// TestGetProcessNodeByCoreNodeName_PrefersTheLiveRow: a position removed and
+// re-added under the same Core name leaves tombstones and a live row with the
+// highest id, and the lookup answers the live row. Lowest id still decides
+// within the live rows (the stability test above).
 //
-// The preference is per-class, not global: within live rows and within
-// retired rows the lowest id still wins (the stability pin above keeps its
-// meaning), and a name held ONLY by retired rows still resolves to one of
-// them — the callers' fallback behaviour is unchanged for names whose live
-// position is gone.
+// Scar: the lookup once applied lowest id across live and retired rows
+// together and answered the tombstone, so an adjustment landed on a slot
+// nobody can see while the live row's tile read a count that did not move.
 func TestGetProcessNodeByCoreNodeName_PrefersTheLiveRow(t *testing.T) {
 	db := testDB(t)
 	firstID, _ := twoProcessesOneSlot(t, db, "SHARED_SLOT")

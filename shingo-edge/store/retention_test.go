@@ -49,10 +49,9 @@ func snapshotIDs(t *testing.T, db *DB) map[int64]bool {
 }
 
 // TestPurgeOldCounterSnapshots_KeepsTheWindowOnly is the retention contract:
-// everything older than the window goes, everything inside it stays. A jump
-// is no exception any more — it is counted at the poll (close-out 2b), so an
-// unconfirmed one a previous build left behind is a record like any row. It
-// used to be kept at any age as the operator's popover.
+// everything older than the window goes, everything inside it stays. A jump is
+// no exception: it is counted at the poll, so an unconfirmed one an older build
+// left behind is a record like any row.
 func TestPurgeOldCounterSnapshots_KeepsTheWindowOnly(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -103,9 +102,8 @@ func TestPurgeOldCounterSnapshots_KeepsTheWindowOnly(t *testing.T) {
 // makes the whole purge worth running on a Pi: with auto_vacuum NONE, a
 // DELETE alone does not give the disk back.
 //
-// Verified red: making VacuumIfFragmented return (false, nil)
-// unconditionally fails with "vacuum did not run"; dropping the threshold
-// check so it always vacuums fails with "vacuum ran on an unfragmented
+// MUTATION: VacuumIfFragmented returning (false, nil) fails "vacuum did not
+// run"; vacuuming whatever the threshold fails "vacuum ran on an unfragmented
 // file".
 func TestVacuumIfFragmented_RebuildsOnlyWhenFreeSpaceEarnsIt(t *testing.T) {
 	t.Parallel()

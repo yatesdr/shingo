@@ -32,26 +32,15 @@ func (db *DB) InventoryDeltaNet(scopeKind, scopeKey string, epoch int64) (int64,
 }
 
 // ReleaseCountWithCursor writes the outgoing carrier's count at its release
-// and reads the carrier's stream position in the same statement: the last seq
-// allocated (next_seq holds the last value AllocateInventoryDeltaSeq returned)
-// and the running net of every window flushed for (scopeKind, scopeKey,
-// epoch); zero for a scope that has flushed nothing. The release's stream
-// fence (Lane H, DECISIONS D11 (i)) is the pair, taken in one instant with the
-// write it is as of.
-//
-// count is the declared count, or nil for the seat's own: remaining_uop_cached
-// as it stands when the statement runs, so the count and the fence are one
-// instant too (decision 44a). Neither is floored: a cart drawn below 0 declares
-// what it reads (decision 55), and written is that value. released_empty
-// follows it (a release declaring 0 or below takes no stroke afterwards: the
-// strokes are logged, R3). The same statement records the release at the seat
-// (released_bin_id / released_count / released_at, at the engine's clock): a
-// stroke logged with no cart of its part names it as the last cart off.
-//
-// One statement: the cursor rides the count write's RETURNING as two
-// primary-key subqueries, so a release that fences costs no statement beyond
-// the count write. found is false when the node has no runtime row (nothing
-// written, no fence).
+// and, in the same statement (two primary-key subqueries in its RETURNING),
+// reads the carrier's stream position: the last seq allocated (next_seq) and
+// the running net for (scopeKind, scopeKey, epoch), zero for a scope that has
+// flushed nothing. The pair is the release's fence, as of the write. count is
+// the declared count, or nil for the seat's own; neither is floored.
+// released_empty is written <= 0, and released_bin_id, released_count and
+// released_at (the engine's clock) record the release, so a stroke logged with
+// no cart of its part names it. found is false with no runtime row.
+// PIN: TestReleaseCountWithCursor_WritesTheCountAndReadsTheCursorInOneStatement
 func (db *DB) ReleaseCountWithCursor(processNodeID int64, count *int, scopeKind, scopeKey string, epoch int64, at time.Time) (written int, seq, net int64, found bool, err error) {
 	err = db.QueryRow(`UPDATE process_node_runtime_states SET
 		remaining_uop_cached=COALESCE(?, remaining_uop_cached),

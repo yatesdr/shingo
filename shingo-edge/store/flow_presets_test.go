@@ -12,15 +12,8 @@ import (
 	"shingoedge/store/processes"
 )
 
-// flow_presets_test.go — named flows an engineer saves for a process, with
-// the parts left blank.
-//
-// Store and validation only (no UI, no endpoints yet). Two refusals matter
-// enough to pin: a preset carrying a payload — a preset is a SHAPE, the part
-// is chosen when it is applied — and a preset naming a node the process may
-// not route through, which is anything outside its positions and the enabled
-// members of its routing set.
-
+// seedPresetProcess is a process with two positions and three routing rows,
+// one of them a backfill row switched off (STG_UNREVIEWED).
 func seedPresetProcess(t *testing.T, db *DB) int64 {
 	t.Helper()
 	pid, err := db.CreateProcess("P400", "", "", "", false)
@@ -48,9 +41,9 @@ const pressIndexFlow = `{"cells":[{"core_node_name":"PLN_01","swap_mode":"two_ro
 	"inbound_source":"Supermarket Empty Totes","outbound_destination":"Supermarket Area","changeover_evac_nodes":["PLN_01","PLN_04"]}]}`
 
 // TestFlowPreset_CreateListGetArchive: a preset is versioned by (process,
-// name) — saving the same name again is a new version, never an edit in
-// place — and archiving hides it from the list without breaking the id a
-// claim's provenance points at.
+// name), so saving the same name again is a new version, not an edit in place,
+// and archiving hides it from the list without breaking the id a claim's
+// provenance points at.
 func TestFlowPreset_CreateListGetArchive(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -152,15 +145,11 @@ func TestFlowPreset_RefusesAPayload(t *testing.T) {
 }
 
 // TestFlowPreset_RefusesANodeOutsidePositionsAndRoutingSet: every node a
-// preset names must be a position of the process or a member of its routing
-// set. A name Core may well have but this process does not route through is
-// refused.
-//
-// ADOPTED OR NOT (owner ruling R4, 2026-09-12). `enabled` is the engineer
-// filtering what OPERATORS are offered on the HMI, not a statement about what
-// a flow may name — and `flow/save` never checked it, so a press whose routing
-// set was backfilled and not yet adopted could RUN a flow it could not NAME.
-// STG_UNREVIEWED moved from this list to the pin below it.
+// preset names is a position of the process or a member of its routing set,
+// adopted or not; a name this process does not route through is refused.
+// `enabled` filters what operators are offered on the HMI, not what a flow may
+// name, and `flow/save` does not check it, so a stricter preset would refuse
+// to name a flow the press runs.
 func TestFlowPreset_RefusesANodeOutsidePositionsAndRoutingSet(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -190,10 +179,9 @@ func TestFlowPreset_RefusesANodeOutsidePositionsAndRoutingSet(t *testing.T) {
 	if _, err := db.CreateFlowPreset(domain.FlowPresetInput{ProcessID: pid, Name: "good", FlowJSON: pressIndexFlow}); err != nil {
 		t.Fatalf("a preset over positions and routing members was refused: %v", err)
 	}
-	// R4: A ROUTING ROW NOBODY HAS ADOPTED IS STILL NAMEABLE, before and
-	// after adoption, and this is the pin for it. STG_UNREVIEWED is derived
-	// and switched OFF here, which is the state a backfilled press arrives in
-	// and the state in which `flow/save` has always accepted it.
+	// A routing row nobody has adopted is nameable, before and after
+	// adoption. STG_UNREVIEWED is a backfill row switched off, a state
+	// `flow/save` accepts.
 	unadopted := `{"cells":[{"core_node_name":"PLN_01","inbound_staging":"STG_UNREVIEWED"}]}`
 	if _, err := db.CreateFlowPreset(domain.FlowPresetInput{ProcessID: pid, Name: "not adopted yet",
 		FlowJSON: unadopted}); err != nil {
@@ -217,10 +205,9 @@ func TestFlowPreset_RefusesANodeOutsidePositionsAndRoutingSet(t *testing.T) {
 	}
 }
 
-// TestFlowPreset_RenameMovesEveryVersionAndNothingElse pins owner ruling R6:
-// a rename is one column on every version of a name, the shape and the
-// versions are untouched, and a name another lineage already holds is refused
-// by name.
+// TestFlowPreset_RenameMovesEveryVersionAndNothingElse: a rename is one column
+// on every version of a name, the shape and the versions are untouched, and a
+// name another lineage already holds is refused by name.
 func TestFlowPreset_RenameMovesEveryVersionAndNothingElse(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

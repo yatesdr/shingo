@@ -9,26 +9,17 @@ import (
 	"shingo/protocol"
 )
 
-// demand_origins.go — Edge's OPEN demand episodes.
-//
-// This table holds only what is open, keyed on episode_key, and a row is
-// DELETED on close. The history lives on Core in demand_origins, which is the
-// service that keeps history; mirroring it here would be a second copy of the
-// same facts, and the uopCache lesson is that a second copy starts drifting
-// from what it summarises.
-//
-// The hot path stays in memory. This is the WRITE-THROUGH target, touched only
-// when an episode opens, is joined, or closes — because Edge restarts more
-// often than anything else in the system, and an in-memory-only episode is lost
-// by a `systemctl restart shingoedge`, after which the next tick mints a
-// duplicate and the first never closes.
+// demand_origins.go: the Edge's open demand episodes (demand_origins_open).
+// A row is one open episode, keyed on episode_key, deleted on close; the
+// history is Core's demand_origins, and a second copy here would drift. The
+// engine writes through here when an episode opens, is joined, is marked or
+// closes, so an episode outlives an Edge restart instead of being minted again
+// with the first never closed.
+// PIN: TestDemandOrigin_SurvivesRestart
 
-// OpenOrigin is one open demand episode, in full.
-//
-// It carries the WHOLE row rather than just the id because Core is sent STATE,
-// not events: the close message has to include kind, direction,
-// expected_orders and the rest, and at close time none of that is derivable
-// from anywhere else — it was known at mint and sent, never kept.
+// OpenOrigin is one open demand episode, the whole row: Core is sent state, not
+// events, so the close message carries kind, direction, expected orders and the
+// rest, which nothing else holds at close time.
 type OpenOrigin struct {
 	EpisodeKey string
 	OriginID   string
@@ -37,28 +28,23 @@ type OpenOrigin struct {
 	Revision int64
 
 	Kind string
-	// Direction holds the cell's ROLE — produce or consume — and is typed so it
-	// cannot hold anything else. The column keeps the name `direction` for now;
-	// the values changed under migration 87 and renaming the column on both
-	// services is a cosmetic follow-on for the tree-cleanup branch, not a
-	// behaviour change to smuggle into this one. Empty for the kinds that have
-	// no cell behind them (threshold, changeover).
+	// Direction holds the cell's role, produce or consume, in the column named
+	// direction; empty for the kinds with no cell behind them (threshold,
+	// changeover).
 	Direction   protocol.ClaimRole
 	TriggerKind string
 	TriggerRef  string
-	// ProcessID is the process NAME ("SNF2"), not this database's processes.id.
-	// It is what the episode key carries and what Core's demand_origins.process_id
-	// stores — the same value process_styles.process_id and
-	// PlantClaimsReport.ProcessID already carry, which is what makes the demand
-	// grain joinable with the plant-claims mirror at all. Resolved from the row id
-	// once, at the mint boundary: Engine.processName.
+	// ProcessID is the process name, not processes.id: what the episode key
+	// carries and Core's demand_origins.process_id stores, the same value as
+	// PlantClaimsReport.ProcessID, so demand joins the plant-claims mirror.
+	// Resolved once, at the mint (Engine.processName).
 	ProcessID    string
 	CoreNodeName string
 	PayloadCode  string
 
 	OpenedTotal int
 	// ReorderPoint is the claim's reorder level the decision was made at
-	// (NodeClaim.DemandLevel): the Edge's auto-reorder, never Core's threshold.
+	// (NodeClaim.DemandLevel): the Edge's auto-reorder, not Core's threshold.
 	ReorderPoint int
 	// ExpectedOrders is nil when the denominator is UNKNOWABLE — a different
 	// state from 1, and one the surface renders as "—" rather than as a ratio
@@ -107,12 +93,10 @@ func scanOpenOrigin(sc interface{ Scan(...any) error }) (*OpenOrigin, error) {
 	return &o, nil
 }
 
-// OpenDemandOrigin records a newly minted episode at revision 1.
-//
-// A plain INSERT, not an upsert: the caller must have established that nothing
-// is open for this key. A conflict means two mint sites raced for one place,
-// which is a bug worth surfacing rather than silently resolving into whichever
-// wrote last — "one open episode per place" is the invariant the whole surface
+// OpenDemandOrigin records a newly minted episode at revision 1. A plain
+// INSERT on the episode_key primary key, not an upsert: a conflict means two
+// mint sites raced for one place, and it is returned rather than resolved into
+// whichever wrote last, since one open episode per place is what the surface
 // rests on.
 func (db *DB) OpenDemandOrigin(o *OpenOrigin) error {
 	var expected any
@@ -161,7 +145,7 @@ func (db *DB) MarkDemandOriginUnsent(episodeKey string) error {
 }
 
 // MarkDemandOriginSent moves a RevisionUnsent row to revision 1, reporting whether
-// one was there. The caller sends only when it was.
+// one was there; the sweep sends the open when it was (resendUnsentOpen).
 func (db *DB) MarkDemandOriginSent(episodeKey string) (bool, error) {
 	res, err := db.Exec(`UPDATE demand_origins_open SET revision = 1 WHERE episode_key = ? AND revision = ?`,
 		episodeKey, RevisionUnsent)
@@ -196,14 +180,12 @@ func (db *DB) JoinDemandOrigin(episodeKey string) (*OpenOrigin, error) {
 	return db.GetOpenDemandOrigin(episodeKey)
 }
 
-// CloseDemandOrigin bumps the revision, returns the full row so the caller can
-// send the closing STATE, and deletes it.
-//
-// ENQUEUE FIRST, THEN DELETE is the caller's contract, not this function's —
-// see the engine. Here the order is: read (so the caller has the content), then
-// remove. Returns ErrOriginNotOpen when nothing was open, which callers treat
-// as "already closed" rather than an error: a close can legitimately be reached
-// twice, and closing twice must be harmless.
+// CloseDemandOrigin bumps the revision and returns the full row, so the caller
+// can send the closing state. It does not delete the row: the caller enqueues
+// the close, then calls DeleteDemandOrigin. ErrOriginNotOpen when nothing is
+// open, which callers read as already closed: a close can be reached twice.
+// PIN: TestCloseCellEpisode_IsIdempotent
+// PIN: TestOriginState_CloseIsEnqueuedBeforeTheRowGoes
 func (db *DB) CloseDemandOrigin(episodeKey string) (*OpenOrigin, error) {
 	if _, err := db.Exec(
 		`UPDATE demand_origins_open SET revision = revision + 1 WHERE episode_key = ?`,
@@ -250,20 +232,12 @@ func (db *DB) ListOpenDemandOrigins() ([]OpenOrigin, error) {
 }
 
 // ListOpenDemandOriginsForProcess returns the episodes open for one process
-// NAME — every kind, not just the cell kinds, because the name is what the
-// process-delete path has to account for and a changeover episode carries the
-// same value in the same column.
-//
-// It is the READ half of deleting a process. The delete used to drop these rows
-// with a `DELETE FROM demand_origins_open WHERE process_id=?` inside its own
-// transaction and tell Core nothing, so Core's copy of each episode stayed open
-// with the only row that could close it already gone. Engine.DeleteProcess lists
-// them here and closes each one through the ordinary close writer instead.
-//
-// SCOPED IN SQL rather than by filtering ListOpenDemandOrigins in Go. Same one
-// statement either way, and one statement is what matters on a store pinned to a
-// single connection — but this one reads the rows the delete is about, and is
-// keyed exactly like the DELETE it stands in front of.
+// name, every kind (a changeover episode carries the name in the same column).
+// It is the read half of a process delete and a node retire, which close each
+// episode through the ordinary close writer (Engine.closeProcessEpisodes,
+// Engine.closeNodeEpisodes) so Core hears of it; processes.Delete's DELETE,
+// keyed the same way, is the backstop. Scoped in SQL: one statement.
+// PIN: TestDeleteProcess_ClosesEveryOpenEpisode
 func (db *DB) ListOpenDemandOriginsForProcess(processName string) ([]OpenOrigin, error) {
 	rows, err := db.Query(`SELECT `+openOriginCols+` FROM demand_origins_open WHERE process_id = ?`, processName)
 	if err != nil {
@@ -283,30 +257,15 @@ func (db *DB) ListOpenDemandOriginsForProcess(processName string) ([]OpenOrigin,
 }
 
 // CellLevelStillBreached reports whether a cell episode's precondition still
-// holds: does ANY claim on this process still have its level breached, for this
-// payload and this direction?
-//
-// THE FALLING EDGE IS THE PRECONDITION, IN ITS PERSISTED FORM. below_reorder_
-// since is set on one crossing and cleared on the other, so asking "is it still
-// set" asks the level question without recomputing a level — no runtime read,
-// no bin arithmetic, nothing that can disagree with what the tick path decided.
-//
-// SCOPED TO THE ACTIVE STYLE, and that is load-bearing rather than tidiness. A
-// claim on an inactive style is never evaluated, so its flag is frozen at
-// whatever it held when the style was swapped out. Counting those would keep an
-// episode open forever on the strength of a reading nobody is taking any more —
-// and a changeover is exactly when that happens. Joining through
-// processes.active_style_id means a style swap makes the precondition stop
-// holding, which is correct: the process no longer needs that payload there.
-//
-// ANY claim, not the minting one: an A/B pair is two claims on one process and
-// the process needs the payload while EITHER half is below. That is the same
-// grain rule that put the episode on the process instead of the node.
-// PROCESSNAME, NOT A ROW ID, and it joins on processes.name — which is UNIQUE in
-// this schema, so it selects exactly the same single row p.id did. The episode
-// row carries the name because that is what the whole demand grain is keyed on;
-// re-deriving an id here just to join by it would put the translation back in a
-// second place.
+// holds: does any live claim of the process's active style, for this payload
+// and role, still carry its falling edge (below_reorder_since)? The persisted
+// edge answers the level question without recomputing a level. Any claim, not
+// the minting one: an A/B pair is two claims, and the process needs the payload
+// while either half is below. Only the active style counts: an inactive
+// style's flag is frozen at the swap and would hold the episode open. The
+// process is joined by name (UNIQUE), the key the episode row carries.
+// PIN: TestReconciler_KeepsEpisodeOpenWhileAnyClaimBelow
+// PIN: TestReconciler_ClosesEpisodeWhenClaimGone
 func (db *DB) CellLevelStillBreached(processName, payloadCode, role string) (bool, error) {
 	var n int
 	if err := db.QueryRow(`
@@ -348,11 +307,10 @@ func (db *DB) CellPayloadStillClaimed(processName, payloadCode, role string) (bo
 	return n > 0, nil
 }
 
-// SetClaimBelowReorderSince stamps or clears a claim's falling edge.
-//
-// WRITE-THROUGH ON TRANSITION ONLY. The level is evaluated on every PLC consume
-// tick; a write per tick would put a database round trip on the hot path for a
-// value that changes twice per episode. Pass nil to clear.
+// SetClaimBelowReorderSince stamps or clears (nil) a claim's falling edge. The
+// engine calls it on a crossing, not on every PLC consume tick, so the stamp
+// does not move while the level stays below.
+// PIN: TestEvaluateCellLevel_FallingEdgeStampsOnce
 func (db *DB) SetClaimBelowReorderSince(claimID int64, since *time.Time) error {
 	var v any
 	if since != nil {

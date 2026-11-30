@@ -10,26 +10,19 @@ import (
 	"testing"
 )
 
-// claim_live_predicate_drift_test.go — every READ of style_node_claims that
-// decides live behaviour must exclude retired rows.
+// TestClaimReads_CarryTheLivePredicate: every read of style_node_claims in the
+// Edge module's non-test code excludes retired rows (retired_at IS NULL, or
+// +liveClaims after the literal), or is on the allowlist with the reason it
+// needs no filter. A composer save retires rows routinely, so a read without
+// the predicate answers with a claim the flow no longer has.
+// TestRetiredClaim_IsInvisibleToTheOneQueryReads pins two reads' behaviour;
+// this pins the shape across the module. The allowlist keys on a fragment of
+// the query, which outlives a line number.
 //
-// THE SYMPTOM WAS TWO QUERIES; THIS IS THE CLASS. A composer save retires
-// rows routinely — every replace_all that drops a position does — so a read
-// without the predicate answers with a claim the flow no longer has. Both
-// misses had the same shape: written before retirement landed, or written
-// against a sibling read that already had the filter, and neither had a test
-// that would notice. A lookup of "where does THIS bin belong" (since removed:
-// Core answers it) resolved it off a retired row, and ListBackPositionNames captioned a position
-// "back position" from a staging slot a save had dropped.
-//
-// live_reads_skip_retired_test.go proves the behaviour for the two
-// process-wide reads. This proves the SHAPE for the whole tree, so the next
-// read of this table cannot be written without the predicate or an entry
-// here saying why it does not need one.
-//
-// The allowlist is by a distinctive fragment of the query rather than by
-// file:line, because a line number goes stale on the next edit and the
-// reason does not.
+// Scar: two reads once missed the predicate, each written before retirement
+// landed or beside a sibling read that had it: a lookup of where a bin belongs
+// resolved it off a retired row, and the back-position caption named a staging
+// slot a save had dropped.
 func TestClaimReads_CarryTheLivePredicate(t *testing.T) {
 	t.Parallel()
 
@@ -130,18 +123,10 @@ type rawLiteral struct {
 	trailer string
 }
 
-// rawStringLiterals is every backtick string in a Go file — and COMMENTS ARE
-// NOT CODE.
-//
-// The scan used to walk the raw bytes for backticks, which is the same thing
-// to a `SELECT ...` in a query and to a `SELECT ...` quoted inside a doc
-// comment. This repo quotes SQL in comments constantly, and on 2026-09-13 one
-// of them (domain/flow.go, recording the plant count that retired a field) was
-// reported as a read of style_node_claims missing its live predicate. A drift
-// test that fires on prose teaches people to stop writing prose.
-//
-// go/scanner is the parser Go itself uses, so a comment is a COMMENT token and
-// never reaches this.
+// rawStringLiterals is every backtick string literal in a Go file. It reads
+// with go/scanner, so SQL quoted in a comment is a COMMENT token and is not
+// returned.
+// PIN: TestRawStringLiterals_SkipsComments
 func rawStringLiterals(src string) []rawLiteral {
 	var out []rawLiteral
 	fset := token.NewFileSet()
@@ -202,19 +187,13 @@ func moduleRoot(t *testing.T) string {
 	}
 }
 
-// TestRawStringLiterals_SkipsComments: the scanner reads code, not prose.
+// TestRawStringLiterals_SkipsComments: given a SELECT quoted in a comment above
+// a SELECT in a backtick literal, rawStringLiterals returns exactly the one
+// literal that is code.
 //
-// This walked raw bytes for backticks once, which made a SELECT quoted inside
-// a doc comment indistinguishable from a query — and it fired on the comment
-// in domain/flow.go recording the plant counts that retired keep_staged. A
+// Scar: the scan once walked raw bytes for backticks and reported a SELECT
+// quoted in a domain comment as a claim read missing its live predicate. A
 // drift test that fires on prose teaches people to stop writing prose.
-// go/scanner knows a COMMENT token from a STRING one.
-//
-// The old byte scan was kept beside this so the assertion could show it
-// finding two literals where the token scan finds one. That is a museum
-// piece — an assertion about code nothing else calls. The property is this
-// test's own subject: the token scan returns exactly the one literal that is
-// code.
 func TestRawStringLiterals_SkipsComments(t *testing.T) {
 	t.Parallel()
 	src := strings.Join([]string{

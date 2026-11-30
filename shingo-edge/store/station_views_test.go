@@ -78,12 +78,8 @@ func seedSwapReadyFixture(t *testing.T) (db *DB, claim *processes.NodeClaim, run
 	cID := claimID
 	testutil.MustNoErr(t, d.SetProcessNodeRuntime(nodeID, &cID, 0), "set runtime")
 	testutil.MustNoErr(t, d.UpdateProcessNodeRuntimeOrders(nodeID, &aID, &bID), "update runtime orders")
-	// Sibling-link the pair — mirrors what every site that creates a
-	// two-robot pair does in production (applyConsumePlan in operator_stations.go,
-	// operator_bin_ops.go, operator_produce.go, changeover_applier.go,
-	// sequential_backfill.go). ComputeSwapReady's order-graph predicate
-	// requires this pointer; tests that exercise the happy path need it
-	// set the same way real flows would.
+	// Sibling-link the pair, as every site that creates a two-robot pair does
+	// (LinkOrderSiblings): ComputeSwapReady's order-graph predicate needs it.
 	testutil.MustNoErr(t, d.LinkOrderSiblings(aID, bID), "link siblings")
 	rt, err := d.GetProcessNodeRuntime(nodeID)
 	if err != nil {
@@ -103,28 +99,23 @@ func TestComputeSwapReady_BothStaged(t *testing.T) {
 	}
 }
 
-// TestComputeSwapReady_OnlyOneStaged covers the post-2026-04-27 contract:
-// SwapReady tracks ONLY the StagedOrderID (Robot B, the lineside removal
-// robot). Order A's status is irrelevant — the consolidated release fans
-// out to both legs regardless. So when B is staged and A is in_transit (or
-// in any non-terminal status), SwapReady is true. Conversely, when A is
-// staged but B is in_transit (the inverse of the old contract's symmetric
-// "at least one staged" rule), SwapReady is false because B isn't parked
-// at the line yet.
+// TestComputeSwapReady_OnlyOneStaged pins that the StagedOrderID leg (B, the
+// positional evac) is the gate: B staged with A in_transit reads true, and A
+// staged with B in_transit reads false, since B is not parked at the line yet.
 func TestComputeSwapReady_OnlyOneStaged(t *testing.T) {
 	t.Parallel()
 	db, claim, runtime, aID, bID := seedSwapReadyFixture(t)
 
-	// B (StagedOrderID, lineside robot) staged; A (ActiveOrderID) in_transit.
-	// New contract: SwapReady=true — the gating leg is parked.
+	// B (StagedOrderID, lineside robot) staged; A (ActiveOrderID) in_transit:
+	// the gating leg is parked.
 	testutil.MustNoErr(t, db.UpdateOrderStatus(aID, "in_transit"), "mark A in_transit")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(bID, "staged"), "mark B staged")
 	if !ComputeSwapReady(db, claim, runtime, nil) {
 		t.Error("expected SwapReady=true when StagedOrderID (B, lineside robot) is at staged — the new gating signal")
 	}
 
-	// Inverse: A staged, B in_transit. Under the new contract this returns
-	// false because B isn't the parked one. The operator should wait for B.
+	// Inverse: A staged, B in_transit. B is not the parked one, so the
+	// operator waits for B.
 	testutil.MustNoErr(t, db.UpdateOrderStatus(aID, "staged"), "mark A staged")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(bID, "in_transit"), "mark B in_transit")
 	if ComputeSwapReady(db, claim, runtime, nil) {
@@ -133,19 +124,14 @@ func TestComputeSwapReady_OnlyOneStaged(t *testing.T) {
 }
 
 // TestComputeSwapReady_SupplyStatusIrrelevant pins that the parked evac is the
-// SINGLE gate — the supply's status must not affect the button.
+// single gate: the supply's status, faulted included, does not take the button
+// away. swap_ready gates /release-staged, whose release holds a leg Core will
+// not take yet and sends it when it can, so one click already means "go for
+// the pair".
 //
-// swap_ready gates /release-staged -> ReleaseStagedOrders, which remembers a
-// leg Core will not accept yet (its release intent, S5) and sends it when it
-// reaches its wait. The operator's single click therefore
-// already means "go for the pair, defer what cannot go yet". Gating the button
-// on the supply removes the ability to express that and — on the ALN_003
-// 2026-07-31 timeline specifically — would have taken the button away during
-// each of the three supply faults the operator was trying to release through.
-//
-// The look-alike condition in the JS glow (isReleaseReady) is for the CHANGEOVER
-// path, whose deferred supply release registers no re-fire. Different machinery,
-// deliberately different gates.
+// Scar: on an ALN_003 timeline the supply faulted three times while the evac
+// sat parked; a supply gate would have taken the button away during each
+// fault, in the window the operator was trying to release through.
 func TestComputeSwapReady_SupplyStatusIrrelevant(t *testing.T) {
 	t.Parallel()
 	for _, supplyStatus := range []string{
@@ -163,14 +149,12 @@ func TestComputeSwapReady_SupplyStatusIrrelevant(t *testing.T) {
 	}
 }
 
-// TestComputeSwapReady_PressIndexSurvivesSupplyStatus guards hop A4-iv against
-// anything that returns before the either-leg branch. Any early return keyed on
-// the OTHER leg's status makes a press-index pair whose staged-slot leg is
-// parked read false, silently undoing A4-iv.
-//
-// Downstream that is not cosmetic: the modal's waiting arm matches only
-// swap_mode === 'two_robot', so a press-index node with swap_ready=false falls
-// through to the single-leg per-order RELEASE, which has no pair coordination.
+// TestComputeSwapReady_PressIndexSurvivesSupplyStatus pins that no return keyed
+// on the other leg's status comes before the press-index either-leg branch:
+// with the staged-slot leg parked, a press-index pair reads true whatever the
+// other leg's status. A false there would take the pair's RELEASE away: the
+// modal (cellCardAction) shows a pair released as one with swap_ready false
+// as a disabled wait.
 func TestComputeSwapReady_PressIndexSurvivesSupplyStatus(t *testing.T) {
 	t.Parallel()
 	for _, otherStatus := range []string{"pending", "queued", "acknowledged", "faulted", "in_transit"} {
@@ -187,16 +171,12 @@ func TestComputeSwapReady_PressIndexSurvivesSupplyStatus(t *testing.T) {
 	}
 }
 
-// TestComputeSwapReady_StaleActiveOrderPointer is the reachable shape the
-// linkage check exists for, and the one an existence-only check misses.
-//
-// Both runtime pointers are populated, so ResolveSwapPair walks no sibling
-// pointer — it hands back exactly what the runtime holds. If ActiveOrderID has
-// gone stale and names an unrelated live order while the evac is correctly
-// linked to a THIRD order, an `evac.SiblingOrderID != nil` test passes and both
-// callers then treat the stale order as the supply half. On the engine side
-// that means ReleaseStagedOrders releasing an order belonging to no swap at
-// this node. The pointer must NAME the resolved supply, not merely exist.
+// TestComputeSwapReady_StaleActiveOrderPointer pins the linkage check on a pair
+// whose both runtime pointers are populated, where ResolveSwapPair walks no
+// sibling pointer: an ActiveOrderID gone stale on an unrelated live order,
+// while the evac is linked to a third, must not read as the supply half, or
+// ReleaseStagedOrders would release an order of no swap at this node. The
+// evac's pointer must name the resolved supply, not merely exist.
 func TestComputeSwapReady_StaleActiveOrderPointer(t *testing.T) {
 	t.Parallel()
 	db, claim, _, aID, bID := seedSwapReadyFixture(t)
@@ -217,13 +197,15 @@ func TestComputeSwapReady_StaleActiveOrderPointer(t *testing.T) {
 	}
 }
 
-// TestComputeSwapReady_PressIndex_EitherLegStaged is the hop A4-iv regression:
-// for two_robot_press_index the evac/supply role labels are resolved
-// POSITIONALLY and are inverted (R1 is the evac, R2 the supply/index), and the
-// legs are fleet-sequenced. So the RELEASE button must appear whenever EITHER
-// leg of the pair is parked at staged — not only the positionally-resolved evac
-// (StagedOrderID). A legitimately-staged index leg sitting in the ActiveOrderID
-// slot must keep its button; under two_robot the same shape reads false.
+// TestComputeSwapReady_PressIndex_EitherLegStaged pins the press-index
+// relaxation: its positional names are inverted (R1 is the evac, R2 the
+// supply) and its legs are fleet-sequenced, so RELEASE shows when either leg
+// is parked, an index leg in the ActiveOrderID slot included; under two_robot
+// the same shape reads false, and with neither leg staged both read false.
+//
+// Scar: in a Hopkinsville hang a press-index pair's index leg sourced late and
+// parked in the active slot while the positional evac was not staged; keyed
+// on the evac alone, swap_ready read false and the leg lost its RELEASE.
 func TestComputeSwapReady_PressIndex_EitherLegStaged(t *testing.T) {
 	t.Parallel()
 	db, claim, runtime, aID, bID := seedSwapReadyFixture(t)
@@ -255,9 +237,9 @@ func TestComputeSwapReady_PressIndex_EitherLegStaged(t *testing.T) {
 	}
 }
 
-// TestComputeSwapReady_OneStagedOneTerminal ensures the relaxation does NOT
-// fire when the non-staged leg has gone terminal (confirmed/failed/cancelled).
-// The cycle is over at that point and the consolidated path shouldn't appear.
+// TestComputeSwapReady_OneStagedOneTerminal pins that a pair whose staged-slot
+// leg has gone terminal (confirmed, failed, cancelled) reads false while the
+// other leg is staged: the cycle is over.
 func TestComputeSwapReady_OneStagedOneTerminal(t *testing.T) {
 	t.Parallel()
 	for _, terminalStatus := range []string{"confirmed", "failed", "cancelled"} {
@@ -305,21 +287,21 @@ func TestComputeSwapReady_MissingRuntimeOrders(t *testing.T) {
 	}
 }
 
-// Plant 2026-05-11 (SNF2 ALN_001): both runtime pointers were nil at release
-// time but the changeover node task still pointed at the evac order, which
-// was at staged in the DB. ComputeSwapReady must fall back to the task's
-// durable OldMaterialReleaseOrderID so the operator gets RELEASE instead of
-// being parked on WAITING FOR OTHER ROBOT with no escape.
+// TestComputeSwapReady_TaskFallbackWhenRuntimePointersNil pins the task rung on
+// the render side: with both runtime pointers nil and the changeover task's
+// OldMaterialReleaseOrderID naming a staged evac, RELEASE shows, so the
+// operator is not parked on WAITING FOR OTHER ROBOT with no escape. The
+// runtime names no node (ProcessNodeID 0), so the staged-legs rung finds
+// nothing and the task answers. ResolveSwapPair's twin tells the story.
 func TestComputeSwapReady_TaskFallbackWhenRuntimePointersNil(t *testing.T) {
 	t.Parallel()
 	db, claim, _, aID, bID := seedSwapReadyFixture(t)
 	testutil.MustNoErr(t, db.UpdateOrderStatus(bID, "staged"), "mark B staged")
-	// The supply leg's status does not gate the button — see
-	// TestComputeSwapReady_SupplyStatusIrrelevant. In the SNF2 incident both
-	// robots were present; only the runtime POINTERS were lost.
+	// The supply leg's status does not gate the button
+	// (TestComputeSwapReady_SupplyStatusIrrelevant): both robots are present,
+	// only the runtime pointers are lost.
 	testutil.MustNoErr(t, db.UpdateOrderStatus(aID, "in_transit"), "mark A in_transit")
-	// Runtime with no tracked orders — simulates handler_bin_picked_up or
-	// other clears that nulled both ActiveOrderID and StagedOrderID.
+	// Runtime with no tracked orders: both pointers cleared.
 	empty := &processes.RuntimeState{}
 	// Node task with OldMaterialReleaseOrderID pointing at the evac (B).
 	// The planner stamps this at order-creation time; it's the durable
@@ -330,8 +312,8 @@ func TestComputeSwapReady_TaskFallbackWhenRuntimePointersNil(t *testing.T) {
 	}
 }
 
-// Symmetric guard: task fallback must still require B at staged. If the
-// task points at the evac but the evac isn't actually parked yet, no release.
+// TestComputeSwapReady_TaskFallbackRequiresStaged pins that the task rung still
+// asks for the evac at staged: a task naming an evac not yet parked reads false.
 func TestComputeSwapReady_TaskFallbackRequiresStaged(t *testing.T) {
 	t.Parallel()
 	db, claim, _, _, bID := seedSwapReadyFixture(t)
@@ -343,20 +325,15 @@ func TestComputeSwapReady_TaskFallbackRequiresStaged(t *testing.T) {
 	}
 }
 
-// Drops are single-leg by construction: changeover_applier.go's
-// applyNodeAction skips LinkOrderSiblings when supplyID is nil, and
-// drops only create the evac order (changeover_planner.go SituationDrop).
-// So the drop's evac order has no sibling pointer, and ComputeSwapReady's
-// order-graph predicate returns false naturally — no per-situation
-// guard needed.
+// TestComputeSwapReady_DropHasNoSibling_ViaTaskPointer pins that a drop reads
+// false through the task rung with no situation check: the changeover applier
+// links no siblings when it creates only the evac (applyNodeAction), so the
+// drop's evac has no sibling pointer and the order graph answers.
 //
-// Plant 2026-05-11 (SNF2 ALN_002): drop on a node whose from-claim
-// inherited SwapMode=two_robot. Pre-refactor ComputeSwapReady would
-// resolve the staged drop order via the task-fallback (or runtime
-// pointers depending on cycle state) and report swap_ready=true,
-// steering the modal to /release-staged which rejected with "no
-// tracked orders to release". Post-refactor: evac.SiblingOrderID==nil
-// short-circuits before the staged check.
+// Scar: at SNF2 ALN_002 a drop on a node whose from-claim inherited two_robot
+// read swap_ready=true while ComputeSwapReady keyed on SwapMode and the task's
+// situation, and the modal's /release-staged then refused it with "no tracked
+// orders to release".
 func TestComputeSwapReady_DropHasNoSibling_ViaTaskPointer(t *testing.T) {
 	t.Parallel()
 	db, claim, _, _, bID := seedSwapReadyFixture(t)
@@ -376,11 +353,10 @@ func TestComputeSwapReady_DropHasNoSibling_ViaTaskPointer(t *testing.T) {
 	}
 }
 
-// Same shape via the runtime-pointer path. Stale runtime state from a
-// prior cycle (or a tool-change staging that touched this node) can
-// leave runtime.StagedOrderID populated when the current task is a
-// drop. The order-graph predicate handles this without needing a
-// Situation check.
+// TestComputeSwapReady_DropHasNoSibling_ViaRuntimePointer is the drop through
+// the runtime pointers: stale state from a prior cycle can leave StagedOrderID
+// set on a drop's node, and the evac's missing sibling still reads false with
+// no situation check.
 func TestComputeSwapReady_DropHasNoSibling_ViaRuntimePointer(t *testing.T) {
 	t.Parallel()
 	db, claim, runtime, aID, bID := seedSwapReadyFixture(t)
@@ -396,14 +372,12 @@ func TestComputeSwapReady_DropHasNoSibling_ViaRuntimePointer(t *testing.T) {
 	}
 }
 
-// Pin the structural failure mode the refactor introduces: a pair that
-// SHOULD have been sibling-linked but wasn't (e.g., LinkOrderSiblings
-// silently failed) reads as not-coordinated. This is the cost of
-// removing the Situation guards — silent linkage failures become
-// operator-visible as WAITING FOR OTHER ROBOT. The three operator-
-// initiated sites that create pairs now return-error on linkage
-// failure to prevent reaching this state. The two event-loop sites
-// stay log-and-continue with a residual risk tracked in SHINGO_TODO.md.
+// TestComputeSwapReady_PairWithoutSiblingPointer pins the cost of keying on
+// the order graph: a pair whose LinkOrderSiblings failed reads as not
+// coordinated, and the operator sees WAITING FOR OTHER ROBOT. The operator
+// doors that create a pair fail on a link failure (operator_stations.go,
+// operator_produce.go); the changeover applier and the sequential backfill log
+// it and continue.
 func TestComputeSwapReady_PairWithoutSiblingPointer(t *testing.T) {
 	t.Parallel()
 	db, claim, runtime, aID, bID := seedSwapReadyFixture(t)
@@ -421,7 +395,8 @@ func TestComputeSwapReady_PairWithoutSiblingPointer(t *testing.T) {
 	}
 }
 
-// Both runtime pointers populated → walk no siblings, return as-is.
+// TestResolveSwapPair_RuntimeBothPresent: with both runtime pointers populated
+// and linked, they are returned as they stand.
 func TestResolveSwapPair_RuntimeBothPresent(t *testing.T) {
 	t.Parallel()
 	db, _, runtime, aID, bID := seedSwapReadyFixture(t)
@@ -437,9 +412,8 @@ func TestResolveSwapPair_RuntimeBothPresent(t *testing.T) {
 	}
 }
 
-// StagedOrderID nil but ActiveOrderID's sibling resolves the evac.
-// Mirrors handler_bin_picked_up clearing StagedOrderID while ActiveOrderID
-// survives.
+// TestResolveSwapPair_RuntimeStagedNilSiblingWalk: with StagedOrderID nil and
+// ActiveOrderID set, ActiveOrderID's sibling resolves the evac.
 func TestResolveSwapPair_RuntimeStagedNilSiblingWalk(t *testing.T) {
 	t.Parallel()
 	db, _, _, aID, bID := seedSwapReadyFixture(t)
@@ -456,11 +430,14 @@ func TestResolveSwapPair_RuntimeStagedNilSiblingWalk(t *testing.T) {
 	}
 }
 
-// Plant 2026-05-11 (SNF2 ALN_001): both runtime pointers nil. Pre-fix
-// resolveSwapPair in engine/operator_stations.go rejected with "no
-// tracked orders to release" while ComputeSwapReady on the HMI happily
-// fell back to task.OldMaterialReleaseOrderID and rendered RELEASE.
-// ResolveSwapPair now uses the same task fallback so both sides agree.
+// TestResolveSwapPair_TaskFallbackWhenRuntimePointersNil pins the task rung on
+// the click side: with both runtime pointers nil, the changeover task's
+// OldMaterialReleaseOrderID is the evac and its sibling the supply.
+//
+// Scar: at SNF2 ALN_001, during a swap cycle, both runtime pointers were nil
+// and the task named a staged evac. The board's resolver fell back to the task
+// and drew RELEASE; the engine's had no task rung and refused every click with
+// "no tracked orders to release".
 func TestResolveSwapPair_TaskFallbackWhenRuntimePointersNil(t *testing.T) {
 	t.Parallel()
 	db, _, _, aID, bID := seedSwapReadyFixture(t)
@@ -479,8 +456,9 @@ func TestResolveSwapPair_TaskFallbackWhenRuntimePointersNil(t *testing.T) {
 	}
 }
 
-// No runtime, no task → "no tracked orders to release". The render-side
-// equivalent: ComputeSwapReady returns false without erroring.
+// TestResolveSwapPair_EmptyRuntimeAndTask: with no runtime pointer and no task
+// it errors ("no tracked orders to release"), where ComputeSwapReady reads
+// false.
 func TestResolveSwapPair_EmptyRuntimeAndTask(t *testing.T) {
 	t.Parallel()
 	db, _, _, _, _ := seedSwapReadyFixture(t)
@@ -490,9 +468,8 @@ func TestResolveSwapPair_EmptyRuntimeAndTask(t *testing.T) {
 	}
 }
 
-// Task fallback hits a drop (single-leg, no sibling). Reject rather
-// than partial-release. The HMI's ComputeSwapReady would have already
-// short-circuited via the sibling check, so this is defense-in-depth.
+// TestResolveSwapPair_TaskFallbackSingleLegRejected: a task rung that lands on
+// a drop (one leg, no sibling) errors rather than releasing half a pair.
 func TestResolveSwapPair_TaskFallbackSingleLegRejected(t *testing.T) {
 	t.Parallel()
 	db, _, _, _, bID := seedSwapReadyFixture(t)

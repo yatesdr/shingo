@@ -12,19 +12,9 @@ import (
 	"shingoedge/store/processes"
 )
 
-// routing_set_test.go — the process ROUTING SET (process_routing_nodes) and the
-// per-process flow-composer gate it is reviewed behind.
-//
-// A new test file, for a new aggregate: nothing else in this package is about
-// which nodes a process may route material through. Where a test needs a set
-// derived from claims it seeds one with runBackfillOnce (routing_seed_test.go).
-
-// TestProcess_FlowComposerEnabled_ReadsBack pins the gate column both ways.
-//
-// A new column is not done until something reads it back and asserts on the
-// value: the write path and the read path are different code, and only the one
-// just written gets tested unless this exists. Off by default — the composer is
-// gated until the engineer has reviewed the derived routing set.
+// TestProcess_FlowComposerEnabled_ReadsBack pins the flow-composer gate column
+// both ways, through Get and List: the write path and the read path are
+// different code. A fresh process starts with the gate off.
 func TestProcess_FlowComposerEnabled_ReadsBack(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -52,8 +42,8 @@ func TestProcess_FlowComposerEnabled_ReadsBack(t *testing.T) {
 		t.Fatal("SetFlowComposerEnabled(true) did not read back — the column was written and never scanned")
 	}
 
-	// The LIST path scans through the same select; a column added to Get and
-	// not to List is the closed_by defect one table over.
+	// The List path scans through the same select; a column added to Get and
+	// not to List would read back on one path.
 	list, err := db.ListProcesses()
 	if err != nil {
 		t.Fatalf("ListProcesses: %v", err)
@@ -233,23 +223,11 @@ func TestRoutingNodes_UpsertListAndEnable(t *testing.T) {
 	}
 }
 
-// TestRoutingNodes_EnablingABackfillIsTheApproval: the switch IS the approval
-// (owner ruling 2026-09-10, Q5).
-//
-// A backfilled row is a name the derivation read out of a live claim and
-// nobody has agreed to. It arrives off. Switching it on is an engineer saying
-// "yes, operators may pick this", and that is a change of AUTHORSHIP, not just
-// of a flag: the row stops being something the machine found and becomes
-// something a person owns. So origin flips to engineer and called_by records
-// who. It used to keep saying backfill, which meant the panel could not tell
-// an approved name from one still waiting except by reading the flag it had
-// just set — and the summary line counted it forever.
-//
-// Switching one OFF does not flip the origin back. Where a name came from is
-// history, and a row an engineer approved and then withdrew is still a row an
-// engineer touched. Nothing restores a backfill origin afterwards, and that
-// is load-bearing: the derive runs at every boot, so rewriting origin there
-// would un-approve every adopted name on every Edge restart.
+// TestRoutingNodes_EnablingABackfillIsTheApproval: switching a backfilled row
+// on is an engineer adopting the name, a change of authorship, so origin
+// becomes engineer and called_by records who. Switching it off again moves the
+// flag and leaves origin engineer: an engineer touched the row. The fixture's
+// backfill row is seeded off so the switch has something to adopt.
 func TestRoutingNodes_EnablingABackfillIsTheApproval(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -293,15 +271,11 @@ func TestRoutingNodes_EnablingABackfillIsTheApproval(t *testing.T) {
 	}
 }
 
-// TestRoutingNodes_ListCountsTheStylesBehindEachName: the row read carries the
-// evidence the panel shows — how many of the process's live styles name this
-// node in THIS role.
-//
-// It is the same predicate the removal warning matches on (routingFieldMatch), for
-// the reason the guard uses it: a node that is a live source may be nobody's
-// destination, and one count over all fields would put "on 10 styles" beside a
-// destination row that no style sends anything to. The derive already reads
-// these claims; this is that read exposed rather than a new one.
+// TestRoutingNodes_ListCountsTheStylesBehindEachName: ListRoutingNodesWithCounts
+// carries how many of the process's live styles name each node in that row's
+// role (domain.CountRoutingStyles, the field-per-role rule the removal warning
+// states in SQL as routingFieldMatch): a node that is a live source may be
+// nobody's destination. The plain ListRoutingNodes counts nothing.
 func TestRoutingNodes_ListCountsTheStylesBehindEachName(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -333,11 +307,8 @@ func TestRoutingNodes_ListCountsTheStylesBehindEachName(t *testing.T) {
 		}
 	}
 
-	// AND THE PLAIN READ COUNTS NOTHING. The count is a correlated
-	// COUNT(DISTINCT) with TRIM() on both sides, which no index can serve, and
-	// it used to run on every station poll, every preview and twice per save
-	// for a number only the Routing panel reads. This half of the test is what
-	// stops it drifting back onto the hot read.
+	// The plain read counts nothing: the composer's fetch and the routing
+	// writes read it, and the count is the Routing panel's alone.
 	plain, err := db.ListRoutingNodes(pid)
 	if err != nil {
 		t.Fatalf("ListRoutingNodes: %v", err)
@@ -377,10 +348,10 @@ func TestRoutingNodes_UpsertRefusals(t *testing.T) {
 	}
 }
 
-// TestRoutingNodes_DeleteNamesTheStylesStillRoutingThroughIt: a routing row goes
-// whatever names it (owner ruling, 2026-10-30: a removal warns, never refuses),
-// and the answer names the live styles whose claims still name it in the
-// matching field, so the engineer knows where to look.
+// TestRoutingNodes_DeleteNamesTheStylesStillRoutingThroughIt: a routing row
+// goes whatever names it (a removal warns and does not refuse), and the answer
+// names the live styles whose claims still name it in the matching field, so
+// the engineer knows where to look.
 func TestRoutingNodes_DeleteNamesTheStylesStillRoutingThroughIt(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -436,10 +407,11 @@ func TestRoutingNodes_DeleteNamesTheStylesStillRoutingThroughIt(t *testing.T) {
 	}
 }
 
-// TestRoutingNodes_DeriveFromClaims pins migration v25 (the one-time routing
-// backfill) on a synthetic process: four fields → three roles, backfill origin,
-// enabled; a name that is a position is derived and then dropped; and a
-// process that already has rows is never re-derived.
+// TestRoutingNodes_DeriveFromClaims pins the retired chain's v25 routing
+// backfill (runBackfillOnce) on a synthetic process: four fields to three
+// roles, backfill origin, enabled; a name that is a position is derived and
+// then dropped; a retired style contributes nothing; and a process that
+// already has rows is not re-derived.
 func TestRoutingNodes_DeriveFromClaims(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -476,10 +448,9 @@ func TestRoutingNodes_DeriveFromClaims(t *testing.T) {
 	if got := routingKeys(rows); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("derived set = %v, want %v (PLN_02 is a position and must drop; OLD_* belong to a retired style)", got, want)
 	}
-	// BACKFILLED AND ENABLED (owner ruling 2026-09-16, reversing Q5): these
-	// names come off LIVE claims, so the press already routes through every
-	// one of them. The ORIGIN still says backfill, because who put the name
-	// there is a fact and is what the picker annotates with.
+	// Backfilled and enabled: these names come off live claims, so the press
+	// already routes through every one. The origin says backfill, which the
+	// picker annotates with.
 	for _, r := range rows {
 		if r.Origin != domain.RoutingOriginBackfill || !r.Enabled {
 			t.Errorf("%s: origin=%q enabled=%v, want backfill and IN the set: a name read off a "+
@@ -487,8 +458,8 @@ func TestRoutingNodes_DeriveFromClaims(t *testing.T) {
 		}
 	}
 
-	// ONCE: a process that has rows is never re-derived, even for a brand-new
-	// claim field — and an adopted row stays adopted.
+	// Once: a process that has rows is not re-derived, even for a new claim
+	// field, and an adopted row stays adopted.
 	if err := db.SetRoutingNodeEnabled(domain.CoreNodeKinds{}, pid, rows[0].ID, true, "eng"); err != nil {
 		t.Fatalf("adopt: %v", err)
 	}
@@ -509,12 +480,14 @@ func TestRoutingNodes_DeriveFromClaims(t *testing.T) {
 	}
 }
 
-// TestPutRoutingNodes_AllOrNothing pins the routing set's one write: the rows
-// it adds or adopts and the rows it takes out land together or not at all. A
-// list refused at its third row (a name that is one of the process's own
-// positions) used to leave its first two written, and a sheet that took a
-// name out before writing the rest left the removal standing when the rest
-// was refused.
+// TestPutRoutingNodes_AllOrNothing pins PutRoutingNodes: the rows it adds or
+// adopts and the rows it takes out land together or not at all. The refused
+// list's last row is one of the process's own positions, after two good rows
+// and with a removal.
+//
+// Scar: a list refused at its third row once left its first two written, and
+// a sheet that took a name out before writing the rest left the removal
+// standing when the rest was refused.
 func TestPutRoutingNodes_AllOrNothing(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

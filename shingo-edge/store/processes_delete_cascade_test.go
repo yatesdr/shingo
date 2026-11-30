@@ -9,16 +9,6 @@ import (
 	"shingoedge/store/stations"
 )
 
-// Deleting a process used to be one statement with the children left to
-// ON DELETE CASCADE — and edge SQLite runs with foreign keys OFF, so that
-// cascade never fired. Every process ever deleted left its styles, nodes and
-// stations behind. The live Springfield edge carried five orphaned styles and an
-// orphaned process_node that SetNodes was still willing to ADOPT by name onto a
-// live station, an hour after the process that made it was deleted.
-//
-// These pin the two halves that matter: what must be gone, and what must NOT be
-// touched on the way past.
-
 // seedProcessWithChildren builds a process carrying one of everything the
 // cascade has an opinion about.
 func seedProcessWithChildren(t *testing.T, db *DB, name string) (processID, styleID, nodeID, stationID int64) {
@@ -69,6 +59,16 @@ func count(t *testing.T, db *DB, q string, args ...any) int {
 	return n
 }
 
+// TestDeleteProcess_RetiresItsChildren: a process delete tombstones the
+// process (its name freed), retires its node (out of ListNodesByProcess, its
+// runtime row gone), retires its style with the reporting point off,
+// tombstones its station and deletes its name-keyed sourcing_state row.
+//
+// Scar: the delete was once one statement leaving the children to ON DELETE
+// CASCADE, which does not fire with foreign keys off, so every deleted process
+// left its styles, nodes and stations behind. At Springfield an orphaned
+// process_node was still adoptable by name onto a live station (SetNodes) an
+// hour after its process was deleted.
 func TestDeleteProcess_RetiresItsChildren(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -87,10 +87,9 @@ func TestDeleteProcess_RetiresItsChildren(t *testing.T) {
 		t.Errorf("the deleted process is still listed: %v %v", procs, err)
 	}
 
-	// THE ONE THAT CAUSED THE INCIDENT. Soft delete rather than hard, because
-	// changeover_node_tasks would CASCADE-destroy its detail — but retired is
-	// what matters here: ListNodesByProcess filters on deleted_at, so the row
-	// can no longer be adopted by core_node_name.
+	// Retired rather than deleted, because changeover history names it;
+	// ListNodesByProcess filters on deleted_at, so the row can no longer be
+	// adopted by core_node_name.
 	if n := count(t, db, `SELECT COUNT(*) FROM process_nodes WHERE id=? AND deleted_at IS NOT NULL`, nid); n != 1 {
 		t.Errorf("process_node not retired")
 	}
@@ -114,8 +113,8 @@ func TestDeleteProcess_RetiresItsChildren(t *testing.T) {
 		t.Errorf("reporting point still enabled — it would keep polling a PLC for a dead style")
 	}
 
-	// The station is a tombstone too: out of the lists, which used to show a
-	// deleted process's station with a blank process.
+	// The station is a tombstone too, out of the lists, where it would show
+	// with a blank process.
 	if n := count(t, db, `SELECT COUNT(*) FROM operator_stations WHERE id=? AND deleted_at IS NOT NULL`, stid); n != 1 {
 		t.Errorf("operator_station not tombstoned")
 	}
@@ -129,12 +128,10 @@ func TestDeleteProcess_RetiresItsChildren(t *testing.T) {
 	}
 }
 
-// The production record is the thing a config action must never be able to
-// reach. Since the 2026-09 UTC move that record is hourly_counts ALONE:
-// daily_counts was dropped because it cached a SUM of these very rows, and the
-// hours are now kept permanently instead of being purged at 90 days. So this
-// assertion carries the whole weight that used to be split across two tables —
-// delete a process and its counting history must still be there.
+// TestDeleteProcess_LeavesTheProductionRecord: hourly_counts, the production
+// record, survives a process delete. A config action should not reach it, and
+// it is the record's one copy: the hours are kept, and no daily table caches
+// their sum.
 func TestDeleteProcess_LeavesTheProductionRecord(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -149,10 +146,9 @@ func TestDeleteProcess_LeavesTheProductionRecord(t *testing.T) {
 	}
 }
 
-// A process delete takes the process's lineside piles with it, active and
-// stranded, in the same transaction. It used to refuse while a pile held parts
-// (ErrProcessHasStock); the brief's U3 deletes that precondition, and the
-// engine sends each deleted pile's level as 0 so Core's mirror loses it too.
+// TestDeleteProcess_DeletesItsPiles: a process delete takes the process's
+// lineside piles with it, active and stranded, in the same transaction, parts
+// in them or not. Engine.RetireNode is what tells Core each pile's level.
 func TestDeleteProcess_DeletesItsPiles(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -174,8 +170,9 @@ func TestDeleteProcess_DeletesItsPiles(t *testing.T) {
 	}
 }
 
-// Deleting something that is already gone is not an error — the handler maps a
-// failure to a 500, and a double-click is not a server fault.
+// TestDeleteProcess_MissingIsNotAnError: deleting a process that is not there
+// is not an error; the handler maps a failure to a 500, and a double-click is
+// not a server fault.
 func TestDeleteProcess_MissingIsNotAnError(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -184,18 +181,13 @@ func TestDeleteProcess_MissingIsNotAnError(t *testing.T) {
 	}
 }
 
-// ── The demand episodes a process delete leaves behind ────────────────────
+// ── The demand episodes and the store's process delete ───────────────────
 //
-// demand_origins_open is Edge's half of the demand grain: one row per OPEN
-// episode, keyed on episode_key, carrying the process NAME in process_id. The
-// other half lives on Core, which is told about an episode by a demand.origin
-// message on the durable outbox — opened once, closed once, both as whole
-// STATE rather than as events.
-//
-// Deleting a process removes its open rows in the delete's own transaction and
-// sends Core NOTHING, so Core's rows stay open with no Edge row left to close
-// them. These pin that as it stands, which is what makes a later change to it
-// visible rather than plausible.
+// demand_origins_open is the Edge's half of the demand grain: one row per open
+// episode, carrying the process name in process_id; Core hears of an episode
+// by a demand.origin message on the outbox. The store's delete removes the
+// process's open rows and sends Core nothing: Engine.DeleteProcess closes the
+// episodes with Core before it calls the delete.
 
 // seedOpenEpisode opens one demand episode for a process NAME, the way the
 // engine's mint path does. Returns the episode key.
@@ -215,11 +207,10 @@ func seedOpenEpisode(t *testing.T, db *DB, processName, payload string, role pro
 	return key
 }
 
-// TestDeleteProcess_DropsOpenEpisodesAndTellsCoreNothing is the characterisation
-// of the delete as it stands: the open rows for this process's name go with the
-// process, another process's episode is untouched, and not one byte reaches the
-// outbox — so Core keeps every one of those episodes open, indefinitely, with
-// nothing left on Edge that could ever close them.
+// TestDeleteProcess_DropsOpenEpisodesAndTellsCoreNothing: the store's delete
+// takes the open rows for this process's name, leaves another process's
+// episode alone, and writes nothing to the outbox. A direct call therefore
+// leaves Core's episodes open; the close is Engine.DeleteProcess's.
 func TestDeleteProcess_DropsOpenEpisodesAndTellsCoreNothing(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -249,17 +240,16 @@ func TestDeleteProcess_DropsOpenEpisodesAndTellsCoreNothing(t *testing.T) {
 		t.Errorf("another process's episode was taken with it: %d rows left, want 1", n)
 	}
 
-	// THE PIN THAT MATTERS. Deleting a process is silent: no demand.origin
-	// close, no message of any kind. Core's rows for those two episodes stay
-	// open until its own childless pass sweeps them under a reason nobody asked
-	// for, and the Edge rows that could have closed them are already gone.
+	// The store's delete is silent: no demand.origin close, no message of any
+	// kind.
 	if n := count(t, db, `SELECT COUNT(*) FROM outbox`); n != 0 {
 		t.Errorf("the delete enqueued %d outbox message(s); today it sends Core nothing", n)
 	}
 }
 
-// Deleting an already-deleted process is not an error and must stay silent: a
-// double-click is not a reason to send Core anything.
+// TestDeleteProcess_MissingSendsNothing: deleting a process that is not there
+// is not an error and writes nothing to the outbox; a double-click is not a
+// reason to send Core anything.
 func TestDeleteProcess_MissingSendsNothing(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

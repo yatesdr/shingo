@@ -14,26 +14,8 @@ import (
 	"shingoedge/store/processes"
 )
 
-// claim_capacity_test.go — a claim's UOP capacity is Core's number, read from
-// the payload catalog, not a copy kept on the claim row.
-//
-// THE DRIFT THIS EXISTS FOR. `style_node_claims.uop_capacity` was filled from
-// the catalog once, by the admin editor, at save time, and nothing re-copied
-// it. When Core's capacity moved, the claim kept the old number until somebody
-// happened to re-save the style. At Hopkinsville that had already happened to
-// the style that was RUNNING: its two produce positions carried 10560 where
-// the catalog said 2500 — a bin that physically holds 2500 rendered as 24%
-// full forever, never stamped the "bin is full" demand edge, and recorded
-// every operator swap as discretionary.
-//
-// THE DRIFT IS IN THE FIXTURE, which is why the pins below are a census of a
-// whole plant rather than a hand-made stale pair: plant A carries that pull's
-// two drifted rows and its twenty-three current ones, so resolution has to
-// answer 2500 on exactly those two and leave every other one alone. The codes
-// are the fixture's invented ones — the plant's are not in the repo.
-
-// capacityCensus is one plant's claims as capacity now resolves them, against
-// the number the claim row still stores.
+// capacityCensus is one plant fixture's claims as capacity resolves them,
+// against the number the fixture's claim row stores.
 type capacityCensus struct {
 	agree  int // resolved == the stored copy — the copy was not stale
 	differ []string
@@ -45,8 +27,8 @@ func capacityCensusOf(t *testing.T, plant string) capacityCensus {
 	f := readPlantFixture(t, plant)
 	loadPlantFixture(t, db, f)
 
-	// The copy the claim row used to store (Edge v60 dropped the column), off
-	// the fixture's rows.
+	// The copy the claim row stored before Edge v60 dropped the column, off the
+	// fixture's rows.
 	stored := map[int64]int{}
 	for _, row := range f.StyleNodeClaims {
 		stored[fixtureInt(row["id"])] = int(fixtureInt(row["uop_capacity"]))
@@ -69,12 +51,18 @@ func capacityCensusOf(t *testing.T, plant string) capacityCensus {
 	return c
 }
 
-// TestClaimCapacity_ResolvesFromCatalogNotTheStoredCopy is the finding, pinned.
+// TestClaimCapacity_ResolvesFromCatalogNotTheStoredCopy pins that a claim's
+// UOP capacity is the payload catalog's number, not the copy the claim row
+// stored. It is a census of two plant fixtures, not a hand-made stale pair:
+// plant A carries two drifted rows (style 10's two produce positions, 10560
+// against the catalog's 2500) among 23 current ones, and plant B none, so
+// resolution has to move exactly those two. The part codes are invented.
 //
-// Plant A: exactly two live claims resolve to something other than what they
-// store, they are style 10's two produce positions, and the number they
-// resolve to is the catalog's 2500. Plant B: none — every copy there was
-// current, and resolution must not move a single one of them.
+// Scar: the claim row once kept the capacity, copied from the catalog at save
+// and not re-copied. At Hopkinsville a running style's two produce claims
+// stored 10560 where the catalog said 2500, so the bin rendered about a quarter
+// full, did not stamp the "bin is full" demand edge, and recorded every
+// operator swap as discretionary.
 func TestClaimCapacity_ResolvesFromCatalogNotTheStoredCopy(t *testing.T) {
 	a := capacityCensusOf(t, "a")
 	want := []string{
@@ -97,10 +85,8 @@ func TestClaimCapacity_ResolvesFromCatalogNotTheStoredCopy(t *testing.T) {
 	}
 }
 
-// TestClaimCapacity_FreshCellResolvesWithoutAPriorClaim — a cell composed with
-// no prior claim to copy from still gets its payload's capacity. Under the old
-// scheme the number came off the prior row, so a first save wrote 0 unless the
-// editor happened to fill it in.
+// TestClaimCapacity_FreshCellResolvesWithoutAPriorClaim: a cell composed with
+// no prior claim to copy from still gets its payload's catalog capacity.
 func TestClaimCapacity_FreshCellResolvesWithoutAPriorClaim(t *testing.T) {
 	db := testDB(t)
 	seedCapacityProcess(t, db)
@@ -134,11 +120,10 @@ func TestClaimCapacity_FreshCellResolvesWithoutAPriorClaim(t *testing.T) {
 	}
 }
 
-// TestClaimCapacity_UnknownPayloadResolvesToZero — a payload the catalog does
-// not know resolves to 0. Not to a guess, and not to whatever the dead column
-// happens to hold: 0 is what every reader already treats as "no capacity
-// known" (evaluateProduceLevel skips the node, the board prints no
-// denominator), and a guessed number would silently drive a demand edge.
+// TestClaimCapacity_UnknownPayloadResolvesToZero: a payload the catalog does
+// not know resolves to 0, not to a guess. 0 reads as "no capacity known"
+// (evaluateProduceLevel finds no capacity level from it), where a guessed
+// number would drive a demand edge.
 func TestClaimCapacity_UnknownPayloadResolvesToZero(t *testing.T) {
 	db := testDB(t)
 	seedCapacityProcess(t, db)
@@ -167,7 +152,7 @@ func TestClaimCapacity_UnknownPayloadResolvesToZero(t *testing.T) {
 	}
 }
 
-// TestClaimPiecesPerCycle_ResolvesFromTheCatalogManifest — a claim's pieces per
+// TestClaimPiecesPerCycle_ResolvesFromTheCatalogManifest: a claim's pieces per
 // cycle is its part's one manifest line's ratio, read from the catalog copy on
 // the claim read (every claim read shares claimSelect, the tick's included).
 // Anything but exactly one line is 1: a kit keeps one per stroke, and a part
@@ -220,11 +205,11 @@ func TestClaimPiecesPerCycle_ResolvesFromTheCatalogManifest(t *testing.T) {
 	}
 }
 
-// TestClaimPiecesPerCycle_AgreesWithTheCountExamples — the claim read's SQL
+// TestClaimPiecesPerCycle_AgreesWithTheCountExamples: the claim read's SQL
 // copy of the ratio rule (capacity.PiecesPerCycleSQL, which cannot call Go)
 // answers protocol.UOPRatio for every worked example of
 // protocol/testdata/count-examples.json, the file the Go and browser copies
-// are pinned by.
+// are checked against.
 func TestClaimPiecesPerCycle_AgreesWithTheCountExamples(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "protocol", "testdata", "count-examples.json"))
 	if err != nil {

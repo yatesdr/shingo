@@ -11,10 +11,6 @@ import (
 	"shingoedge/store/processes"
 )
 
-// keep_staged_spots_test.go — the dedicated-spot check at the store's doors
-// (processes.CheckKeepStagedSpots). The composer's door, where a spot moves
-// between cells in one save, is pinned in engine/.
-
 // spotClaim is a two_robot claim at line, staging at staging, keeping a spare
 // there when keep is set (the same node as both).
 func spotClaim(styleID int64, line, staging string, keep bool) processes.NodeClaimInput {
@@ -41,9 +37,12 @@ func wantSpotRefusal(t *testing.T, err error, mustName ...string) {
 	}
 }
 
-// TestKeepStagedSpot_RefusedInBothSaveOrders: whichever claim is saved second
-// meets the check — a claim naming a node that is already a kept spot, and a
-// claim naming as its keep-staged node a node another claim already names.
+// TestKeepStagedSpot_RefusedInBothSaveOrders: the dedicated-spot check at the
+// store's doors (processes.CheckKeepStagedSpots) meets whichever claim is
+// saved second: one naming a node that is already a kept spot, and one keeping
+// a spare on a node another claim already names. The composer's door, where a
+// spot moves between cells in one save, is engine
+// TestSaveFlow_KeptSpotMovedBetweenCellsInOneSave's.
 func TestKeepStagedSpot_RefusedInBothSaveOrders(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -75,8 +74,9 @@ func TestKeepStagedSpot_RefusedInBothSaveOrders(t *testing.T) {
 }
 
 // TestKeepStagedSpot_LinePositionAcrossStylesIsRefused: another style of the
-// same process may reuse a kept spot as staging (the clone pin), but not as a
-// line position.
+// same process may reuse a kept spot as staging
+// (TestCloneStyle_LeavesWithheldConfigurationBehind), but not as a line
+// position.
 func TestKeepStagedSpot_LinePositionAcrossStylesIsRefused(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -119,11 +119,10 @@ func TestKeepStagedSpot_MovingABusySpotIsRefused(t *testing.T) {
 }
 
 // TestKeepStagedSpot_ANodeOfItsOwn: the keep-staged node is the claim's inbound
-// staging (owner, 2026-11-28: keep staged is a switch on it;
-// claimrules.KeptSpotRefused). A spot of its own beside the inbound staging is
-// refused on keep_staged_node; it used to save. On the inbound staging, the
-// claim's own routes may not name it, and a second claim in the style may not
-// keep a spare on it too.
+// staging, keep staged being a switch on it (claimrules.KeptSpotRefused). A
+// spot of its own beside the inbound staging is refused on keep_staged_node.
+// On the inbound staging, the claim's own routes may not name it, and a second
+// claim in the style may not keep a spare on it too.
 func TestKeepStagedSpot_ANodeOfItsOwn(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)

@@ -111,10 +111,12 @@ func TestEdgeMigrations_Shape(t *testing.T) {
 // TestRunVersioned_AFailedReRunKeepsTheVersionRecorded pins the runner's
 // self-heal on SQLite: a version recorded as applied whose post-condition then
 // fails is re-run, and a re-run that fails leaves the version recorded, since
-// the stale row is deleted inside the re-run's transaction (migrate.Run). It
-// used to be deleted in a statement of its own first, so a failed re-run left
-// the version unrecorded. Core runs the same runner on Postgres
+// the stale row is deleted inside the re-run's transaction (migrate.Run). Core
+// runs the same runner on Postgres
 // (TestMigrate_AFailedReRunKeepsTheVersionRecorded).
+//
+// Scar: the stale row was deleted in a statement of its own first, so a failed
+// re-run left an applied version unrecorded.
 func TestRunVersioned_AFailedReRunKeepsTheVersionRecorded(t *testing.T) {
 	t.Parallel()
 	db, err := Open(filepath.Join(t.TempDir(), "rerun.db"))

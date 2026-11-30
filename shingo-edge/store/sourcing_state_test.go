@@ -188,9 +188,10 @@ func TestSourcingState_SnapshotWritesOnlyDifferences(t *testing.T) {
 	}
 }
 
-// D2.5 · the absent fact is cached with the verdict, and a snapshot whose only
-// change is it rewrites the row. Nothing on the Edge reads it since the dry
-// source guard went (a request into a dry source queues); the column stays.
+// TestSourcingState_AbsentIsCachedThroughASnapshot pins that the absent fact is
+// cached with the verdict, and a snapshot whose only change is it rewrites the
+// row. Nothing on the Edge reads it (a request into a dry source queues); the
+// column stays.
 func TestSourcingState_AbsentIsCachedThroughASnapshot(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)

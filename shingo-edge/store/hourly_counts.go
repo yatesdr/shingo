@@ -1,8 +1,6 @@
 package store
 
-// Phase 5b delegate file: hourly_counts CRUD now lives in
-// store/counters/. This file preserves the *store.DB method surface so
-// external callers do not need to change.
+// hourly_counts.go: the *DB doors onto store/counters' hourly_counts queries.
 
 import "shingoedge/store/counters"
 

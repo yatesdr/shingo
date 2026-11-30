@@ -56,6 +56,8 @@ func binReturnRank(state string) int {
 //     reason).
 //
 // An unknown incoming state never supersedes anything.
+// PIN: TestBinReturnSupersedes
+// PIN: TestUpsertBinReturn_OutOfOrderArrivalKeepsTheFinalState
 func BinReturnSupersedes(stored, incoming string) bool {
 	in := binReturnRank(incoming)
 	return in > 0 && in >= binReturnRank(stored)

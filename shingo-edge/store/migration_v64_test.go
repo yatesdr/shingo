@@ -58,7 +58,7 @@ func v64Dump(t *testing.T, raw *sql.DB, table, where string) string {
 }
 
 // TestV64_TheSweepLeavesNoOrphanAndNoHistoryMoves pins the one-time sweep on a
-// fixture of both plants' shapes (synthetic names): after v64,
+// fixture of each orphan shape it handles (synthetic names): after v64,
 // foreign_key_check reads 0; every history table holds the rows it held,
 // unchanged; a live process's rows are untouched; and what the sweep did to
 // the orphans is what v64's comment says: config of gone parents deleted, the
@@ -91,9 +91,9 @@ func TestV64_TheSweepLeavesNoOrphanAndNoHistoryMoves(t *testing.T) {
 		`INSERT INTO process_payloads (process_id, payload_code) VALUES (2, 'SYN-PART')`,
 		// A runtime row of the live line pointing at a claim that is gone.
 		`INSERT INTO process_node_runtime_states (process_node_id, active_claim_id) VALUES (30, 55)`,
-		// A process deleted before its delete retired anything (one plant's
-		// staging-spot ghost): its screen, a live node on it with a runtime
-		// row, a live style with a live claim, a deleted style with live claims.
+		// A process deleted before its delete retired anything: its screen, a
+		// live node on it with a runtime row, a live style with a live claim, a
+		// deleted style with live claims.
 		`INSERT INTO operator_stations (id, process_id, code, name) VALUES (9, 14, 'test', 'SYN-TEST-SCREEN')`,
 		`INSERT INTO process_nodes (id, process_id, operator_station_id, core_node_name, code, name)
 			VALUES (65, 14, 9, 'SYN-SLN-01', 'sln', 'SYN-SLN-01')`,
@@ -102,8 +102,8 @@ func TestV64_TheSweepLeavesNoOrphanAndNoHistoryMoves(t *testing.T) {
 		`INSERT INTO style_node_claims (id, style_id, core_node_name, swap_mode) VALUES (68, 62, 'SYN-SLN-01', 'simple')`,
 		`INSERT INTO styles (id, process_id, name, deleted_at) VALUES (137, 22, 'SYN-OLD', datetime('now'))`,
 		`INSERT INTO style_node_claims (id, style_id, core_node_name, swap_mode) VALUES (81, 137, 'SYN-ULN-02', 'simple')`,
-		// A process deleted through the engine (the other plant's): retired
-		// nodes still pointing at the screen the delete removed.
+		// A process deleted through the engine: retired nodes still pointing
+		// at the screen the delete removed.
 		`INSERT INTO process_nodes (id, process_id, operator_station_id, core_node_name, code, name, deleted_at)
 			VALUES (108, 22, 24, 'SYN-ULN-02', 'uln', 'SYN-ULN-02', datetime('now'))`,
 		// Claims of a style that is gone: one a changeover names, one nothing names.
@@ -226,10 +226,10 @@ func TestV64_TheSweepLeavesNoOrphanAndNoHistoryMoves(t *testing.T) {
 	}
 }
 
-// TestV64_DownLeavesWhatV63Runs pins v64's way back: a process and a screen
-// deleted through their doors are tombstones at v64; `migrate down 64` deletes
-// both rows, as the release before deleted them, drops both columns and leaves
-// the file at v63; this build's start puts the columns back.
+// TestV64_DownLeavesWhatV63Runs pins v64's way back: a process deleted through
+// its door is a tombstone at v64; `migrate down 64` deletes the row, as the
+// release before deleted it, keeps a live process, drops both columns and
+// leaves the file at v63; this build's start takes it to v64 again.
 func TestV64_DownLeavesWhatV63Runs(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "v64down.db")

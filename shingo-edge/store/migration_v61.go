@@ -11,17 +11,13 @@ import (
 // order whose status is Core's word writes it with its order.cancel, and Core's
 // word ends the row and clears it. Every existing row gets '': no cancel asked.
 //
-// It was numbered v60 on the branch that wrote it, in the chain this tree
-// retired; above main's v60 it is v61. Guarded by the column, so a file that
-// branch's build migrated, which records 60 and already has the column, gets
-// main's v60 re-run by v60's Verify and v61 recorded with nothing added. Both
-// starts are pinned by TestV61_AFileAtMainsV60ReachesV61WithItsRows
-// (internal/schemadump).
-//
-// Its down step (`shingoedge migrate down 61`, v61Down) drops the column, and
-// with it the cancel marks on orders still waiting for Core's answer: the
-// release before it starts on what that leaves, every other row as it was
-// (TestV61_DownLeavesWhatMainsV60Runs).
+// v61Up is guarded by the column: a file migrated by the branch build that
+// numbered this migration v60 records 60 and already has the column, so v60's
+// Verify re-runs this tree's v60 on it and v61 records with nothing added. Its
+// down step (v61Down) drops the column, and with it the cancel marks of orders
+// still waiting for Core's answer; the release before it runs on the rest.
+// PIN: TestV61_AFileAtMainsV60ReachesV61WithItsRows
+// PIN: TestV61_DownLeavesWhatMainsV60Runs
 
 // v61HasColumn counts orders.cancel_intent: 1 once v61 has run.
 const v61HasColumn = `SELECT COUNT(*) FROM pragma_table_info('orders') WHERE name = 'cancel_intent'`

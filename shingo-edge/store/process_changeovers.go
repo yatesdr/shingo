@@ -1,17 +1,5 @@
 package store
 
-// Phase 5b delegate file: process_changeover CRUD lives in
-// store/processes/. (Phase 6.0c folded the changeovers/ sub-package
-// into processes/ — changeovers transition processes between styles.)
-// This file preserves the *store.DB method surface so external callers
-// do not need to change.
-//
-// Creating a changeover is not here: it runs as a single transaction
-// that also updates the processes table (sets target_style_id) and
-// inserts into process_nodes / process_node_runtime_states, so it lives
-// in ChangeoverService.Create (shingoedge/service/changeover_service.go)
-// rather than threading *sql.Tx through several files.
-
 import (
 	"fmt"
 
@@ -19,10 +7,9 @@ import (
 	"shingoedge/store/processes"
 )
 
-// CreateChangeover body lives in
-// shingoedge/service/changeover_service.go::ChangeoverService.Create
-// (Phase 6.4a). The CRUD methods below remain as outer-shim delegates
-// over the processes/ sub-package functions.
+// Creating a changeover is service ChangeoverService.Create's: one transaction
+// that also sets the process's target style and writes its station and node
+// tasks.
 
 // ListProcessChangeovers returns every process_changeover for a
 // process, newest first.
@@ -36,22 +23,23 @@ func (db *DB) ListRecentProcessChangeovers(processID int64, limit int) ([]proces
 	return processes.ListRecentChangeovers(db.DB, processID, limit)
 }
 
-// GetActiveProcessChangeover returns the active (non-completed,
-// non-cancelled) changeover for a process, if any.
+// GetActiveProcessChangeover returns a process's newest changeover that is
+// neither completed nor cancelled, or sql.ErrNoRows when none is open
+// (processes.GetActiveChangeover).
 func (db *DB) GetActiveProcessChangeover(processID int64) (*processes.Changeover, error) {
 	return processes.GetActiveChangeover(db.DB, processID)
 }
 
-// GetProcessChangeoverByID returns one changeover, or nil when the row
-// is gone. The demand reconciler asks by id, because "did THIS
-// changeover end, and how" is not the same question as "is this process
-// mid-changeover".
+// GetProcessChangeoverByID returns one changeover, or nil when the row is gone
+// (processes.GetChangeoverByID).
 func (db *DB) GetProcessChangeoverByID(id int64) (*processes.Changeover, error) {
 	return processes.GetChangeoverByID(db.DB, id)
 }
 
-// UpdateProcessChangeoverState changes the state on a
-// process_changeover.
+// UpdateProcessChangeoverState changes a changeover's state, leaving
+// triggered_by as stored; a row that has ended is not written
+// (processes.UpdateChangeoverStateWithTrigger).
+// PIN: TestUpdateChangeoverState_AnEndedRowStaysEnded
 func (db *DB) UpdateProcessChangeoverState(id int64, state domain.ChangeoverState) error {
 	return processes.UpdateChangeoverState(db.DB, id, state)
 }
@@ -136,7 +124,7 @@ func (db *DB) FindChangeoverNodeTaskByOrderID(orderID int64) (*processes.NodeTas
 }
 
 // GetChangeoverNodeTaskByEvacOrderID returns the node task that
-// references orderID via OldMaterialReleaseOrderID (evac leg only).
+// references orderID via OldMaterialReleaseOrderID (the evac leg).
 // See processes.GetChangeoverNodeTaskByEvacOrderID.
 func (db *DB) GetChangeoverNodeTaskByEvacOrderID(orderID int64) (*processes.NodeTask, error) {
 	return processes.GetChangeoverNodeTaskByEvacOrderID(db.DB, orderID)
@@ -159,13 +147,15 @@ func (db *DB) LinkChangeoverNodeOrders(id int64, nextOrderID, oldOrderID *int64)
 	return processes.LinkChangeoverNodeOrders(db.DB, id, nextOrderID, oldOrderID)
 }
 
-// ListChangeoverParticipants returns the participant set for a changeover
-// (with the legacy derive-from-tasks fallback).
+// ListChangeoverParticipants returns the participant set for a changeover,
+// derived from its tasks when it predates the participant table
+// (processes.ListChangeoverParticipants).
 func (db *DB) ListChangeoverParticipants(changeoverID int64) ([]domain.Participant, error) {
 	return processes.ListChangeoverParticipants(db.DB, changeoverID)
 }
 
-// IsChangeoverParticipant is the hot-path point query behind intake gating.
+// IsChangeoverParticipant reports whether a core node takes part in the
+// process's open changeover, and its role (processes.IsChangeoverParticipant).
 func (db *DB) IsChangeoverParticipant(processID int64, coreNodeName string) (bool, string, error) {
 	return processes.IsChangeoverParticipant(db.DB, processID, coreNodeName)
 }

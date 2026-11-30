@@ -1,9 +1,5 @@
 package store
 
-// Phase 5b delegate file: order CRUD now lives in store/orders/.
-// This file preserves the *store.DB method surface so external callers
-// do not need to change.
-
 import (
 	"time"
 
@@ -27,13 +23,15 @@ func (db *DB) ListOrdersPage(q orders.PageQuery) ([]orders.Order, int, error) {
 	return orders.ListPage(db.DB, q)
 }
 
-// ListActiveOrders returns every non-terminal order, newest first.
+// ListActiveOrders returns the orders the operator's orders screen shows,
+// newest first: live ones whatever their age, confirmed and failed for 7 days
+// (orders.ListActive). ListActiveOrdersStrict is the non-terminal set.
 func (db *DB) ListActiveOrders() ([]orders.Order, error) {
 	return orders.ListActive(db.DB)
 }
 
-// ListActiveOrdersStrict returns only non-terminal orders — the same
-// predicate Core uses for its "Active" tab (no recent-history inclusion).
+// ListActiveOrdersStrict returns the non-terminal orders, the predicate
+// Core's active list uses, with no recent history (orders.ListActiveStrict).
 func (db *DB) ListActiveOrdersStrict() ([]orders.Order, error) {
 	return orders.ListActiveStrict(db.DB)
 }
@@ -49,7 +47,8 @@ func (db *DB) CountActiveOrders() int {
 	return orders.CountActive(db.DB)
 }
 
-// ListActiveOrdersByProcess returns non-terminal orders for one process.
+// ListActiveOrdersByProcess returns one process's orders under
+// ListActiveOrders' window (orders.ListActiveByProcess).
 func (db *DB) ListActiveOrdersByProcess(processID int64) ([]orders.Order, error) {
 	return orders.ListActiveByProcess(db.DB, processID)
 }
@@ -110,8 +109,8 @@ func (db *DB) UpdateOrderDeliveryNode(id int64, deliveryNode string) error {
 	return orders.UpdateDeliveryNode(db.DB, id, deliveryNode)
 }
 
-// UpdateOrderStepsJSON stores the per-order steps document used by the
-// scenesync runtime.
+// UpdateOrderStepsJSON stores an order's steps document
+// (orders.UpdateStepsJSON). Tests seed steps with it; no product code calls it.
 func (db *DB) UpdateOrderStepsJSON(id int64, stepsJSON string) error {
 	return orders.UpdateStepsJSON(db.DB, id, stepsJSON)
 }
@@ -126,18 +125,15 @@ func (db *DB) GetOrderStepsJSON(id int64) (string, error) {
 	return orders.GetStepsJSON(db.DB, id)
 }
 
-// UpdateOrderBinID sets (or clears) the bin_id snapshot on an order.
-// PLC tick attribution at consume/produce time reads the active
-// order's BinID for delta envelope routing. Captured from the
-// OrderDelivered envelope.
+// UpdateOrderBinID sets (or, with nil, clears) an order's Core bin id
+// (orders.UpdateBinID).
 func (db *DB) UpdateOrderBinID(id int64, binID *int64) error {
 	return orders.UpdateBinID(db.DB, id, binID)
 }
 
-// MarkOrderDeparted stamps the instant a leg stopped being its cell's business
-// and reports whether the stamp landed. Stamp-once: a replayed BinPickedUp
-// (Core re-fires every FINISHED block after a restart) returns changed=false
-// and writes nothing. See orders.MarkDeparted.
+// MarkOrderDeparted stamps, once, the instant a leg stopped being its cell's
+// business and reports whether the stamp landed: a replayed BinPickedUp
+// returns changed=false and writes nothing (orders.MarkDeparted).
 func (db *DB) MarkOrderDeparted(id int64, at time.Time) (bool, error) {
 	return orders.MarkDeparted(db.DB, id, at)
 }
@@ -196,7 +192,8 @@ func (db *DB) LatestOrderHistoryTimesForStatus(orderIDs []int64, status string) 
 	return orders.LatestHistoryTimesForStatus(db.DB, orderIDs, status)
 }
 
-// LatestOrderHistoryDetailsForStatus: see orders.LatestHistoryDetailsForStatus.
+// LatestOrderHistoryDetailsForStatus returns each order's newest history
+// detail into status (orders.LatestHistoryDetailsForStatus).
 func (db *DB) LatestOrderHistoryDetailsForStatus(orderIDs []int64, status string) (map[int64]string, error) {
 	return orders.LatestHistoryDetailsForStatus(db.DB, orderIDs, status)
 }
@@ -226,10 +223,8 @@ func (db *DB) ListActiveOrdersByProcessNode(processNodeID int64) ([]orders.Order
 }
 
 // ListDeliveredRetrieveByDeliveryNode returns delivered retrieve orders matching
-// retrieveEmpty whose delivery_node is the given core node name, regardless of
-// which process_node row tracks them. The loader/unloader confirm-on-action
-// paths use it so a shared loader/unloader's side-cycle order is found even when
-// it's staged against a sibling process_node. See the orders-package docstring.
+// retrieveEmpty whose delivery_node is the given Core node, whichever
+// process_node row tracks them (orders.ListDeliveredRetrieveByDeliveryNode).
 func (db *DB) ListDeliveredRetrieveByDeliveryNode(deliveryNode string, retrieveEmpty bool) ([]orders.Order, error) {
 	return orders.ListDeliveredRetrieveByDeliveryNode(db.DB, deliveryNode, retrieveEmpty)
 }
@@ -241,19 +236,16 @@ func (db *DB) LiveOrderPlacing(nodes ...string) (map[string]orders.Placing, erro
 }
 
 // ListActiveOrdersByDeliveryNodeSet returns non-terminal orders whose
-// delivery_node is in the given set, in one query. The multi-window reservation
-// seam counts a loader's in-flight empties across its whole delivery cluster with
-// this — one snapshot, not N per-node snapshots that would reopen the count→fire
-// race between reads.
+// delivery_node is in the given set, in one query, so a count across a
+// loader's windows reads one snapshot (orders.ListActiveByDeliveryNodeSet).
 func (db *DB) ListActiveOrdersByDeliveryNodeSet(deliveryNodes []string) ([]orders.Order, error) {
 	return orders.ListActiveByDeliveryNodeSet(db.DB, deliveryNodes)
 }
 
-// ListActiveOrdersByProcessNodeOrSource returns non-terminal orders that
-// are either tracked at the given process node OR source from the given
-// source node name. The station service uses this so a manual_swap
-// loader sees demand for orders sourcing from its bin even when those
-// orders are tracked at a different (consumer) node.
+// ListActiveOrdersByProcessNodeOrSource returns non-terminal orders tracked at
+// the process node or sourcing from sourceNodeName, so Engine.outboundMoveInFlight
+// sees a move off a shared loader's slot tracked against a sibling process_node
+// row (orders.ListActiveByProcessNodeOrSource).
 func (db *DB) ListActiveOrdersByProcessNodeOrSource(processNodeID int64, sourceNodeName string) ([]orders.Order, error) {
 	return orders.ListActiveByProcessNodeOrSource(db.DB, processNodeID, sourceNodeName)
 }
@@ -280,10 +272,12 @@ func (db *DB) SetOrderReleaseHeld(id int64, sentence string) error {
 	return orders.SetReleaseHeld(db.DB, id, sentence)
 }
 
-// ListReleaseIntentNodes: see orders.ListReleaseIntentNodes.
+// ListReleaseIntentNodes returns the process nodes holding an unsent release
+// intent (orders.ListReleaseIntentNodes).
 func (db *DB) ListReleaseIntentNodes() ([]int64, error) { return orders.ListReleaseIntentNodes(db.DB) }
 
-// ListReleaseIntentOrders: see orders.ListReleaseIntentOrders.
+// ListReleaseIntentOrders returns the live orders at a process node that hold
+// a release intent (orders.ListReleaseIntentOrders).
 func (db *DB) ListReleaseIntentOrders(nodeID int64) ([]int64, error) {
 	return orders.ListReleaseIntentOrders(db.DB, nodeID)
 }

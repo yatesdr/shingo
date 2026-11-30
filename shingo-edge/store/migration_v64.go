@@ -8,52 +8,16 @@ import (
 	"shingo/protocol/migrate"
 )
 
-// Migration 64: deleted processes and stations are tombstoned, and the one-time
-// orphan sweep (brief M, eighth answers, section 3; owner: "i just include the
-// sweep now").
-//
-// THE COLUMNS. processes.deleted_at and operator_stations.deleted_at. The
-// process door (processes.Delete) and the station door (stations.Delete) set
-// them instead of deleting the row, and free what the row held that a live row
-// may want (the process's UNIQUE name, its counter tag; the station's code and
-// loader): the history that names a deleted process or station keeps a parent
-// to read. List and ListByProcess leave tombstones out; Get reads them, as
-// GetStyle reads a deleted style.
-//
-// THE SWEEP. The Edge runs SQLite with foreign keys off, so every parent
-// deleted before this left its children (2026-11-29: SPR 1,585 foreign-key
-// rows, HOP 113). The sweep runs once, in v64's transaction, in this order:
-//
-//  1. Config whose parent is gone, deleted: claims of a gone style no
-//     changeover task names (the July runbook's R1, narrowed: R1 deleted
-//     every one, and its R4/R5 then nulled the tasks' pointers, which is a
-//     write to history), runtime rows of gone nodes (R2), runtime pointers to
-//     gone claims (R3), and the routing and payload rows of gone processes.
-//  2. A position's pointer to a gone station, cleared (its declared SET
-//     NULL).
-//  3. The live children of gone processes, retired as their own doors
-//     retire them: styles (and their reporting points), their claims and the
-//     claims of gone styles that changeover history names, nodes (and their
-//     runtime rows), and stations.
-//  4. A tombstone for every parent a kept row still names: claims (style from
-//     the changeover that names them), process nodes and stations (process
-//     from the changeover that names them, else one placeholder process),
-//     styles, then processes. Each is inserted deleted or retired, never
-//     live: the runbook's T2 inserted a process with no deleted_at, which
-//     every list reads as live.
-//
-// HISTORY IS NOT WRITTEN: orders, order_history, process_changeovers,
-// changeover_node_tasks, changeover_station_tasks, changeover_participants,
-// hourly_counts, hourly_counts_local_legacy and counter_snapshots are kept on
-// purpose (schema comments), and no statement here writes one. Lineside piles
-// are not touched either: a pile at a node the sweep retires is a level Core
-// mirrors, and a migration cannot send its 0 (the plants held none on
-// 2026-11-29). Pinned by TestV64_TheSweepLeavesNoOrphanAndNoHistoryMoves.
-//
-// Its down step (`shingoedge migrate down 64`, v64Down) hard-deletes every
-// tombstoned process and station, as the release before deleted them, and
-// drops both columns (TestV64_DownLeavesWhatV63Runs). The sweep's deletes are
-// not put back: they were rows no reader could reach.
+// Migration 64: deleted processes and stations are tombstoned, and a one-time
+// sweep (v64Sweep) clears the orphans that every parent delete left while the
+// Edge's foreign keys are off (Open). processes.deleted_at and
+// operator_stations.deleted_at: the process and station doors
+// (processes.Delete, stations.Delete) set them instead of deleting the row,
+// so history that names one keeps a parent to read; lists leave a tombstone
+// out and a read by id sees it. Its down step (v64Down) hard-deletes every
+// tombstone, as the release before deleted the rows, and drops both columns;
+// the sweep's deletes, rows no reader could reach, are not put back.
+// PIN: TestV64_DownLeavesWhatV63Runs
 
 // v64Columns is each table v64 adds deleted_at to.
 var v64Columns = []string{"processes", "operator_stations"}
@@ -72,8 +36,8 @@ const v64ColumnNote = `/* Edge v64 tombstone: the delete sets it instead of remo
        its own age retention. Lists leave a tombstone out and a read by id
        sees it. */`
 
-// v64Placeholder names the one tombstone process a process node history names
-// is put under when no changeover says whose it was.
+// v64Placeholder names the one tombstone process that a process node or
+// station history names is put under when no changeover says whose it was.
 const v64Placeholder = "(deleted process, unknown)"
 
 func v64HasColumn(q migrate.Querier, table string) (bool, error) {
@@ -111,10 +75,16 @@ func v64Up(tx *sql.Tx) error {
 // pre-listing.
 type v64Step struct{ name, q string }
 
-// v64Sweep is the sweep's statements in order. The tombstone steps read which
-// rows name each parent from the schema's own foreign keys
-// (pragma_foreign_key_list), so a reference this file does not spell out is
-// still given its parent.
+// v64Sweep is the sweep's statements in order, which v64Up runs once, in its
+// transaction: config whose parent is gone is deleted, but a claim a changeover task names
+// is kept (nulling the task's pointer would write history); a position's
+// pointer to a gone station is cleared; the live children of gone processes
+// are retired as their doors retire them; and every parent a kept row names
+// gets a tombstone, inserted deleted or retired, never live, found through the
+// schema's own foreign keys (v64NamedBy). No history table (v64ColumnNote) or
+// lineside pile is written: Core mirrors a pile's level, and a migration
+// cannot send it.
+// PIN: TestV64_TheSweepLeavesNoOrphanAndNoHistoryMoves
 func v64Sweep(tx *sql.Tx) ([]v64Step, error) {
 	named := map[string]string{}
 	for _, parent := range []string{"style_node_claims", "process_nodes", "operator_stations", "styles", "processes"} {

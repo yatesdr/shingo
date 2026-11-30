@@ -10,10 +10,11 @@ import (
 	"time"
 )
 
-// The counter is the instrument every "constant number of queries" pin leans
-// on, so it gets its own check: a known number of statements, sent every way
-// the application sends them, must come back as that number. An instrument
-// that under-counted would let a per-style loop pass as constant.
+// TestOpenCounting_CountsEveryStatementPath pins the counter every "constant
+// number of queries" pin leans on: a known number of statements, sent every way
+// the application sends them, comes back as that number, the open's own and a
+// transaction's BEGIN and COMMIT not among them. An under-count would let a
+// per-style loop pass as constant.
 func TestOpenCounting_CountsEveryStatementPath(t *testing.T) {
 	t.Parallel()
 	db, counter, err := OpenCounting(filepath.Join(t.TempDir(), "count.db"))
@@ -85,19 +86,14 @@ func TestOpenCounting_CountsEveryStatementPath(t *testing.T) {
 	}
 }
 
-// A migrated copy is the database a fresh Open makes, and a migrate() pass over
-// it changes nothing: not the schema, not a row, not a pragma. Two things stand
-// on this. The test pools (coverageDB here, internal/testdb.Open) hand out
-// copies of a template instead of running the chain per test, which is only
-// honest if a copy is what Open would have made. And a counting store opened on
-// such a copy can skip the chain without counting against a different
-// database: OpenCounting runs migrate() over the copy again, OpenMigrated does
-// not, so the two must leave the same file.
-//
-// The one masked column is schema_migrations.applied_at, CURRENT_TIMESTAMP at
-// the time the chain ran: the template's is older than a fresh Open's. It is
-// masked only between the fresh file and the copy; the two copies, made from
-// one template, must agree on it too.
+// TestMigratedCopy_IsAFreshOpenAndAMigratePassLeavesItUnchanged pins that a
+// template copy is the database a fresh Open makes, and that a migrate() pass
+// over it changes no schema, row or pragma. The test pools (coverageDB,
+// internal/testdb.Open) hand out copies instead of running the chain per test,
+// and OpenCounting runs migrate() over a copy where OpenMigrated does not, so
+// both lean on it. schema_migrations.applied_at is masked between the fresh
+// file and a copy (the template's is older); two copies of one template must
+// agree on it too.
 func TestMigratedCopy_IsAFreshOpenAndAMigratePassLeavesItUnchanged(t *testing.T) {
 	t.Parallel()
 	fresh := filepath.Join(t.TempDir(), "fresh.db")

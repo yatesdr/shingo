@@ -9,25 +9,9 @@ import (
 	"shingoedge/store/processes"
 )
 
-// flow_census_test.go — the composer's cell shape against the REAL plant rows,
-// on the fixtures the routing backfill already loads verbatim
-// (shared/scenefixtures, plants A and B).
-//
-// IT USED TO ASK TWO QUESTIONS. The first was a census: how many live claims
-// collapsed LOCKED and on which columns, pinned so a change to the lock rule
-// was a visible edit. There is no lock rule now (2026-09-09), and the question
-// it was really asking — does a composer save leave the columns it does not
-// show alone — is asked directly, column by column, in
-// flow_carry_through_test.go.
-//
-//     THE LAW, ON THE STORE. domain.MaterializeClaim models what UpsertClaim
-//     writes so a draft can be planned in memory. Here the model meets the
-//     real INSERT and UPDATE on every live plant row: Expand(Collapse(c), &c)
-//     written through the store reads back as c, and a cell written fresh
-//     reads back as that cell.
-
-// liveFixtureClaims is every claim the backfill counts as live: on a style
-// row that exists, is not soft-deleted, and whose process row exists.
+// liveFixtureClaims is every live claim on a live style of a live process
+// (processes.ListLiveClaimsByProcess over ListProcesses), read from a loaded
+// plant fixture (shared/scenefixtures).
 func liveFixtureClaims(t *testing.T, db *DB) []processes.NodeClaim {
 	t.Helper()
 	procs, err := db.ListProcesses()
@@ -48,7 +32,7 @@ func liveFixtureClaims(t *testing.T, db *DB) []processes.NodeClaim {
 func itoa(n int) string { return strconv.Itoa(n) }
 
 // storedColumnsEqual compares two claims on the columns the store persists,
-// with the ones a write always moves normalised out.
+// with the ones a write moves normalised out.
 func storedColumnsEqual(t *testing.T, label string, got, want processes.NodeClaim) {
 	t.Helper()
 	// Capacity and pieces per cycle are not stored columns and the model does
@@ -65,16 +49,13 @@ func storedColumnsEqual(t *testing.T, label string, got, want processes.NodeClai
 	}
 }
 
-// TestFlowRoundTrip_StoreAgreesWithTheModel is the round-trip law on the
-// store, over every live claim of plants A and B.
-//
-// UPDATE: Expand(Collapse(c), &c) written through UpsertClaim lands on c's
-// own row and reads back as c on every column the INSERT writes, with only
-// the attribution new — and as exactly what MaterializeClaim predicted.
-//
-// INSERT: the same cell, written into a scratch style, reads back
-// as that cell, and as what the model predicted (sequence and id aside,
-// which the store assigns).
+// TestFlowRoundTrip_StoreAgreesWithTheModel: domain.MaterializeClaim, the
+// in-memory model of what UpsertClaim writes, meets the real INSERT and UPDATE
+// on every live claim of plant fixtures A and B. UPDATE: Expand(Collapse(c),
+// &c) lands on c's own row and reads back as c on every column the INSERT
+// writes, the attribution new, and as MaterializeClaim predicted. INSERT: the
+// same cell in a scratch style reads back as that cell and as predicted,
+// sequence and id aside.
 func TestFlowRoundTrip_StoreAgreesWithTheModel(t *testing.T) {
 	t.Parallel()
 	for _, plant := range []string{"a", "b"} {

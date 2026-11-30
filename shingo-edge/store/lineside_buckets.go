@@ -21,7 +21,8 @@ func (db *DB) ListLinesideBuckets(nodeID int64) ([]lineside.Bucket, error) {
 }
 
 // CaptureLinesideBucket adds qty to the node's active pile of the payload
-// (creating it) and returns the pile's new qty. Never touches a stranded row.
+// (creating it) and returns the pile's new qty; a stranded row is left as it
+// is (lineside.Capture).
 func (db *DB) CaptureLinesideBucket(nodeID int64, payloadCode string, qty int) (int, error) {
 	return lineside.Capture(db.DB, nodeID, payloadCode, qty)
 }
@@ -45,7 +46,8 @@ func (db *DB) StrandLinesidePiles(processID int64, also func(tx *sql.Tx) error) 
 	return lineside.StrandProcess(db.DB, processID, also)
 }
 
-// ListLinesidePileKeys returns the Key of every pile row (the boot resend).
+// ListLinesidePileKeys returns the Key of every pile row at a live node, for
+// the boot resend (lineside.ListKeys).
 func (db *DB) ListLinesidePileKeys() ([]lineside.Key, error) {
 	return lineside.ListKeys(db.DB)
 }

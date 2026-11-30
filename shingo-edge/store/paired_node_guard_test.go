@@ -10,10 +10,11 @@ import (
 	"shingoedge/store/processes"
 )
 
-// TestIsPairedOnDeckNode pins the A1 detection query (hop 2026-07-23): a node is
-// "on-deck" when a press-index claim in the same process names it as the paired
-// (back) or second-paired position. The core/front position is NOT on-deck, an
-// unrelated node is not, a blank name is not, and the check is process-scoped.
+// TestIsPairedOnDeckNode: a node is on-deck when a press-index claim of the
+// process names it as its paired (back) position (processes.IsPairedOnDeckNode
+// reads paired_core_node). The front position, an unrelated node and a blank
+// name are not, and the check is process-scoped. A retired style or claim is
+// not exercised here.
 func TestIsPairedOnDeckNode(t *testing.T) {
 	t.Parallel()
 	d, err := Open(filepath.Join(t.TempDir(), "od.db"))
@@ -28,7 +29,7 @@ func TestIsPairedOnDeckNode(t *testing.T) {
 	testutil.MustNoErr(t, err, "create style")
 
 	// A press-index: front = PRESS-FRONT (core), back = PRESS-BACK (paired).
-	// Only the back position is on-deck.
+	// The back position alone is on-deck.
 	_, err = d.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID:             styleID,
 		CoreNodeName:        "PRESS-FRONT",
