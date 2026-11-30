@@ -19,17 +19,13 @@ func TestOutbox_EnqueueAndList(t *testing.T) {
 	db := testDB(t)
 
 	id, err := db.EnqueueOutbox([]byte(`{"test":"data"}`), "order.request")
-	if err != nil {
-		t.Fatalf("enqueue: %v", err)
-	}
+	testutil.MustNoErr(t, err, "enqueue")
 	if id == 0 {
 		t.Fatal("enqueue should return non-zero ID")
 	}
 
 	msgs, err := db.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list pending: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list pending")
 	if len(msgs) != 1 {
 		t.Fatalf("pending = %d, want 1", len(msgs))
 	}
@@ -105,9 +101,7 @@ func TestOutbox_PurgeOld(t *testing.T) {
 
 	// A 24h delivered window does not catch a row acked just now.
 	deleted, err := db.PurgeOldOutbox(24*time.Hour, outbox.DeadLetterRetentionPeriod)
-	if err != nil {
-		t.Fatalf("purge: %v", err)
-	}
+	testutil.MustNoErr(t, err, "purge")
 	if deleted != 0 {
 		t.Errorf("deleted = %d, want 0 (too recent)", deleted)
 	}

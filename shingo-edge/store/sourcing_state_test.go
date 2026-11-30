@@ -38,14 +38,10 @@ func TestSourcingState_UpsertRoundTrip(t *testing.T) {
 		AtRisk:  []protocol.SourcingAtRisk{{PayloadCode: "BIN-A", Node: "N1", TimeToEmptySeconds: 42.5}},
 		Reason:  "cannot change over — missing BIN-B, BIN-C",
 	}
-	if err := db.UpsertSourcingState([]protocol.SourcingState{in}); err != nil {
-		t.Fatalf("upsert: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertSourcingState([]protocol.SourcingState{in}), "upsert")
 
 	got, err := db.ListSourcingStateForProcess("SNF2")
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list")
 	if len(got) != 1 {
 		t.Fatalf("rows = %d, want 1", len(got))
 	}
@@ -66,18 +62,14 @@ func TestSourcingState_SnapshotDropsStaleRows(t *testing.T) {
 	db := coverageDB(t)
 
 	// Seed two styles.
-	if err := db.UpsertSourcingState([]protocol.SourcingState{
+	testutil.MustNoErr(t, db.UpsertSourcingState([]protocol.SourcingState{
 		srcState("SNF2", "A", "green"),
 		srcState("SNF2", "B", "red", "BIN-B"),
-	}); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
+	}), "seed")
 	// A full snapshot that no longer includes B must drop it.
-	if err := db.ReplaceSourcingState([]protocol.SourcingState{
+	testutil.MustNoErr(t, db.ReplaceSourcingState([]protocol.SourcingState{
 		srcState("SNF2", "A", "green"),
-	}); err != nil {
-		t.Fatalf("snapshot: %v", err)
-	}
+	}), "snapshot")
 	all, _ := db.ListSourcingState()
 	if _, ok := findState(all, "SNF2", "B"); ok {
 		t.Errorf("style B survived a snapshot that dropped it: %+v", all)
@@ -91,18 +83,14 @@ func TestSourcingState_DeltaUpdatesInPlace(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
 
-	if err := db.ReplaceSourcingState([]protocol.SourcingState{
+	testutil.MustNoErr(t, db.ReplaceSourcingState([]protocol.SourcingState{
 		srcState("SNF2", "A", "green"),
 		srcState("SNF2", "B", "red", "BIN-B"),
-	}); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
+	}), "seed")
 	// A change delta for A only must update A and leave B untouched.
-	if err := db.UpsertSourcingState([]protocol.SourcingState{
+	testutil.MustNoErr(t, db.UpsertSourcingState([]protocol.SourcingState{
 		srcState("SNF2", "A", "red", "BIN-A"),
-	}); err != nil {
-		t.Fatalf("delta: %v", err)
-	}
+	}), "delta")
 	all, _ := db.ListSourcingState()
 	a, _ := findState(all, "SNF2", "A")
 	b, okB := findState(all, "SNF2", "B")
@@ -121,26 +109,18 @@ func TestSourcingState_SurvivesRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "restart.db")
 
 	db1, err := Open(path)
-	if err != nil {
-		t.Fatalf("open 1: %v", err)
-	}
-	if err := db1.ReplaceSourcingState([]protocol.SourcingState{
+	testutil.MustNoErr(t, err, "open 1")
+	testutil.MustNoErr(t, db1.ReplaceSourcingState([]protocol.SourcingState{
 		srcState("SNF2", "A", "green"),
 		srcState("SNF2", "B", "red", "BIN-B"),
-	}); err != nil {
-		t.Fatalf("write: %v", err)
-	}
+	}), "write")
 	db1.Close()
 
 	db2, err := Open(path)
-	if err != nil {
-		t.Fatalf("reopen: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reopen")
 	t.Cleanup(func() { db2.Close() })
 	all, err := db2.ListSourcingState()
-	if err != nil {
-		t.Fatalf("list after reopen: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list after reopen")
 	if len(all) != 2 {
 		t.Errorf("rows after restart = %d, want 2 (persisted)", len(all))
 	}
@@ -158,23 +138,17 @@ func TestSourcingState_SnapshotWritesOnlyDifferences(t *testing.T) {
 	at := func(s protocol.SourcingState, ts time.Time) protocol.SourcingState { s.ComputedAt = ts; return s }
 	a := srcState("SNF2", "A", "green")
 	b := srcState("SNF2", "B", "yellow")
-	if err := db.ReplaceSourcingState([]protocol.SourcingState{at(a, t0), at(b, t0)}); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
+	testutil.MustNoErr(t, db.ReplaceSourcingState([]protocol.SourcingState{at(a, t0), at(b, t0)}), "seed")
 	bRisk := b
 	bRisk.AtRisk = []protocol.SourcingAtRisk{{PayloadCode: "PART-B", TimeToEmptySeconds: 600}}
 	c := srcState("SNF2", "C", "red", "BIN-C")
 	before := sourcingChanges(t, db)
-	if err := db.ReplaceSourcingState([]protocol.SourcingState{at(a, t1), at(bRisk, t1), at(c, t1)}); err != nil {
-		t.Fatalf("snapshot: %v", err)
-	}
+	testutil.MustNoErr(t, db.ReplaceSourcingState([]protocol.SourcingState{at(a, t1), at(bRisk, t1), at(c, t1)}), "snapshot")
 	if got := sourcingChanges(t, db) - before; got != 2 {
 		t.Errorf("rows written = %d, want 2 (B changed, C new)", got)
 	}
 	all, err := db.ListSourcingState()
-	if err != nil {
-		t.Fatalf("list sourcing state: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list sourcing state")
 	want := map[string]time.Time{"A": t0, "B": t1, "C": t1}
 	for style, ts := range want {
 		s, ok := findState(all, "SNF2", style)

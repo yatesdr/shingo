@@ -3,6 +3,8 @@ package domain
 import (
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // loader_zero_payload_test.go — what "a shared_window loader with no payloads"
@@ -64,9 +66,7 @@ func TestSharedWindow_BlankPayloadReads(t *testing.T) {
 	t.Parallel()
 	l, err := NewSharedWindowLoader("loader:BP", RoleConsume, ReplenishmentOperator,
 		[]Window{{Node: "UNL-W1"}}, []PayloadCode{"PART-A"})
-	if err != nil {
-		t.Fatalf("build: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build")
 	if l.ServesPayload("") {
 		t.Error(`ServesPayload("") = true, want false`)
 	}

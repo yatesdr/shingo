@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // TestMarkOrderDeparted_StampsOnce pins the departure stamp to the first
@@ -16,18 +17,14 @@ func TestMarkOrderDeparted_StampsOnce(t *testing.T) {
 	id := seedDepartureOrder(t, db, "uuid-departs-once")
 
 	o, err := db.GetOrder(id)
-	if err != nil {
-		t.Fatalf("GetOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOrder")
 	if o.Departed || o.DepartedAt != nil {
 		t.Fatalf("a fresh order must not read as departed: departed=%v at=%v", o.Departed, o.DepartedAt)
 	}
 
 	first := time.Date(2026, 9, 3, 14, 30, 0, 0, time.UTC)
 	changed, err := db.MarkOrderDeparted(id, first)
-	if err != nil {
-		t.Fatalf("MarkOrderDeparted: %v", err)
-	}
+	testutil.MustNoErr(t, err, "MarkOrderDeparted")
 	if !changed {
 		t.Fatal("the first stamp must report changed=true — it is what the handler logs on")
 	}
@@ -35,17 +32,13 @@ func TestMarkOrderDeparted_StampsOnce(t *testing.T) {
 	// The replay: same order, a much later instant.
 	later := first.Add(3 * time.Hour)
 	changed, err = db.MarkOrderDeparted(id, later)
-	if err != nil {
-		t.Fatalf("MarkOrderDeparted (replay): %v", err)
-	}
+	testutil.MustNoErr(t, err, "MarkOrderDeparted (replay)")
 	if changed {
 		t.Error("a replayed pickup must report changed=false — one stamp, one log line")
 	}
 
 	o, err = db.GetOrder(id)
-	if err != nil {
-		t.Fatalf("GetOrder after replay: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOrder after replay")
 	if !o.Departed {
 		t.Fatal("the order must read as departed after the stamp")
 	}
@@ -73,9 +66,7 @@ func TestMarkOrderDeparted_SurvivesTheListReads(t *testing.T) {
 	}
 
 	listed, err := db.ListActiveOrdersByProcessNode(nodeID)
-	if err != nil {
-		t.Fatalf("ListActiveOrdersByProcessNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListActiveOrdersByProcessNode")
 	if len(listed) != 1 {
 		t.Fatalf("got %d active orders, want 1 (a departed leg is still non-terminal and still listed)", len(listed))
 	}
@@ -98,26 +89,20 @@ func TestMarkOrderLeftCell_IsIndependentOfDeparture(t *testing.T) {
 	id := seedDepartureOrder(t, db, "uuid-left-cell")
 
 	o, err := db.GetOrder(id)
-	if err != nil {
-		t.Fatalf("GetOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOrder")
 	if o.CellLeftAt != nil {
 		t.Fatalf("a fresh order must not have left the cell: %v", o.CellLeftAt)
 	}
 
 	left := time.Date(2026, 9, 6, 9, 34, 9, 0, time.UTC)
 	changed, err := db.MarkOrderLeftCell(id, left)
-	if err != nil {
-		t.Fatalf("MarkOrderLeftCell: %v", err)
-	}
+	testutil.MustNoErr(t, err, "MarkOrderLeftCell")
 	if !changed {
 		t.Fatal("the first stamp must report changed=true — it is what the handler logs on")
 	}
 
 	o, err = db.GetOrder(id)
-	if err != nil {
-		t.Fatalf("GetOrder after the stamp: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOrder after the stamp")
 	if o.CellLeftAt == nil || !o.CellLeftAt.Equal(left) {
 		t.Fatalf("cell_left_at = %v, want %v", o.CellLeftAt, left)
 	}
@@ -129,16 +114,12 @@ func TestMarkOrderLeftCell_IsIndependentOfDeparture(t *testing.T) {
 
 	// The replay: Core restarts and re-fires the same FINISHED block.
 	changed, err = db.MarkOrderLeftCell(id, left.Add(3*time.Hour))
-	if err != nil {
-		t.Fatalf("MarkOrderLeftCell (replay): %v", err)
-	}
+	testutil.MustNoErr(t, err, "MarkOrderLeftCell (replay)")
 	if changed {
 		t.Error("a replayed pickup must report changed=false — one stamp, one log line")
 	}
 	o, err = db.GetOrder(id)
-	if err != nil {
-		t.Fatalf("GetOrder after replay: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOrder after replay")
 	if o.CellLeftAt == nil || !o.CellLeftAt.Equal(left) {
 		t.Errorf("cell_left_at = %v, want %v — the replay moved the instant forward to a time the robot "+
 			"was nowhere near the cell", o.CellLeftAt, left)
@@ -151,9 +132,7 @@ func TestMarkOrderLeftCell_IsIndependentOfDeparture(t *testing.T) {
 		t.Fatalf("MarkOrderDeparted: %v", err)
 	}
 	o, err = db.GetOrder(id)
-	if err != nil {
-		t.Fatalf("GetOrder after the departure: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOrder after the departure")
 	if !o.Departed || o.DepartedAt == nil || !o.DepartedAt.Equal(departed) {
 		t.Fatalf("departed_at = %v (departed=%v), want %v", o.DepartedAt, o.Departed, departed)
 	}
@@ -179,9 +158,7 @@ func TestMarkOrderLeftCell_SurvivesTheListReads(t *testing.T) {
 	}
 
 	listed, err := db.ListActiveOrdersByProcessNode(nodeID)
-	if err != nil {
-		t.Fatalf("ListActiveOrdersByProcessNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListActiveOrdersByProcessNode")
 	if len(listed) != 1 {
 		t.Fatalf("got %d active orders, want 1 (a leg that left the cell is still non-terminal)", len(listed))
 	}
@@ -198,15 +175,11 @@ func TestMarkOrderLeftCell_SurvivesTheListReads(t *testing.T) {
 func seedDepartureNode(t *testing.T, db *DB) int64 {
 	t.Helper()
 	res, err := db.Exec(`INSERT INTO processes (name) VALUES ('DEPARTURE-PROC')`)
-	if err != nil {
-		t.Fatalf("seed process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "seed process")
 	processID, _ := res.LastInsertId()
 	res, err = db.Exec(`INSERT INTO process_nodes (process_id, core_node_name, code, name, sequence)
 		VALUES (?, 'PRESS-A', 'P1', 'Press A', 1)`, processID)
-	if err != nil {
-		t.Fatalf("seed process node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "seed process node")
 	nodeID, _ := res.LastInsertId()
 	return nodeID
 }
@@ -220,9 +193,7 @@ func seedDepartureOrderAtNode(t *testing.T, db *DB, uuid string, nodeID *int64) 
 	t.Helper()
 	res, err := db.Exec(`INSERT INTO orders (uuid, order_type, status, process_node_id)
 		VALUES (?, ?, ?, ?)`, uuid, protocol.OrderTypeComplex, protocol.StatusInTransit, nodeID)
-	if err != nil {
-		t.Fatalf("seed order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "seed order")
 	id, _ := res.LastInsertId()
 	return id
 }

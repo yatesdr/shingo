@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
@@ -19,13 +20,9 @@ func seedRunningCell(t *testing.T, db *DB) (processID, styleID, nodeID int64) {
 	nodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "PLN_01", Code: "PLN_01", Name: "PLN_01", Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("CreateProcessNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcessNode")
 	db.EnsureProcessNodeRuntime(nodeID)
-	if err := db.SetActiveStyle(processID, &styleID); err != nil {
-		t.Fatalf("SetActiveStyle: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetActiveStyle(processID, &styleID), "SetActiveStyle")
 	return processID, styleID, nodeID
 }
 
@@ -37,9 +34,7 @@ func claimOn(t *testing.T, db *DB, styleID int64, payload string) int64 {
 		InboundStaging: "PLN_02", InboundSource: "SMN", OutboundDestination: "SMN_OUT",
 		Source: domain.ClaimSourceAdmin, CalledBy: "test",
 	})
-	if err != nil {
-		t.Fatalf("UpsertStyleNodeClaim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "UpsertStyleNodeClaim")
 	return id
 }
 
@@ -63,9 +58,7 @@ func TestDeleteClaim_RefusesToStrandARunningBin(t *testing.T) {
 	// The style IS the process's active one and the position has no carrier.
 	// Deleting is configuration, not a live edit, and is allowed.
 	id := claimOn(t, db, styleID, "PART-A")
-	if err := db.DeleteStyleNodeClaim(id); err != nil {
-		t.Fatalf("deleting a position with no bin on it was refused: %v", err)
-	}
+	testutil.MustNoErr(t, db.DeleteStyleNodeClaim(id), "deleting a position with no bin on it was refused")
 
 	// A carrier arrives. Now the same delete strands it.
 	id = claimOn(t, db, styleID, "PART-A")
@@ -111,9 +104,7 @@ func TestDeleteClaim_ScopedToTheRunningStyleNotTheBin(t *testing.T) {
 
 	// A part the press is not running, claiming the same position.
 	other, err := db.CreateStyle("OTHER", "", processID)
-	if err != nil {
-		t.Fatalf("CreateStyle: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateStyle")
 	otherClaim := claimOn(t, db, other, "PART-B")
 
 	if err := db.DeleteStyleNodeClaim(otherClaim); err != nil {
@@ -139,15 +130,11 @@ func TestDeleteClaim_AllowsAStyleNobodyIsRunning(t *testing.T) {
 	processID, _, nodeID := seedRunningCell(t, db)
 
 	other, err := db.CreateStyle("OTHER", "", processID)
-	if err != nil {
-		t.Fatalf("CreateStyle: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateStyle")
 	id := claimOn(t, db, other, "PART-B")
 	if _, err := db.Exec(`UPDATE process_node_runtime_states SET active_bin_id = 4242
 		WHERE process_node_id = ?`, nodeID); err != nil {
 		t.Fatalf("place a bin: %v", err)
 	}
-	if err := db.DeleteStyleNodeClaim(id); err != nil {
-		t.Fatalf("deleting a position of a style nobody is running was refused: %v", err)
-	}
+	testutil.MustNoErr(t, db.DeleteStyleNodeClaim(id), "deleting a position of a style nobody is running was refused")
 }

@@ -19,15 +19,11 @@ func seedSwapReadyFixture(t *testing.T) (db *DB, claim *processes.NodeClaim, run
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "sv.db")
 	d, err := Open(dbPath)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open store")
 	t.Cleanup(func() { d.Close() })
 
 	processID, err := d.CreateProcess("SWAP-PROC", "swap test", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := d.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "SWAP-NODE",
@@ -36,13 +32,9 @@ func seedSwapReadyFixture(t *testing.T) (db *DB, claim *processes.NodeClaim, run
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	styleID, err := d.CreateStyle("SWAP-STYLE", "swap style", processID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
 	testutil.MustNoErr(t, d.SetActiveStyle(processID, &styleID), "set active style")
 	claimID, err := d.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID:             styleID,
@@ -55,22 +47,14 @@ func seedSwapReadyFixture(t *testing.T) (db *DB, claim *processes.NodeClaim, run
 		OutboundStaging:     "SWAP-OUT-STAGING",
 		OutboundDestination: "SWAP-OUT",
 	})
-	if err != nil {
-		t.Fatalf("upsert claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert claim")
 	gotClaim, err := d.GetStyleNodeClaimByNode(styleID, "SWAP-NODE")
-	if err != nil {
-		t.Fatalf("get claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get claim")
 
 	aID, err := d.CreateOrder("uuid-a", "complex", &nodeID, false, 1, "", "", "", protocol.Height{}, false, "WIDGET", "", "")
-	if err != nil {
-		t.Fatalf("create order A: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order A")
 	bID, err := d.CreateOrder("uuid-b", "complex", &nodeID, false, 1, "", "", "", protocol.Height{}, false, "WIDGET", "", "")
-	if err != nil {
-		t.Fatalf("create order B: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order B")
 
 	if _, err := d.EnsureProcessNodeRuntime(nodeID); err != nil {
 		t.Fatalf("ensure runtime: %v", err)
@@ -82,9 +66,7 @@ func seedSwapReadyFixture(t *testing.T) (db *DB, claim *processes.NodeClaim, run
 	// (LinkOrderSiblings): ComputeSwapReady's order-graph predicate needs it.
 	testutil.MustNoErr(t, d.LinkOrderSiblings(aID, bID), "link siblings")
 	rt, err := d.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("get runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get runtime")
 
 	return d, gotClaim, rt, aID, bID
 }
@@ -401,9 +383,7 @@ func TestResolveSwapPair_RuntimeBothPresent(t *testing.T) {
 	t.Parallel()
 	db, _, runtime, aID, bID := seedSwapReadyFixture(t)
 	evac, supply, err := ResolveSwapPair(db, runtime, nil)
-	if err != nil {
-		t.Fatalf("resolve: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve")
 	if evac == nil || *evac != bID {
 		t.Errorf("expected evac=%d, got %v", bID, evac)
 	}
@@ -419,9 +399,7 @@ func TestResolveSwapPair_RuntimeStagedNilSiblingWalk(t *testing.T) {
 	db, _, _, aID, bID := seedSwapReadyFixture(t)
 	rt := &processes.RuntimeState{ActiveOrderID: &aID}
 	evac, supply, err := ResolveSwapPair(db, rt, nil)
-	if err != nil {
-		t.Fatalf("resolve: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve")
 	if evac == nil || *evac != bID {
 		t.Errorf("expected evac=%d via sibling walk, got %v", bID, evac)
 	}
@@ -444,9 +422,7 @@ func TestResolveSwapPair_TaskFallbackWhenRuntimePointersNil(t *testing.T) {
 	empty := &processes.RuntimeState{}
 	task := &processes.NodeTask{OldMaterialReleaseOrderID: &bID}
 	evac, supply, err := ResolveSwapPair(db, empty, task)
-	if err != nil {
-		t.Fatalf("resolve via task fallback: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve via task fallback")
 	if evac == nil || *evac != bID {
 		t.Errorf("expected evac=%d via task fallback, got %v", bID, evac)
 	}

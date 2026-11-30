@@ -17,20 +17,14 @@ import (
 func seedStyleWithHistory(t *testing.T, db *DB, processName, styleName string) (processID, styleID int64) {
 	t.Helper()
 	res, err := db.Exec(`INSERT INTO processes (name) VALUES (?)`, processName)
-	if err != nil {
-		t.Fatalf("insert process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert process")
 	processID, _ = res.LastInsertId()
 
 	styleID, err = db.CreateStyle(styleName, "", processID)
-	if err != nil {
-		t.Fatalf("CreateStyle: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateStyle")
 
 	rpID, err := db.CreateReportingPoint("PLC-"+styleName, "TAG-"+styleName, styleID)
-	if err != nil {
-		t.Fatalf("CreateReportingPoint: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateReportingPoint")
 	for i := 0; i < 3; i++ {
 		if _, err := db.Exec(`INSERT INTO counter_snapshots (reporting_point_id, count_value) VALUES (?, ?)`, rpID, i); err != nil {
 			t.Fatalf("insert snapshot: %v", err)
@@ -62,19 +56,13 @@ func TestDeleteStyle_RetiresWithoutRemoving(t *testing.T) {
 
 	// A second, live style, so a filter that returns nothing fails.
 	keepID, err := db.CreateStyle("KEEP-ME", "", processID)
-	if err != nil {
-		t.Fatalf("CreateStyle keep: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateStyle keep")
 
-	if err := db.DeleteStyle(styleID); err != nil {
-		t.Fatalf("DeleteStyle: %v", err)
-	}
+	testutil.MustNoErr(t, db.DeleteStyle(styleID), "DeleteStyle")
 
 	t.Run("absent from every picker", func(t *testing.T) {
 		all, err := db.ListStyles()
-		if err != nil {
-			t.Fatalf("ListStyles: %v", err)
-		}
+		testutil.MustNoErr(t, err, "ListStyles")
 		if containsStyle(all, styleID) {
 			t.Error("ListStyles still offers retired style")
 		}
@@ -83,9 +71,7 @@ func TestDeleteStyle_RetiresWithoutRemoving(t *testing.T) {
 		}
 
 		byProc, err := db.ListStylesByProcess(processID)
-		if err != nil {
-			t.Fatalf("ListStylesByProcess: %v", err)
-		}
+		testutil.MustNoErr(t, err, "ListStylesByProcess")
 		if containsStyle(byProc, styleID) {
 			t.Error("ListStylesByProcess still offers retired style (this is the changeover target list)")
 		}
@@ -97,9 +83,7 @@ func TestDeleteStyle_RetiresWithoutRemoving(t *testing.T) {
 
 	t.Run("still resolves by id for display", func(t *testing.T) {
 		s, err := db.GetStyle(styleID)
-		if err != nil {
-			t.Fatalf("retired style must still resolve by id: %v", err)
-		}
+		testutil.MustNoErr(t, err, "retired style must still resolve by id")
 		if s.Name != "RETIRE-ME" {
 			t.Errorf("retired style name = %q, want RETIRE-ME", s.Name)
 		}
@@ -112,9 +96,7 @@ func TestDeleteStyle_RetiresWithoutRemoving(t *testing.T) {
 		// The changeover reads LEFT JOIN styles (processes/changeovers.go), so
 		// the name renders while the row stays.
 		cos, err := db.ListProcessChangeovers(processID)
-		if err != nil {
-			t.Fatalf("ListProcessChangeovers: %v", err)
-		}
+		testutil.MustNoErr(t, err, "ListProcessChangeovers")
 		if len(cos) == 0 {
 			t.Fatal("no changeovers")
 		}
@@ -151,9 +133,7 @@ func TestDeleteStyle_RetiresWithoutRemoving(t *testing.T) {
 		// A retired style should not go on polling its PLC; rp.enabled is the
 		// poll gate.
 		var enabled int
-		if err := db.QueryRow(`SELECT enabled FROM reporting_points WHERE style_id = ?`, styleID).Scan(&enabled); err != nil {
-			t.Fatalf("read rp.enabled: %v", err)
-		}
+		testutil.MustNoErr(t, db.QueryRow(`SELECT enabled FROM reporting_points WHERE style_id = ?`, styleID).Scan(&enabled), "read rp.enabled")
 		if enabled != 0 {
 			t.Error("retired style's reporting point is still enabled — it will keep counting")
 		}
@@ -190,9 +170,7 @@ func TestStyleDeleteImpact_CountsTheWholeCascade(t *testing.T) {
 	_, styleID := seedStyleWithHistory(t, db, "ImpactLine", "IMPACT-ME")
 
 	imp, err := db.StyleDeleteImpact(styleID)
-	if err != nil {
-		t.Fatalf("StyleDeleteImpact: %v", err)
-	}
+	testutil.MustNoErr(t, err, "StyleDeleteImpact")
 	if imp.ReportingPoints != 1 {
 		t.Errorf("reporting_points = %d, want 1", imp.ReportingPoints)
 	}

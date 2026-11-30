@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store/orders"
 )
 
@@ -24,9 +25,7 @@ import (
 func TestLiveDeliveryNodeIndex_ServesTheBoundForLineRead(t *testing.T) {
 	t.Parallel()
 	db, err := Open(filepath.Join(t.TempDir(), "idx.db"))
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open")
 	defer db.Close()
 
 	live := ` AND o.status NOT IN (` + protocol.TerminalStatusSQLList() + `)`
@@ -79,9 +78,7 @@ func TestLiveDeliveryNodeIndex_ServesTheBoundForLineRead(t *testing.T) {
 func TestLiveOrderPlacing_ReadsTheLiveRowsThroughTheLiveIndex(t *testing.T) {
 	t.Parallel()
 	db, counter, err := OpenCounting(filepath.Join(t.TempDir(), "placing.db"))
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open")
 	defer db.Close()
 	counter.Reset()
 	if _, err := db.LiveOrderPlacing("A", "B"); err != nil {
@@ -92,17 +89,13 @@ func TestLiveOrderPlacing_ReadsTheLiveRowsThroughTheLiveIndex(t *testing.T) {
 		t.Fatalf("statements = %q, want exactly one", stmts)
 	}
 	rows, err := db.DB.Query(`EXPLAIN QUERY PLAN `+stmts[0], `["A","B"]`)
-	if err != nil {
-		t.Fatalf("explain: %v", err)
-	}
+	testutil.MustNoErr(t, err, "explain")
 	defer rows.Close()
 	var plan []string
 	for rows.Next() {
 		var id, parent, notUsed int
 		var detail string
-		if err := rows.Scan(&id, &parent, &notUsed, &detail); err != nil {
-			t.Fatalf("scan plan: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&id, &parent, &notUsed, &detail), "scan plan")
 		plan = append(plan, detail)
 	}
 	joined := strings.Join(plan, "\n")
@@ -143,9 +136,7 @@ func TestLiveOrderPlacing_Answers(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			db, err := Open(filepath.Join(t.TempDir(), "placing.db"))
-			if err != nil {
-				t.Fatalf("open: %v", err)
-			}
+			testutil.MustNoErr(t, err, "open")
 			defer db.Close()
 			for i, r := range tc.rows {
 				f := strings.Split(r, "|")
@@ -159,9 +150,7 @@ func TestLiveOrderPlacing_Answers(t *testing.T) {
 				}
 			}
 			got, err := db.LiveOrderPlacing("A")
-			if err != nil {
-				t.Fatalf("placing: %v", err)
-			}
+			testutil.MustNoErr(t, err, "placing")
 			if got["A"] != tc.want {
 				t.Errorf("placing at A = %v, want %v", got["A"], tc.want)
 			}
@@ -176,9 +165,7 @@ func TestLiveOrderPlacing_Answers(t *testing.T) {
 func TestLiveOrderPlacing_OneStatementAnswersEachNode(t *testing.T) {
 	t.Parallel()
 	db, counter, err := OpenCounting(filepath.Join(t.TempDir(), "placing-set.db"))
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open")
 	defer db.Close()
 	for i, r := range [][4]string{{`complex`, `[{}]`, `{"places":["B"]}`, ``}, {`retrieve`, ``, ``, `A`}} {
 		if _, err := db.DB.Exec(`INSERT INTO orders (uuid, order_type, status, steps_json, release_facts, delivery_node)
@@ -188,9 +175,7 @@ func TestLiveOrderPlacing_OneStatementAnswersEachNode(t *testing.T) {
 	}
 	counter.Reset()
 	got, err := db.LiveOrderPlacing("A", "B", "C")
-	if err != nil {
-		t.Fatalf("placing: %v", err)
-	}
+	testutil.MustNoErr(t, err, "placing")
 	if n := len(counter.Statements()); n != 1 {
 		t.Errorf("statements = %d, want one for the whole set", n)
 	}

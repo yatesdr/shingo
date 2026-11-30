@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"path/filepath"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 const (
@@ -21,14 +23,10 @@ func TestV63_DownLeavesWhatV62Runs(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "v63.db")
 	db, err := Open(path)
-	if err != nil {
-		t.Fatalf("born: %v", err)
-	}
+	testutil.MustNoErr(t, err, "born")
 	db.Close()
 	raw, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, q := range []string{
 		`INSERT INTO processes (id, name) VALUES (1, 'PROC-V63')`,
 		`INSERT INTO styles (id, process_id, name) VALUES (1, 1, 'STYLE-V63')`,
@@ -48,9 +46,7 @@ func TestV63_DownLeavesWhatV62Runs(t *testing.T) {
 	if got := v62Count(t, path, v62Head); got != 63 {
 		t.Fatalf("the born database brought down to v63 is at v%d", got)
 	}
-	if err := MigrateDown(path, 63); err != nil {
-		t.Fatalf("migrate down 63: %v", err)
-	}
+	testutil.MustNoErr(t, MigrateDown(path, 63), "migrate down 63")
 	if got := v62Count(t, path, v62Head); got != 62 {
 		t.Errorf("head v%d after down 63, want v62", got)
 	}
@@ -61,9 +57,7 @@ func TestV63_DownLeavesWhatV62Runs(t *testing.T) {
 		t.Errorf("%d claims on V63-PRESS after down 63, want the one kept", n)
 	}
 	db, err = Open(path)
-	if err != nil {
-		t.Fatalf("this build after down 63: %v", err)
-	}
+	testutil.MustNoErr(t, err, "this build after down 63")
 	db.Close()
 	if got := v62Count(t, path, v62Head); got != latestVersion() {
 		t.Errorf("head v%d after the start, want v%d", got, latestVersion())

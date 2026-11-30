@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // TestKanbanPin_NodeInfoKanbanOnTheEdge pins how the Edge reads Core's node
@@ -15,11 +16,9 @@ import (
 func TestKanbanPin_NodeInfoKanbanOnTheEdge(t *testing.T) {
 	t.Parallel()
 	var nodes []protocol.NodeInfo
-	if err := json.Unmarshal([]byte(`[
+	testutil.MustNoErr(t, json.Unmarshal([]byte(`[
 		{"name":"KEPT","node_type":"NGRP","kanban":true},
-		{"name":"PLAIN","node_type":"NGRP"}]`), &nodes); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
+		{"name":"PLAIN","node_type":"NGRP"}]`), &nodes), "decode")
 	known := map[string]protocol.NodeInfo{}
 	for _, n := range nodes {
 		known[n.Name] = n

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
@@ -18,30 +19,20 @@ import (
 func linesideFixture(t *testing.T, db *DB, coreNode string) (processID, styleID, nodeID, claimID int64) {
 	t.Helper()
 	processID, err := db.CreateProcess("LS-"+coreNode, "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: coreNode, Code: "C-" + coreNode,
 		Name: coreNode, Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	styleID, err = db.CreateStyle("LS-STYLE-"+coreNode, "", processID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
-	if err := db.SetActiveStyle(processID, &styleID); err != nil {
-		t.Fatalf("set active style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
+	testutil.MustNoErr(t, db.SetActiveStyle(processID, &styleID), "set active style")
 	claimID, err = upsertClaimRetiredMode(t, db, processes.NodeClaimInput{
 		StyleID: styleID, CoreNodeName: coreNode, Role: protocol.ClaimRoleConsume,
 		SwapMode: protocol.SwapModeManualSwap, PayloadCode: "REQUESTED-PART", UOPCapacity: 500, OutboundDestination: "OUT",
 	})
-	if err != nil {
-		t.Fatalf("upsert claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert claim")
 	if _, err := db.EnsureProcessNodeRuntime(nodeID); err != nil {
 		t.Fatalf("ensure runtime: %v", err)
 	}
@@ -52,17 +43,13 @@ func linesideFixture(t *testing.T, db *DB, coreNode string) (processID, styleID,
 // is — the identity is the thing under test and each case sets it explicitly.
 func bindCarrier(t *testing.T, db *DB, nodeID, claimID, binID int64, uop int) {
 	t.Helper()
-	if err := db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, &claimID, &binID, 1, uop); err != nil {
-		t.Fatalf("bind carrier: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, &claimID, &binID, 1, uop), "bind carrier")
 }
 
 func levelFor(t *testing.T, db *DB, coreNode string) *LinesideLevel {
 	t.Helper()
 	levels, err := db.ListLinesideLevels()
-	if err != nil {
-		t.Fatalf("list lineside levels: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list lineside levels")
 	for i := range levels {
 		if levels[i].CoreNodeName == coreNode {
 			return &levels[i]
@@ -84,9 +71,7 @@ func TestListLinesideLevels_ReportsTheCarrierNotTheClaim(t *testing.T) {
 	db := coverageDB(t)
 	_, _, nodeID, claimID := linesideFixture(t, db, "ALN_007")
 	bindCarrier(t, db, nodeID, claimID, 15, 7032)
-	if err := db.SetProcessNodeRuntimeLinesidePayload(nodeID, "SYN-PART01E.06", true, "delivery"); err != nil {
-		t.Fatalf("record carrier: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "SYN-PART01E.06", true, "delivery"), "record carrier")
 
 	got := levelFor(t, db, "ALN_007")
 	if got == nil {
@@ -136,9 +121,7 @@ func TestListLinesideLevels_KnownEmptyCarrierIsNotTheRequestedPart(t *testing.T)
 	db := coverageDB(t)
 	_, _, nodeID, claimID := linesideFixture(t, db, "ALN_004")
 	bindCarrier(t, db, nodeID, claimID, 22, 0)
-	if err := db.SetProcessNodeRuntimeLinesidePayload(nodeID, "", true, "operator"); err != nil {
-		t.Fatalf("record empty carrier: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "", true, "operator"), "record empty carrier")
 
 	got := levelFor(t, db, "ALN_004")
 	if got == nil {
@@ -163,24 +146,16 @@ func TestListLinesideLevels_ExistenceFollowsConfigNotThePointer(t *testing.T) {
 	db := coverageDB(t)
 	processID, _, nodeID, claimID := linesideFixture(t, db, "ALN_009")
 	otherStyle, err := db.CreateStyle("LS-RETIRED", "", processID)
-	if err != nil {
-		t.Fatalf("create other style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create other style")
 	// A produce claim on a style the process is not running, for the pointer.
 	otherClaim, err := upsertClaimRetiredMode(t, db, processes.NodeClaimInput{
 		StyleID: otherStyle, CoreNodeName: "ALN_009", Role: protocol.ClaimRoleProduce,
 		SwapMode: protocol.SwapModeManualSwap, PayloadCode: "STALE-PART", UOPCapacity: 500, OutboundDestination: "OUT",
 	})
-	if err != nil {
-		t.Fatalf("upsert other claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert other claim")
 	bindCarrier(t, db, nodeID, claimID, 30, 120)
-	if err := db.SetProcessNodeRuntimeLinesidePayload(nodeID, "REAL-PART", true, "delivery"); err != nil {
-		t.Fatalf("record carrier: %v", err)
-	}
-	if err := db.SetProcessNodeRuntime(nodeID, &otherClaim, 120); err != nil {
-		t.Fatalf("aim the pointer at the stale claim: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "REAL-PART", true, "delivery"), "record carrier")
+	testutil.MustNoErr(t, db.SetProcessNodeRuntime(nodeID, &otherClaim, 120), "aim the pointer at the stale claim")
 
 	got := levelFor(t, db, "ALN_009")
 	if got == nil {
@@ -201,9 +176,7 @@ func TestListLinesideLevels_EmptySlotIsListedEmpty(t *testing.T) {
 	db := coverageDB(t)
 	_, _, nodeID, claimID := linesideFixture(t, db, "ALN_011")
 	bindCarrier(t, db, nodeID, claimID, 44, 250)
-	if err := db.SetProcessNodeActiveBinID(nodeID, nil); err != nil {
-		t.Fatalf("clear bin pointer: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeActiveBinID(nodeID, nil), "clear bin pointer")
 
 	got := levelFor(t, db, "ALN_011")
 	if got == nil {
@@ -223,16 +196,12 @@ func TestListLinesideLevels_BucketWithoutBinReportsZeroBinUOP(t *testing.T) {
 	db := coverageDB(t)
 	_, _, nodeID, claimID := linesideFixture(t, db, "ALN_013")
 	bindCarrier(t, db, nodeID, claimID, 41, 640)
-	if err := db.SetProcessNodeRuntimeLinesidePayload(nodeID, "REAL-PART", true, "delivery"); err != nil {
-		t.Fatalf("record carrier: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "REAL-PART", true, "delivery"), "record carrier")
 	if _, err := db.CaptureLinesideBucket(nodeID, "REAL-PART", 90); err != nil {
 		t.Fatalf("capture bucket: %v", err)
 	}
 	// The carrier goes. The count it left behind stays on the row.
-	if err := db.SetProcessNodeActiveBinID(nodeID, nil); err != nil {
-		t.Fatalf("clear bin pointer: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeActiveBinID(nodeID, nil), "clear bin pointer")
 
 	got := levelFor(t, db, "ALN_013")
 	if got == nil {
@@ -258,9 +227,7 @@ func TestListLinesideLevels_BucketOfAnotherPartIsNotSummedIn(t *testing.T) {
 	db := coverageDB(t)
 	_, _, nodeID, claimID := linesideFixture(t, db, "ALN_015")
 	bindCarrier(t, db, nodeID, claimID, 51, 300)
-	if err := db.SetProcessNodeRuntimeLinesidePayload(nodeID, "REAL-PART", true, "delivery"); err != nil {
-		t.Fatalf("record carrier: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "REAL-PART", true, "delivery"), "record carrier")
 	if _, err := db.CaptureLinesideBucket(nodeID, "REAL-PART", 25); err != nil {
 		t.Fatalf("capture matching bucket: %v", err)
 	}
@@ -271,9 +238,7 @@ func TestListLinesideLevels_BucketOfAnotherPartIsNotSummedIn(t *testing.T) {
 	// One node, one row: Core keys on (node, payload), so a second row would
 	// report an on-hand for a part this carrier is not.
 	levels, err := db.ListLinesideLevels()
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list")
 	var rows []LinesideLevel
 	for _, l := range levels {
 		if l.CoreNodeName == "ALN_015" {
@@ -297,9 +262,7 @@ func TestListLinesideLevels_StrandedPileIsNotSummedIn(t *testing.T) {
 	db := coverageDB(t)
 	_, _, nodeID, claimID := linesideFixture(t, db, "SYN-SEAT-16")
 	bindCarrier(t, db, nodeID, claimID, 61, 300)
-	if err := db.SetProcessNodeRuntimeLinesidePayload(nodeID, "REAL-PART", true, "delivery"); err != nil {
-		t.Fatalf("record carrier: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "REAL-PART", true, "delivery"), "record carrier")
 	if _, err := db.CaptureLinesideBucket(nodeID, "REAL-PART", 25); err != nil {
 		t.Fatalf("capture active pile: %v", err)
 	}
@@ -344,16 +307,12 @@ func upsertClaimRetiredMode(t *testing.T, db *DB, in processes.NodeClaimInput) (
 func TestListLinesideLevels_OneStatementForEverySeat(t *testing.T) {
 	t.Parallel()
 	db, counter, err := OpenCounting(filepath.Join(t.TempDir(), "levels.db"))
-	if err != nil {
-		t.Fatalf("open counting db: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open counting db")
 	t.Cleanup(func() { db.Close() })
 	for i, node := range []string{"ALN_020", "ALN_021", "ALN_022"} {
 		_, _, nodeID, claimID := linesideFixture(t, db, node)
 		bindCarrier(t, db, nodeID, claimID, int64(60+i), 100+i)
-		if err := db.SetProcessNodeRuntimeLinesidePayload(nodeID, "PART-A", true, "delivery"); err != nil {
-			t.Fatalf("record carrier: %v", err)
-		}
+		testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "PART-A", true, "delivery"), "record carrier")
 		if _, err := db.CaptureLinesideBucket(nodeID, "PART-A", 5); err != nil {
 			t.Fatalf("capture bucket: %v", err)
 		}
@@ -361,9 +320,7 @@ func TestListLinesideLevels_OneStatementForEverySeat(t *testing.T) {
 
 	counter.Reset()
 	levels, err := db.ListLinesideLevels()
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list")
 	if len(levels) != 3 {
 		t.Fatalf("got %d rows, want 3: %+v", len(levels), levels)
 	}
@@ -383,14 +340,10 @@ func TestRetireNode_TakesThePilesWithIt(t *testing.T) {
 		t.Fatalf("capture bucket: %v", err)
 	}
 
-	if err := db.DeleteProcessNode(nodeID); err != nil {
-		t.Fatalf("retire node: %v", err)
-	}
+	testutil.MustNoErr(t, db.DeleteProcessNode(nodeID), "retire node")
 
 	keys, err := db.ListLinesidePileKeys()
-	if err != nil {
-		t.Fatalf("list pile keys: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list pile keys")
 	for _, k := range keys {
 		if k.NodeID == nodeID {
 			t.Errorf("key %+v still names the retired node — the boot resend would ask Core to "+
@@ -398,9 +351,7 @@ func TestRetireNode_TakesThePilesWithIt(t *testing.T) {
 		}
 	}
 	level, err := db.LinesidePileLevel("ALN_RETIRE", "REAL-PART", "active")
-	if err != nil {
-		t.Fatalf("read level: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read level")
 	if level != 0 {
 		t.Errorf("level = %d, want 0 — the retired node's stock is not stock at the core name", level)
 	}
@@ -428,9 +379,7 @@ func TestRetireNode_DeletesThePileRowsAndKeepsTheNode(t *testing.T) {
 		t.Fatalf("fixture: no pile row for the node")
 	}
 
-	if err := db.DeleteProcessNode(nodeID); err != nil {
-		t.Fatalf("retire node: %v", err)
-	}
+	testutil.MustNoErr(t, db.DeleteProcessNode(nodeID), "retire node")
 
 	if n := count(t, db, `SELECT COUNT(*) FROM node_lineside_bucket WHERE node_id=?`, nodeID); n != 0 {
 		t.Errorf("%d pile rows survive the retire: DeleteNode deletes them in its transaction, no cascade does", n)

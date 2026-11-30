@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store/catalog"
 	"shingoedge/store/processes"
@@ -90,11 +91,9 @@ func TestClaimCapacity_ResolvesFromCatalogNotTheStoredCopy(t *testing.T) {
 func TestClaimCapacity_FreshCellResolvesWithoutAPriorClaim(t *testing.T) {
 	db := testDB(t)
 	seedCapacityProcess(t, db)
-	if err := catalog.UpsertCatalog(db.DB, &catalog.CatalogEntry{
+	testutil.MustNoErr(t, catalog.UpsertCatalog(db.DB, &catalog.CatalogEntry{
 		ID: 1, Name: "Part A", Code: "PART-A", UOPCapacity: 1320,
-	}); err != nil {
-		t.Fatalf("seed catalog: %v", err)
-	}
+	}), "seed catalog")
 
 	id, err := processes.UpsertClaim(db.DB, domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID:             1,
@@ -108,13 +107,9 @@ func TestClaimCapacity_FreshCellResolvesWithoutAPriorClaim(t *testing.T) {
 		PairedCoreNode:      "PLN_02",
 		Source:              "hmi",
 	})
-	if err != nil {
-		t.Fatalf("upsert fresh claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert fresh claim")
 	claim, err := processes.GetClaim(db.DB, id)
-	if err != nil {
-		t.Fatalf("get claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get claim")
 	if claim.UOPCapacity != 1320 {
 		t.Errorf("fresh claim resolved capacity = %d, want the catalog's 1320", claim.UOPCapacity)
 	}
@@ -140,13 +135,9 @@ func TestClaimCapacity_UnknownPayloadResolvesToZero(t *testing.T) {
 		PairedCoreNode:      "PLN_02",
 		Source:              "hmi",
 	})
-	if err != nil {
-		t.Fatalf("upsert claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert claim")
 	claim, err := processes.GetClaim(db.DB, id)
-	if err != nil {
-		t.Fatalf("get claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get claim")
 	if claim.UOPCapacity != 0 {
 		t.Errorf("unknown payload resolved to %d, want 0 — nothing but the catalog may answer", claim.UOPCapacity)
 	}
@@ -166,9 +157,7 @@ func TestClaimPiecesPerCycle_ResolvesFromTheCatalogManifest(t *testing.T) {
 		InboundSource: "SMN_001", InboundStaging: "STG_001", OutboundDestination: "SMN_001", PairedCoreNode: "PLN_02",
 		Source: "hmi",
 	})
-	if err != nil {
-		t.Fatalf("upsert claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert claim")
 	line := func(part string, ratio int64) protocol.ManifestItem {
 		return protocol.ManifestItem{PartNumber: part, PartsPerCycle: ratio}
 	}
@@ -212,9 +201,7 @@ func TestClaimPiecesPerCycle_ResolvesFromTheCatalogManifest(t *testing.T) {
 // are checked against.
 func TestClaimPiecesPerCycle_AgreesWithTheCountExamples(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "protocol", "testdata", "count-examples.json"))
-	if err != nil {
-		t.Fatalf("read the worked examples: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the worked examples")
 	var f struct {
 		Examples []struct {
 			Name  string                  `json:"name"`
@@ -232,9 +219,7 @@ func TestClaimPiecesPerCycle_AgreesWithTheCountExamples(t *testing.T) {
 		InboundSource: "SMN_001", InboundStaging: "STG_001", OutboundDestination: "SMN_001", PairedCoreNode: "PLN_02",
 		Source: "hmi",
 	})
-	if err != nil {
-		t.Fatalf("upsert claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert claim")
 	for _, ex := range f.Examples {
 		if _, err := db.Exec(`DELETE FROM payload_catalog`); err != nil {
 			t.Fatalf("%s: clear catalog: %v", ex.Name, err)

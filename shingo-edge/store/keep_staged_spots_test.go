@@ -82,9 +82,7 @@ func TestKeepStagedSpot_LinePositionAcrossStylesIsRefused(t *testing.T) {
 	db := coverageDB(t)
 	pid, s1 := seedProcessStyle(t, db, "KS-PROC", "KS-S1")
 	s2, err := db.CreateStyle("KS-S2", "", pid)
-	if err != nil {
-		t.Fatalf("second style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "second style")
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, spotClaim(s1, "LINE-1", "SPOT-L", true)); err != nil {
 		t.Fatalf("keep-staged claim: %v", err)
 	}
@@ -103,9 +101,7 @@ func TestKeepStagedSpot_MovingABusySpotIsRefused(t *testing.T) {
 	}
 	orderID, err := db.CreateOrder("ks-refill", protocol.OrderTypeRetrieve, nil, false, 1,
 		"SPOT-OLD", "", "MARKET", protocol.Height{}, true, "PART", "", "")
-	if err != nil {
-		t.Fatalf("refill order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "refill order")
 
 	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, spotClaim(sid, "LINE-M", "SPOT-NEW", true))
 	wantSpotRefusal(t, err, "SPOT-OLD", "1 open order")

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
@@ -16,13 +17,9 @@ func seedTxStyle(t *testing.T, db *DB) (processID, styleID int64) {
 	t.Helper()
 	var err error
 	processID, err = db.CreateProcess("TX-PROC", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	styleID, err = db.CreateStyle("TX-STYLE", "", processID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
 	return processID, styleID
 }
 
@@ -40,9 +37,7 @@ func TestFlowTx_ClaimWritesRollBackWithTheTransaction(t *testing.T) {
 	db := testDB(t)
 	processID, styleID := seedTxStyle(t, db)
 	keptID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, txClaim(styleID, "KEPT"))
-	if err != nil {
-		t.Fatalf("seed claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "seed claim")
 
 	sentinel := errors.New("roll it back")
 	err = db.Transaction(func(tx *sql.Tx) error {
@@ -77,9 +72,7 @@ func TestFlowTx_ClaimWritesRollBackWithTheTransaction(t *testing.T) {
 		t.Fatalf("Transaction returned %v, want the sentinel", err)
 	}
 	after, err := db.ListStyleNodeClaims(styleID)
-	if err != nil {
-		t.Fatalf("list after rollback: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list after rollback")
 	if len(after) != 1 || after[0].ID != keptID {
 		t.Errorf("after rollback: claims = %v, want just KEPT (id %d) — the writes did not ride the transaction", names(after), keptID)
 	}
@@ -97,13 +90,9 @@ func TestFlowTx_ClaimWritesCommitWithTheTransaction(t *testing.T) {
 		_, err := processes.UpsertClaim(tx, domain.CoreNodeKinds{}, in)
 		return err
 	})
-	if err != nil {
-		t.Fatalf("Transaction: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Transaction")
 	after, err := db.ListStyleNodeClaims(styleID)
-	if err != nil {
-		t.Fatalf("list after commit: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list after commit")
 	if len(after) != 1 || after[0].CoreNodeName != "NEW" || after[0].Source != domain.ClaimSourceHMI {
 		t.Errorf("after commit: %+v, want one hmi-stamped NEW claim", after)
 	}

@@ -18,9 +18,7 @@ func openTestDB(t *testing.T) *sql.DB {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "lineside.db")
 	db, err := sql.Open("sqlite", "file:"+dbPath+"?_foreign_keys=on")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open sqlite")
 	t.Cleanup(func() { db.Close() })
 
 	ddl := `

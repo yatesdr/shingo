@@ -15,13 +15,9 @@ import (
 func seedClaimProcess(t *testing.T, db *DB, name string) (processID, styleID int64) {
 	t.Helper()
 	pid, err := db.CreateProcess(name, "", "", "", false)
-	if err != nil {
-		t.Fatalf("CreateProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcess")
 	sid, err := db.CreateStyle("S-"+name, "", pid)
-	if err != nil {
-		t.Fatalf("CreateStyle: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateStyle")
 	return pid, sid
 }
 
@@ -37,9 +33,7 @@ func TestClaim_ExistingRowsReadAdmin(t *testing.T) {
 		t.Fatalf("raw insert: %v", err)
 	}
 	claims, err := db.ListStyleNodeClaims(sid)
-	if err != nil {
-		t.Fatalf("ListStyleNodeClaims: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListStyleNodeClaims")
 	if len(claims) != 1 {
 		t.Fatalf("claims = %d, want 1", len(claims))
 	}
@@ -66,13 +60,9 @@ func TestClaim_UpsertStampsSourceCalledByAndUpdatedAt(t *testing.T) {
 		SourcePresetID: domain.Ptr(int64(7)), SourcePresetVersion: domain.Ptr(2),
 	}
 	id, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, in)
-	if err != nil {
-		t.Fatalf("upsert: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert")
 	c, err := db.GetStyleNodeClaim(id)
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get")
 	if c.Source != "admin" || c.CalledBy != "alice" || c.UpdatedAt == nil {
 		t.Fatalf("after insert: source %q called_by %q updated_at %v; want admin/alice/set", c.Source, c.CalledBy, c.UpdatedAt)
 	}
@@ -124,13 +114,9 @@ func TestClaim_CloneAndGenerateStampTheirOwnSource(t *testing.T) {
 	}
 
 	cloneID, err := db.CloneStyle(domain.CoreNodeKinds{}, base, "CLONE", "", "alice")
-	if err != nil {
-		t.Fatalf("clone: %v", err)
-	}
+	testutil.MustNoErr(t, err, "clone")
 	cl, err := db.GetStyleNodeClaimByNode(cloneID, "PLN_01")
-	if err != nil {
-		t.Fatalf("get cloned claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get cloned claim")
 	if cl.Source != domain.ClaimSourceCloned || cl.CalledBy != "alice" || cl.UpdatedAt == nil {
 		t.Fatalf("clone = source %q called_by %q updated_at %v; want cloned/alice/set", cl.Source, cl.CalledBy, cl.UpdatedAt)
 	}
@@ -150,9 +136,7 @@ func TestClaim_DeleteRetiresWhenHistoryReferencesIt(t *testing.T) {
 	db := testDB(t)
 	pid, sid := seedClaimProcess(t, db, "P-Retire")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{ProcessID: pid, CoreNodeName: "PLN_01", Name: "PLN_01", Enabled: true})
-	if err != nil {
-		t.Fatalf("CreateProcessNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcessNode")
 	mk := func(node, payload, source string) int64 {
 		id, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 			StyleID: sid, CoreNodeName: node, Role: "consume", SwapMode: "two_robot",
@@ -169,9 +153,7 @@ func TestClaim_DeleteRetiresWhenHistoryReferencesIt(t *testing.T) {
 
 	// History: one changeover whose node task came FROM the referenced claim.
 	res, err := db.Exec(`INSERT INTO process_changeovers (process_id, to_style_id, state) VALUES (?, ?, 'completed')`, pid, sid)
-	if err != nil {
-		t.Fatalf("insert changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert changeover")
 	coID, err := res.LastInsertId()
 	testutil.MustNoErr(t, err, "res.LastInsertId")
 	if _, err := db.Exec(`INSERT INTO changeover_node_tasks (process_changeover_id, process_node_id, from_claim_id, situation, state)
@@ -179,12 +161,8 @@ func TestClaim_DeleteRetiresWhenHistoryReferencesIt(t *testing.T) {
 		t.Fatalf("insert node task: %v", err)
 	}
 
-	if err := db.DeleteStyleNodeClaim(referenced); err != nil {
-		t.Fatalf("delete referenced: %v", err)
-	}
-	if err := db.DeleteStyleNodeClaim(unreferenced); err != nil {
-		t.Fatalf("delete unreferenced: %v", err)
-	}
+	testutil.MustNoErr(t, db.DeleteStyleNodeClaim(referenced), "delete referenced")
+	testutil.MustNoErr(t, db.DeleteStyleNodeClaim(unreferenced), "delete unreferenced")
 
 	// The referenced row is still there, retired; the label still renders.
 	c, err := db.GetStyleNodeClaim(referenced)

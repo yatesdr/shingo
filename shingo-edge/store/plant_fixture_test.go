@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 )
 
@@ -80,9 +81,7 @@ func insertVerbatim(t *testing.T, db *DB, table string, rows []map[string]any) {
 	tableCols := map[string]bool{}
 	for colRows.Next() {
 		var c string
-		if err := colRows.Scan(&c); err != nil {
-			t.Fatalf("scan column: %v", err)
-		}
+		testutil.MustNoErr(t, colRows.Scan(&c), "scan column")
 		tableCols[c] = true
 	}
 	colRows.Close()

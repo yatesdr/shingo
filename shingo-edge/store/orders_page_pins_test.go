@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingoedge/store/orders"
 	"shingoedge/store/processes"
 )
@@ -32,21 +33,13 @@ func seedOrdersPage(t *testing.T) *pageFixture {
 	f := &pageFixture{db: db, byStatus: map[string]int{}, byProcA: map[string]int{}}
 	var err error
 	f.procA, err = db.CreateProcess("PAGE-A", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process A: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process A")
 	f.procB, err = db.CreateProcess("PAGE-B", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process B: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process B")
 	nodeA, err := db.CreateProcessNode(processes.NodeInput{ProcessID: f.procA, CoreNodeName: "PG_A", Code: "PA", Name: "PG_A", Sequence: 1, Enabled: true})
-	if err != nil {
-		t.Fatalf("create node A: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node A")
 	nodeB, err := db.CreateProcessNode(processes.NodeInput{ProcessID: f.procB, CoreNodeName: "PG_B", Code: "PB", Name: "PG_B", Sequence: 1, Enabled: true})
-	if err != nil {
-		t.Fatalf("create node B: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node B")
 	base := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	for i := 1; i <= 250; i++ {
 		status := "queued"
@@ -87,9 +80,7 @@ func uuidNum(t *testing.T, o orders.Order) int {
 func TestPinOrders_ListReturnsEveryRow(t *testing.T) {
 	f := seedOrdersPage(t)
 	all, err := f.db.ListOrders()
-	if err != nil {
-		t.Fatalf("ListOrders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListOrders")
 	if len(all) != 250 {
 		t.Fatalf("ListOrders = %d rows, want 250 (every order)", len(all))
 	}
@@ -97,9 +88,7 @@ func TestPinOrders_ListReturnsEveryRow(t *testing.T) {
 		t.Errorf("ListOrders first row = %d, want 250 (newest first)", n)
 	}
 	byA, err := f.db.ListOrdersByProcess(f.procA)
-	if err != nil {
-		t.Fatalf("ListOrdersByProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListOrdersByProcess")
 	if len(byA) != 200 {
 		t.Errorf("ListOrdersByProcess(A) = %d rows, want 200", len(byA))
 	}
@@ -141,9 +130,7 @@ func TestPinOrders_PageNewestHundred(t *testing.T) {
 func TestPinOrders_PageStatusFilterInSQL(t *testing.T) {
 	f := seedOrdersPage(t)
 	page, total, err := f.db.ListOrdersPage(orders.PageQuery{Status: "confirmed", Limit: 100})
-	if err != nil {
-		t.Fatalf("confirmed: %v", err)
-	}
+	testutil.MustNoErr(t, err, "confirmed")
 	if total != f.byStatus["confirmed"] || total != 125 {
 		t.Errorf("confirmed total = %d, want %d", total, f.byStatus["confirmed"])
 	}
@@ -160,9 +147,7 @@ func TestPinOrders_PageStatusFilterInSQL(t *testing.T) {
 	}
 
 	page, total, err = f.db.ListOrdersPage(orders.PageQuery{Status: "failed", ProcessID: f.procA, Limit: 100})
-	if err != nil {
-		t.Fatalf("failed + process A: %v", err)
-	}
+	testutil.MustNoErr(t, err, "failed + process A")
 	if total != f.byProcA["failed"] || len(page) != total {
 		t.Errorf("failed in A: total %d, rows %d, want %d", total, len(page), f.byProcA["failed"])
 	}

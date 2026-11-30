@@ -19,25 +19,17 @@ func TestProcess_FlowComposerEnabled_ReadsBack(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	pid, err := db.CreateProcess("P400", "", "", "", false)
-	if err != nil {
-		t.Fatalf("CreateProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcess")
 
 	p, err := db.GetProcess(pid)
-	if err != nil {
-		t.Fatalf("GetProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetProcess")
 	if p.FlowComposerEnabled {
 		t.Fatal("a fresh process reads flow_composer_enabled=true; the gate must start OFF")
 	}
 
-	if err := db.SetFlowComposerEnabled(pid, true); err != nil {
-		t.Fatalf("SetFlowComposerEnabled(true): %v", err)
-	}
+	testutil.MustNoErr(t, db.SetFlowComposerEnabled(pid, true), "SetFlowComposerEnabled(true)")
 	p, err = db.GetProcess(pid)
-	if err != nil {
-		t.Fatalf("GetProcess after enable: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetProcess after enable")
 	if !p.FlowComposerEnabled {
 		t.Fatal("SetFlowComposerEnabled(true) did not read back — the column was written and never scanned")
 	}
@@ -45,9 +37,7 @@ func TestProcess_FlowComposerEnabled_ReadsBack(t *testing.T) {
 	// The List path scans through the same select; a column added to Get and
 	// not to List would read back on one path.
 	list, err := db.ListProcesses()
-	if err != nil {
-		t.Fatalf("ListProcesses: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListProcesses")
 	var seen bool
 	for _, lp := range list {
 		if lp.ID == pid {
@@ -61,9 +51,7 @@ func TestProcess_FlowComposerEnabled_ReadsBack(t *testing.T) {
 		t.Fatalf("process %d missing from ListProcesses", pid)
 	}
 
-	if err := db.SetFlowComposerEnabled(pid, false); err != nil {
-		t.Fatalf("SetFlowComposerEnabled(false): %v", err)
-	}
+	testutil.MustNoErr(t, db.SetFlowComposerEnabled(pid, false), "SetFlowComposerEnabled(false)")
 	p, err = db.GetProcess(pid)
 	testutil.MustNoErr(t, err, "db.GetProcess")
 	if p.FlowComposerEnabled {
@@ -75,13 +63,9 @@ func TestProcess_FlowComposerEnabled_ReadsBack(t *testing.T) {
 func seedRoutingProcess(t *testing.T, db *DB, name string) (processID, styleID int64) {
 	t.Helper()
 	pid, err := db.CreateProcess(name, "", "", "", false)
-	if err != nil {
-		t.Fatalf("CreateProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcess")
 	sid, err := db.CreateStyle("S-"+name, "", pid)
-	if err != nil {
-		t.Fatalf("CreateStyle: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateStyle")
 	if _, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: pid, CoreNodeName: "PLN_01", Name: "PLN_01", Enabled: true,
 	}); err != nil {
@@ -117,9 +101,7 @@ func seedRoutingClaims(t *testing.T, db *DB, processID int64, node string, seeds
 func findRoutingRow(t *testing.T, db *DB, processID, id int64) domain.RoutingNode {
 	t.Helper()
 	rows, err := db.ListRoutingNodes(processID)
-	if err != nil {
-		t.Fatalf("ListRoutingNodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListRoutingNodes")
 	for _, r := range rows {
 		if r.ID == id {
 			return r
@@ -158,9 +140,7 @@ func TestRoutingNodes_UpsertListAndEnable(t *testing.T) {
 	}
 
 	rows, err := db.ListRoutingNodes(pid)
-	if err != nil {
-		t.Fatalf("ListRoutingNodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListRoutingNodes")
 	want := []string{"Supermarket Empty Totes:source", "STG_01:staging", "STG_02:staging", "Supermarket Area:destination"}
 	if got := routingKeys(rows); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("list order = %v, want %v (role order source/staging/destination, then sequence)", got, want)
@@ -182,9 +162,7 @@ func TestRoutingNodes_UpsertListAndEnable(t *testing.T) {
 	id2, err := db.UpsertRoutingNode(domain.CoreNodeKinds{}, domain.RoutingNodeInput{
 		ProcessID: pid, CoreNodeName: "Supermarket Area", Role: domain.RoutingRoleDestination, Label: "Finished goods", Enabled: true, CalledBy: "eng2",
 	})
-	if err != nil {
-		t.Fatalf("re-upsert: %v", err)
-	}
+	testutil.MustNoErr(t, err, "re-upsert")
 	if _, err := db.UpsertRoutingNode(domain.CoreNodeKinds{}, domain.RoutingNodeInput{
 		ProcessID: pid, CoreNodeName: "Supermarket Area", Role: domain.RoutingRoleSource, Enabled: true, CalledBy: "eng",
 	}); err != nil {
@@ -206,9 +184,7 @@ func TestRoutingNodes_UpsertListAndEnable(t *testing.T) {
 	}
 
 	// Enable toggle reads back.
-	if err := db.SetRoutingNodeEnabled(domain.CoreNodeKinds{}, pid, id2, false, "eng3"); err != nil {
-		t.Fatalf("SetRoutingNodeEnabled: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetRoutingNodeEnabled(domain.CoreNodeKinds{}, pid, id2, false, "eng3"), "SetRoutingNodeEnabled")
 	rows, err = db.ListRoutingNodes(pid)
 	testutil.MustNoErr(t, err, "db.ListRoutingNodes")
 	for _, r := range rows {
@@ -237,13 +213,9 @@ func TestRoutingNodes_EnablingABackfillIsTheApproval(t *testing.T) {
 		ProcessID: pid, CoreNodeName: "Supermarket Empty Totes", Role: domain.RoutingRoleSource,
 		Origin: domain.RoutingOriginBackfill, Enabled: false,
 	})
-	if err != nil {
-		t.Fatalf("seed a backfill row: %v", err)
-	}
+	testutil.MustNoErr(t, err, "seed a backfill row")
 
-	if err := db.SetRoutingNodeEnabled(domain.CoreNodeKinds{}, pid, id, true, "eng"); err != nil {
-		t.Fatalf("enable: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetRoutingNodeEnabled(domain.CoreNodeKinds{}, pid, id, true, "eng"), "enable")
 	row := findRoutingRow(t, db, pid, id)
 	if !row.Enabled {
 		t.Error("enabled did not read back")
@@ -256,9 +228,7 @@ func TestRoutingNodes_EnablingABackfillIsTheApproval(t *testing.T) {
 	}
 
 	// Off again: the flag moves, the authorship does not.
-	if err := db.SetRoutingNodeEnabled(domain.CoreNodeKinds{}, pid, id, false, "eng2"); err != nil {
-		t.Fatalf("disable: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetRoutingNodeEnabled(domain.CoreNodeKinds{}, pid, id, false, "eng2"), "disable")
 	row = findRoutingRow(t, db, pid, id)
 	if row.Enabled {
 		t.Error("disable did not read back")
@@ -287,9 +257,7 @@ func TestRoutingNodes_ListCountsTheStylesBehindEachName(t *testing.T) {
 	})
 	runBackfillOnce(t, db)
 	rows, err := db.ListRoutingNodesWithCounts(pid)
-	if err != nil {
-		t.Fatalf("ListRoutingNodesWithCounts: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListRoutingNodesWithCounts")
 	want := map[string]int{
 		"Supermarket Empty Totes:source": 2,
 		"Line Buffer:source":             1,
@@ -310,9 +278,7 @@ func TestRoutingNodes_ListCountsTheStylesBehindEachName(t *testing.T) {
 	// The plain read counts nothing: the composer's fetch and the routing
 	// writes read it, and the count is the Routing panel's alone.
 	plain, err := db.ListRoutingNodes(pid)
-	if err != nil {
-		t.Fatalf("ListRoutingNodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListRoutingNodes")
 	if len(plain) != len(rows) {
 		t.Fatalf("plain read returned %d rows, counting read %d", len(plain), len(rows))
 	}
@@ -391,9 +357,7 @@ func TestRoutingNodes_DeleteNamesTheStylesStillRoutingThroughIt(t *testing.T) {
 	}
 
 	// Retired style ⇒ its claims are no longer named.
-	if err := db.DeleteStyle(sid); err != nil {
-		t.Fatalf("DeleteStyle: %v", err)
-	}
+	testutil.MustNoErr(t, db.DeleteStyle(sid), "DeleteStyle")
 	again, err := db.UpsertRoutingNode(domain.CoreNodeKinds{}, domain.RoutingNodeInput{
 		ProcessID: pid, CoreNodeName: "SMN_BUF_100", Role: domain.RoutingRoleSource, Enabled: true})
 	testutil.MustNoErr(t, err, "put the source back")
@@ -437,9 +401,7 @@ func TestRoutingNodes_DeriveFromClaims(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed dead claim: %v", err)
 	}
-	if err := db.DeleteStyle(dead); err != nil {
-		t.Fatalf("retire dead style: %v", err)
-	}
+	testutil.MustNoErr(t, db.DeleteStyle(dead), "retire dead style")
 
 	runBackfillOnce(t, db)
 	rows, err := db.ListRoutingNodes(pid)
@@ -460,9 +422,7 @@ func TestRoutingNodes_DeriveFromClaims(t *testing.T) {
 
 	// Once: a process that has rows is not re-derived, even for a new claim
 	// field, and an adopted row stays adopted.
-	if err := db.SetRoutingNodeEnabled(domain.CoreNodeKinds{}, pid, rows[0].ID, true, "eng"); err != nil {
-		t.Fatalf("adopt: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetRoutingNodeEnabled(domain.CoreNodeKinds{}, pid, rows[0].ID, true, "eng"), "adopt")
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: sid, CoreNodeName: "PLN_01", Role: "consume", SwapMode: "two_robot",
 		PayloadCode: "RAW", InboundStaging: "NEW_STG", InboundSource: "NEW_SRC", OutboundDestination: "NEW_DST",

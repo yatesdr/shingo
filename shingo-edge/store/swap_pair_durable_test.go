@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store/processes"
 )
 
@@ -15,16 +16,12 @@ func seedStagedPair(t *testing.T, prefix string, link bool) (db *DB, runtime *pr
 	t.Helper()
 	db = coverageDB(t)
 	processID, err := db.CreateProcess(prefix, "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: prefix + "-N", Code: prefix,
 		Name: prefix, Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	if _, err := db.EnsureProcessNodeRuntime(nodeID); err != nil {
 		t.Fatalf("ensure runtime: %v", err)
 	}
@@ -41,15 +38,11 @@ func seedStagedPair(t *testing.T, prefix string, link bool) (db *DB, runtime *pr
 	}
 	a, b = mk(prefix+"-a"), mk(prefix+"-b")
 	if link {
-		if err := db.LinkOrderSiblings(a, b); err != nil {
-			t.Fatalf("link siblings: %v", err)
-		}
+		testutil.MustNoErr(t, db.LinkOrderSiblings(a, b), "link siblings")
 	}
 	// Both runtime pointers nil.
 	runtime, err = db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("read runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read runtime")
 	return db, runtime, a, b
 }
 
@@ -102,9 +95,7 @@ func TestResolveSwapPair_RuntimePointersStillLead(t *testing.T) {
 	runtime.ActiveOrderID = &a
 
 	evacID, supplyID, err := ResolveSwapPair(db, runtime, nil)
-	if err != nil {
-		t.Fatalf("resolve: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve")
 	if evacID == nil || *evacID != b || supplyID == nil || *supplyID != a {
 		t.Errorf("evac/supply = %v/%v, want %d/%d — populated runtime pointers name the legs; "+
 			"the durable rung only answers when they do not.", evacID, supplyID, b, a)

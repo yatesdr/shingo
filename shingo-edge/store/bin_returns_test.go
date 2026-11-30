@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // TestBinReturnSupersedes pins the precedence rule as a table: returned and
@@ -70,9 +71,7 @@ func TestUpsertBinReturn_OutOfOrderArrivalKeepsTheFinalState(t *testing.T) {
 	}
 
 	got, err := db.BinReturnsForOrders([]string{"edge-cancelled-1", "unknown"})
-	if err != nil {
-		t.Fatalf("read: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read")
 	r, ok := got["edge-cancelled-1"]
 	if !ok || r.State != protocol.BinReturnReturned || r.Destination != "SMN_001" || r.BinLabel != "BIN-7" {
 		t.Errorf("stored row = %+v, want returned to SMN_001", r)

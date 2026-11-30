@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/store/orders"
 )
 
@@ -19,9 +20,7 @@ import (
 func TestKeptSpotRows_LiveRowsAndTheThreeNewest(t *testing.T) {
 	t.Parallel()
 	db, err := Open(filepath.Join(t.TempDir(), "spot.db"))
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open")
 	defer db.Close()
 
 	type row struct {
@@ -48,9 +47,7 @@ func TestKeptSpotRows_LiveRowsAndTheThreeNewest(t *testing.T) {
 
 	uuids := func(spot string) string {
 		got, err := orders.ListKeptSpotRows(db.DB, 1, spot, "LINE")
-		if err != nil {
-			t.Fatalf("read: %v", err)
-		}
+		testutil.MustNoErr(t, err, "read")
 		var u []string
 		for _, o := range got {
 			u = append(u, o.UUID)
@@ -75,29 +72,21 @@ func TestKeptSpotRows_LiveRowsAndTheThreeNewest(t *testing.T) {
 func TestKeptSpotRows_ReadsNoHistory(t *testing.T) {
 	t.Parallel()
 	db, err := Open(filepath.Join(t.TempDir(), "spotplan.db"))
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open")
 	defer db.Close()
 
 	q, args := orders.KeptSpotRowsQuery(1, "SPOT", "LINE")
 	rows, err := db.Query(`EXPLAIN QUERY PLAN `+q, args...)
-	if err != nil {
-		t.Fatalf("explain: %v", err)
-	}
+	testutil.MustNoErr(t, err, "explain")
 	defer rows.Close()
 	var lines []string
 	for rows.Next() {
 		var id, parent, notused int
 		var detail string
-		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
-			t.Fatalf("scan plan: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&id, &parent, &notused, &detail), "scan plan")
 		lines = append(lines, detail)
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("plan rows: %v", err)
-	}
+	testutil.MustNoErr(t, rows.Err(), "plan rows")
 	plan := strings.Join(lines, "\n")
 	for _, must := range []string{"idx_orders_live_process_node", "idx_orders_process_node_delivery_id"} {
 		if !strings.Contains(plan, must) {

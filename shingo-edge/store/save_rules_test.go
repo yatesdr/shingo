@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingo/shared/saverules"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
@@ -96,9 +97,7 @@ func edgeSaveAnswers(t *testing.T, db *DB, kinds domain.CoreNodeKinds, in proces
 	api = saverules.Answer(len(fields) > 0, fields)
 
 	tx, err := db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	defer func() { _ = tx.Rollback() }()
 	if _, _, err := processes.UpsertClaimChecked(tx, kinds, in); err != nil {
 		return api, saverules.Answer(true, saverules.FieldsNamed(err.Error()))
@@ -113,9 +112,7 @@ func edgeSaveAnswers(t *testing.T, db *DB, kinds domain.CoreNodeKinds, in proces
 func TestSaveRules_TheEdgesColumns(t *testing.T) {
 	t.Parallel()
 	file, err := saverules.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	db := coverageDB(t)
 	_, sid := seedProcessStyle(t, db, "SAVE-RULES", "SAVE-RULES")
 	kinds := saveRulesKinds(t, file.Nodes)
@@ -123,13 +120,9 @@ func TestSaveRules_TheEdgesColumns(t *testing.T) {
 		r.EdgeAPI, r.EdgeStore = edgeSaveAnswers(t, db, kinds, saveRulesInput(sid, r.Mode, c.Claim))
 	})
 	b, err := got.Marshal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if *updateSaveRules {
-		if err := os.WriteFile(saveRulesPath, b, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.WriteFile(saveRulesPath, b, 0o644), "")
 		return
 	}
 	if bytes.Equal(b, saverules.Raw()) {

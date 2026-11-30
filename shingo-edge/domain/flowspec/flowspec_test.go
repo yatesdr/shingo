@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingo/shared/claimrules"
 	"shingoedge/domain/flowspec"
 )
@@ -260,13 +261,9 @@ func TestFlowspecRoutingFieldsOrder(t *testing.T) {
 func TestFlowspecExportIsDeterministic(t *testing.T) {
 	t.Parallel()
 	a, err := flowspec.ExportJSON()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	b, err := flowspec.ExportJSON()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if !bytes.Equal(a, b) {
 		t.Fatal("two renderings differ")
 	}

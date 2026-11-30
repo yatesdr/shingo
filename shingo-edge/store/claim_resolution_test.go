@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
@@ -16,29 +17,19 @@ func TestResolveNodeClaim_Precedence(t *testing.T) {
 	db := coverageDB(t)
 
 	processID, err := db.CreateProcess("PREC", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "PREC-NODE", Code: "P1",
 		Name: "Prec Node", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	node, err := db.GetProcessNode(nodeID)
-	if err != nil {
-		t.Fatalf("read node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read node")
 
 	activeStyle, err := db.CreateStyle("PREC-ACTIVE", "outgoing", processID)
-	if err != nil {
-		t.Fatalf("create active style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create active style")
 	targetStyle, err := db.CreateStyle("PREC-TARGET", "incoming", processID)
-	if err != nil {
-		t.Fatalf("create target style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create target style")
 	mkClaim := func(styleID int64, payload string) {
 		if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 			StyleID: styleID, CoreNodeName: "PREC-NODE", Role: "consume",
@@ -76,16 +67,12 @@ func TestResolveNodeClaim_FallbackOnlyWhenTheFirstChoiceIsSilent(t *testing.T) {
 	db := coverageDB(t)
 
 	processID, err := db.CreateProcess("PREC2", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "PREC2-NODE", Code: "P2",
 		Name: "Prec Node 2", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	node, _ := db.GetProcessNode(nodeID)
 
 	activeStyle, _ := db.CreateStyle("PREC2-ACTIVE", "outgoing", processID)

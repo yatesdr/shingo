@@ -3,6 +3,7 @@ package store
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
@@ -16,9 +17,7 @@ func seedStagingClaim(t *testing.T, db *DB, name, node, payload string) (pid, si
 		PayloadCode: payload, InboundStaging: "STG", InboundSource: "SMN", OutboundDestination: "SMN_DST",
 		Source: domain.ClaimSourceAdmin, CalledBy: "alice",
 	})
-	if err != nil {
-		t.Fatalf("upsert claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert claim")
 	return pid, sid, cid
 }
 
@@ -36,9 +35,7 @@ func TestDeleteProcess_RetiresItsClaims(t *testing.T) {
 	if live, err := processes.ListLiveClaimsByProcess(db.DB, pid); err != nil || len(live) != 1 {
 		t.Fatalf("precondition: the live claim answers (got %d, err %v)", len(live), err)
 	}
-	if err := db.DeleteProcess(pid); err != nil {
-		t.Fatalf("DeleteProcess: %v", err)
-	}
+	testutil.MustNoErr(t, db.DeleteProcess(pid), "DeleteProcess")
 
 	var retired *string
 	if err := db.QueryRow(`SELECT retired_at FROM style_node_claims WHERE id=?`, cid).Scan(&retired); err != nil {

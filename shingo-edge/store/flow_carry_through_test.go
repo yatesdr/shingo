@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
@@ -81,9 +82,7 @@ func TestFlowCarryThrough_EveryUnspokenColumnIsAccountedFor(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	rows, err := db.Query(`SELECT name FROM pragma_table_info('style_node_claims')`)
-	if err != nil {
-		t.Fatalf("read table info: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read table info")
 	defer rows.Close()
 
 	named := map[string]bool{}
@@ -94,9 +93,7 @@ func TestFlowCarryThrough_EveryUnspokenColumnIsAccountedFor(t *testing.T) {
 	actual := map[string]bool{}
 	for rows.Next() {
 		var col string
-		if err := rows.Scan(&col); err != nil {
-			t.Fatalf("scan column: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&col), "scan column")
 		actual[col] = true
 		if composerSpeaks[col] || composerRestamps[col] || notAColumnOfItsOwn[col] ||
 			named[col] {

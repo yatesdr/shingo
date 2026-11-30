@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store/processes"
 	"shingoedge/store/stations"
 )
@@ -14,27 +15,19 @@ import (
 func seedProcessWithChildren(t *testing.T, db *DB, name string) (processID, styleID, nodeID, stationID int64) {
 	t.Helper()
 	processID, err := db.CreateProcess(name, "", "", "", false)
-	if err != nil {
-		t.Fatalf("CreateProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcess")
 	styleID, err = db.CreateStyle("S-"+name, "", processID)
-	if err != nil {
-		t.Fatalf("CreateStyle: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateStyle")
 	if _, err := db.CreateReportingPoint("PLC-"+name, "TAG-"+name, styleID); err != nil {
 		t.Fatalf("CreateReportingPoint: %v", err)
 	}
 	stationID, err = db.CreateOperatorStation(stations.Input{ProcessID: processID, Name: "ST-" + name})
-	if err != nil {
-		t.Fatalf("CreateOperatorStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateOperatorStation")
 	nodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, OperatorStationID: &stationID,
 		CoreNodeName: "N-" + name, Name: "N-" + name, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("CreateProcessNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcessNode")
 	if _, err := db.EnsureProcessNodeRuntime(nodeID); err != nil {
 		t.Fatalf("EnsureProcessNodeRuntime: %v", err)
 	}
@@ -74,9 +67,7 @@ func TestDeleteProcess_RetiresItsChildren(t *testing.T) {
 	db := testDB(t)
 	pid, sid, nid, stid := seedProcessWithChildren(t, db, "Bin Unloader")
 
-	if err := db.DeleteProcess(pid); err != nil {
-		t.Fatalf("DeleteProcess: %v", err)
-	}
+	testutil.MustNoErr(t, db.DeleteProcess(pid), "DeleteProcess")
 
 	// The process row is a tombstone (Edge v64): history still names it. It
 	// is out of the list, and its name is free.
@@ -94,9 +85,7 @@ func TestDeleteProcess_RetiresItsChildren(t *testing.T) {
 		t.Errorf("process_node not retired")
 	}
 	live, err := processes.ListNodesByProcess(db.DB, pid)
-	if err != nil {
-		t.Fatalf("ListNodesByProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListNodesByProcess")
 	if len(live) != 0 {
 		t.Errorf("retired node still adoptable: %+v", live)
 	}
@@ -137,9 +126,7 @@ func TestDeleteProcess_LeavesTheProductionRecord(t *testing.T) {
 	db := testDB(t)
 	pid, _, _, _ := seedProcessWithChildren(t, db, "SNF9")
 
-	if err := db.DeleteProcess(pid); err != nil {
-		t.Fatalf("DeleteProcess: %v", err)
-	}
+	testutil.MustNoErr(t, db.DeleteProcess(pid), "DeleteProcess")
 
 	if n := count(t, db, `SELECT COUNT(*) FROM hourly_counts WHERE process_id=?`, pid); n != 1 {
 		t.Errorf("hourly_counts destroyed by a config action: got %d", n)
@@ -159,9 +146,7 @@ func TestDeleteProcess_DeletesItsPiles(t *testing.T) {
 		t.Fatalf("insert piles: %v", err)
 	}
 
-	if err := db.DeleteProcess(pid); err != nil {
-		t.Fatalf("DeleteProcess: %v", err)
-	}
+	testutil.MustNoErr(t, db.DeleteProcess(pid), "DeleteProcess")
 	if n := count(t, db, `SELECT COUNT(*) FROM processes WHERE id=? AND deleted_at IS NULL`, pid); n != 0 {
 		t.Errorf("process still live after the delete")
 	}
@@ -176,9 +161,7 @@ func TestDeleteProcess_DeletesItsPiles(t *testing.T) {
 func TestDeleteProcess_MissingIsNotAnError(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
-	if err := db.DeleteProcess(99999); err != nil {
-		t.Fatalf("deleting a missing process: %v", err)
-	}
+	testutil.MustNoErr(t, db.DeleteProcess(99999), "deleting a missing process")
 }
 
 // ── The demand episodes and the store's process delete ───────────────────
@@ -229,9 +212,7 @@ func TestDeleteProcess_DropsOpenEpisodesAndTellsCoreNothing(t *testing.T) {
 		t.Fatalf("fixture: %d open episodes, want 3", n)
 	}
 
-	if err := db.DeleteProcess(pid); err != nil {
-		t.Fatalf("DeleteProcess: %v", err)
-	}
+	testutil.MustNoErr(t, db.DeleteProcess(pid), "DeleteProcess")
 
 	if n := count(t, db, `SELECT COUNT(*) FROM demand_origins_open WHERE process_id='EPI-DELETED'`); n != 0 {
 		t.Errorf("open episode rows survived the delete: %d", n)
@@ -253,9 +234,7 @@ func TestDeleteProcess_DropsOpenEpisodesAndTellsCoreNothing(t *testing.T) {
 func TestDeleteProcess_MissingSendsNothing(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
-	if err := db.DeleteProcess(99999); err != nil {
-		t.Fatalf("deleting a missing process: %v", err)
-	}
+	testutil.MustNoErr(t, db.DeleteProcess(99999), "deleting a missing process")
 	if n := count(t, db, `SELECT COUNT(*) FROM outbox`); n != 0 {
 		t.Errorf("deleting a missing process enqueued %d outbox message(s), want 0", n)
 	}

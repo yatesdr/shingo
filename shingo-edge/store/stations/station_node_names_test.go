@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	_ "modernc.org/sqlite"
+
+	"shingo/protocol/testutil"
 )
 
 // station_node_names_test.go — GetNodeNames answers a screen's live positions.
@@ -21,9 +23,7 @@ import (
 func openStationDB(t *testing.T) *sql.DB {
 	t.Helper()
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "stations.db"))
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open")
 	for _, ddl := range []string{
 		`CREATE TABLE processes (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -68,13 +68,9 @@ func openStationDB(t *testing.T) *sql.DB {
 func mustProcess(t *testing.T, db *sql.DB) int64 {
 	t.Helper()
 	res, err := db.Exec(`INSERT INTO processes (name) VALUES ('P1')`)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	id, err := res.LastInsertId()
-	if err != nil {
-		t.Fatalf("process id: %v", err)
-	}
+	testutil.MustNoErr(t, err, "process id")
 	return id
 }
 
@@ -82,13 +78,9 @@ func mustStation(t *testing.T, db *sql.DB, pid int64, name string) int64 {
 	t.Helper()
 	res, err := db.Exec(`INSERT INTO operator_stations (process_id, code, name, sequence, enabled)
 		VALUES (?, 'st-one', ?, 1, 1)`, pid, name)
-	if err != nil {
-		t.Fatalf("create station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create station")
 	id, err := res.LastInsertId()
-	if err != nil {
-		t.Fatalf("station id: %v", err)
-	}
+	testutil.MustNoErr(t, err, "station id")
 	return id
 }
 
@@ -101,9 +93,7 @@ func seedNode(t *testing.T, db *sql.DB, pid, sid int64, coreNode string, seq int
 		t.Fatalf("create node %s: %v", coreNode, err)
 	}
 	id, err := res.LastInsertId()
-	if err != nil {
-		t.Fatalf("node id: %v", err)
-	}
+	testutil.MustNoErr(t, err, "node id")
 	return id
 }
 
@@ -138,9 +128,7 @@ func TestGetNodeNames_HidesRetiredRows(t *testing.T) {
 	retireNode(t, db, retired)
 
 	names, err := GetNodeNames(db, sid)
-	if err != nil {
-		t.Fatalf("GetNodeNames: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetNodeNames")
 	got := map[string]bool{}
 	for _, n := range names {
 		got[n] = true
@@ -172,9 +160,7 @@ func TestGetNodeNames_RetiredRowIsNotTheStationAnswer(t *testing.T) {
 	retireNode(t, db, n)
 
 	names, err := GetNodeNames(db, sid)
-	if err != nil {
-		t.Fatalf("GetNodeNames: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetNodeNames")
 	if len(names) != 0 {
 		t.Fatalf("GetNodeNames = %v after retiring its only position, want none — the retired row "+
 			"answered for a position the screen no longer has", names)

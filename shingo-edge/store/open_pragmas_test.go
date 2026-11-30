@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestOpen_AppliesConnectionPragmas pins the pragmas Open's DSN sets by their
@@ -19,23 +21,17 @@ import (
 // ACTION key on style deletes (now CASCADE) and orphan rows (v64 sweeps them).
 func TestOpen_AppliesConnectionPragmas(t *testing.T) {
 	db, err := Open(filepath.Join(t.TempDir(), "edge.db"))
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Open")
 	defer db.Close()
 
 	var journalMode string
-	if err := db.QueryRow("PRAGMA journal_mode").Scan(&journalMode); err != nil {
-		t.Fatalf("read journal_mode: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow("PRAGMA journal_mode").Scan(&journalMode), "read journal_mode")
 	if !strings.EqualFold(journalMode, "wal") {
 		t.Errorf("journal_mode = %q, want wal (DSN pragma syntax is driver-specific and fails silently when wrong)", journalMode)
 	}
 
 	var busyTimeout int
-	if err := db.QueryRow("PRAGMA busy_timeout").Scan(&busyTimeout); err != nil {
-		t.Fatalf("read busy_timeout: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow("PRAGMA busy_timeout").Scan(&busyTimeout), "read busy_timeout")
 	if busyTimeout != 5000 {
 		t.Errorf("busy_timeout = %d, want 5000", busyTimeout)
 	}
@@ -45,9 +41,7 @@ func TestOpen_AppliesConnectionPragmas(t *testing.T) {
 	// that review cannot see and a plant would meet as failing writes, so
 	// changing the want is the decision, and its message travels with it.
 	var foreignKeys int
-	if err := db.QueryRow("PRAGMA foreign_keys").Scan(&foreignKeys); err != nil {
-		t.Fatalf("read foreign_keys: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow("PRAGMA foreign_keys").Scan(&foreignKeys), "read foreign_keys")
 	if foreignKeys != 0 {
 		t.Errorf("foreign_keys = %d, want 0 until RUNBOOK-0.5-edge-fk-repair's data plan has been "+
 			"RUN at each plant and every Edge has passed v60, whose rebuilds refuse to run with "+
@@ -79,14 +73,10 @@ func TestOpen_ForeignKeyEnforcementIsOneDSNWordAway(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw, err := sql.Open("sqlite", tc.dsn)
-			if err != nil {
-				t.Fatalf("open: %v", err)
-			}
+			testutil.MustNoErr(t, err, "open")
 			defer raw.Close()
 			var got int
-			if err := raw.QueryRow("PRAGMA foreign_keys").Scan(&got); err != nil {
-				t.Fatalf("read foreign_keys: %v", err)
-			}
+			testutil.MustNoErr(t, raw.QueryRow("PRAGMA foreign_keys").Scan(&got), "read foreign_keys")
 			if got != tc.want {
 				t.Errorf("foreign_keys = %d, want %d for DSN %q", got, tc.want, tc.dsn)
 			}
@@ -101,25 +91,17 @@ func TestOpen_ForeignKeyEnforcementIsOneDSNWordAway(t *testing.T) {
 // (connectStore) hides the second today, so the test pins the mechanism.
 func TestOpen_ForeignKeyPragmaInsideTransactionIsANoOp(t *testing.T) {
 	raw, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "edge.db"))
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open")
 	defer raw.Close()
 
 	tx, err := raw.Begin()
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "begin")
 	if _, err := tx.Exec("PRAGMA foreign_keys = ON"); err != nil {
 		t.Fatalf("exec pragma in tx: %v", err)
 	}
 	var inTx int
-	if err := tx.QueryRow("PRAGMA foreign_keys").Scan(&inTx); err != nil {
-		t.Fatalf("read in tx: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit: %v", err)
-	}
+	testutil.MustNoErr(t, tx.QueryRow("PRAGMA foreign_keys").Scan(&inTx), "read in tx")
+	testutil.MustNoErr(t, tx.Commit(), "commit")
 	if inTx != 0 {
 		t.Errorf("PRAGMA foreign_keys = ON inside a transaction took (reads %d) — "+
 			"if the driver's behaviour has changed, the argument in store.Open for "+

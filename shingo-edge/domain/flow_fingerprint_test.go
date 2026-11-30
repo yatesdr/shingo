@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // flow_fingerprint_test.go — the fingerprint a preview carries and a save or
@@ -40,9 +41,7 @@ func fpBase() (int64, *int64, []NodeClaim, int64, []NodeClaim) {
 func fingerprintOf(t *testing.T, processID int64, fromStyleID *int64, from []NodeClaim, toStyleID int64, to []NodeClaim) string {
 	t.Helper()
 	got, err := FlowFingerprint(processID, fromStyleID, from, toStyleID, to)
-	if err != nil {
-		t.Fatalf("FlowFingerprint: %v", err)
-	}
+	testutil.MustNoErr(t, err, "FlowFingerprint")
 	return got
 }
 

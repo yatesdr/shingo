@@ -18,9 +18,7 @@ import (
 func TestIsPairedOnDeckNode(t *testing.T) {
 	t.Parallel()
 	d, err := Open(filepath.Join(t.TempDir(), "od.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open store")
 	t.Cleanup(func() { d.Close() })
 
 	processID, err := d.CreateProcess("OD-PROC", "on-deck test", "", "", false)

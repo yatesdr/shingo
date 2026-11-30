@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // flow_advanced_test.go — the columns the flow does not draw. The desktop's
@@ -233,13 +234,9 @@ func TestFlowAdvanced_IsNotAPresetKey(t *testing.T) {
 		}
 	}
 	raw, err := json.Marshal(Collapse(advancedPrior()))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	var keys map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &keys); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &keys), "")
 	if _, ok := keys["advanced"]; ok {
 		t.Errorf("a collapsed cell marshalled an advanced key: %s", raw)
 	}

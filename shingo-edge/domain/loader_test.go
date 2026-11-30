@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // TestNewLoader_RejectsInvalidStates is the constructor gate. It pins that the
@@ -70,9 +71,7 @@ func TestNewSharedWindowLoader_Valid(t *testing.T) {
 	l, err := NewSharedWindowLoader("WELD-1", RoleProduce, ReplenishmentThreshold,
 		[]Window{{Node: "WELD-1-W1"}, {Node: "WELD-1-W2"}, {Node: "WELD-1-W3"}},
 		[]PayloadCode{"PART-A", "PART-B"})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if l.ID() != "WELD-1" || !l.IsShared() || l.IsDedicated() {
 		t.Errorf("identity/layout wrong: id=%s shared=%v", l.ID(), l.IsShared())
 	}
@@ -94,9 +93,7 @@ func TestNewDedicatedPositionsLoader_Valid(t *testing.T) {
 	t.Parallel()
 	l, err := NewDedicatedPositionsLoader("SLN-2", RoleProduce, ReplenishmentOperator,
 		[]Position{{Node: "HOME-1", Payload: "PART-A"}, {Node: "HOME-2", Payload: ""}})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if !l.IsDedicated() || l.IsShared() {
 		t.Errorf("layout wrong: dedicated=%v", l.IsDedicated())
 	}
@@ -131,18 +128,14 @@ func TestUsesOperatorStaging_TheSwitchMeansWhatItSays(t *testing.T) {
 	// configured. It does NOT become an operator-staged loader behind the
 	// operator's back.
 	threshold, err := NewSharedWindowLoader("THR", RoleProduce, ReplenishmentThreshold, windows, payloads)
-	if err != nil {
-		t.Fatalf("build threshold: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build threshold")
 	if threshold.UsesOperatorStaging() {
 		t.Error("threshold loader: UsesOperatorStaging = true, want false — " +
 			"switching threshold on must not silently put the loader in the other mode")
 	}
 
 	operator, err := NewSharedWindowLoader("OPS", RoleProduce, ReplenishmentOperator, windows, payloads)
-	if err != nil {
-		t.Fatalf("build operator: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build operator")
 	if !operator.UsesOperatorStaging() {
 		t.Error("operator loader: UsesOperatorStaging = false, want true")
 	}
@@ -209,17 +202,13 @@ func TestLoader_BoardWindows(t *testing.T) {
 	t.Parallel()
 	shared, err := NewSharedWindowLoader("loader:S", RoleProduce, ReplenishmentOperator,
 		[]Window{{Node: "W2"}, {Node: "W1"}}, []PayloadCode{"PA"})
-	if err != nil {
-		t.Fatalf("shared: %v", err)
-	}
+	testutil.MustNoErr(t, err, "shared")
 	dedicated, err := NewDedicatedPositionsLoader("loader:D", RoleProduce, ReplenishmentThreshold, []Position{
 		{Node: "H1", Payload: "PA", HomeKind: HomeKindHome},
 		{Node: "B1", HomeKind: HomeKindBuffer},
 		{Node: "H2", HomeKind: HomeKindHome},
 	})
-	if err != nil {
-		t.Fatalf("dedicated: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dedicated")
 	for _, c := range []struct {
 		l    *Loader
 		want []NodeID
@@ -237,9 +226,7 @@ func TestLoaderFlowOptions(t *testing.T) {
 	l, err := NewDedicatedPositionsLoader("DECK", RoleProduce, ReplenishmentThreshold,
 		[]Position{{Node: "POS-1", Payload: "PA"}},
 		WithInboundSource("SYN_BUF_Deck"), WithOutboundDest("SYN_SM_Comp"))
-	if err != nil {
-		t.Fatalf("build: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build")
 	if l.OutboundDest() != "SYN_SM_Comp" {
 		t.Errorf("OutboundDest = %q, want SYN_SM_Comp", l.OutboundDest())
 	}
@@ -248,9 +235,7 @@ func TestLoaderFlowOptions(t *testing.T) {
 	}
 	bare, err := NewSharedWindowLoader("L", RoleProduce, ReplenishmentThreshold,
 		[]Window{{Node: "L"}}, []PayloadCode{"P1"})
-	if err != nil {
-		t.Fatalf("NewSharedWindowLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewSharedWindowLoader")
 	if bare.OutboundDest() != "" || bare.InboundSource() != "" {
 		t.Errorf("unset outbound/inbound should be empty, got %q/%q", bare.OutboundDest(), bare.InboundSource())
 	}
@@ -262,9 +247,7 @@ func TestLoader_AccessorsReturnCopies(t *testing.T) {
 	t.Parallel()
 	l, err := NewSharedWindowLoader("L", RoleProduce, ReplenishmentThreshold,
 		[]Window{{Node: "W1"}}, []PayloadCode{"P1"})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	ps := l.PayloadSet()
 	ps[0] = "TAMPERED"
 	if l.PayloadSet()[0] != "P1" {
@@ -281,9 +264,7 @@ func TestStageTwoParts_TheLinesThatSourceFromStageTwo(t *testing.T) {
 	t.Parallel()
 	windows := []Window{{Node: "S2-W1"}, {Node: "S2-W2"}}
 	s2, err := NewSharedWindowLoader("loader:S2", RoleProduce, ReplenishmentOperator, windows, nil, WithTakesBare(true))
-	if err != nil {
-		t.Fatalf("build stage 2: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build stage 2")
 	groups := map[string][]string{"S2G": {"S2-W1", "S2-W2"}, "OTHER": {"X1"}}
 	line := func(role protocol.ClaimRole, mode protocol.SwapMode, in string, parts ...string) NodeClaim {
 		return NodeClaim{Role: role, SwapMode: mode, InboundSource: in, PayloadCode: parts[0], AllowedPayloadCodes: parts}
@@ -321,9 +302,7 @@ func TestStageTwoParts_TheLinesThatSourceFromStageTwo(t *testing.T) {
 		}
 	}
 	plain, err := NewSharedWindowLoader("loader:U", RoleConsume, ReplenishmentOperator, windows, nil)
-	if err != nil {
-		t.Fatalf("build unloader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build unloader")
 	if got := plain.StageTwoParts(claims, groups); got != nil {
 		t.Errorf("StageTwoParts at a loader that takes no bare carts = %v, want nil", got)
 	}

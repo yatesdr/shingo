@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
@@ -15,9 +16,7 @@ import (
 func liveFixtureClaims(t *testing.T, db *DB) []processes.NodeClaim {
 	t.Helper()
 	procs, err := db.ListProcesses()
-	if err != nil {
-		t.Fatalf("list processes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list processes")
 	var out []processes.NodeClaim
 	for _, p := range procs {
 		claims, err := processes.ListLiveClaimsByProcess(db.DB, p.ID)
@@ -105,9 +104,7 @@ func TestFlowRoundTrip_StoreAgreesWithTheModel(t *testing.T) {
 				sid, ok := scratch[style.ProcessID]
 				if !ok {
 					sid, err = db.CreateStyle("scratch-"+plant+"-"+itoa64(style.ProcessID), "", style.ProcessID)
-					if err != nil {
-						t.Fatalf("create scratch style: %v", err)
-					}
+					testutil.MustNoErr(t, err, "create scratch style")
 					scratch[style.ProcessID] = sid
 				}
 				cell := domain.Collapse(c)

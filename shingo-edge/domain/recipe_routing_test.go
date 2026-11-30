@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 func routedSet(rows ...RoutingNode) []RoutingNode { return rows }
@@ -117,18 +118,12 @@ func TestCollapseRecipeRouting_StoresOneNodeRolesByRole(t *testing.T) {
 		CoreNodeName: "PLN_03", Role: protocol.ClaimRoleProduce, SwapMode: protocol.SwapModeSingleRobot,
 		InboundSource: "SRC_A",
 	}}, json.RawMessage(`[{"of":"PLN_01","name":"G","spots":[{"core_node_name":"PLN_01"}]}]`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	routing := routedSet(routed("SRC_A", RoutingRoleSource, 0), routed("DST_A", RoutingRoleDestination, 0), routed("DST_B", RoutingRoleDestination, 1))
 	out, err := CollapseRecipeRouting(flow, positionsOf("PLN_01", "PLN_02", "PLN_03"), routing)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	cells, groups, err := ParseRecipe(out)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	c := cells[0]
 	if c.InboundSource != RecipeFollowsSource || cells[1].InboundSource != RecipeFollowsSource {
 		t.Errorf("source = %q and %q, want the role", c.InboundSource, cells[1].InboundSource)

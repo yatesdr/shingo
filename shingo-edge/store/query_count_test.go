@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // TestOpenCounting_CountsEveryStatementPath pins the counter every "constant
@@ -18,9 +20,7 @@ import (
 func TestOpenCounting_CountsEveryStatementPath(t *testing.T) {
 	t.Parallel()
 	db, counter, err := OpenCounting(filepath.Join(t.TempDir(), "count.db"))
-	if err != nil {
-		t.Fatalf("OpenCounting: %v", err)
-	}
+	testutil.MustNoErr(t, err, "OpenCounting")
 	defer db.Close()
 
 	if got := counter.Count(); got != 0 {
@@ -39,20 +39,14 @@ func TestOpenCounting_CountsEveryStatementPath(t *testing.T) {
 	}
 	// 4: QueryRow.
 	var n int
-	if err := db.QueryRow(`SELECT count(*) FROM probe`).Scan(&n); err != nil {
-		t.Fatalf("query row: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM probe`).Scan(&n), "query row")
 	// 5: Query with rows.
 	rows, err := db.Query(`SELECT n FROM probe`)
-	if err != nil {
-		t.Fatalf("query: %v", err)
-	}
+	testutil.MustNoErr(t, err, "query")
 	rows.Close()
 	// 6, 7: a prepared statement executed twice.
 	stmt, err := db.Prepare(`INSERT INTO probe (n) VALUES (?)`)
-	if err != nil {
-		t.Fatalf("prepare: %v", err)
-	}
+	testutil.MustNoErr(t, err, "prepare")
 	for i := 0; i < 2; i++ {
 		if _, err := stmt.Exec(10 + i); err != nil {
 			t.Fatalf("stmt exec: %v", err)
@@ -62,19 +56,13 @@ func TestOpenCounting_CountsEveryStatementPath(t *testing.T) {
 	// 8, 9: two statements inside one transaction (BEGIN/COMMIT are the
 	// driver's own and are deliberately not counted).
 	tx, err := db.Begin()
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "begin")
 	if _, err := tx.Exec(`INSERT INTO probe (n) VALUES (?)`, 20); err != nil {
 		t.Fatalf("tx exec: %v", err)
 	}
 	var inTx int
-	if err := tx.QueryRow(`SELECT count(*) FROM probe`).Scan(&inTx); err != nil {
-		t.Fatalf("tx query: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit: %v", err)
-	}
+	testutil.MustNoErr(t, tx.QueryRow(`SELECT count(*) FROM probe`).Scan(&inTx), "tx query")
+	testutil.MustNoErr(t, tx.Commit(), "commit")
 
 	if got := counter.Count(); got != 9 {
 		t.Errorf("count = %d, want 9 (1 DDL + 2 inserts + 1 QueryRow + 1 Query + 2 stmt execs + 2 in-tx)", got)
@@ -98,9 +86,7 @@ func TestMigratedCopy_IsAFreshOpenAndAMigratePassLeavesItUnchanged(t *testing.T)
 	t.Parallel()
 	fresh := filepath.Join(t.TempDir(), "fresh.db")
 	db, err := Open(fresh)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Open")
 	db.Close()
 
 	migrated := coveragePath(t)
@@ -111,9 +97,7 @@ func TestMigratedCopy_IsAFreshOpenAndAMigratePassLeavesItUnchanged(t *testing.T)
 
 	counted := coveragePath(t)
 	cdb, _, err := OpenCounting(counted)
-	if err != nil {
-		t.Fatalf("OpenCounting: %v", err)
-	}
+	testutil.MustNoErr(t, err, "OpenCounting")
 	cdb.Close()
 
 	want := databaseDump(t, migrated, nil)
@@ -143,9 +127,7 @@ func databaseDump(t *testing.T, path string, masked map[string]bool) string {
 	var b strings.Builder
 	b.WriteString(schemaDump(t, path))
 	raw, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatalf("open for dump: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open for dump")
 	defer raw.Close()
 	for _, p := range []string{"user_version", "application_id"} {
 		var v int64
@@ -156,19 +138,13 @@ func databaseDump(t *testing.T, path string, masked map[string]bool) string {
 	}
 	var tables []string
 	rows, err := raw.Query(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`)
-	if err != nil {
-		t.Fatalf("list tables: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list tables")
 	for rows.Next() {
 		var name string
-		if err := rows.Scan(&name); err != nil {
-			t.Fatalf("scan table name: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&name), "scan table name")
 		tables = append(tables, name)
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("list tables: %v", err)
-	}
+	testutil.MustNoErr(t, rows.Err(), "list tables")
 	rows.Close()
 	for _, table := range tables {
 		b.WriteString(tableRowsDump(t, raw, table, masked))
@@ -245,27 +221,19 @@ func dumpValue(v any) string {
 func schemaDump(t *testing.T, path string) string {
 	t.Helper()
 	raw, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatalf("open for dump: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open for dump")
 	defer raw.Close()
 	rows, err := raw.Query(`SELECT type, name, tbl_name, COALESCE(sql, '') FROM sqlite_master
 		ORDER BY type, name`)
-	if err != nil {
-		t.Fatalf("dump: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dump")
 	defer rows.Close()
 	var b strings.Builder
 	for rows.Next() {
 		var typ, name, tbl, text string
-		if err := rows.Scan(&typ, &name, &tbl, &text); err != nil {
-			t.Fatalf("dump scan: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&typ, &name, &tbl, &text), "dump scan")
 		b.WriteString(typ + " " + name + " ON " + tbl + "\n" + text + "\n\n")
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("dump rows: %v", err)
-	}
+	testutil.MustNoErr(t, rows.Err(), "dump rows")
 	return b.String()
 }
 

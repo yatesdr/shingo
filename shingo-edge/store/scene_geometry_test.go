@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 )
 
@@ -28,23 +29,15 @@ func TestSceneGeometry_SurvivesRestart(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "edge.db")
 	db, err := Open(path)
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	if err := db.ReplaceSceneGeometry(sceneFixture("rev-1")); err != nil {
-		t.Fatalf("replace: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open")
+	testutil.MustNoErr(t, db.ReplaceSceneGeometry(sceneFixture("rev-1")), "replace")
 	db.Close()
 
 	reopened, err := Open(path)
-	if err != nil {
-		t.Fatalf("reopen: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reopen")
 	defer reopened.Close()
 	got, err := reopened.LoadSceneGeometry()
-	if err != nil {
-		t.Fatalf("load after restart: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load after restart")
 	if got == nil || got.Revision != "rev-1" {
 		t.Fatalf("after restart the cache holds %+v, want revision rev-1", got)
 	}
@@ -83,21 +76,15 @@ func TestSceneGeometry_SurvivesRestart(t *testing.T) {
 func TestSceneGeometry_ReplaceIsWholesale(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
-	if err := db.ReplaceSceneGeometry(sceneFixture("rev-1")); err != nil {
-		t.Fatalf("replace 1: %v", err)
-	}
+	testutil.MustNoErr(t, db.ReplaceSceneGeometry(sceneFixture("rev-1")), "replace 1")
 	next := &domain.SceneGeometry{
 		Revision: "rev-2",
 		Points:   map[string]domain.ScenePointGeom{"PLN_01": {InstanceName: "PLN_01", ClassName: "GeneralLocation", X: -16.5, Y: 59.549}},
 		Edges:    []domain.SceneEdgeGeom{{From: "CP51", To: "LM54", FromX: -9.338, FromY: 6.23, ToX: -8.855, ToY: 6.221}},
 	}
-	if err := db.ReplaceSceneGeometry(next); err != nil {
-		t.Fatalf("replace 2: %v", err)
-	}
+	testutil.MustNoErr(t, db.ReplaceSceneGeometry(next), "replace 2")
 	got, err := db.LoadSceneGeometry()
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load")
 	if got.Revision != "rev-2" || len(got.Points) != 1 || len(got.Edges) != 1 {
 		t.Errorf("after replace: rev=%q points=%d edges=%d, want rev-2 / 1 / 1", got.Revision, len(got.Points), len(got.Edges))
 	}
@@ -116,9 +103,7 @@ func TestSceneGeometry_EmptyCacheLoadsAsNil(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	got, err := db.LoadSceneGeometry()
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load")
 	if got != nil {
 		t.Errorf("an unsynced cache loaded as %+v, want nil", got)
 	}

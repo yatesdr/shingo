@@ -17,9 +17,7 @@ import (
 func seedPresetProcess(t *testing.T, db *DB) int64 {
 	t.Helper()
 	pid, err := db.CreateProcess("P400", "", "", "", false)
-	if err != nil {
-		t.Fatalf("CreateProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcess")
 	for _, n := range []string{"PLN_01", "PLN_04"} {
 		if _, err := db.CreateProcessNode(processes.NodeInput{ProcessID: pid, CoreNodeName: n, Name: n, Enabled: true}); err != nil {
 			t.Fatalf("CreateProcessNode %s: %v", n, err)
@@ -50,17 +48,11 @@ func TestFlowPreset_CreateListGetArchive(t *testing.T) {
 	pid := seedPresetProcess(t, db)
 
 	v1, err := db.CreateFlowPreset(domain.FlowPresetInput{ProcessID: pid, Name: "Press index, two positions", FlowJSON: pressIndexFlow, CreatedBy: "alice"})
-	if err != nil {
-		t.Fatalf("create v1: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create v1")
 	v2, err := db.CreateFlowPreset(domain.FlowPresetInput{ProcessID: pid, Name: "Press index, two positions", FlowJSON: pressIndexFlow, CreatedBy: "bob"})
-	if err != nil {
-		t.Fatalf("create v2: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create v2")
 	p1, err := db.GetFlowPreset(v1)
-	if err != nil {
-		t.Fatalf("get v1: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get v1")
 	p2, err := db.GetFlowPreset(v2)
 	testutil.MustNoErr(t, err, "db.GetFlowPreset")
 	if p1.Version != 1 || p2.Version != 2 || p1.Name != p2.Name || p2.CreatedBy != "bob" {
@@ -78,16 +70,12 @@ func TestFlowPreset_CreateListGetArchive(t *testing.T) {
 	}
 
 	list, err := db.ListFlowPresets(pid, false)
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list")
 	if len(list) != 2 || list[0].Version != 2 || list[1].Version != 1 {
 		t.Fatalf("list = %+v, want v2 then v1 (newest version first)", list)
 	}
 
-	if err := db.ArchiveFlowPreset(v1); err != nil {
-		t.Fatalf("archive v1: %v", err)
-	}
+	testutil.MustNoErr(t, db.ArchiveFlowPreset(v1), "archive v1")
 	list, err = db.ListFlowPresets(pid, false)
 	testutil.MustNoErr(t, err, "db.ListFlowPresets")
 	if len(list) != 1 || list[0].ID != v2 {
@@ -199,9 +187,7 @@ func TestFlowPreset_RefusesANodeOutsidePositionsAndRoutingSet(t *testing.T) {
 			if r.Enabled {
 				t.Fatal("STG_UNREVIEWED is already adopted; this pin needs it switched off to mean anything")
 			}
-			if err := db.SetRoutingNodeEnabled(domain.CoreNodeKinds{}, pid, r.ID, true, "eng"); err != nil {
-				t.Fatalf("adopt: %v", err)
-			}
+			testutil.MustNoErr(t, db.SetRoutingNodeEnabled(domain.CoreNodeKinds{}, pid, r.ID, true, "eng"), "adopt")
 		}
 	}
 	if _, err := db.CreateFlowPreset(domain.FlowPresetInput{ProcessID: pid, Name: "now adopted",
@@ -218,26 +204,16 @@ func TestFlowPreset_RenameMovesEveryVersionAndNothingElse(t *testing.T) {
 	db := testDB(t)
 	pid := seedPresetProcess(t, db)
 	v1, err := db.CreateFlowPreset(domain.FlowPresetInput{ProcessID: pid, Name: "index", FlowJSON: pressIndexFlow})
-	if err != nil {
-		t.Fatalf("v1: %v", err)
-	}
+	testutil.MustNoErr(t, err, "v1")
 	v2, err := db.CreateFlowPreset(domain.FlowPresetInput{ProcessID: pid, Name: "index", FlowJSON: pressIndexFlow})
-	if err != nil {
-		t.Fatalf("v2: %v", err)
-	}
+	testutil.MustNoErr(t, err, "v2")
 	other, err := db.CreateFlowPreset(domain.FlowPresetInput{ProcessID: pid, Name: "swap", FlowJSON: pressIndexFlow})
-	if err != nil {
-		t.Fatalf("other: %v", err)
-	}
-	if err := db.ArchiveFlowPreset(v2); err != nil {
-		t.Fatalf("archive v2: %v", err)
-	}
+	testutil.MustNoErr(t, err, "other")
+	testutil.MustNoErr(t, db.ArchiveFlowPreset(v2), "archive v2")
 	before2, err := db.GetFlowPreset(v2)
 	testutil.MustNoErr(t, err, "db.GetFlowPreset")
 
-	if err := db.RenameFlowPreset(v1, "2-robot index"); err != nil {
-		t.Fatalf("rename: %v", err)
-	}
+	testutil.MustNoErr(t, db.RenameFlowPreset(v1, "2-robot index"), "rename")
 	// EVERY VERSION, the archived one included: a lineage split across two
 	// names is two presets that mean one shape, and the archived row is the
 	// one a member's provenance is most likely to point at.

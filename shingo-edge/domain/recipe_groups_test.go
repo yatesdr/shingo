@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // recipe_groups_test.go — a recipe's groups are checked at save, by name.
@@ -196,13 +198,9 @@ func TestRecipeAdvanced_IsFlowAdvancedLessWhatARecipeMayNotSay(t *testing.T) {
 	g.LayOver(&a)
 	read := func(v any) map[string]any {
 		raw, err := json.Marshal(v)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		out := map[string]any{}
-		if err := json.Unmarshal(raw, &out); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(raw, &out), "")
 		return out
 	}
 	laid := read(a)

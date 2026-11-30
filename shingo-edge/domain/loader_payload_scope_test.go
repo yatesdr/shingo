@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // TestLoader_LoadablePayloadCodesAt_Dedicated pins per-position payload scoping for
@@ -21,9 +22,7 @@ func TestLoader_LoadablePayloadCodesAt_Dedicated(t *testing.T) {
 			{Node: "SMN_015", Payload: "SYN-PART12E.06"},
 			{Node: "SMN_018"}, // buffer / unpinned home — no payload
 		})
-	if err != nil {
-		t.Fatalf("build loader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build loader")
 
 	// Whole-loader set is unchanged (used by non-node-scoped callers).
 	if got := l.loadablePayloadCodes(); len(got) != 2 {
@@ -74,9 +73,7 @@ func TestLoader_SynthClaim_DedicatedScopesPayload(t *testing.T) {
 			{Node: "SMN_014", Payload: "SYN-PART13E.06"},
 			{Node: "SMN_015", Payload: "SYN-PART12E.06"},
 		})
-	if err != nil {
-		t.Fatalf("build loader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build loader")
 	c := l.SynthClaim("SMN_014")
 	if c == nil {
 		t.Fatal("SynthClaim returned nil for a member node")
@@ -98,9 +95,7 @@ func TestLoader_LoadablePayloadCodesAt_SharedUnchanged(t *testing.T) {
 	t.Parallel()
 	l, err := NewSharedWindowLoader("loader:6", RoleProduce, ReplenishmentOperator,
 		[]Window{{Node: "SMN_001"}}, []PayloadCode{"P-A", "P-B", "P-C"})
-	if err != nil {
-		t.Fatalf("build loader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build loader")
 	if got := l.LoadablePayloadCodesAt("SMN_001"); len(got) != 3 {
 		t.Errorf("LoadablePayloadCodesAt(window) = %v, want the whole shared set (3)", got)
 	}

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
@@ -17,17 +18,11 @@ func TestNodeClaimSet_MatchesThePerNodeResolver(t *testing.T) {
 	db := coverageDB(t)
 
 	processID, err := db.CreateProcess("SET", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	activeStyle, err := db.CreateStyle("SET-ACTIVE", "outgoing", processID)
-	if err != nil {
-		t.Fatalf("create active style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create active style")
 	targetStyle, err := db.CreateStyle("SET-TARGET", "incoming", processID)
-	if err != nil {
-		t.Fatalf("create target style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create target style")
 
 	mkNode := func(name string, seq int) {
 		if _, err := db.CreateProcessNode(processes.NodeInput{
@@ -70,15 +65,11 @@ func TestNodeClaimSet_MatchesThePerNodeResolver(t *testing.T) {
 	}
 
 	nodes, err := db.ListProcessNodesByProcess(processID)
-	if err != nil {
-		t.Fatalf("list nodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list nodes")
 	proc := &processes.Process{ID: processID, ActiveStyleID: &activeStyle, TargetStyleID: &targetStyle}
 
 	set, err := db.NodeClaimsForStyles(ClaimStyleIDs(proc))
-	if err != nil {
-		t.Fatalf("NodeClaimsForStyles: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NodeClaimsForStyles")
 	for _, p := range []ClaimPrecedence{ActiveStyleFirst, TargetStyleFirst} {
 		for i := range nodes {
 			node := &nodes[i]
@@ -103,9 +94,7 @@ func TestNodeClaimSet_MatchesThePerNodeResolver(t *testing.T) {
 	// the wrong one.
 	other := int64(99999)
 	narrow, err := db.NodeClaimsForStyles([]int64{other})
-	if err != nil {
-		t.Fatalf("NodeClaimsForStyles(unknown): %v", err)
-	}
+	testutil.MustNoErr(t, err, "NodeClaimsForStyles(unknown)")
 	if got := narrow.Resolve(proc, &nodes[0], ActiveStyleFirst); got != nil {
 		t.Errorf("a set built for an unrelated style resolved claim %d", got.ID)
 	}
@@ -120,13 +109,9 @@ func TestNodeClaimSet_SharesOneClaimPerRow(t *testing.T) {
 	db := coverageDB(t)
 
 	processID, err := db.CreateProcess("ALIAS", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	styleID, err := db.CreateStyle("ALIAS-STYLE", "", processID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: styleID, CoreNodeName: "ALIAS_WINDOW", Role: "consume",
 		SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PART-SHARED", UOPCapacity: 100,
@@ -136,9 +121,7 @@ func TestNodeClaimSet_SharesOneClaimPerRow(t *testing.T) {
 	}
 	proc := &processes.Process{ID: processID, ActiveStyleID: &styleID}
 	set, err := db.NodeClaimsForStyles(ClaimStyleIDs(proc))
-	if err != nil {
-		t.Fatalf("NodeClaimsForStyles: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NodeClaimsForStyles")
 	a := &processes.Node{ID: 1, ProcessID: processID, CoreNodeName: "ALIAS_WINDOW"}
 	b := &processes.Node{ID: 2, ProcessID: processID, CoreNodeName: "ALIAS_WINDOW"}
 	if set.Resolve(proc, a, ActiveStyleFirst) != set.Resolve(proc, b, ActiveStyleFirst) {
@@ -156,17 +139,11 @@ func TestResolveExact_EqualsActiveFirstPlusGuard(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
 	processID, err := db.CreateProcess("EXACT", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	active, err := db.CreateStyle("EXACT-A", "", processID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
 	target, err := db.CreateStyle("EXACT-T", "", processID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
 	for i, name := range []string{"EX_BOTH", "EX_ACTIVEONLY", "EX_TARGETONLY", "EX_BARE"} {
 		if _, err := db.CreateProcessNode(processes.NodeInput{ProcessID: processID, CoreNodeName: name, Code: name,
 			Name: name, Sequence: i, Enabled: true}); err != nil {
@@ -185,17 +162,13 @@ func TestResolveExact_EqualsActiveFirstPlusGuard(t *testing.T) {
 		}
 	}
 	nodes, err := db.ListProcessNodesByProcess(processID)
-	if err != nil {
-		t.Fatalf("list nodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list nodes")
 	for _, proc := range []*processes.Process{
 		{ID: processID, ActiveStyleID: &active, TargetStyleID: &target},
 		{ID: processID, ActiveStyleID: &active},
 	} {
 		set, err := db.NodeClaimsForStyles(ClaimStyleIDs(proc))
-		if err != nil {
-			t.Fatalf("NodeClaimsForStyles: %v", err)
-		}
+		testutil.MustNoErr(t, err, "NodeClaimsForStyles")
 		for i := range nodes {
 			node := &nodes[i]
 			before := set.Resolve(proc, node, ActiveStyleFirst)

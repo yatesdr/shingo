@@ -38,9 +38,7 @@ var (
 func coverageDB(t *testing.T) *DB {
 	t.Helper()
 	db, err := OpenMigrated(coveragePath(t))
-	if err != nil {
-		t.Fatalf("open cov db: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open cov db")
 	t.Cleanup(func() { db.Close() })
 	return db
 }
@@ -68,17 +66,11 @@ func coveragePath(t *testing.T) string {
 		}
 		coverageTplPath = filepath.Join(dir, "template.db")
 	})
-	if coverageTplErr != nil {
-		t.Fatalf("build coverage template: %v", coverageTplErr)
-	}
+	testutil.MustNoErr(t, coverageTplErr, "build coverage template")
 	dst := filepath.Join(t.TempDir(), "cov.db")
 	src, err := os.ReadFile(coverageTplPath)
-	if err != nil {
-		t.Fatalf("read coverage template: %v", err)
-	}
-	if err := os.WriteFile(dst, src, 0o600); err != nil {
-		t.Fatalf("copy coverage template: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read coverage template")
+	testutil.MustNoErr(t, os.WriteFile(dst, src, 0o600), "copy coverage template")
 	return dst
 }
 
@@ -88,13 +80,9 @@ func coveragePath(t *testing.T) string {
 func seedProcessStyle(t *testing.T, db *DB, procName, styleName string) (int64, int64) {
 	t.Helper()
 	pid, err := db.CreateProcess(procName, "desc", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	sid, err := db.CreateStyle(styleName, "style desc", pid)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
 	return pid, sid
 }
 
@@ -107,17 +95,13 @@ func TestAdminUsers_CreateGetUpdateExists(t *testing.T) {
 	db := coverageDB(t)
 
 	exists, err := db.AdminUserExists()
-	if err != nil {
-		t.Fatalf("exists: %v", err)
-	}
+	testutil.MustNoErr(t, err, "exists")
 	if exists {
 		t.Fatal("expected no admin users in fresh DB")
 	}
 
 	id, err := db.CreateAdminUser("alice", "hash-v1")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 	if id == 0 {
 		t.Fatal("expected nonzero id")
 	}
@@ -128,9 +112,7 @@ func TestAdminUsers_CreateGetUpdateExists(t *testing.T) {
 	}
 
 	got, err := db.GetAdminUser("alice")
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get")
 	if got.Username != "alice" || got.PasswordHash != "hash-v1" {
 		t.Errorf("got %+v", got)
 	}
@@ -140,9 +122,7 @@ func TestAdminUsers_CreateGetUpdateExists(t *testing.T) {
 
 	testutil.MustNoErr(t, db.UpdateAdminPassword("alice", "hash-v2"), "update")
 	got2, err := db.GetAdminUser("alice")
-	if err != nil {
-		t.Fatalf("get after update: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get after update")
 	if got2.PasswordHash != "hash-v2" {
 		t.Errorf("password hash = %q, want hash-v2", got2.PasswordHash)
 	}
@@ -165,9 +145,7 @@ func TestProcesses_CreateListGetUpdateDelete(t *testing.T) {
 	db := coverageDB(t)
 
 	id, err := db.CreateProcess("LINE-A", "main line", "PLC1", "TAG1", true)
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 
 	list, err := db.ListProcesses()
 	if err != nil || len(list) != 1 {
@@ -178,9 +156,7 @@ func TestProcesses_CreateListGetUpdateDelete(t *testing.T) {
 	}
 
 	got, err := db.GetProcess(id)
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get")
 	if got.CounterPLCName != "PLC1" || got.CounterTagName != "TAG1" {
 		t.Errorf("counter fields wrong: %+v", got)
 	}
@@ -209,9 +185,7 @@ func TestProcesses_CreateStoresNoStateWord(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
 	id, err := db.CreateProcess("DEF", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 	got, _ := db.GetProcess(id)
 	if got.ActiveStyleID != nil || got.TargetStyleID != nil {
 		t.Errorf("fresh process pointers = active %v target %v, want both nil", got.ActiveStyleID, got.TargetStyleID)
@@ -225,9 +199,7 @@ func TestProcesses_ActiveAndTargetStyle(t *testing.T) {
 
 	// No active style initially.
 	active, err := db.GetActiveStyleID(pid)
-	if err != nil {
-		t.Fatalf("get active: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get active")
 	if active != nil {
 		t.Errorf("active style = %v, want nil", active)
 	}
@@ -262,18 +234,12 @@ func TestStyles_CRUDAndListing(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
 	pid, err := db.CreateProcess("P", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 
 	s1, err := db.CreateStyle("WIDGET-A", "first", pid)
-	if err != nil {
-		t.Fatalf("create s1: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create s1")
 	s2, err := db.CreateStyle("WIDGET-B", "second", pid)
-	if err != nil {
-		t.Fatalf("create s2: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create s2")
 
 	all, err := db.ListStyles()
 	if err != nil || len(all) != 2 {
@@ -474,9 +440,7 @@ func TestReportingPoints_CreateReadUpdate(t *testing.T) {
 	_, sid := seedProcessStyle(t, db, "P", "S1")
 
 	id, err := db.CreateReportingPoint("PLC1", "COUNTER_A", sid)
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 
 	list, err := db.ListReportingPoints()
 	if err != nil || len(list) != 1 {
@@ -561,16 +525,12 @@ func TestReportingPoints_ListPolledAndLookups(t *testing.T) {
 	testutil.MustNoErr(t, db.UpdateReportingPoint(id2, "PLC2", "T2", sid, false), "disable id2")
 
 	polled, err := db.ListPolledReportingPoints()
-	if err != nil {
-		t.Fatalf("list polled: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list polled")
 	if len(polled) != 1 || polled[0].ID != id1 || polled[0].ProcessID != pid {
 		t.Errorf("polled = %+v, want only id1=%d on process %d", polled, id1, pid)
 	}
 	stray, err := db.ListStrayReportingPoints()
-	if err != nil {
-		t.Fatalf("list stray: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list stray")
 	if len(stray) != 1 || stray[0].ID != id3 {
 		t.Errorf("stray = %+v, want only id3=%d", stray, id3)
 	}
@@ -668,9 +628,7 @@ func TestHourlyCounts_Totals(t *testing.T) {
 	from, to, err := counters.DayBounds("2026-04-19", time.UTC)
 	testutil.MustNoErr(t, err, "day bounds")
 	totals, err := db.HourlyCountTotals(pid, from, to)
-	if err != nil {
-		t.Fatalf("totals: %v", err)
-	}
+	testutil.MustNoErr(t, err, "totals")
 	if totals[h8] != 15 {
 		t.Errorf("bucket 8 total = %d, want 15", totals[h8])
 	}
@@ -687,9 +645,7 @@ func TestReconciliationSummary_OkOnEmptyDB(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
 	s, err := db.GetReconciliationSummary()
-	if err != nil {
-		t.Fatalf("summary: %v", err)
-	}
+	testutil.MustNoErr(t, err, "summary")
 	if s.Status != "ok" {
 		t.Errorf("status = %q, want ok (empty DB)", s.Status)
 	}
@@ -708,9 +664,7 @@ func TestReconciliationSummary_DegradedOnPendingOutbox(t *testing.T) {
 	}
 
 	s, err := db.GetReconciliationSummary()
-	if err != nil {
-		t.Fatalf("summary: %v", err)
-	}
+	testutil.MustNoErr(t, err, "summary")
 	if s.OutboxPending != 1 {
 		t.Errorf("pending = %d, want 1", s.OutboxPending)
 	}
@@ -729,9 +683,7 @@ func TestReconciliationSummary_CriticalOnDeadLetter(t *testing.T) {
 	}
 
 	s, err := db.GetReconciliationSummary()
-	if err != nil {
-		t.Fatalf("summary: %v", err)
-	}
+	testutil.MustNoErr(t, err, "summary")
 	if s.DeadLetters != 1 {
 		t.Errorf("dead letters = %d, want 1", s.DeadLetters)
 	}
@@ -759,9 +711,7 @@ func TestReconciliationAnomalies_DetectsStuckAndDelivered(t *testing.T) {
 	}
 
 	anomalies, err := db.ListReconciliationAnomalies()
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list")
 	if len(anomalies) != 2 {
 		t.Fatalf("anomalies = %d, want 2", len(anomalies))
 	}
@@ -801,14 +751,10 @@ func TestOrders_CreateGetListByUUID(t *testing.T) {
 
 	id, err := db.CreateOrder("uuid-1", "retrieve", nil, false, 5,
 		"DELIVERY", "STAGING", "SOURCE", protocol.Height{}, true, "PL-A", "", "")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 
 	got, err := db.GetOrder(id)
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get")
 	if got.UUID != "uuid-1" || got.DeliveryNode != "DELIVERY" || got.StagingNode != "STAGING" ||
 		got.SourceNode != "SOURCE" || !got.AutoConfirm ||
 		got.PayloadCode != "PL-A" || got.Quantity != 5 {
@@ -867,9 +813,7 @@ func TestOrders_ByProcessAndNodeFilters(t *testing.T) {
 	nid, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: pid, CoreNodeName: "N1", Code: "N1", Name: "N1", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 
 	oid, _ := db.CreateOrder("u-r", "retrieve", &nid, false, 1, "", "", "", protocol.Height{}, false, "", "", "")
 	oid2, _ := db.CreateOrder("u-m", "move", &nid, false, 1, "", "", "", protocol.Height{}, false, "", "", "")
@@ -932,9 +876,7 @@ func TestOrders_UpdateMutations(t *testing.T) {
 	testutil.MustNoErr(t, err, "an old row's expire")
 
 	got, err := db.GetOrder(id)
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get")
 	if got.ProcessNodeID == nil || *got.ProcessNodeID != nid {
 		t.Errorf("node = %v, want %d", got.ProcessNodeID, nid)
 	}
@@ -964,9 +906,7 @@ func TestOrders_HistoryInsertAndList(t *testing.T) {
 	testutil.MustNoErr(t, db.InsertOrderHistory(id, "submitted", "acknowledged", "core ack"), "insert history 2")
 
 	list, err := db.ListOrderHistory(id)
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list")
 	if len(list) != 2 {
 		t.Fatalf("history len = %d, want 2", len(list))
 	}
@@ -1011,13 +951,9 @@ func TestOperatorStations_CRUD(t *testing.T) {
 	id, err := db.CreateOperatorStation(stations.Input{
 		ProcessID: pid, Name: "Main Station", Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create (auto): %v", err)
-	}
+	testutil.MustNoErr(t, err, "create (auto)")
 	got, err := db.GetOperatorStation(id)
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get")
 	if got.Code == "" {
 		t.Error("expected auto-generated code")
 	}
@@ -1032,9 +968,7 @@ func TestOperatorStations_CRUD(t *testing.T) {
 	id2, err := db.CreateOperatorStation(stations.Input{
 		ProcessID: pid, Code: "S-CUSTOM", Name: "Second", Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create 2: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create 2")
 	got2, _ := db.GetOperatorStation(id2)
 	if got2.Code != "S-CUSTOM" || got2.Sequence != 2 {
 		t.Errorf("got2 = %+v", got2)
@@ -1051,11 +985,9 @@ func TestOperatorStations_CRUD(t *testing.T) {
 	}
 
 	// Update — empty Code + Sequence triggers preservation paths.
-	if err := db.UpdateOperatorStation(id, stations.Input{
+	testutil.MustNoErr(t, db.UpdateOperatorStation(id, stations.Input{
 		ProcessID: pid, Name: "Main Renamed", AreaLabel: "A1",
-	}); err != nil {
-		t.Fatalf("update: %v", err)
-	}
+	}), "update")
 	gotU, _ := db.GetOperatorStation(id)
 	if gotU.Name != "Main Renamed" || gotU.AreaLabel != "A1" {
 		t.Errorf("after update: %+v", gotU)
@@ -1140,13 +1072,9 @@ func TestProcessNodes_CRUDAndListing(t *testing.T) {
 		CoreNodeName:      "NODE-A",
 		Enabled:           true,
 	})
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 	got, err := db.GetProcessNode(id)
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get")
 	if got.Code == "" || got.Name != "NODE-A" || got.Sequence != 1 {
 		t.Errorf("auto paths: %+v", got)
 	}
@@ -1178,11 +1106,9 @@ func TestProcessNodes_CRUDAndListing(t *testing.T) {
 	}
 
 	// Update with empty Code/Sequence preserves existing values.
-	if err := db.UpdateProcessNode(id, processes.NodeInput{
+	testutil.MustNoErr(t, db.UpdateProcessNode(id, processes.NodeInput{
 		ProcessID: pid, CoreNodeName: "NODE-A", Name: "Renamed", Enabled: true,
-	}); err != nil {
-		t.Fatalf("update: %v", err)
-	}
+	}), "update")
 	gotU, _ := db.GetProcessNode(id)
 	if gotU.Name != "Renamed" || gotU.Code != got.Code || gotU.Sequence != got.Sequence {
 		t.Errorf("preservation after update: %+v (was %+v)", gotU, got)
@@ -1208,9 +1134,7 @@ func TestProcessNodes_InvalidStationIDCoercedToNil(t *testing.T) {
 		CoreNodeName:      "N",
 		Enabled:           true,
 	})
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 	got, _ := db.GetProcessNode(id)
 	if got.OperatorStationID != nil {
 		t.Errorf("station id = %v, want nil", got.OperatorStationID)
@@ -1231,13 +1155,9 @@ func TestProcessNodeRuntime_EnsureGetSet(t *testing.T) {
 
 	// First Ensure creates; second returns existing.
 	rt1, err := db.EnsureProcessNodeRuntime(nid)
-	if err != nil {
-		t.Fatalf("ensure first: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ensure first")
 	rt2, err := db.EnsureProcessNodeRuntime(nid)
-	if err != nil {
-		t.Fatalf("ensure second: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ensure second")
 	if rt1.ID != rt2.ID {
 		t.Errorf("ensure idempotency: id %d vs %d", rt1.ID, rt2.ID)
 	}
@@ -1347,9 +1267,7 @@ func TestStyleNodeClaims_InsertUpdateGetList(t *testing.T) {
 	id, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: sid, CoreNodeName: "N1", SwapMode: "single_robot", PayloadCode: "PL-1", InboundStaging: "STG-IN", OutboundStaging: "STG-OUT", OutboundDestination: "STG-DEST",
 	})
-	if err != nil {
-		t.Fatalf("upsert insert: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert insert")
 	got, _ := db.GetStyleNodeClaim(id)
 	if got.Role != "consume" || got.SwapMode != "single_robot" {
 		t.Errorf("defaults: role=%q swap_mode=%q", got.Role, got.SwapMode)
@@ -1372,9 +1290,7 @@ func TestStyleNodeClaims_InsertUpdateGetList(t *testing.T) {
 		StyleID: sid, CoreNodeName: "N1", Role: "produce", SwapMode: "single_robot", PayloadCode: "PL-1-v2", InboundStaging: "STG-IN", OutboundStaging: "STG-OUT", OutboundDestination: "STG-DEST",
 		AllowedPayloadCodes: []string{"PL-1-v2", "PL-FALLBACK"},
 	})
-	if err != nil {
-		t.Fatalf("upsert existing: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert existing")
 	if id3 != id {
 		t.Errorf("upsert reinsert id %d != original %d", id3, id)
 	}
@@ -1468,9 +1384,7 @@ func TestStyleNodeClaims_ManualSwapCannotBePersisted(t *testing.T) {
 	}
 
 	var stored int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM style_node_claims WHERE swap_mode='manual_swap'`).Scan(&stored); err != nil {
-		t.Fatalf("count: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM style_node_claims WHERE swap_mode='manual_swap'`).Scan(&stored), "count")
 	if stored != 0 {
 		t.Errorf("a refused upsert left %d manual_swap row(s) behind", stored)
 	}
@@ -1508,9 +1422,7 @@ func TestStyleNodeClaims_LinesideSoftThreshold_Roundtrip(t *testing.T) {
 	id, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: sid, CoreNodeName: "N1", SwapMode: "single_robot", PayloadCode: "PL", InboundStaging: "STG-IN", OutboundStaging: "STG-OUT", OutboundDestination: "STG-DEST",
 	})
-	if err != nil {
-		t.Fatalf("insert default: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert default")
 	got, _ := db.GetStyleNodeClaim(id)
 	if got.LinesideSoftThreshold != 0 {
 		t.Errorf("default LinesideSoftThreshold = %d, want 0", got.LinesideSoftThreshold)
@@ -1539,9 +1451,7 @@ func TestStyleNodeClaims_LinesideSoftThreshold_Roundtrip(t *testing.T) {
 		StyleID: sid, CoreNodeName: "N2", SwapMode: "single_robot", PayloadCode: "PL2", InboundStaging: "STG-IN", OutboundStaging: "STG-OUT", OutboundDestination: "STG-DEST",
 		LinesideSoftThreshold: 5,
 	})
-	if err != nil {
-		t.Fatalf("insert with threshold: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert with threshold")
 	got2, _ := db.GetStyleNodeClaim(id2)
 	if got2.LinesideSoftThreshold != 5 {
 		t.Errorf("fresh insert: LinesideSoftThreshold = %d, want 5", got2.LinesideSoftThreshold)
@@ -1861,9 +1771,7 @@ func TestCloneStyle_CopiesClaimsVerbatim(t *testing.T) {
 	}
 
 	newID, err := db.CloneStyle(domain.CoreNodeKinds{}, baseID, "CLONE", "cloned", "tester")
-	if err != nil {
-		t.Fatalf("clone: %v", err)
-	}
+	testutil.MustNoErr(t, err, "clone")
 	if newID == baseID {
 		t.Fatal("clone returned the base style id")
 	}
@@ -1882,9 +1790,7 @@ func TestCloneStyle_CopiesClaimsVerbatim(t *testing.T) {
 		}
 	}
 	out, err := db.GetStyleNodeClaimByNode(newID, "OUT_L")
-	if err != nil {
-		t.Fatalf("get cloned OUT_L: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get cloned OUT_L")
 	if out.SwapMode != "two_robot_press_index" || out.PairedCoreNode != "OUT_L_B" || out.OutboundDestination != "SMN" {
 		t.Errorf("press-index choreography not copied verbatim: %+v", out)
 	}
@@ -1928,13 +1834,9 @@ func TestCloneStyle_LeavesWithheldConfigurationBehind(t *testing.T) {
 	}
 
 	newID, err := db.CloneStyle(domain.CoreNodeKinds{}, baseID, "CLONE", "cloned", "tester")
-	if err != nil {
-		t.Fatalf("clone: %v", err)
-	}
+	testutil.MustNoErr(t, err, "clone")
 	claims, err := db.ListStyleNodeClaims(newID)
-	if err != nil {
-		t.Fatalf("list cloned claims: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list cloned claims")
 	foundLine := false
 	for _, c := range claims {
 		switch c.CoreNodeName {
@@ -1965,14 +1867,10 @@ func TestGetProcessNodeByCoreNodeName(t *testing.T) {
 		CoreNodeName:      "ALN_001",
 		Enabled:           true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 
 	got, err := db.GetProcessNodeByCoreNodeName("ALN_001")
-	if err != nil {
-		t.Fatalf("GetProcessNodeByCoreNodeName(ALN_001): %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetProcessNodeByCoreNodeName(ALN_001)")
 	if got.ID != id {
 		t.Errorf("ID = %d, want %d", got.ID, id)
 	}
@@ -2025,9 +1923,7 @@ func TestReconciliationAnomalies_MaterialWaitGetsTheLongerBound(t *testing.T) {
 	queuedNoCode := mk("q-bare", "queued", "", 1*time.Hour)
 
 	anomalies, err := db.ListReconciliationAnomalies()
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list")
 	flagged := map[int64]bool{}
 	for _, a := range anomalies {
 		if a.Issue == "active_order_stuck" && a.OrderID != nil {

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/store/internal/capacity"
 )
 
@@ -24,9 +25,7 @@ import (
 func TestPayloadCatalogCodeIndex_ServesTheCapacitySubquery(t *testing.T) {
 	t.Parallel()
 	db, err := Open(filepath.Join(t.TempDir(), "idx.db"))
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open")
 	defer db.Close()
 
 	// The shape processes.ClaimsByNodeForStyles issues: the claim columns,
@@ -38,22 +37,16 @@ func TestPayloadCatalogCodeIndex_ServesTheCapacitySubquery(t *testing.T) {
 		` FROM style_node_claims WHERE style_id IN (?,?) AND retired_at IS NULL`
 
 	rows, err := db.DB.Query(`EXPLAIN QUERY PLAN `+query, 1, 2)
-	if err != nil {
-		t.Fatalf("explain: %v", err)
-	}
+	testutil.MustNoErr(t, err, "explain")
 	defer rows.Close()
 	var plan []string
 	for rows.Next() {
 		var id, parent, notUsed int
 		var detail string
-		if err := rows.Scan(&id, &parent, &notUsed, &detail); err != nil {
-			t.Fatalf("scan plan: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&id, &parent, &notUsed, &detail), "scan plan")
 		plan = append(plan, detail)
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("plan rows: %v", err)
-	}
+	testutil.MustNoErr(t, rows.Err(), "plan rows")
 
 	joined := strings.Join(plan, "\n")
 	if !strings.Contains(joined, "idx_payload_catalog_code") {

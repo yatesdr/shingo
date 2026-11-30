@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // flow_test.go — the composer's cell shape and the round-trip law: Collapse
@@ -51,13 +52,9 @@ func claimColumnsEqual(t *testing.T, label string, got, want NodeClaim) {
 func TestFlowCollapse_CellKeysAreThePresetKeys(t *testing.T) {
 	t.Parallel()
 	raw, err := json.Marshal(Collapse(fullClaim(protocol.SwapModeTwoRobotPressIndex, protocol.ClaimRoleProduce)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	var keys map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &keys); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &keys), "")
 	got := make([]string, 0, len(keys))
 	for k := range keys {
 		got = append(got, k)

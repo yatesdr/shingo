@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingoedge/store/counters"
 )
 
@@ -71,9 +72,7 @@ func TestDayBounds_CoversTheWholePlantDay(t *testing.T) {
 func TestHourBucket_IsTheUTCHourStart(t *testing.T) {
 	t.Parallel()
 	ts, err := time.Parse(time.RFC3339, "2026-05-04T07:41:37Z")
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse")
 	want := mustBucket(t, "2026-05-04T07:00:00Z")
 	if got := counters.HourBucket(ts); got != want {
 		t.Errorf("bucket = %d, want %d — an instant must land on its own UTC hour", got, want)
@@ -98,10 +97,8 @@ func TestDailyCounts_IsGone(t *testing.T) {
 	db := coverageDB(t)
 
 	var n int
-	if err := db.QueryRow(
-		`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='daily_counts'`).Scan(&n); err != nil {
-		t.Fatalf("probe sqlite_master: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(
+		`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='daily_counts'`).Scan(&n), "probe sqlite_master")
 	if n != 0 {
 		t.Errorf("daily_counts still exists — a fresh database must not carry a table whose " +
 			"only job was surviving a purge that no longer happens")

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // TestCachedWindowsComeBackInTheOperatorArrangement pins the last two hops of
@@ -15,7 +16,7 @@ import (
 func TestCachedWindowsComeBackInTheOperatorArrangement(t *testing.T) {
 	db := testDB(t)
 
-	if err := db.ReplaceCoreLoaders([]protocol.LoaderInfo{{
+	testutil.MustNoErr(t, db.ReplaceCoreLoaders([]protocol.LoaderInfo{{
 		LoaderKey: "loader:1", Role: "produce", Name: "L1",
 		Layout: "shared_window", Replenishment: "threshold",
 		Positions: []protocol.LoaderPosition{
@@ -23,9 +24,7 @@ func TestCachedWindowsComeBackInTheOperatorArrangement(t *testing.T) {
 			{CoreNodeName: "W-Z", Ordinal: 1},
 			{CoreNodeName: "W-M", Ordinal: 2},
 		},
-	}}); err != nil {
-		t.Fatalf("write the cache: %v", err)
-	}
+	}}), "write the cache")
 
 	l, err := db.GetCoreLoader("loader:1")
 	if err != nil || l == nil {
@@ -44,7 +43,7 @@ func TestCachedWindowsFallBackToNaturalNameOrder(t *testing.T) {
 	// No ordinals: nothing was ever dragged, and it is also exactly what a Core
 	// that predates the field sends. The two cases are indistinguishable here and
 	// must behave identically — this is the mixed-version story.
-	if err := db.ReplaceCoreLoaders([]protocol.LoaderInfo{{
+	testutil.MustNoErr(t, db.ReplaceCoreLoaders([]protocol.LoaderInfo{{
 		LoaderKey: "loader:2", Role: "produce", Name: "L2",
 		Layout: "shared_window", Replenishment: "threshold",
 		Positions: []protocol.LoaderPosition{
@@ -52,9 +51,7 @@ func TestCachedWindowsFallBackToNaturalNameOrder(t *testing.T) {
 			{CoreNodeName: "W2"},
 			{CoreNodeName: "W1"},
 		},
-	}}); err != nil {
-		t.Fatalf("write the cache: %v", err)
-	}
+	}}), "write the cache")
 
 	l, err := db.GetCoreLoader("loader:2")
 	if err != nil || l == nil {
@@ -90,7 +87,7 @@ func assertWindows(t *testing.T, got []CoreLoaderPosition, want []string, why st
 func TestTheSyncCachesNoFactTheEdgeDoesNotRead(t *testing.T) {
 	db := testDB(t)
 
-	if err := db.ReplaceCoreLoaders([]protocol.LoaderInfo{{
+	testutil.MustNoErr(t, db.ReplaceCoreLoaders([]protocol.LoaderInfo{{
 		LoaderKey: "loader:9", Role: "produce", Name: "MIX",
 		Layout: "shared_window", Replenishment: "operator",
 		Positions: []protocol.LoaderPosition{
@@ -98,9 +95,7 @@ func TestTheSyncCachesNoFactTheEdgeDoesNotRead(t *testing.T) {
 			{CoreNodeName: "W2", Ordinal: 1},
 		},
 		Payloads: []protocol.LoaderPayloadInfo{{PayloadCode: "PART-A"}},
-	}}); err != nil {
-		t.Fatalf("write the cache: %v", err)
-	}
+	}}), "write the cache")
 
 	l, err := db.GetCoreLoader("loader:9")
 	if err != nil || l == nil || len(l.Positions) != 2 || len(l.Payloads) != 1 {

@@ -25,9 +25,7 @@ func TestRetiredClaim_IsInvisibleToTheOneQueryReads(t *testing.T) {
 	db := testDB(t)
 	pid, sid := seedClaimProcess(t, db, "P-RetiredRead")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{ProcessID: pid, CoreNodeName: "PLN_01", Name: "PLN_01", Enabled: true})
-	if err != nil {
-		t.Fatalf("CreateProcessNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcessNode")
 	mk := func(node, payload string) int64 {
 		id, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 			StyleID: sid, CoreNodeName: node, Role: "produce", SwapMode: "two_robot",
@@ -54,26 +52,20 @@ func TestRetiredClaim_IsInvisibleToTheOneQueryReads(t *testing.T) {
 	// History points at PLN_01's claim, so DeleteClaim retires it instead of
 	// deleting — the real path, not a raw UPDATE.
 	res, err := db.Exec(`INSERT INTO process_changeovers (process_id, to_style_id, state) VALUES (?, ?, 'completed')`, pid, sid)
-	if err != nil {
-		t.Fatalf("insert changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert changeover")
 	coID, err := res.LastInsertId()
 	testutil.MustNoErr(t, err, "res.LastInsertId")
 	if _, err := db.Exec(`INSERT INTO changeover_node_tasks (process_changeover_id, process_node_id, from_claim_id, situation, state)
 		VALUES (?, ?, ?, 'changed', 'completed')`, coID, nodeID, retired); err != nil {
 		t.Fatalf("insert node task: %v", err)
 	}
-	if err := db.DeleteStyleNodeClaim(retired); err != nil {
-		t.Fatalf("delete referenced: %v", err)
-	}
+	testutil.MustNoErr(t, db.DeleteStyleNodeClaim(retired), "delete referenced")
 	if c, err := db.GetStyleNodeClaim(retired); err != nil || c.RetiredAt == nil {
 		t.Fatalf("precondition: claim %d should be retired and still resolvable by id (err %v)", retired, err)
 	}
 
 	claims, err := processes.ListLiveClaimsByProcess(db.DB, pid)
-	if err != nil {
-		t.Fatalf("ListLiveClaimsByProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListLiveClaimsByProcess")
 	if len(claims) != 1 || claims[0].CoreNodeName != "PLN_02" {
 		names := make([]string, 0, len(claims))
 		for _, c := range claims {
@@ -83,9 +75,7 @@ func TestRetiredClaim_IsInvisibleToTheOneQueryReads(t *testing.T) {
 	}
 
 	ids, err := processes.ListStylePartIdentitiesByProcess(db.DB, pid)
-	if err != nil {
-		t.Fatalf("ListStylePartIdentitiesByProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListStylePartIdentitiesByProcess")
 	if len(ids) != 1 {
 		t.Fatalf("part identities = %d styles, want 1", len(ids))
 	}

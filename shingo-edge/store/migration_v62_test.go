@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // v61File is a database as the release before v62 leaves it: born on this
@@ -14,9 +16,7 @@ func v61File(t *testing.T, rows ...string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "v61.db")
 	db, err := Open(path)
-	if err != nil {
-		t.Fatalf("born: %v", err)
-	}
+	testutil.MustNoErr(t, err, "born")
 	db.Close()
 	for v := latestVersion(); v >= 62; v-- { // every version above v61, newest first
 		if err := MigrateDown(path, v); err != nil {
@@ -24,9 +24,7 @@ func v61File(t *testing.T, rows ...string) string {
 		}
 	}
 	raw, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	defer raw.Close()
 	for _, q := range append([]string{
 		`INSERT INTO processes (id, name) VALUES (1, 'PROC-V62')`,
@@ -44,9 +42,7 @@ func v61File(t *testing.T, rows ...string) string {
 func v62Count(t *testing.T, path, query string) int {
 	t.Helper()
 	raw, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	defer raw.Close()
 	var n int
 	if err := raw.QueryRow(query).Scan(&n); err != nil {
@@ -155,9 +151,7 @@ func TestV62_DownLeavesWhatV61Runs(t *testing.T) {
 			WHERE name = 'second_paired_core_node'`, "TEXT|0|"},
 	} {
 		raw, err := sql.Open("sqlite", path)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		var got string
 		err = raw.QueryRow(c.query).Scan(&got)
 		raw.Close()
@@ -169,9 +163,7 @@ func TestV62_DownLeavesWhatV61Runs(t *testing.T) {
 		t.Errorf("%d claims read a third position after down 62, want none", n)
 	}
 	db, err := Open(path)
-	if err != nil {
-		t.Fatalf("this build after down 62: %v", err)
-	}
+	testutil.MustNoErr(t, err, "this build after down 62")
 	db.Close()
 	if got := v62Count(t, path, v62Head); got != latestVersion() {
 		t.Errorf("head v%d after the start, want v%d (v62, then the versions above it)", got, latestVersion())

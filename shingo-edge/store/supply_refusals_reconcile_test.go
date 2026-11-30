@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // TestReconcileSupplyRefusals_OneTransaction pins that ReconcileSupplyRefusals
@@ -46,9 +47,7 @@ func TestReconcileSupplyRefusals_OneTransaction(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			db := testDB(t)
-			if err := db.OpenSupplyRefusal("LN-1", "P1", "edge.test"); err != nil {
-				t.Fatalf("seed: %v", err)
-			}
+			testutil.MustNoErr(t, db.OpenSupplyRefusal("LN-1", "P1", "edge.test"), "seed")
 			var seen []SupplyRefusal
 			err := db.ReconcileSupplyRefusals(func(open []SupplyRefusal) ([]SupplyRefusal, [][]byte, error) {
 				seen = open
@@ -61,16 +60,12 @@ func TestReconcileSupplyRefusals_OneTransaction(t *testing.T) {
 				t.Errorf("merge saw %+v, want the one seeded row", seen)
 			}
 			open, err := db.ListOpenSupplyRefusals()
-			if err != nil {
-				t.Fatalf("list: %v", err)
-			}
+			testutil.MustNoErr(t, err, "list")
 			if len(open) != tc.wantRows {
 				t.Errorf("rows after = %d, want %d", len(open), tc.wantRows)
 			}
 			msgs, err := db.ListUnsentOutboxByType([]string{protocol.SubjectSupplyRefusal})
-			if err != nil {
-				t.Fatalf("outbox: %v", err)
-			}
+			testutil.MustNoErr(t, err, "outbox")
 			if len(msgs) != tc.wantMsgs {
 				t.Errorf("messages after = %d, want %d", len(msgs), tc.wantMsgs)
 			}
@@ -78,9 +73,7 @@ func TestReconcileSupplyRefusals_OneTransaction(t *testing.T) {
 				return
 			}
 			got, err := db.GetSupplyRefusal("LN-2", "P1")
-			if err != nil {
-				t.Fatalf("get: %v", err)
-			}
+			testutil.MustNoErr(t, err, "get")
 			if got.RefusedBy != tc.wantFirst || !got.Answered() || got.AckProcessID != "PR1" || !got.RefusedAt.Equal(ack) {
 				t.Errorf("row = %+v, want refused_by %s answered by PR1 at %v", got, tc.wantFirst, ack)
 			}

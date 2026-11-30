@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // sourcing_state_feedspin_test.go — what a full sourcing snapshot writes over
@@ -19,9 +20,7 @@ import (
 func sourcingChanges(t *testing.T, db *DB) int64 {
 	t.Helper()
 	var n int64
-	if err := db.DB.QueryRow(`SELECT total_changes()`).Scan(&n); err != nil {
-		t.Fatalf("read total_changes: %v", err)
-	}
+	testutil.MustNoErr(t, db.DB.QueryRow(`SELECT total_changes()`).Scan(&n), "read total_changes")
 	return n
 }
 
@@ -76,20 +75,14 @@ func TestFeedsPin_SourcingSnapshotRewrites(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			db := coverageDB(t)
-			if err := db.ReplaceSourcingState([]protocol.SourcingState{at(a, t0), at(b, t0)}); err != nil {
-				t.Fatalf("first snapshot: %v", err)
-			}
+			testutil.MustNoErr(t, db.ReplaceSourcingState([]protocol.SourcingState{at(a, t0), at(b, t0)}), "first snapshot")
 			before := sourcingChanges(t, db)
-			if err := db.ReplaceSourcingState(tc.second); err != nil {
-				t.Fatalf("second snapshot: %v", err)
-			}
+			testutil.MustNoErr(t, db.ReplaceSourcingState(tc.second), "second snapshot")
 			if got := sourcingChanges(t, db) - before; got != tc.wantWrites {
 				t.Errorf("rows written = %d, want %d", got, tc.wantWrites)
 			}
 			rows, err := db.ListSourcingState()
-			if err != nil {
-				t.Fatalf("list: %v", err)
-			}
+			testutil.MustNoErr(t, err, "list")
 			if len(rows) != tc.wantRows {
 				t.Errorf("rows held = %d, want %d", len(rows), tc.wantRows)
 			}

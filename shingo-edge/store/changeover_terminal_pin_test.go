@@ -3,6 +3,7 @@ package store
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 )
 
@@ -15,21 +16,13 @@ func TestUpdateChangeoverState_AnEndedRowStaysEnded(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
 	pid, err := db.CreateProcess("CO-ENDED", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	sid, err := db.CreateStyle("CO-ENDED-S", "", pid)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
 	id, err := db.InsertCompletedChangeover(pid, nil, sid, "test", "", "")
-	if err != nil {
-		t.Fatalf("insert completed changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert completed changeover")
 
-	if err := db.UpdateProcessChangeoverState(id, domain.ChangeoverActive); err != nil {
-		t.Fatalf("write active: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateProcessChangeoverState(id, domain.ChangeoverActive), "write active")
 
 	co, err := db.GetProcessChangeoverByID(id)
 	if err != nil || co == nil {

@@ -11,6 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"shingo/protocol/migrate"
+	"shingo/protocol/testutil"
 )
 
 // The versioned runner on the Edge (protocol/migrate, above RetiredChain).
@@ -23,9 +24,7 @@ func TestRunVersionedAppliesExactlyOnce(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "once.db")
 	db, err := Open(path)
-	if err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	testutil.MustNoErr(t, err, "migrate")
 	defer db.Close()
 
 	// The synthetic migration takes the next free version, so it is new to
@@ -42,18 +41,14 @@ func TestRunVersionedAppliesExactlyOnce(t *testing.T) {
 		},
 	}}
 
-	if err := db.runVersioned(list); err != nil {
-		t.Fatalf("first runVersioned: %v", err)
-	}
+	testutil.MustNoErr(t, db.runVersioned(list), "first runVersioned")
 	if calls != 1 {
 		t.Fatalf("body ran %d times on first call, want 1", calls)
 	}
 
 	// Second call: exists-check must skip. A re-run here would mean the gate
 	// was the body's idempotency, not the runner's.
-	if err := db.runVersioned(list); err != nil {
-		t.Fatalf("second runVersioned: %v", err)
-	}
+	testutil.MustNoErr(t, db.runVersioned(list), "second runVersioned")
 	if calls != 1 {
 		t.Fatalf("body ran %d times across two calls, want 1 — the runner's exists-check is the gate", calls)
 	}
@@ -120,9 +115,7 @@ func TestEdgeMigrations_Shape(t *testing.T) {
 func TestRunVersioned_AFailedReRunKeepsTheVersionRecorded(t *testing.T) {
 	t.Parallel()
 	db, err := Open(filepath.Join(t.TempDir(), "rerun.db"))
-	if err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	testutil.MustNoErr(t, err, "migrate")
 	defer db.Close()
 
 	next := latestVersion() + 1
@@ -142,15 +135,11 @@ func TestRunVersioned_AFailedReRunKeepsTheVersionRecorded(t *testing.T) {
 	recorded := func() bool {
 		t.Helper()
 		var n int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, next).Scan(&n); err != nil {
-			t.Fatalf("read schema_migrations: %v", err)
-		}
+		testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, next).Scan(&n), "read schema_migrations")
 		return n == 1
 	}
 
-	if err := db.runVersioned(list); err != nil {
-		t.Fatalf("first runVersioned: %v", err)
-	}
+	testutil.MustNoErr(t, db.runVersioned(list), "first runVersioned")
 	if !recorded() {
 		t.Fatalf("v%d is not recorded after it applied", next)
 	}
@@ -174,9 +163,7 @@ func TestRunVersioned_AFailedReRunKeepsTheVersionRecorded(t *testing.T) {
 func TestDown_TheNewestOnlyAndAFailureChangesNothing(t *testing.T) {
 	t.Parallel()
 	db, err := Open(filepath.Join(t.TempDir(), "down.db"))
-	if err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	testutil.MustNoErr(t, err, "migrate")
 	defer db.Close()
 
 	head := latestVersion()
@@ -200,9 +187,7 @@ func TestDown_TheNewestOnlyAndAFailureChangesNothing(t *testing.T) {
 		},
 	}
 	list := append(edgeMigrations(), marker)
-	if err := db.runVersioned(list); err != nil {
-		t.Fatalf("runVersioned: %v", err)
-	}
+	testutil.MustNoErr(t, db.runVersioned(list), "runVersioned")
 	count := func(query string, args ...any) int {
 		t.Helper()
 		var n int

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/store/processes"
 )
 
@@ -107,24 +108,16 @@ func TestGetProcessNodeByCoreNodeName_PrefersTheLiveRow(t *testing.T) {
 	// process: the tombstones stay (soft delete is a foreign-key decision —
 	// see processes.DeleteNode), and the new live row has the HIGHEST id of
 	// the three. The old answer, lowest id over all rows, is the tombstone.
-	if err := db.DeleteProcessNode(firstID); err != nil {
-		t.Fatalf("retire first: %v", err)
-	}
+	testutil.MustNoErr(t, db.DeleteProcessNode(firstID), "retire first")
 	rows, err := db.Query(`SELECT id FROM process_nodes WHERE core_node_name='SHARED_SLOT' AND deleted_at IS NULL`)
-	if err != nil {
-		t.Fatalf("list live: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list live")
 	var live []int64
 	for rows.Next() {
 		var id int64
-		if err := rows.Scan(&id); err != nil {
-			t.Fatalf("scan: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&id), "scan")
 		live = append(live, id)
 	}
-	if err := rows.Close(); err != nil {
-		t.Fatalf("close rows: %v", err)
-	}
+	testutil.MustNoErr(t, rows.Close(), "close rows")
 	for _, id := range live {
 		if err := db.DeleteProcessNode(id); err != nil {
 			t.Fatalf("retire %d: %v", id, err)
@@ -132,15 +125,11 @@ func TestGetProcessNodeByCoreNodeName_PrefersTheLiveRow(t *testing.T) {
 	}
 
 	var processID int64
-	if err := db.QueryRow(`SELECT process_id FROM process_nodes WHERE id=?`, firstID).Scan(&processID); err != nil {
-		t.Fatalf("read process id: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT process_id FROM process_nodes WHERE id=?`, firstID).Scan(&processID), "read process id")
 	_, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "SHARED_SLOT", Name: "SHARED_SLOT", Sequence: 9, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("re-add under the same name: %v", err)
-	}
+	testutil.MustNoErr(t, err, "re-add under the same name")
 
 	n, err := db.GetProcessNodeByCoreNodeName("SHARED_SLOT")
 	if err != nil || n == nil {

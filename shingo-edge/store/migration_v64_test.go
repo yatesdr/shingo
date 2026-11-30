@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/store/processes"
 )
 
@@ -30,9 +31,7 @@ func v64Dump(t *testing.T, raw *sql.DB, table, where string) string {
 	}
 	defer rows.Close()
 	cols, err := rows.Columns()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	var b strings.Builder
 	for rows.Next() {
 		vals := make([]any, len(cols))
@@ -40,9 +39,7 @@ func v64Dump(t *testing.T, raw *sql.DB, table, where string) string {
 		for i := range vals {
 			ptrs[i] = &vals[i]
 		}
-		if err := rows.Scan(ptrs...); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, rows.Scan(ptrs...), "")
 		for i, v := range vals {
 			if cols[i] == "deleted_at" { // v64's own column, absent before
 				continue
@@ -51,9 +48,7 @@ func v64Dump(t *testing.T, raw *sql.DB, table, where string) string {
 		}
 		b.WriteByte('\n')
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, rows.Err(), "")
 	return b.String()
 }
 
@@ -68,17 +63,11 @@ func TestV64_TheSweepLeavesNoOrphanAndNoHistoryMoves(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "v64.db")
 	db, err := Open(path)
-	if err != nil {
-		t.Fatalf("born: %v", err)
-	}
+	testutil.MustNoErr(t, err, "born")
 	db.Close()
-	if err := MigrateDown(path, 64); err != nil {
-		t.Fatalf("migrate down 64: %v", err)
-	}
+	testutil.MustNoErr(t, MigrateDown(path, 64), "migrate down 64")
 	raw, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, q := range []string{
 		// A live process with one of everything: untouched.
 		`INSERT INTO processes (id, name) VALUES (2, 'SYN-LIVE-PRESS')`,
@@ -147,22 +136,16 @@ func TestV64_TheSweepLeavesNoOrphanAndNoHistoryMoves(t *testing.T) {
 	raw.Close()
 
 	db, err = Open(path)
-	if err != nil {
-		t.Fatalf("v64 on the fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "v64 on the fixture")
 	defer db.Close()
 
 	var fk []string
 	rows, err := db.Query(`SELECT "table", parent, count(*) FROM pragma_foreign_key_check GROUP BY 1, 2`)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for rows.Next() {
 		var child, parent string
 		var n int
-		if err := rows.Scan(&child, &parent, &n); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&child, &parent, &n), "")
 		fk = append(fk, fmt.Sprintf("%s -> %s: %d", child, parent, n))
 	}
 	rows.Close()
@@ -218,9 +201,7 @@ func TestV64_TheSweepLeavesNoOrphanAndNoHistoryMoves(t *testing.T) {
 		}
 	}
 	procs, err := processes.List(db.DB)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if len(procs) != 1 || procs[0].ID != 2 {
 		t.Errorf("the process list after v64 is %v, want only the live process", procs)
 	}
@@ -234,27 +215,17 @@ func TestV64_DownLeavesWhatV63Runs(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "v64down.db")
 	db, err := Open(path)
-	if err != nil {
-		t.Fatalf("born: %v", err)
-	}
+	testutil.MustNoErr(t, err, "born")
 	pid, err := db.CreateProcess("SYN-DOWN", "", "", "", false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	keep, err := db.CreateProcess("SYN-KEEP", "", "", "", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.DeleteProcess(pid); err != nil {
-		t.Fatalf("the delete: %v", err)
-	}
+	testutil.MustNoErr(t, err, "")
+	testutil.MustNoErr(t, db.DeleteProcess(pid), "the delete")
 	db.Close()
 	if n := v62Count(t, path, `SELECT COUNT(*) FROM processes WHERE deleted_at IS NOT NULL`); n != 1 {
 		t.Fatalf("%d tombstoned processes at v64, want the one deleted", n)
 	}
-	if err := MigrateDown(path, 64); err != nil {
-		t.Fatalf("migrate down 64: %v", err)
-	}
+	testutil.MustNoErr(t, MigrateDown(path, 64), "migrate down 64")
 	if got := v62Count(t, path, v62Head); got != 63 {
 		t.Errorf("head v%d after down 64, want v63", got)
 	}
@@ -266,9 +237,7 @@ func TestV64_DownLeavesWhatV63Runs(t *testing.T) {
 		t.Errorf("%d of the deleted and the kept process after down 64, want the kept one", n)
 	}
 	db, err = Open(path)
-	if err != nil {
-		t.Fatalf("this build after down 64: %v", err)
-	}
+	testutil.MustNoErr(t, err, "this build after down 64")
 	db.Close()
 	if got := v62Count(t, path, v62Head); got != 64 {
 		t.Errorf("head v%d after the start, want v64", got)

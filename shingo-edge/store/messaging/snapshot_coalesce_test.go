@@ -7,6 +7,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // snapshot_coalesce_test.go — a full snapshot supersedes its unsent predecessors.
@@ -23,9 +24,7 @@ import (
 func snapshotTestDB(t *testing.T) *sql.DB {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+t.TempDir()+"/outbox.db?_pragma=busy_timeout(5000)")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open")
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.Exec(`CREATE TABLE outbox (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -44,16 +43,12 @@ func snapshotTestDB(t *testing.T) *sql.DB {
 func unsentPayloads(t *testing.T, db *sql.DB, msgType string) []string {
 	t.Helper()
 	rows, err := db.Query(`SELECT payload FROM outbox WHERE sent_at IS NULL AND msg_type = ? ORDER BY id`, msgType)
-	if err != nil {
-		t.Fatalf("query: %v", err)
-	}
+	testutil.MustNoErr(t, err, "query")
 	defer rows.Close()
 	var out []string
 	for rows.Next() {
 		var p []byte
-		if err := rows.Scan(&p); err != nil {
-			t.Fatalf("scan: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&p), "scan")
 		out = append(out, string(p))
 	}
 	return out
@@ -91,12 +86,8 @@ func TestEnqueueSnapshot_SupersedesUnsentPredecessors(t *testing.T) {
 func TestEnqueueSnapshot_MultiPayloadSetIsAtomic(t *testing.T) {
 	db := snapshotTestDB(t)
 
-	if err := EnqueueSnapshot(db, [][]byte{[]byte("old-A"), []byte("old-B")}, protocol.SubjectPlantClaims); err != nil {
-		t.Fatalf("first set: %v", err)
-	}
-	if err := EnqueueSnapshot(db, [][]byte{[]byte("new-A"), []byte("new-B"), []byte("new-C")}, protocol.SubjectPlantClaims); err != nil {
-		t.Fatalf("second set: %v", err)
-	}
+	testutil.MustNoErr(t, EnqueueSnapshot(db, [][]byte{[]byte("old-A"), []byte("old-B")}, protocol.SubjectPlantClaims), "first set")
+	testutil.MustNoErr(t, EnqueueSnapshot(db, [][]byte{[]byte("new-A"), []byte("new-B"), []byte("new-C")}, protocol.SubjectPlantClaims), "second set")
 
 	got := unsentPayloads(t, db, protocol.SubjectPlantClaims)
 	if len(got) != 3 {
@@ -114,16 +105,12 @@ func TestEnqueueSnapshot_MultiPayloadSetIsAtomic(t *testing.T) {
 func TestEnqueueSnapshot_ClearsDeadLetteredPredecessors(t *testing.T) {
 	db := snapshotTestDB(t)
 
-	if err := EnqueueSnapshot(db, [][]byte{[]byte("stale")}, protocol.SubjectLinesideLevelReport); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
+	testutil.MustNoErr(t, EnqueueSnapshot(db, [][]byte{[]byte("stale")}, protocol.SubjectLinesideLevelReport), "seed")
 	if _, err := db.Exec(`UPDATE outbox SET retries = ?`, MaxRetries); err != nil {
 		t.Fatalf("dead-letter it: %v", err)
 	}
 
-	if err := EnqueueSnapshot(db, [][]byte{[]byte("fresh")}, protocol.SubjectLinesideLevelReport); err != nil {
-		t.Fatalf("supersede: %v", err)
-	}
+	testutil.MustNoErr(t, EnqueueSnapshot(db, [][]byte{[]byte("fresh")}, protocol.SubjectLinesideLevelReport), "supersede")
 
 	got := unsentPayloads(t, db, protocol.SubjectLinesideLevelReport)
 	if len(got) != 1 || got[0] != "fresh" {

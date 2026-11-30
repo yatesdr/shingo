@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestClaimReads_CarryTheLivePredicate: every read of style_node_claims in the
@@ -78,9 +80,7 @@ func TestClaimReads_CarryTheLivePredicate(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk")
 	if len(offenders) > 0 {
 		t.Errorf("these reads of style_node_claims do not exclude retired rows.\n"+
 			"Add `AND retired_at IS NULL` (or `+liveClaims`), or add the query to the allowlist\n"+
@@ -172,9 +172,7 @@ func oneLine(s string) string {
 func moduleRoot(t *testing.T) string {
 	t.Helper()
 	dir, err := filepath.Abs(".")
-	if err != nil {
-		t.Fatalf("abs: %v", err)
-	}
+	testutil.MustNoErr(t, err, "abs")
 	for {
 		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
 			return dir

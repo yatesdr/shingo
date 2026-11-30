@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // cell_staging_test.go — a staging slot is drawn, and it is not a position:
@@ -163,9 +164,7 @@ func twoPointScene(t *testing.T) *SceneGeometry {
 		{From: "PLN_01", To: "LM100", FromX: at(1), FromY: at(1), ToX: at(1.5), ToY: at(1.4)},
 		{From: "LM100", To: "PLN_04", FromX: at(1.5), FromY: at(1.4), ToX: at(2), ToY: at(1)},
 	})
-	if err != nil {
-		t.Fatalf("scene: %v", err)
-	}
+	testutil.MustNoErr(t, err, "scene")
 	return g
 }
 
@@ -181,9 +180,7 @@ func TestBuildCellPicture_CarriesTheKeyRouteAndNoCoordinates(t *testing.T) {
 	}, []protocol.SceneEdgeInfo{
 		{From: "PLN_01", To: "LM_NEAR", FromX: at(10), FromY: at(10), ToX: at(11), ToY: at(11)},
 	})
-	if err != nil {
-		t.Fatalf("scene: %v", err)
-	}
+	testutil.MustNoErr(t, err, "scene")
 	pic := BuildCellPicture(CellPictureInput{
 		StationID: 5,
 		Nodes:     stagingNodes("PLN_01"),
@@ -203,9 +200,7 @@ func TestBuildCellPicture_CarriesTheKeyRouteAndNoCoordinates(t *testing.T) {
 	// AND NOT A COORDINATE ANYWHERE. Asserted on the serialised form, because
 	// what matters is what crosses the wire to a Pi-served HMI.
 	raw, err := json.Marshal(pic)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	for _, gone := range []string{`"lms"`, "LM_NEAR"} {
 		if strings.Contains(string(raw), gone) {
 			t.Errorf("the picture carries %s; LM geography is the plant map's (the desktop's Map, "+
@@ -254,13 +249,9 @@ func TestBuildCellPicture_ALaneNamesEverySpotItServes(t *testing.T) {
 		StagingOffers: []string{"SLN_012"},
 	})
 	raw, err := json.Marshal(pic.Staging)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	var cards []map[string]any
-	if err := json.Unmarshal(raw, &cards); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &cards), "decode")
 	got := map[string]string{}
 	for _, c := range cards {
 		got[c["core_node_name"].(string)] = fmt.Sprint(c["serves"], " ", c["partner_of"])

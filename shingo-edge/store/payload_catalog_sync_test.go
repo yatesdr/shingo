@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store/catalog"
 )
 
@@ -34,9 +35,7 @@ func TestSyncPayloadCatalog_OneTxConditionalUpsertAndPrune(t *testing.T) {
 	// Record the unchanged row's updated_at — the conditional upsert must not
 	// move it.
 	var before string
-	if err := db.QueryRow(`SELECT updated_at FROM payload_catalog WHERE id=2`).Scan(&before); err != nil {
-		t.Fatalf("read updated_at: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT updated_at FROM payload_catalog WHERE id=2`).Scan(&before), "read updated_at")
 
 	// Sync: id 1 CHANGED (description v1→v2), id 2 identical, id 3 NEW, id 99
 	// absent → pruned.
@@ -45,38 +44,28 @@ func TestSyncPayloadCatalog_OneTxConditionalUpsertAndPrune(t *testing.T) {
 		{ID: 2, Name: "Tote", Code: "TOT", Description: "fixed", UOPCapacity: 50, CATID: "C2"},
 		{ID: 3, Name: "Panel", Code: "PNL", Description: "", UOPCapacity: 75, CATID: ""},
 	})
-	if err != nil {
-		t.Fatalf("sync: %v", err)
-	}
+	testutil.MustNoErr(t, err, "sync")
 
 	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM payload_catalog`).Scan(&n); err != nil {
-		t.Fatalf("count: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM payload_catalog`).Scan(&n), "count")
 	if n != 3 {
 		t.Fatalf("rows after sync = %d, want 3 (stale pruned, new inserted)", n)
 	}
 
 	var desc string
-	if err := db.QueryRow(`SELECT description FROM payload_catalog WHERE id=1`).Scan(&desc); err != nil {
-		t.Fatalf("read changed row: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT description FROM payload_catalog WHERE id=1`).Scan(&desc), "read changed row")
 	if desc != "v2" {
 		t.Errorf("changed row description = %q, want v2", desc)
 	}
 
 	var after string
-	if err := db.QueryRow(`SELECT updated_at FROM payload_catalog WHERE id=2`).Scan(&after); err != nil {
-		t.Fatalf("re-read updated_at: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT updated_at FROM payload_catalog WHERE id=2`).Scan(&after), "re-read updated_at")
 	if after != before {
 		t.Errorf("unchanged row updated_at moved: %q → %q (conditional upsert must not stamp it)", before, after)
 	}
 
 	var stale int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM payload_catalog WHERE id=99`).Scan(&stale); err != nil {
-		t.Fatalf("count stale: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM payload_catalog WHERE id=99`).Scan(&stale), "count stale")
 	if stale != 0 {
 		t.Errorf("stale row survived the sync")
 	}
@@ -92,36 +81,24 @@ func TestSyncPayloadCatalog_IdenticalResyncIsANoOp(t *testing.T) {
 		{ID: 1, Name: "Bracket", Code: "BRK", Description: "d", UOPCapacity: 100, CATID: "C1"},
 		{ID: 2, Name: "Tote", Code: "TOT", Description: "d2", UOPCapacity: 50, CATID: "C2"},
 	}
-	if err := db.SyncPayloadCatalog(entries); err != nil {
-		t.Fatalf("first sync: %v", err)
-	}
+	testutil.MustNoErr(t, db.SyncPayloadCatalog(entries), "first sync")
 	var stamps []string
 	rows, err := db.Query(`SELECT updated_at FROM payload_catalog ORDER BY id`)
-	if err != nil {
-		t.Fatalf("read stamps: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read stamps")
 	for rows.Next() {
 		var s string
-		if err := rows.Scan(&s); err != nil {
-			t.Fatalf("scan: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&s), "scan")
 		stamps = append(stamps, s)
 	}
 	rows.Close()
 
-	if err := db.SyncPayloadCatalog(entries); err != nil {
-		t.Fatalf("second sync: %v", err)
-	}
+	testutil.MustNoErr(t, db.SyncPayloadCatalog(entries), "second sync")
 	var stamps2 []string
 	rows2, err := db.Query(`SELECT updated_at FROM payload_catalog ORDER BY id`)
-	if err != nil {
-		t.Fatalf("re-read stamps: %v", err)
-	}
+	testutil.MustNoErr(t, err, "re-read stamps")
 	for rows2.Next() {
 		var s string
-		if err := rows2.Scan(&s); err != nil {
-			t.Fatalf("scan: %v", err)
-		}
+		testutil.MustNoErr(t, rows2.Scan(&s), "scan")
 		stamps2 = append(stamps2, s)
 	}
 	rows2.Close()
@@ -146,25 +123,19 @@ func TestSyncPayloadCatalog_KeepsManifestLines(t *testing.T) {
 	}
 	sync := func(l []protocol.ManifestItem) {
 		t.Helper()
-		if err := db.SyncPayloadCatalog([]*catalog.CatalogEntry{
+		testutil.MustNoErr(t, db.SyncPayloadCatalog([]*catalog.CatalogEntry{
 			{ID: 1, Name: "Bracket", Code: "BRK", UOPCapacity: 24, Manifest: l},
 			{ID: 2, Name: "Tote", Code: "TOT", UOPCapacity: 50},
-		}); err != nil {
-			t.Fatalf("sync: %v", err)
-		}
+		}), "sync")
 	}
 	sync(lines)
 	got, err := db.GetPayloadCatalogByCode("BRK")
-	if err != nil {
-		t.Fatalf("get BRK: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get BRK")
 	if !reflect.DeepEqual(got.Manifest, lines) {
 		t.Errorf("BRK lines = %+v, want %+v", got.Manifest, lines)
 	}
 	tot, err := db.GetPayloadCatalogByCode("TOT")
-	if err != nil {
-		t.Fatalf("get TOT: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get TOT")
 	if len(tot.Manifest) != 0 {
 		t.Errorf("TOT lines = %+v, want none", tot.Manifest)
 	}
@@ -172,9 +143,7 @@ func TestSyncPayloadCatalog_KeepsManifestLines(t *testing.T) {
 	changed := []protocol.ManifestItem{lines[0], {PartNumber: "PN-1", PartsPerCycle: 3}}
 	sync(changed)
 	all, err := db.ListPayloadCatalog()
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list")
 	for _, e := range all {
 		if e.Code == "BRK" && !reflect.DeepEqual(e.Manifest, changed) {
 			t.Errorf("BRK lines after a lines-only change = %+v, want %+v", e.Manifest, changed)
