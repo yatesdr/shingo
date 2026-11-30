@@ -151,6 +151,7 @@ func (d *recordingDispatcher) DispatchDirect(o *orders.Order, src, dst *nodes.No
 func (d *recordingDispatcher) DispatchPreparedComplex(*orders.Order) error {
 	panic("recordingDispatcher: complex path not expected in this test")
 }
+func (d *recordingDispatcher) WaitLines() *dispatch.WaitLines { return nil }
 
 // ReserveStorageDropoff honors reserveErr so the reserve-refusal requeue is
 // exercisable here; the node-driven reserve is also covered end-to-end in the

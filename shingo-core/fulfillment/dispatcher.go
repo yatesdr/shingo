@@ -31,6 +31,11 @@ type Dispatcher interface {
 	// the scanner log + skip; it's not actionable beyond that.
 	DispatchPreparedComplex(order *orders.Order) error
 
+	// WaitLines is what each waiting order's per-pass lines last said
+	// (dispatch.WaitLines). The scanner says its own line through it, and each
+	// pass keeps it to the orders the pass lists. Nil says every line.
+	WaitLines() *dispatch.WaitLines
+
 	// ReserveStorageDropoff node-drives the plain-path destination-slot reserve
 	// (reserve-only) before the fleet dispatch: if the dropoff is a concrete
 	// storage slot it is reserved so two plain orders never drop into the same

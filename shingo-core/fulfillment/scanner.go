@@ -337,6 +337,9 @@ func (s *Scanner) scan(untilStop bool) int {
 		log.Printf("fulfillment: list acquiring orders: %v", err)
 		return 0
 	}
+	if s.dispatcher != nil {
+		s.dispatcher.WaitLines().Keep(orders)
+	}
 	if len(orders) == 0 {
 		return 0
 	}
@@ -622,9 +625,8 @@ func (s *Scanner) fulfill(order *orders.Order, pick *dispatch.SourceResult) bool
 			// same reason to the debug stream one frame deeper (1,997 vs 1,999
 			// lines/day for the finder-pool-empty pair alone), so this line was
 			// a duplicate that happened to be louder than the original.
-			if s.debugLog != nil {
-				s.debugLog("fulfillment: coordinated order %d dispatch failed: %v", order.ID, err)
-			}
+			s.dispatcher.WaitLines().Say(s.debugLog, order.ID, dispatch.WaitOf(order),
+				"fulfillment: coordinated order %d dispatch failed: %v", order.ID, err)
 			return false
 		}
 		// Clear stale queue_reason on success (DispatchPreparedComplex also clears

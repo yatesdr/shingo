@@ -633,7 +633,8 @@ func (d *Dispatcher) reserveComplexSources(order *orders.Order, resolvedSteps []
 		holdingPartials := len(assigned) > 0
 		d.setQueueReason(order, protocol.QueueWaitingForMaterial, CauseReserveHolding,
 			QueueParams{Payload: order.PayloadCode, Partial: holdingPartials})
-		d.dbg("complex: order %d incomplete reserve — holding %d partial(s), retrying next tick", order.ID, len(assigned))
+		d.waitLines.Say(d.DebugLog, order.ID, WaitOf(order),
+			"complex: order %d incomplete reserve — holding %d partial(s), retrying next tick", order.ID, len(assigned))
 		return nil, nil, dispatchStep{done: true, err: fmt.Errorf("complex order %d reserve incomplete", order.ID)}
 	case reserveHoldingForOutside:
 		// The pair holds for the carrier at a position its cell depends on:

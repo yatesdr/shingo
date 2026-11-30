@@ -294,7 +294,8 @@ type preparedLeg struct {
 // the pivot keeps what it took and only its partners park, on the partner wait.
 func (d *Dispatcher) dispatchPairInOnePass(self *orders.Order, legs []*orders.Order) error {
 	if legs[0].ID != self.ID {
-		d.dbg("complex: order %d defers this pass to pair leader %d", self.ID, legs[0].ID)
+		d.waitLines.Say(d.DebugLog, self.ID, WaitOf(self),
+			"complex: order %d defers this pass to pair leader %d", self.ID, legs[0].ID)
 		return fmt.Errorf("complex order %d: pair led by order %d this pass", self.ID, legs[0].ID)
 	}
 
@@ -506,7 +507,9 @@ func (d *Dispatcher) parkPair(legs []*orders.Order, blocked *orders.Order) {
 		}
 		writeQueueWait(d.db, log.Printf, "dispatch: pair park", leg, WaitOf(src))
 	}
-	d.dbg("complex: pair parked on order %d's cause (%s); %d leg(s) holding nothing",
+	// Said once per wait of the pair, which its leader names (WaitLines).
+	d.waitLines.Say(d.DebugLog, legs[0].ID, WaitOf(src),
+		"complex: pair parked on order %d's cause (%s); %d leg(s) holding nothing",
 		blocked.ID, src.QueueCause, len(legs))
 }
 

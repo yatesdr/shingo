@@ -92,6 +92,9 @@ type Dispatcher struct {
 	floorSeenMu lockcheck.Mutex[lockorder.FloorSeen]
 	floorSeen   map[floorKey]bool
 
+	// waitLines is what each waiting order's per-pass lines last said (WaitLines).
+	waitLines WaitLines
+
 	// loaderLocks is one decision lock per loader (loaderLock), keyed by loader
 	// id: ReplenishLoader's read-then-insert. In memory; a lock is made on
 	// first use and never removed (one per configured loader).
