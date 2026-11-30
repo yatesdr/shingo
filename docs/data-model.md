@@ -471,6 +471,38 @@ node holding a bin only when the bin is the position's own part (`refuseRunningP
 Core first: Core's bin move by hand (`BinService.MoveByHand`) releases the old node on the Edge and writes a landing
 for the new one, which reaches the Edge even with no claim there, so the save then finds the leaving position bare.
 
+### Deleting on the Edge
+
+The Edge opens SQLite with foreign keys off (`store.Open`), so no `ON DELETE CASCADE` or `SET NULL` in its baseline
+fires: every row a delete must reach, it reaches with a statement of its own. A row that history still names is
+retired, not deleted, and `processes.Delete` retires each child of a process the way deleting that child alone
+would:
+
+- **Styles** are soft-deleted and their reporting points disabled, as `processes.DeleteStyle` does: `hourly_counts`
+  keys on the style id, so a hard delete would strand the production record the style counted.
+- **Claims** are retired, not deleted: changeover history names them by id (`processes.GetClaim` reads a retired
+  row), and a retired claim reads as absent to every live reader. A deleted process has no restore, so a live claim
+  of one would still answer "where does this bin belong".
+- **Process nodes** are retired with their runtime rows and lineside piles deleted, as `processes.DeleteNode` does:
+  a changeover node task's process node is NOT NULL with `ON DELETE CASCADE`, so a hard delete would destroy the
+  per-node changeover detail, and the list paths leave a retired node out, so it is not adopted by name onto a live
+  station.
+- **Stations** are tombstoned (changeover station tasks name them), and every node of the process loses its pointer
+  to one.
+- **The routing set and the payload list** are deleted: they are configuration of this process alone.
+- **The sourcing state and the open demand episodes** key on the process name, so the name is read before the row
+  goes. An open episode has a half on Core: a person's delete goes through `Engine.DeleteProcess`, which closes
+  each episode through the ordinary close writer first, and the store's delete of those rows is a backstop that
+  should find nothing.
+- **Not touched:** `hourly_counts` (the permanent production record, and its only copy), the changeovers and the
+  orders (history that stays readable).
+- **The process row** is tombstoned, its name, counter and identity tags, group and style pointers freed for a live
+  row.
+
+Pinned by `TestDeleteProcess_RetiresItsChildren`, `TestDeleteProcess_LeavesTheProductionRecord`,
+`TestDeleteProcess_RetiresItsClaims`, `TestDeleteProcess_ClosesEveryOpenEpisode` and
+`TestRetireNode_DeletesThePileRowsAndKeepsTheNode`.
+
 ---
 
 ## Schema Reference
