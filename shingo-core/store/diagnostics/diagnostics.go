@@ -1,12 +1,7 @@
-// Package diagnostics holds test_commands persistence for shingo-core.
-//
-// Phase 5 of the architecture plan moved the test_commands CRUD out of
-// the flat store/ package and into this sub-package. The outer store/
-// keeps one-line delegate methods on *store.DB; callers name
-// diagnostics.TestCommand directly.
-//
-// "test_commands" is the developer-tooling table that drives the
-// diagnostics console — it has nothing to do with Go test files.
+// Package diagnostics holds Core's test_commands rows: the developer-tooling
+// table behind the test-orders page's direct robot commands, nothing to do
+// with Go test files. The store package keeps one-line delegates on *store.DB
+// (store/test_commands.go).
 package diagnostics
 
 import (
@@ -17,12 +12,9 @@ import (
 	"shingocore/store/internal/helpers"
 )
 
-// TestCommand is one diagnostics test_commands row. The struct lives
-// in shingocore/domain (Stage 2A.2); this alias keeps the
-// diagnostics.TestCommand name used by scan helpers and the outer
-// store/ re-export, and lets www handlers reference TestCommand via
-// shingocore/domain instead of importing this persistence
-// sub-package.
+// TestCommand is one test_commands row; the struct is domain.TestCommand. The
+// alias keeps the diagnostics.TestCommand name the store's delegates and
+// service.TestCommandService use.
 type TestCommand = domain.TestCommand
 
 const testCommandCols = `id, command_type, robot_id, vendor_order_id, vendor_state, location, config_id, detail, created_at, updated_at, completed_at`
