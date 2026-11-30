@@ -500,7 +500,8 @@ would:
   row.
 
 Pinned by `TestDeleteProcess_RetiresItsChildren`, `TestDeleteProcess_LeavesTheProductionRecord`,
-`TestDeleteProcess_RetiresItsClaims`, `TestDeleteProcess_ClosesEveryOpenEpisode` and
+`TestDeleteProcess_RetiresItsClaims`, `TestDeleteProcess_ClosesEveryOpenEpisode` (the close),
+`TestDeleteProcess_DropsOpenEpisodesAndTellsCoreNothing` (the store's backstop) and
 `TestRetireNode_DeletesThePileRowsAndKeepsTheNode`.
 
 ---
