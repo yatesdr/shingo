@@ -11,14 +11,12 @@ import (
 	"shingo/protocol"
 )
 
-// doorbell_test.go — every Edge enqueue rings the outbox drainer.
-//
-// The drainer wakes on Notify and otherwise waits out its interval (5 s by
-// default). The Edge has eight enqueue sites (order sender, UOP deltas,
-// lineside levels, demand origins, supply refusals, plant claims, production
-// reports, the sim); none rings the drainer itself. They all reach Enqueue or
-// EnqueueSnapshot, which ring on a written row, so the eight are pinned here as
-// two facts: those two ring, and nothing else writes an outbox row.
+// doorbell_test.go — every Edge enqueue rings the outbox drainer. The drainer
+// wakes on Notify and otherwise waits out its interval
+// (config.DefaultOutboxDrainInterval). No enqueue site rings it itself; each
+// reaches Enqueue, EnqueueSnapshot or EnqueueIn, so the sites are pinned here
+// as two facts: those ring (EnqueueIn through its caller's NotifyEnqueued), and
+// nothing else writes an outbox row.
 
 func countRings(t *testing.T) *int {
 	t.Helper()

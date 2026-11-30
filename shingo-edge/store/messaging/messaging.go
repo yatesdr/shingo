@@ -1,13 +1,7 @@
-// Package messaging holds outbox-message persistence for shingo-edge.
-// "Messaging" describes the responsibility — durable inter-process
-// communication — rather than the implementation pattern (an outbox
-// table). Matches core's `messaging/` sub-package naming.
-//
-// Phase 5b moved this CRUD out of the flat store/ package; Phase 6.0c
-// renamed it from `outbox/` to `messaging/`. The outer store/ keeps
-// a type alias (`store.OutboxMessage = messaging.Message`) and the
-// `store.MaxOutboxRetries` constant alias so external callers see no
-// API change.
+// Package messaging holds the Edge's outbox rows: durable messages to Core,
+// drained by protocol/outbox (the name matches Core's store/messaging). The
+// root store keeps one-line delegate methods on *store.DB and the
+// store.MaxOutboxRetries constant.
 package messaging
 
 import (
@@ -63,12 +57,9 @@ func Enqueue(db *sql.DB, payload []byte, msgType string) (int64, error) {
 	return res.LastInsertId()
 }
 
-// coalescableSubjects is the ONE list of message types a newer message may
-// delete an older unsent one for. Guarded rather than documented, because the
-// cost of getting it wrong is silent permanent data loss.
-//
-// A type belongs here only if every message of it is a COMPLETE snapshot, so
-// that receiving only the newest loses nothing by construction:
+// coalescableSubjects is the one list of message types a newer message may
+// delete an older unsent one for: a type whose every message is a complete
+// snapshot, so receiving the newest alone loses nothing.
 //
 //   - inventory.lineside_level_report carries every consuming node.
 //   - plant.claims PublishAll carries every process, and Core replaces its
@@ -81,12 +72,11 @@ func Enqueue(db *sql.DB, payload []byte, msgType string) (int64, error) {
 //     authoritative (a cell it leaves out goes stale), so the newest catalog
 //     is everything an older unsent one said.
 //
-// Everything else must NOT be here, and the reasons differ:
-// bin_uop_delta is a sequenced INCREMENT — dropping one is a permanently wrong
-// count, which is the whole reason it was given NoExpiry. A
-// lineside_bucket_level is one pile's level among many, and superseding the
-// subject would drop every other pile's unsent level. production.tick and demand.origin are discrete events. Every
-// order.* is operator intent that exists exactly once.
+// Everything else stays off it: bin_uop_delta is a sequenced increment (a
+// dropped one is a permanently wrong count), a lineside_bucket_level is one
+// pile's level among many, production.tick and demand.origin are discrete
+// events, and every order.* is operator intent that exists once.
+// PIN: TestEnqueueSnapshot_RefusesNonSnapshotSubjects
 var coalescableSubjects = map[string]bool{
 	protocol.SubjectLinesideLevelReport: true,
 	protocol.SubjectPlantClaims:         true,
@@ -94,25 +84,17 @@ var coalescableSubjects = map[string]bool{
 }
 
 // EnqueueSnapshot replaces every unsent row of msgType with the given payloads,
-// in one transaction.
-//
-// Why this exists: after an outage the edge holds an hour of superseded
-// snapshots and publishes all of them in a burst on recovery. Core then
-// processes an hour of history to arrive where the newest message alone would
-// have put it — and before that, most of the burst is discarded at the ingestor
-// for expiry anyway. Only the newest snapshot was ever worth sending.
-//
-// The DELETE deliberately includes DEAD-LETTERED rows of the type. A superseded
-// snapshot that exhausted its retries is doubly worthless, and this is the only
-// thing that clears one before the retention window.
-//
-// The transaction is load-bearing in one direction: a crash between the delete
-// and the inserts must not leave the type with zero snapshots. Committing both
-// together means the worst case is the previous snapshot surviving, never none.
-//
-// notifyEnqueued fires ONCE, after commit — the drainer reads every pending row
-// per pass, so one doorbell covers the whole batch, and ringing it before commit
-// would race the drainer against uncommitted rows.
+// in one transaction: after an outage only the newest snapshot is worth
+// sending, where the backlog would have Core replay an hour of history the
+// ingestor mostly discards for expiry. The DELETE includes dead-lettered rows
+// of the type, which nothing else clears before retention. Delete and inserts
+// commit together, so a crash leaves the previous snapshot, not none. The
+// drainer's doorbell rings once, after commit: the drainer reads every pending
+// row per pass, and a ring before commit would race it against uncommitted
+// rows.
+// PIN: TestEnqueueSnapshot_MultiPayloadSetIsAtomic
+// PIN: TestEnqueueSnapshot_ClearsDeadLetteredPredecessors
+// PIN: TestDoorbell_SnapshotRingsOnceAfterCommit
 func EnqueueSnapshot(db *sql.DB, payloads [][]byte, msgType string) error {
 	if !coalescableSubjects[msgType] {
 		return fmt.Errorf("EnqueueSnapshot: %q is not a coalescable subject — only "+
@@ -152,7 +134,7 @@ func EnqueueSnapshot(db *sql.DB, payloads [][]byte, msgType string) error {
 // here, beside the three outbox INSERTs (EnqueueIn, Enqueue, EnqueueSnapshot),
 // rather than on DB. Enqueue and EnqueueSnapshot ring it; EnqueueIn does not:
 // its row is invisible until the caller commits, and the caller rings through
-// NotifyEnqueued then. (This said "the only INSERT into outbox"; there are three.)
+// NotifyEnqueued then.
 var enqueueNotifier atomic.Pointer[func()]
 
 // SetEnqueueNotifier registers fn to run after each successful Enqueue or
@@ -175,8 +157,7 @@ func notifyEnqueued() {
 // ListUnsentByType returns every un-sent outbox message matching one of
 // the given msg_type values. Caller decodes the payload — store stays
 // schema-agnostic. No production code calls it: its callers are tests, through
-// store.ListUnsentOutboxByType (store/outbox.go says why it is kept). This
-// named an InventoryDeltaReporter that does not exist.
+// store.ListUnsentOutboxByType (store/outbox.go says why it is kept).
 func ListUnsentByType(db *sql.DB, msgTypes []string) ([]Message, error) {
 	if len(msgTypes) == 0 {
 		return nil, nil
@@ -287,8 +268,7 @@ func IncrementRetries(db *sql.DB, id int64) error {
 // existing skip-when-exhausted behavior applies unchanged; PurgeOld
 // cleans up on its normal cadence. reason is accepted to match the
 // protocol/outbox Store interface but is not persisted — the schema
-// doesn't carry a last_error column. Could be added if forensic
-// need surfaces.
+// doesn't carry a last_error column.
 func MarkExhausted(db *sql.DB, id int64, reason string) error {
 	_, err := db.Exec(`UPDATE outbox SET retries = ? WHERE id = ?`, MaxRetries, id)
 	return err
@@ -306,17 +286,15 @@ func Requeue(db *sql.DB, id int64) error {
 // statement splits (the cutoffs differ; it is not a performance change).
 //
 // An undelivered row of a count subject (bin_uop_delta, lineside_bucket_level)
-// is never deleted, at any age. The drainer does not dead-letter those, so one
-// is exhausted only by the panic boundary or by a budget spent before that
-// rule existed, and either way it is the only record of counts Core has not
-// received.
+// is not deleted, at any age. The drainer does not dead-letter those, so one is
+// exhausted by the panic boundary or by a budget spent before that rule
+// existed, and either way it is the one record of counts Core has not received.
+// PIN: TestPurgeKeepsAnUndeliveredCountRow
 func PurgeOld(db *sql.DB, delivered, deadLetter time.Duration) (int64, error) {
-	// .UTC() is load-bearing: created_at defaults to datetime('now') and
-	// sent_at is written as datetime('now'), both of which SQLite produces in
-	// UTC, and the comparison is a string compare against that layout. A local
-	// cutoff at a US-Central plant reads 5-6 hours older than it is, so rows
-	// survive ~29-30h under a 24h retention. Core's twin documents the same
-	// trap (shingo-core/store/messaging/messaging.go, PurgeOldOutbox).
+	// .UTC() is load-bearing: created_at and sent_at are SQLite's
+	// datetime('now'), UTC, and the comparison is a string compare against that
+	// layout, so a local cutoff west of UTC keeps rows hours past retention.
+	// Core's twin has the same trap (shingo-core/store/messaging PurgeOldOutbox).
 	now := time.Now().UTC()
 	sentCutoff := now.Add(-delivered).Format(helpers.TimeLayout)
 	deadCutoff := now.Add(-deadLetter).Format(helpers.TimeLayout)
