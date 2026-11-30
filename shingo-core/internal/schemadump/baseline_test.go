@@ -1,8 +1,12 @@
 package schemadump
 
 import (
+	"context"
+	"io"
 	"strings"
 	"testing"
+
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 
 	"shingo/protocol/testutil"
 )
@@ -97,5 +101,71 @@ ALTER INDEX public.idx_cell_part_events_cell_time ATTACH PARTITION public.cell_p
 	plain := "CREATE TABLE public.orders (\n    id bigint\n);\n"
 	if ExcludePartitions(plain) != plain {
 		t.Errorf("ExcludePartitions changed a dump with no partition")
+	}
+}
+
+// TestBaselineFromGit_AnAbsentRevisionSaysTheCloneLacksIt: a revision git
+// cannot resolve is named as missing from the clone, with the shallow-clone
+// hint, not as a file that would not parse.
+//
+// Scar: in CI a vintage's revision failed with git's bare "exit status 128",
+// naming the file it could not read, and it took a full local reproduction to
+// see that actions/checkout's shallow clone lacked the tag, not that the
+// vintage failed to converge.
+func TestBaselineFromGit_AnAbsentRevisionSaysTheCloneLacksIt(t *testing.T) {
+	t.Parallel()
+	_, err := BaselineFromGit(".", "no-such-revision-for-schemadump")
+	if err == nil || !strings.Contains(err.Error(), "is not present in this clone") {
+		t.Fatalf("BaselineFromGit on an absent revision: err %v, want the shallow-clone hint", err)
+	}
+}
+
+// TestDumpFile_IsPerDatabase: two databases dump to two paths in the
+// container, so concurrent dumps on one instance cannot read each other's.
+//
+// Scar: the path was one fixed file while tests dumped concurrently on one
+// shared instance, so each dump read whichever run's output landed last, and
+// a test read a vintage's dump as the new database's.
+func TestDumpFile_IsPerDatabase(t *testing.T) {
+	t.Parallel()
+	if a, b := dumpFile("fresh_1"), dumpFile("vintage_2"); a == b {
+		t.Fatalf("dumpFile gives %q for two databases: concurrent dumps on one instance would read each other's output", a)
+	}
+}
+
+// fakeDumpTarget is a container whose exec exits 0 printing out, and whose
+// dump file holds file: with no sentinel in out, an exec the daemon reported
+// done before pg_dump ran, beside a file an earlier dump left.
+type fakeDumpTarget struct{ out, file string }
+
+func (f fakeDumpTarget) Exec(context.Context, []string, ...tcexec.ProcessOption) (int, io.Reader, error) {
+	return 0, strings.NewReader(f.out), nil
+}
+
+func (f fakeDumpTarget) CopyFileFromContainer(context.Context, string) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader(f.file)), nil
+}
+
+// TestPgDump_SuccessIsTheSentinelNotTheExitCode: an exec that exits 0 without
+// printing the sentinel is a dump that did not run, and the file then in the
+// container is not returned; with the sentinel, the file is the dump.
+//
+// Scar: testcontainers' Exec answered "exited 0" for an exec the daemon had
+// not yet scheduled, and the copy that followed failed on a missing file that
+// named the symptom and hid the cause. It failed only in the -race shards,
+// where the detector's slowdown and CI's co-tenancy widen the window, and
+// passed in the plain docker job and on a dev box every time.
+func TestPgDump_SuccessIsTheSentinelNotTheExitCode(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	notRun := &Instance{target: fakeDumpTarget{file: "CREATE TABLE stale ();\n"}}
+	if got, err := notRun.pgDump(ctx, "db", "--schema-only"); err == nil {
+		t.Fatalf("pgDump returned %q and no error for an exec that printed no sentinel: the exit code was trusted", got)
+	}
+	ran := &Instance{target: fakeDumpTarget{out: "__SHINGO_DUMP_OK__\n", file: "CREATE TABLE t ();\n"}}
+	got, err := ran.pgDump(ctx, "db", "--schema-only")
+	testutil.MustNoErr(t, err, "pgDump with the sentinel printed")
+	if got != "CREATE TABLE t ();\n" {
+		t.Fatalf("pgDump = %q, want the dump file's bytes", got)
 	}
 }
