@@ -1,32 +1,10 @@
 // Command shardplan splits the docker-tagged test packages across N CI shards
-// and learns from each run how long they actually take.
-//
-// WHY THIS EXISTS. shingo-core's -race docker suite is the long pole of CI:
-// 322s of a 395s workflow, against 137s for the same suite without the flag.
-// That is the race detector's usual 5-20x on memory access, and it buys a
-// guarantee worth keeping for software that drives AMRs around a plant — a
-// data race cannot reach main. So it is made cheaper by running the packages
-// side by side, not by running it less often.
-//
-// WHY NOT A HARDCODED PACKAGE LIST. It would be wrong within a month, and a
-// drifted list does not fail loudly — it quietly stops testing whatever fell
-// out of it. So the package list is re-derived from `go list` every run, and
-// the only thing carried between runs is TIMINGS, which self-correct.
-//
-// WHY TIMINGS AND NOT A CHEAPER PROXY. Measured against a real run of the 49
-// packages that carry tests (132s serial), splitting six ways:
-//
-//	round-robin (alphabetical)   slowest shard 36.6s
-//	by test count (stateless)    slowest shard 38.8s
-//	by measured duration         slowest shard 22.1s   (ideal 22.0s)
-//
-// The distribution is far too skewed for anything simpler — the top seven
-// packages are ~100s of the 132s, so round-robin hands one shard 36.6s and
-// another 3.5s. Only real durations balance it.
-//
-// THE FLOOR IS THE LONGEST PACKAGE. shingocore/engine alone is ~20s, so no
-// value of N puts a shard below that; past N=8 you pay job startup for
-// nothing.
+// and learns from each run how long they take. The package list is re-derived
+// from `go list` every run, so no package drifts out of a list untested; only
+// the timings, which self-correct, carry between runs. It packs by measured
+// duration because the durations are skewed (a few packages hold most of the
+// wall clock) and simpler splits leave one shard far longer than the rest
+// (TestPack_BeatsRoundRobinOnTheRealDistribution). No N beats the longest package.
 //
 // Usage:
 //
@@ -337,9 +315,7 @@ func parseLine(line string) (string, float64, bool) {
 		}
 		// "skip" IS RECORDED, not ignored, and that is not a detail: a package
 		// with no test files reports skip and never pass, so ignoring it would
-		// pin every such package to defaultWeight forever. `go list ./...`
-		// returns 59 packages here against 49 that run tests — that would be
-		// ~50s of phantom weight the packer carries permanently.
+		// pin every such package to defaultWeight forever.
 		switch ev.Action {
 		case "pass", "fail", "skip":
 			return ev.Package, ev.Elapsed, true
