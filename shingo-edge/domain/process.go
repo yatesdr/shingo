@@ -911,11 +911,12 @@ func (c *NodeClaim) ReleaseFullAt(n int) int {
 func Ptr[T any](v T) *T { return &v }
 
 // ── CARRY-OVER PARTS ────────────────────────────────────────────────────────
-//
-// A marked position whose part is common to both styles is still marked, since
-// the tool change needs the floor space, but its bin is one the cell will want
-// back. Which answer is right is a property of the part and the cell, not
-// something the planner can derive:
+
+// CarryoverDisposition is what a changeover does with a marked position's bin
+// when its part is common to both styles: the position is still marked, since
+// the tool change needs the floor space, but its bin is one the cell will
+// want back. Which answer is right is a property of the part and the cell,
+// not something the planner can derive:
 //
 //	replace          — the default. The bin goes wherever this cell's
 //	                   bins go and a fresh carrier arrives through staging.

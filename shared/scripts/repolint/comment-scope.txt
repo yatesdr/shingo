@@ -18,6 +18,7 @@ shingo-core/scenesync
 shingo-core/scripts/shardplan
 shingo-core/testharness
 shingo-core/uop
+shingo-edge/domain/...
 shingo-edge/www
 shingo-edge/store/...
 shingo-core/store/reservations
