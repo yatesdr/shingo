@@ -8,28 +8,19 @@ import (
 	"shingo/protocol"
 )
 
-// loader.go — the Edge runtime's first-class bin-loader aggregate (B1, the
-// foundation of the multi-window refactor; see
-// bin-loader-multiwindow-reviews-2026-06-12/FINAL-ADJUDICATION.md, checkpoint C0).
-//
-// A value type with constructor-enforced invariants and typed identifiers. It
-// began as an additive shape with no runtime consumer; that is long past. The
-// resolver returns *Loader through a LoaderStore, and the older (node, claim)
-// shim it replaced is gone. The loader's budget is not the Edge's: Core counts
-// and places every carrier a loader is asked for (dispatch.ReplenishLoader).
-//
-// Why it exists: "what loader is this node part of" is answered once, by a
-// typed aggregate that owns its windows and its payload set, rather than
-// re-derived per caller from a core_node_name and scattered boolean predicates.
-// The station board and the asks read it.
+// loader.go: the Edge runtime's bin-loader aggregate, a value type with
+// constructor-enforced invariants and typed identifiers. "What loader is this
+// node part of" is answered once, by a type that owns its windows and its
+// payload set; the resolver returns *Loader through a LoaderStore, and the
+// station board and the asks read it. The loader's budget is not the Edge's:
+// Core counts and places every carrier a loader is asked for
+// (dispatch.ReplenishLoader).
 
 // ── Typed domain identifiers ────────────────────────────────────────
 //
-// Newtypes over string so the compiler rejects the A1 bug class — an empty count
-// keyed by the wrong node string (process_node vs core_node; see
-// [[shingo_manual_swap_core_node_scoping]]). Adopted on NEW surfaces only (this
-// type and the delivery-set query). Legacy string call sites
-// convert at the boundary; this is deliberately NOT a repo-wide rename.
+// Newtypes over string, so the compiler rejects a count keyed by the wrong
+// node string (a process node's name for a core node's). Used on this type
+// and the delivery-set query; string call sites convert at the boundary.
 
 type (
 	// LoaderID is the stable identity of a bin-loader aggregate: Core's
@@ -55,10 +46,10 @@ func (p PayloadCode) String() string { return string(p) }
 
 // ── Enums ───────────────────────────────────────────────────────────
 
-// LoaderLayout is the structural shape of a loader. It is the single authoritative
-// layout discriminator in code — never inferred from "does it have positions" or
-// "is the payload empty" (the live bug this replaced in loaderMemberNodes). Values
-// mirror the Core aggregate's loaders.Layout* constants and the wire.
+// LoaderLayout is the structural shape of a loader: the one layout
+// discriminator, never inferred from "does it have positions" or "is the
+// payload empty". Values mirror the Core aggregate's loaders.Layout* constants
+// and the wire.
 type LoaderLayout string
 
 const (
@@ -103,14 +94,12 @@ type Window struct {
 type Position struct {
 	Node    NodeID
 	Payload PayloadCode // "" when the operator hasn't assigned a payload yet
-	// HomeKind is Core's own classification of this position: HomeKindHome or
-	// HomeKindBuffer. Core sends one on every position.
-	//
-	// It exists because Payload == "" answers two questions at once: a BUFFER
-	// slot pins no payload, and so does a HOME the operator has dragged in but
-	// not yet assigned. Core keeps them apart (bin_loader_homes.home_kind, read
-	// by InSourcePool to leave an unassigned home out of the source pool); the
-	// Edge could not, and classified an unpinned home as a buffer.
+	// HomeKind is Core's own classification of this position, HomeKindHome or
+	// HomeKindBuffer, sent on every position. Payload == "" cannot tell them
+	// apart: a buffer slot pins no payload, and neither does a home not yet
+	// assigned. Core keeps them apart (bin_loader_homes.home_kind, which
+	// loaders.Home.InSourcePool reads to leave an unassigned home out of the
+	// source pool).
 	HomeKind string
 }
 
@@ -122,7 +111,7 @@ const (
 
 // IsBuffer reports whether this position is a kept-partial BUFFER slot: Core's
 // answer, never inferred from an empty payload (an unassigned home pins no
-// payload either). Pinned by TestPositionIsBuffer.
+// payload either). PIN: TestPositionIsBuffer.
 func (p Position) IsBuffer() bool {
 	return p.HomeKind == HomeKindBuffer
 }
@@ -157,7 +146,7 @@ type Loader struct {
 	slotCount     int           // total physical slots: a shared loader's empty-in budget (N windows, never 2N); a dedicated loader's position count
 
 	// Optional runtime config carried so the empty-in / completion paths need
-	// neither the legacy claim nor a second lookup. Set via LoaderOption.
+	// no claim and no second lookup. Set via LoaderOption.
 	inboundSource      string // the empty market L1s source from
 	outboundDest       string // the market filled (L2) / emptied (U2) bins go to on completion
 	funnelWindows      bool   // shared_window only: take one window at a time instead of spreading (see FunnelWindows)
@@ -170,8 +159,8 @@ type Loader struct {
 	noClearPartials    bool   // dedicated only: the board offers no home clear (see NoClearPartials)
 }
 
-// LoaderOption sets optional runtime config on a constructed Loader. Variadic, so
-// existing call sites that don't carry this config compile unchanged.
+// LoaderOption sets optional runtime config on a constructed Loader. Variadic:
+// a caller passes only the config it carries.
 type LoaderOption func(*Loader)
 
 // WithInboundSource sets the empty market a loader's L1 retrieve_empty orders
@@ -190,13 +179,9 @@ func WithOutboundDest(dst string) LoaderOption {
 // WithFunnelWindows restricts a shared_window loader to ONE window at a time:
 // empties funnel to its first window on a budget of 1 rather than spreading one
 // bin per window (CoreLoader.FunnelWindows, owned by Core's bin_loaders row).
-// Core decides from its own row; nothing on the Edge reads this copy since
-// every carrier a loader asks for is Core's to place.
-//
-// Not passing the option leaves it false, which is SPREAD — the behaviour every
-// loader has. The whole field is stated as the restriction for exactly that
-// reason: a loader built without knowing about this setting behaves the way
-// loaders behaved before the setting existed.
+// Core decides from its own row; no Edge decision reads this copy, since every
+// carrier a loader asks for is Core's to place. Not passing the option leaves
+// it false: spread, so a loader built without the setting spreads.
 func WithFunnelWindows(funnel bool) LoaderOption {
 	return func(l *Loader) { l.funnelWindows = funnel }
 }
@@ -236,14 +221,11 @@ func NewSharedWindowLoader(id LoaderID, role LoaderRole, repl LoaderReplenishmen
 	for _, o := range opts {
 		o(l)
 	}
-	// A loader stages empties FOR a payload, so it needs at least one. A loader
-	// that acts as an unloader may declare none: the stage-2 window of a
-	// two-stage unloader (TakesBare, a produce loader since 2026-10-29) is fed
-	// directly by stage 1 and offered no fulls, and a consume one may be too.
-	// With no payloads, ServesPayload is false for every code (no
-	// LoaderForPayload match, no U1) and the unloader sweep offers nothing and
-	// reads nothing (TestSharedWindowZeroPayloads_ByRole,
-	// TestUnloaderSweep_ZeroPayloadSharedWindow_ZeroReads).
+	// A loader stages empties for a payload, so it needs one; a loader that
+	// acts as an unloader (a stage 2 is fed by stage 1) may declare none, and
+	// then serves no code and the unloader sweep reads nothing.
+	// PIN: TestSharedWindowZeroPayloads_ByRole,
+	// TestUnloaderSweep_ZeroPayloadSharedWindow_ZeroReads.
 	if len(l.payloadSet) == 0 && !l.ActsAsUnloader() {
 		return nil, fmt.Errorf("loader %s: shared_window needs at least one payload", id)
 	}
@@ -302,20 +284,10 @@ func (l *Loader) OutboundDest() string { return l.outboundDest }
 // UsesOperatorStaging reports whether this loader is supplied by operator-driven
 // opportunistic staging — the window-free push — rather than by the automatic
 // threshold path. A consume loader is always operator, so this is true for it.
-//
-// THE SWITCH MEANS WHAT IT SAYS. This used to be true ALSO for a threshold
-// loader with no threshold configured: such a loader would be signalled by
-// nobody, so it quietly fell back to operator staging instead. The intent was
-// to keep it from starving, and the effect was worse — the loader ran in a mode
-// no screen reported. Every surface said "threshold" while the carriers arriving
-// at it came from the operator push, and the only trace was one warning line at
-// startup.
-//
-// So: threshold on means Core's threshold path runs, for whatever thresholds
-// Core has configured. Configure none and nothing fires, which Core's loader and
-// inventory pages say ("no threshold set"); the threshold is Core's, and the
-// Edge holds no copy of it. Threshold off means the push. Two modes, each doing
-// what it is called.
+// The switch means what it says: threshold on runs Core's threshold path for
+// whatever thresholds Core holds (none configured, nothing fires, and Core's
+// pages say so; the Edge holds no copy), and only threshold off is the push.
+// PIN: TestUsesOperatorStaging_TheSwitchMeansWhatItSays.
 func (l *Loader) UsesOperatorStaging() bool {
 	return l.replenishment == ReplenishmentOperator
 }
@@ -353,8 +325,8 @@ func WithTakesBare(on bool) LoaderOption {
 
 // TakesBare reports whether this loader's windows take the bare carts stage 1
 // leaves (LeavesBare's mirror): a person there puts a bin back on the cart.
-// Stage 2 is a produce loader (Core, 2026-10-29); it acts as an unloader all
-// the same (ActsAsUnloader), and nothing asks a carrier into its windows:
+// Stage 2 is a produce loader; it acts as an unloader all the same
+// (ActsAsUnloader), and nothing asks a carrier into its windows:
 // stage 1 or Core's stage-2 pull brings every cart.
 func (l *Loader) TakesBare() bool { return l.takesBare }
 
@@ -374,8 +346,7 @@ func ActsAsUnloader(role LoaderRole, takesBare bool) bool {
 
 // WithAutoPush sets whether a CLEAR, a PUSH EMPTY or this unloader's own
 // empty-out landing re-pulls its next full (CoreLoader.AutoPush, owned by
-// Core's bin_loaders.auto_push). Not passing it leaves false, which is what
-// every Core-owned unloader did while the flag lived only on the stored claim.
+// Core's bin_loaders.auto_push). Not passing it leaves false.
 func WithAutoPush(on bool) LoaderOption {
 	return func(l *Loader) { l.autoPush = on }
 }
@@ -501,8 +472,8 @@ const (
 // does not take bare carts. A loader claim is no line and is skipped.
 //
 // No wire field and no Core read: both callers hold the claims and the groups
-// already (the station view's served pass, and the LOAD's gate). Pinned by
-// TestStageTwoParts_TheLinesThatSourceFromStageTwo.
+// already (the station view's served pass, and the LOAD's gate).
+// PIN: TestStageTwoParts_TheLinesThatSourceFromStageTwo.
 func (l *Loader) StageTwoParts(claims []NodeClaim, groups map[string][]string) []StageTwoPart {
 	if !l.takesBare {
 		return nil
@@ -575,33 +546,15 @@ func StageTwoPartCodes(parts []StageTwoPart, role protocol.ClaimRole) []string {
 	return out
 }
 
-// SynthClaim builds an in-memory, NON-PERSISTED manual_swap NodeClaim that
-// represents this loader at coreNode. It is the Core-owned-loader path's stand-in
-// for a per-style style_node_claim: a node that is a window/position of a Core
-// loader but has no edge claim still must read as a manual_swap loader node for
-// the operator board + load/clear runtime to engage. ID stays 0 to mark it
-// synthetic — it is never written back, and callers MUST guard `ID == 0` before
-// using the id as a foreign key (e.g. runtime active_claim_id). AllowedPayloadCodes
-// is scoped to THIS node (LoadablePayloadCodesAt): a dedicated home carries only
-// its own pinned payload, a shared window the whole set — so loadablePayloads
-// resolves the same per-node truth off the claim that the gate does.
-//
-// TWO SYNTHESIZED CLAIMS EXIST IN THIS PACKAGE AND THEIR ID RULES ARE OPPOSITE.
-//
-//	Loader.SynthClaim (here)        ID == 0.       There is no persisted row
-//	                                               anywhere. Guard ID == 0 before
-//	                                               using it as a foreign key.
-//	SynthesizePositionClaim    ID == parent's. A press position's claim IS a
-//	                                               view of the parent press-index
-//	                                               row, and node tasks store that
-//	                                               id so FromClaimID/ToClaimID
-//	                                               resolve back to it.
-//
-// Neither is ever written back. The difference is whether the thing being
-// stood in for exists: a Core-owned loader window has no claim at all, while a
-// press position has one — its parent's. Reading a position's ID as "synthetic, so
-// zero" would break the position resolver; writing a loader's ID anywhere would
-// dangle. See PositionClaimFromParent in process.go for the position side.
+// SynthClaim builds an in-memory manual_swap NodeClaim for this loader at
+// coreNode, so a window or position of a Core loader that has no Edge claim
+// reads as a loader node to the operator board and the load and clear runtime.
+// It is never persisted, and its ID is 0: a caller guards ID == 0 before using
+// the id as a foreign key (runtime active_claim_id). That is the opposite of
+// SynthesizePositionClaim, which keeps its parent's persisted ID.
+// AllowedPayloadCodes is scoped to this node (LoadablePayloadCodesAt): a
+// dedicated home carries only its own pinned payload, a shared window the
+// whole set, so a reader of the claim sees what the gate does.
 func (l *Loader) SynthClaim(coreNode NodeID) *NodeClaim {
 	return &NodeClaim{
 		CoreNodeName:        string(coreNode),
@@ -618,10 +571,9 @@ func (l *Loader) SynthClaim(coreNode NodeID) *NodeClaim {
 }
 
 // Contains reports whether node is one of this loader's member nodes (a window or a
-// position) — used to resolve a loader from any of the physical nodes that belong to
-// it. The loader IDENTITY (l.id) is NOT compared: after the step-4 cutover it is the
-// loader_key token, not a node name, so a loader is never a node.
-// Every loader has >=1 materialised member, so the identity is never needed here.
+// position), to resolve a loader from any of its physical nodes. The loader's
+// identity (l.id) is not compared: it is the loader_key token, not a node
+// name, and every loader has at least one member.
 func (l *Loader) Contains(node NodeID) bool {
 	for _, w := range l.windows {
 		if w.Node == node {
@@ -657,13 +609,13 @@ func (l *Loader) ServesPayload(p PayloadCode) bool {
 // one on a screen as well is a second tile with no part. Two readers, one
 // rule: Loader.BoardWindows (the page's "Core added") and
 // store.CoreLoader.BoardWindows ("Make a screen" and the loader gaps).
-// Pinned by TestIsBoardWindow and TestBoardWindows_TheCacheAndTheAggregateAgree.
+// PIN: TestIsBoardWindow, TestBoardWindows_TheCacheAndTheAggregateAgree.
 func IsBoardWindow(layout LoaderLayout, homeKind string) bool {
 	return layout != LayoutDedicatedPositions || !(Position{HomeKind: homeKind}).IsBuffer()
 }
 
 // BoardWindows is the members a board works as tiles (IsBoardWindow), in
-// Core's order. Pinned by TestLoader_BoardWindows.
+// Core's order. PIN: TestLoader_BoardWindows.
 func (l *Loader) BoardWindows() []NodeID {
 	var out []NodeID
 	for _, w := range l.windows {

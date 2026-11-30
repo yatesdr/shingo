@@ -23,13 +23,10 @@ func keyRouteClaim(route []string, task string) NodeClaimInput {
 	}
 }
 
-// mappedPoints is the context a key route is validated against: the VENDOR
-// MAP's point set, not Core's node list.
-//
-// Shingo works in APs, so the node list is only the subset of map points Shingo
-// gave a job to — and a corridor waypoint, the feature's primary use, is not in
-// it. These tests used to build KnownCoreNodes, which is precisely why they were
-// green while the check refused correct routes.
+// mappedPoints is the context a key route is validated against: the vendor
+// map's point set, not Core's node list, which holds only the APs Shingo gave
+// a job to and no corridor waypoint. A fixture built on KnownCoreNodes would
+// stay green while the check refused correct routes.
 func mappedPoints(names ...string) ClaimNodeContext {
 	set := map[string]bool{}
 	for _, n := range names {
@@ -54,10 +51,9 @@ func findingsFor(findings []FieldError, field string) []string {
 	return out
 }
 
-// A ROUTE POINT THAT DOES NOT RESOLVE IS NOT A SOFT FAILURE. Per the vendor,
-// a keyRoute point that does not exist or is unreachable terminates the
-// robot's waybill the moment the order is issued. Stored quietly it becomes an
-// order that dies at dispatch with nothing on the Edge side to explain it.
+// TestValidateNodeClaim_KeyRoutePointMustResolve pins that a route point the
+// map does not hold is refused, not warned: per the vendor, such a point ends
+// the robot's waybill the moment the order is issued.
 func TestValidateNodeClaim_KeyRoutePointMustResolve(t *testing.T) {
 	t.Parallel()
 	in := keyRouteClaim([]string{"AISLE_1", "NOPE"}, "")
@@ -74,13 +70,12 @@ func TestValidateNodeClaim_KeyRoutePointMustResolve(t *testing.T) {
 	}
 }
 
-// THE POINT OF THE WHOLE UNIT: a plain waypoint saves.
+// TestValidateNodeClaim_KeyRouteAcceptsAPlainWaypoint pins the primary use of a
+// key route: a corridor waypoint on the map, which is no node, saves. The
+// fixture's node list leaves the waypoint out on purpose.
 //
-// "Go via the north aisle" is the primary use of a key route. A waypoint is not
-// a node, has never been a node, and never will be — Shingo gives nodes jobs
-// and nobody gives a corridor a job. Validated against Core's node list it was
-// refused with a sentence that read like a configuration error, which is the
-// worst kind of wrong: confident and unactionable.
+// Scar: validated against Core's node list, a waypoint was refused with a
+// sentence that read like a configuration error: confident and unactionable.
 func TestValidateNodeClaim_KeyRouteAcceptsAPlainWaypoint(t *testing.T) {
 	t.Parallel()
 	in := keyRouteClaim([]string{"WP_AISLE_N"}, "")
@@ -98,17 +93,11 @@ func TestValidateNodeClaim_KeyRouteAcceptsAPlainWaypoint(t *testing.T) {
 	}
 }
 
-// ── AND IT MUST KNOW WHETHER IT HAD THE INPUT TO CHECK ────────────────────
-//
-// An empty point set means the map has not been received — a fresh Edge, a
-// restart, a Kafka gap, or a Core that predates the scene sync. Refusing every
-// route on that basis would brick setup exactly when someone is most likely to
-// be doing it.
-//
-// SAVE WITH A WARNING: not a refusal, and not silence either. This is the
-// CheckLocationTasks posture — the write lands and says out loud that nobody
-// checked it. Silence would be indistinguishable from a route that WAS
-// verified, which is the one thing an engineer would want to know.
+// TestValidateNodeClaim_KeyRouteDegradesWhenTheMapIsUnknown pins that an empty
+// point set (no map received: a fresh Edge, a restart, a Kafka gap, a Core that
+// sends no scene) saves with a warning: not a refusal, which would block setup
+// when it is most likely being done, and not silence, which would read as a
+// route that was verified.
 func TestValidateNodeClaim_KeyRouteDegradesWhenTheMapIsUnknown(t *testing.T) {
 	t.Parallel()
 	in := keyRouteClaim([]string{"ANYTHING", "AT_ALL"}, "")
@@ -137,17 +126,11 @@ func TestValidateNodeClaim_KeyRouteDegradesWhenTheMapIsUnknown(t *testing.T) {
 	}
 }
 
-// ── THE MATCH IS EXACT, AND THE LOOSENING IS GONE ────────────────────────
-//
-// The node-list check matched after the last dot too, so a bare child name
-// resolved against "Group.CHILD" — the same fallback the process-node guard
-// uses, and correct there, because Edge keys on bare child names.
-//
-// It is wrong for map points. A key route is handed to the fleet verbatim and
-// the scene stores instance names as SEER holds them, so a suffix match made
-// "001" resolve against "SMN.001": loose and narrow at once. It accepted a name
-// the fleet will not recognise while still refusing the waypoints the feature
-// exists for.
+// TestValidateNodeClaim_KeyRouteMatchesMapPointsExactly pins the exact match: a
+// key route is handed to the fleet verbatim and the scene holds instance names
+// as SEER does, so the bare-name fallback node names take (correct there,
+// since the Edge keys on bare child names) would accept a suffix such as "L1"
+// for "SMG_01.L1", a name the fleet will not recognise.
 func TestValidateNodeClaim_KeyRouteMatchesMapPointsExactly(t *testing.T) {
 	t.Parallel()
 	in := keyRouteClaim([]string{"L1"}, "")
@@ -169,19 +152,16 @@ func TestValidateNodeClaim_KeyRouteRejections(t *testing.T) {
 		field string
 		want  string
 	}{
-		// The robot's own current position. The vendor forbids it in keyRoute
-		// specifically, and it is the one value an operator might reasonably
-		// type meaning "start where you are".
-		// Asserted on the SELF_POSITION sentence, not on the point's name: the
-		// resolution check below would also quote "SELF_POSITION" back, so a
-		// name-only assertion passes whether or not this rule exists.
+		// The robot's own position, which the vendor forbids in keyRoute.
+		// Asserted on its own sentence: the resolution check would also quote
+		// "SELF_POSITION" back, so a name-only assertion passes without this rule.
 		{"self position", keyRouteClaim([]string{"SELF_POSITION"}, ""), "key_route", "never valid in a key route"},
 		// Not a vendor rule — a repeat is how a mis-click renders. Kept as a
 		// refusal: keyRoute constrains the path between a source and a
 		// destination, so a revisit is a routing RESULT, not an input.
 		{"duplicate point", keyRouteClaim([]string{"AISLE_1", "AISLE_1"}, ""), "key_route", "more than once"},
 		{"blank point", keyRouteClaim([]string{"AISLE_1", "  "}, ""), "key_route", "blank"},
-		// SEER silently ignores anything else, which is worse than being told.
+		// The vendor's literals only, though nothing forwards key_task.
 		{"bad key task", keyRouteClaim(nil, "sideways"), "key_task", "load"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -213,9 +193,8 @@ func TestValidateNodeClaim_KeyRouteRefusedForManualSwap(t *testing.T) {
 	}
 }
 
-// THE ORDINARY CASE MUST STAY SILENT. Every claim in the plant today has no
-// route at all, and a validator that found something to say about them would
-// make the whole editor unusable.
+// TestValidateNodeClaim_NoRouteIsSilent pins the ordinary case: a claim with no
+// route draws no key-route finding, so the editor says nothing about it.
 func TestValidateNodeClaim_NoRouteIsSilent(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

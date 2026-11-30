@@ -49,23 +49,15 @@ type ClaimNodeContext struct {
 	// several processes routinely — a shared loader window is the ordinary
 	// case — which is exactly why this is a warning and not a refusal.
 	NodeProcessIDs []int64
-	// KnownCoreNodes is Core's synced node set, as a name set.
-	//
-	// NIL/EMPTY MEANS "COULD NOT LOOK", not "Core has no nodes". Core's list
-	// arrives on the wire every couple of minutes and a fresh Edge, a restart
-	// or a Kafka gap all leave it empty — refusing a configuration write on
-	// that basis would brick setup exactly when someone is most likely to be
-	// doing it. This is the same rule, and the same reasoning, as
-	// coreNodeNameIsUnknown at the process-node write; the two should stay in
-	// step.
+	// KnownCoreNodes is Core's synced node set, as a name set. No rule here
+	// reads it: the leg rule asks Kinds.Known. Nil or empty means could not
+	// look (a fresh Edge, a restart or a Kafka gap leave Core's list empty), not
+	// "Core has no nodes", and should refuse nothing.
 	KnownCoreNodes map[string]bool
-	// KnownScenePoints is the VENDOR MAP's point set — every location the
-	// fleet knows, not just the ones Shingo gave a job to.
-	//
-	// This is the universe a key route is expressed in, and it is why the node
-	// list is the wrong thing to validate one against: Shingo works in APs, so
-	// KnownCoreNodes is a subset, and a plain waypoint — the feature's primary
-	// use — is absent from it. Same nil-means-could-not-look rule as above.
+	// KnownScenePoints is the vendor map's point set, every location the fleet
+	// knows: the universe a key route is expressed in. Shingo's node list is a
+	// subset (it holds the APs Shingo gave a job to), and a plain waypoint, the
+	// feature's primary use, is absent from it. Nil means could not look.
 	KnownScenePoints map[string]bool
 	// Kinds is which of Core's nodes are lanes and which groups keep a level
 	// of empties, for the leg refusals. Same could-not-look rule: empty sets
@@ -76,29 +68,12 @@ type ClaimNodeContext struct {
 // CoreNodeKinds is what a claim save reads off Core's node list beyond the
 // names: which nodes are lanes, which groups keep a level of empties, which
 // nodes are members of a node group, and which names the list holds at all.
-//
-// Lines name node groups, never lanes (owner, 2026-10-03). A leg that names a
-// lane searches that lane only, so a bin put in a sibling lane of the same
-// group is invisible to it. And a kanban holds empties: the store
-// refuses a full there, so a consume line's fulls could be taken from it but
-// never put back. Core refuses both for a loader at its own save; these sets
-// let the Edge say the same at its claim and routing-set saves.
-//
-// WHERE CORE PICKS, A LINE NEVER NAMES A MEMBER (owner, 2026-11-11). A source
-// or a destination names a node group or a node in no group: picking the
-// member is Core's job, by the group's store and retrieve rules
-// (protocol.MsgMemberIsCoresToPick; claimrules.CorePicks, the rule Core's
-// plant-spec checker asks too). No member is an exception, a loader's window,
-// home or buffer slot included (owner, 2026-11-28 19:22). The members are the
-// "Group.Child" names of Core's list, which the engine keeps as its group map.
-// A slot inside a lane is never in the list, so in those roles a name a
-// PLANT-WIDE list does not hold is refused too (Known, PlantWide); a
-// station-scoped list leaves out names the station may still route to, so it
-// refuses none on that account. A staging spot names the exact node.
-//
-// EMPTY REFUSES NOTHING. No node list heard yet leaves every set empty, and an
-// older Core never sends the kanban flag, so its groups read as unmarked.
-// Neither is evidence, and neither refuses a write.
+// Core refuses the same legs for a loader at its own save; these sets let the
+// Edge say so at its claim and routing-set saves (the rules are LegRefusal's).
+// A kanban group holds empties: the store refuses a full there, so a consume
+// line's fulls could be taken from it but not put back. Empty refuses nothing:
+// no node list heard leaves every set empty, and an older Core sends no kanban
+// flag, so its groups read as unmarked. PIN: TestLegRefusal_NoNodeListRefusesNothing.
 type CoreNodeKinds struct {
 	Lanes  map[string]bool
 	Kanban map[string]bool
@@ -192,8 +167,8 @@ func (k CoreNodeKinds) IsGroup(name string) bool { return kindsHas(k.Groups, nam
 // OneSpot reports whether name is one node a robot can wait at: named, and
 // neither a lane nor a group by Core's list. An empty list says nothing
 // against a name, so every named node is one spot then. A 2-Robot Swap's No
-// staging may also wait at a group (NoStagingRefusal; rule 6,
-// changeoverPlaces.newBinWaitsAt).
+// staging may also wait at a group (NoStagingRefusal; docs/changeover-rules.md
+// rule 6, engine changeoverPlaces.newBinWaitsAt).
 func (k CoreNodeKinds) OneSpot(name string) bool {
 	name = strings.TrimSpace(name)
 	return name != "" && !kindsHas(k.Lanes, name) && !k.IsGroup(name)
@@ -210,18 +185,14 @@ func (k CoreNodeKinds) Empty() bool {
 
 // LegRefusal is the refusal for a node named in a routing role, in the
 // sentence Core and the claim editor both use, or "" when the name is fine.
-//
-// Every role refuses a lane, staging included (owner ruling, 2026-10-04): a
-// staging node is a spot a robot waits at, and the keep-staged spare is read
-// by that spot's name, while a lane has no bin of its own to answer with.
-//
-// A source and a destination are roles where Core picks (claimrules
-// CorePicks, the rule Core's plant-spec checker asks too: a destination role
-// asked as an outbound destination): there a member of a node group is refused
-// too, a loader's window, home or buffer slot included (owner, 2026-11-28
-// 19:22), and so is a name Core's plant-wide list does not hold (a
-// station-scoped list refuses no name for its absence). A staging spot names
-// where a robot waits, the exact node, and a member is one.
+// Every role refuses a lane, staging included: a leg naming a lane searches
+// that lane only, a staging node is a spot a robot waits at, and a lane has no
+// bin of its own. Where Core picks (a source, a destination; claimrules
+// CorePicks, which Core's plant-spec checker asks too) a member of a node
+// group is refused, a loader's window, home or buffer slot included, and so is
+// a name Core's plant-wide list does not hold; a station-scoped list refuses no
+// name for its absence. A staging spot names the exact node, a member or not.
+// PIN: TestLegRefusal_WhereCorePicksAMemberIsRefused, TestLegRefusal_AnUnknownNameIsRefusedOnlyFromAPlantWideList.
 func (k CoreNodeKinds) LegRefusal(role, name string) string {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -380,35 +351,19 @@ func validateLegKinds(in NodeClaimInput, kinds CoreNodeKinds, reported map[strin
 
 // ErrRunningPositionMove refuses the one mid-run edit the runtime cannot
 // follow: the style the press is RUNNING stops naming a node a bin stands on,
-// or starts naming one another part's bin stands on.
-//
-// IN domain BECAUSE THE STORE RAISES IT AND THREE LAYERS MATCH ON IT. Every
-// runtime reader of the running flow resolves its claim by (active_style_id,
-// core_node_name) and none of them caches — so a changed source, destination
-// or key route is simply what the next trip uses, and that is the flexibility
-// owner ruling R3 asked for. A POSITION is different: move the running style
-// off PLN_01 and the bin physically standing there has no live claim, so the
-// level sweep never refills it, the PLC tick stops counting the parts made off
-// it, and every delivered/completed handler looks past it.
+// or starts naming one another part's bin stands on. It is here because the
+// store raises it (processes refuseStrandingARunningBin) and the engine and
+// www match on it.
+// Why a position, and not a source or a route, is refused is in
+// docs/data-model.md, "Saving the running style's flow".
+// PIN: TestSaveFlow_RunningStyleRefusesAPositionMove.
 var ErrRunningPositionMove = errors.New("that position is running")
 
-// ClaimContextSet is ONE process's claim context, resolved once and then
-// answered per cell.
-//
-// THERE USED TO BE TWO BUILDERS. engine.flowClaimContext said in its own
-// comment that it mirrored www's claimNodeContext, and the two had already
-// drifted: the empty-plant-map log fired at one door and not the other, so
-// whether an unverifiable key route left a trace depended on which screen the
-// engineer had used. A single validator with two ways of being told what it
-// is validating against is a validator that answers two questions.
-//
-// RESOLVED ONCE PER REQUEST, ANSWERED PER CELL. ForNode is a map lookup; the
-// engine's version walked every process_node on the Edge for every cell of
-// every save.
-//
-// Checked stays FALSE on any lookup failure, and that is the load-bearing
-// part: "this node is not on your process" and "I could not find out" are
-// different sentences, and only one of them belongs in front of an engineer.
+// ClaimContextSet is one process's claim context, resolved once per request
+// and answered per cell (ForNode is a map lookup), the one builder every door
+// validates against. Checked stays false on any lookup failure: "this node is
+// not on your process" and "could not find out" are different sentences, and
+// only the first belongs in front of an engineer.
 type ClaimContextSet struct {
 	checked        bool
 	styleProcessID int64
@@ -433,7 +388,7 @@ type ClaimContextInput struct {
 	// vendor map's point set.
 	KnownCoreNodes   map[string]bool
 	KnownScenePoints map[string]bool
-	// Kinds is the lane and kanban sets (CoreNodeKindsOf).
+	// Kinds is Core's node kinds for the leg rules (CoreNodeKindsOf).
 	Kinds CoreNodeKinds
 }
 
@@ -446,8 +401,7 @@ type ClaimContextNode struct {
 }
 
 // NewClaimContextSet indexes one process's context. A zero StyleProcessID
-// leaves the set unchecked, which is the same "could not look" answer both
-// doors gave before.
+// leaves the set unchecked: could not look.
 func NewClaimContextSet(in ClaimContextInput) ClaimContextSet {
 	if in.StyleProcessID == 0 {
 		return ClaimContextSet{}
@@ -466,7 +420,7 @@ func NewClaimContextSet(in ClaimContextInput) ClaimContextSet {
 	}
 }
 
-// Kinds is the lane and kanban sets the set was built with, for the
+// Kinds is the node kinds the set was built with, for the
 // store writes that follow the validation.
 func (s ClaimContextSet) Kinds() CoreNodeKinds { return s.kinds }
 
@@ -485,26 +439,20 @@ func (s ClaimContextSet) ForNode(coreNodeName string) ClaimNodeContext {
 	}
 }
 
-// validateKeyRoute is the Routing fieldset's half of ValidateNodeClaim, lifted
-// out because it is a self-contained set of rules about one field pair and the
-// parent had grown past the length the linter allows. It returns findings
-// rather than appending, so the caller keeps the field order it controls.
-//
-// See NodeClaim.KeyRoute for the vendor semantics. The short version, because it
-// is why these are ERRORS and not warnings: a point that does not exist or
-// cannot be reached terminates the robot's waybill the moment the order is
-// issued, so an unresolvable point stored quietly is an order that dies at
-// dispatch with nothing on this side to explain it.
+// validateKeyRoute is the Routing fieldset's half of ValidateNodeClaim. It
+// returns findings rather than appending, so the caller keeps the field order.
+// They are errors, not warnings: a point that does not exist or cannot be
+// reached ends the robot's waybill the moment the order is issued, so a point
+// stored quietly is an order that dies at dispatch with nothing here to say
+// why (NodeClaim.KeyRoute).
 func validateKeyRoute(in NodeClaimInput, nodeCtx ClaimNodeContext) []FieldError {
 	var out []FieldError
 	add := func(field, msg string) {
 		out = append(out, FieldError{Field: field, Message: msg, Severity: SeverityError})
 	}
 	route := OptValue(in.KeyRoute)
-	// THE TABLE IS THE AUTHORITY, not a second copy of the mode check. This read
-	// `in.IsLoaderNode()`, and KeyRoute is Forbidden for manual_swap and for
-	// nothing else — so the two say the same thing today and the table is the
-	// one that keeps saying it when a mode is added.
+	// The table is the authority, not a second copy of the mode check, so it
+	// keeps answering when a mode is added.
 	if len(route) > 0 && flowspec.Steady(in.Role, in.SwapMode)[flowspec.KeyRoute] == flowspec.Forbidden {
 		add("key_route", "Key route applies to robot-served claims; a manual_swap loader does not drive")
 	}
@@ -528,19 +476,10 @@ func validateKeyRoute(in NodeClaimInput, nodeCtx ClaimNodeContext) []FieldError 
 			add("key_route", "SELF_POSITION is never valid in a key route")
 			continue
 		}
-		// THE UNIVERSE IS THE MAP, NOT THE NODE LIST.
-		//
-		// A key route names points in the vendor's scene. Shingo works in APs,
-		// so its node list is the subset it gave a job to, and a corridor
-		// waypoint — the feature's primary use — is not in it. Validating
-		// against the node list refused correct routes, confidently.
-		//
-		// EXACT MATCH. The node-list check used coreNodeResolves, which also
-		// matches after the last dot so a bare child name resolves against
-		// "Group.CHILD". That fallback belongs to node names; applied to map
-		// points it makes "001" match "SMN.001", which is loose and narrow at
-		// once. The scene stores instance names as SEER holds them and that is
-		// what the fleet is handed.
+		// The universe is the vendor map, not the node list (a corridor
+		// waypoint is in no node list), and the match is exact: the scene holds
+		// instance names as SEER does, and that is what the fleet is handed.
+		// The bare-name fallback node names take would make "001" match "SMN.001".
 		if len(nodeCtx.KnownScenePoints) > 0 {
 			if !nodeCtx.KnownScenePoints[pt] {
 				add("key_route", fmt.Sprintf(
@@ -550,11 +489,9 @@ func validateKeyRoute(in NodeClaimInput, nodeCtx ClaimNodeContext) []FieldError 
 			}
 			continue
 		}
-		// NO MAP, NO REFUSAL — the CheckLocationTasks posture. An Edge that has
-		// not heard from Core, or one whose Core predates the scene sync, knows
-		// nothing about the map; saying so is honest and refusing on it would
-		// make the field unusable exactly where it is most needed. The write
-		// lands carrying a note that nobody checked it.
+		// No map, no refusal: an Edge that has not heard from Core, or whose
+		// Core sends no scene, knows nothing of the map, so the write lands
+		// with a warning that nobody checked it.
 		out = append(out, FieldError{
 			Field:    "key_route",
 			Severity: SeverityWarning,
@@ -564,8 +501,8 @@ func validateKeyRoute(in NodeClaimInput, nodeCtx ClaimNodeContext) []FieldError 
 					"waybill when the order is issued.", pt),
 		})
 	}
-	// The vendor's literal values; anything else is silently ignored by SEER,
-	// which is worse than being told.
+	// The vendor's literal values. No order carries key_task
+	// (NodeClaim.KeyTask), but the save still holds the column to them.
 	if task := OptValue(in.KeyTask); task != "" && task != "load" && task != "unload" {
 		add("key_task", fmt.Sprintf("Key task must be \"load\", \"unload\", or empty; got %q", task))
 	}
@@ -591,25 +528,15 @@ var KeepStagedModesMessage = "A keep-staged node applies to swap claims only: " 
 	SwapModeWord(protocol.SwapModeTwoRobotPressIndex)
 
 // ValidateNodeClaim is the one server-side statement of what a claim must look
-// like. Pure: no database, no HTTP, no logging.
-//
-// It consolidates checks that were previously split across three places — the
-// browser's validateClaimState, the API handler, and UpsertClaim's own guards —
-// with the browser as the ONLY holder of two of them (a required payload, and
-// single_robot's staging pair). A check that lives only in the browser is not a
-// check: the same write arrives from the HTTP API, an import and a stale tab.
-//
-// UpsertClaim keeps its own guards deliberately. This runs at API ingress and
-// they run at the store, so a non-API caller still meets the store's.
-// Duplication here is the point, not an oversight. The store's are not all of
-// these: it takes a Sequential A/B claim with no source or no destination
-// (StrictSteadyModes says why), which this refuses. The two doors'
-// answers, case by case for every swap type, are held side by side in the
-// shared save-rules golden (shared/saverules; store
-// TestSaveRules_TheEdgesColumns), with Core's plant-spec checker's beside them.
-//
-// Returns findings in field order, errors and warnings mixed; the caller
-// decides what to do with each severity via HasErrors.
+// like. Pure: no database, no HTTP, no logging. A check only the browser holds
+// is not a check: the same write arrives from the API, an import and a stale
+// tab. UpsertClaim keeps its own guards, so a caller that skips this still
+// meets the store's; the store's are fewer (it takes a Sequential A/B claim
+// with no source or destination, StrictSteadyModes says why). The two doors'
+// answers for every swap type sit side by side in the shared save-rules golden
+// (shared/saverules, PIN: TestSaveRules_TheEdgesColumns), with Core's
+// plant-spec checker's. It returns findings in field order, errors and
+// warnings mixed; the caller decides each severity via HasErrors.
 func ValidateNodeClaim(in NodeClaimInput, nodeCtx ClaimNodeContext) []FieldError {
 	var out []FieldError
 	reported := map[string]bool{}
@@ -662,23 +589,14 @@ func ValidateNodeClaim(in NodeClaimInput, nodeCtx ClaimNodeContext) []FieldError
 		}
 	}
 
-	// THE PER-MODE HALF READS ONE TABLE. Which fields this claim's mode
-	// requires and which it must not carry is flowspec.Steady's answer, shared
-	// with the store's guards, the changeover planner and the editor; this
-	// function chooses the wording and nothing else. An unknown mode has
-	// already been refused above and answers here as the retired "simple" row
-	// does, so the findings beside that refusal keep their shape.
+	// The per-mode half reads one table, flowspec.Steady, shared with the
+	// store's guards, the planner and the editor; this chooses the wording. An
+	// unknown mode, refused above, answers as the retired "simple" row does.
 	spec := flowspec.Steady(in.Role, in.SwapMode)
 
-	// manual_swap loaders carry no edge-side payload: Core owns the loader's
-	// payload set from the loader board. Every other mode needs a primary.
-	// The role guard is the historical one: a claim with no role at all is not
-	// told to pick a payload (the store defaults its role to consume).
-	//
-	// The loader guard that used to sit here (`!in.IsLoaderNode()`) is the table
-	// now: PayloadCode is Forbidden for manual_swap, so it is never Required for
-	// a loader and the Required test already excludes one. Core owns a loader's
-	// payload set, which is the reason behind both spellings.
+	// Every mode but manual_swap needs a part (the table forbids one there:
+	// Core owns a loader's payload set). A claim with no role is not asked for
+	// one; the store defaults its role to consume.
 	if (in.Role == protocol.ClaimRoleConsume || in.Role == protocol.ClaimRoleProduce) &&
 		spec[flowspec.PayloadCode] == flowspec.Required && !ClaimInputHas(in, flowspec.PayloadCode) {
 		add("payload_code", "Select a part")
@@ -692,18 +610,9 @@ func ValidateNodeClaim(in NodeClaimInput, nodeCtx ClaimNodeContext) []FieldError
 		add(field, msg)
 	}
 
-	// A MARKED NODE MUST BE ONE THIS CLAIM OCCUPIES.
-	//
-	// The marks name core nodes, so the only way to get them wrong is to name a
-	// node this claim does not hold — a leftover from a re-pairing, or a typo.
-	// Either way the clearance it asks for can never happen, because
-	// MarkedEvacNodes correctly drops it, and the operator is never told.
-	//
-	// This is also what replaces the old indirection. When the marks named
-	// positions ("front"/"paired"/"second") a re-pairing silently re-targeted
-	// the clearance onto whatever node the claim now paired to. Refusing here
-	// turns that same edit into a save-time message naming the node, which is
-	// the direction every other gate in this file goes.
+	// A marked node must be one this claim occupies: a leftover from a
+	// re-pairing or a typo asks for a clearance MarkedEvacNodes drops, and the
+	// operator would never be told. Refused here, by name, at the save.
 	marked := OptValue(in.ChangeoverEvacNodes)
 	if len(marked) > 0 {
 		if spec[flowspec.ChangeoverEvacNodes] == flowspec.Forbidden {
@@ -717,23 +626,16 @@ func ValidateNodeClaim(in NodeClaimInput, nodeCtx ClaimNodeContext) []FieldError
 						"%q is marked for changeover clearance but is not one of this claim's nodes", node))
 				}
 			}
-			// No staging is asked of a claim with marks (owner, fifth answers,
-			// 2026-11-28, rule 2): a tool change holds each new bin at the spot
-			// picked for it, else at its source (engine toolChangeHoldAt;
-			// TestValidateNodeClaim_AToolChangeWithNoPickSaves).
+			// No staging is asked of a claim with marks: a tool change holds
+			// each new bin at the spot picked for it, else at its source (engine
+			// toolChangeHoldAt; PIN: TestValidateNodeClaim_AToolChangeWithNoPickSaves).
 		}
 	}
 
-	// CARRY-OVER: refuse a disposition the cell cannot carry out, at SAVE time
-	// and by name.
-	//
-	// "outbound_staging" walks the kept bin to the cell's outbound staging spot
-	// and back. With no such spot configured there is nowhere to walk it, and
-	// the alternatives are both bad: silently falling back to clearing means an
-	// operator who asked for a short hop gets a supermarket round-trip and is
-	// never told, and refusing at CHANGEOVER time means finding out with a
-	// press down and people waiting. The arm gate's doctrine is that a
-	// configuration which cannot work is refused where it is written.
+	// Carry-over: a disposition the cell cannot carry out is refused at the
+	// save, by name, not found at the changeover with a press down.
+	// outbound_staging with no outbound staging spot has nowhere to walk the
+	// kept bin.
 	if disp := OptValue(in.ChangeoverCarryoverDisposition); disp != "" {
 		if !disp.Valid() {
 			add("changeover_carryover_disposition", fmt.Sprintf("%q is not a carry-over disposition", disp))
@@ -767,13 +669,10 @@ func ValidateNodeClaim(in NodeClaimInput, nodeCtx ClaimNodeContext) []FieldError
 		add("keep_staged_node", KeptSpotMessage)
 	}
 
-	// STRICT MODES REFUSE EVERY FIELD THEY DO NOT USE (D4). The four rules
-	// above are the ones the server always had; for a strict mode the rest of
-	// the row's Forbidden entries are refused too, so a populated value the
-	// editor would have cleared is refused when it arrives any other way. The
-	// store reads the same answer through the same function, which is what
-	// makes the two write paths agree. A field a rule above already reported
-	// is not reported twice.
+	// Strict modes refuse every field they do not use: a value the editor
+	// would have cleared is refused when it arrives any other way. The store
+	// reads the same function, so the two write paths agree. A field reported
+	// above is not reported twice.
 	for _, v := range SteadyViolations(in) {
 		if v.Need != flowspec.Forbidden || reported[string(v.Field)] {
 			continue
@@ -785,48 +684,29 @@ func ValidateNodeClaim(in NodeClaimInput, nodeCtx ClaimNodeContext) []FieldError
 
 	out = append(out, validateKeyRoute(in, nodeCtx)...)
 
-	// Positions must be distinct, whatever the mode names them. Any two the
-	// same is a step whose pickup and dropoff are one node — a robot asked to
-	// move a bin to where it already is.
-	//
-	// The front/back pair is checked here: the browser never compared the back
-	// against the front, and neither did the store.
-	//
-	// SEQUENTIAL IS THE SECOND MODE THAT PAIRS, and the paragraph above already
-	// said "whatever the mode names them" while the guard named one mode. An A/B
-	// pair whose two positions are the same node is a press with one position
-	// pretending to be two: resolveSequentialActivePull hands back that name for
-	// both sides, and the parked order and the active order then evacuate and
-	// refill the SAME slot — two robots, one bin, and a cutover gated on an
-	// order that is clearing the position it is waiting for.
+	// Both pairing modes' two positions must be distinct: the same node twice
+	// is a step that moves a bin to where it is, and an A/B pair on one node
+	// has both orders evacuate and refill one slot (resolveSequentialActivePull
+	// answers that name for both sides). PIN: TestValidateNodeClaim_Invariants.
 	if in.SwapMode == protocol.SwapModeTwoRobotPressIndex || in.SwapMode == protocol.SwapModeSequential {
 		if in.PairedCoreNode != "" && in.PairedCoreNode == in.CoreNodeName {
 			add("paired_core_node", "Paired core node must differ from this claim's own (Core Node)")
 		}
 	}
 
-	// ── no partner on Sequential A/B: a WARNING, never a refusal ────────
-	//
-	// Blank is a one-node line since final brief 2b: its two orders work its
-	// own node, which stands empty from Order A's lift until Order B sets the
-	// next bin down. A partner forgotten on a real A/B line reads exactly the
-	// same, and nothing on the claim tells the two apart (the owner chose a
-	// blank partner over a switch column), so the save says in one line what
-	// the blank means and saves. The composer shows it through the preview
-	// (engine's flowWarnings); TestValidateNodeClaim_SequentialWithNoPartnerSaves.
+	// No partner on Sequential A/B is a one-node line, or a partner forgotten,
+	// and nothing on the claim tells the two apart: a warning, which the
+	// composer shows through the preview (engine flowWarnings).
+	// PIN: TestValidateNodeClaim_SequentialWithNoPartnerSaves.
 	out = append(out, noPartnerWarning(in)...)
 	if !HasErrors(out) {
 		out = append(out, noStagingWarning(in)...)
 	}
 
-	// ── membership: a WARNING, never a refusal ──────────────────────────
-	//
-	// A claim pointing at a node that is not on its style's process is very
-	// often a mis-pick, and it produces orders that dispatch to a slot nobody
-	// on this line owns. But it is NOT always wrong: one physical slot is
-	// legitimately named by several processes — a shared loader window is the
-	// ordinary case — so refusing would block a working configuration to catch
-	// a likely typo. Say it and let the engineer decide.
+	// Membership is a warning: a node not on the style's process is often a
+	// mis-pick, but one slot may be named by several processes (a shared loader
+	// window), so the engineer decides.
+	// PIN: TestValidateNodeClaim_ForeignNodeWarnsButDoesNotRefuse.
 	if nodeCtx.Checked && in.CoreNodeName != "" && in.StyleID != 0 {
 		if len(nodeCtx.NodeProcessIDs) > 0 && !slices.Contains(nodeCtx.NodeProcessIDs, nodeCtx.StyleProcessID) {
 			out = append(out, FieldError{
@@ -843,8 +723,8 @@ func ValidateNodeClaim(in NodeClaimInput, nodeCtx ClaimNodeContext) []FieldError
 }
 
 // noPartnerWarning is ValidateNodeClaim's one line on a Sequential A/B claim
-// with no partner, a one-node line: a warning, never a refusal (final brief
-// 2b, point 3). None for any other claim.
+// with no partner, a one-node line: a warning, not a refusal. None for any
+// other claim.
 func noPartnerWarning(in NodeClaimInput) []FieldError {
 	if in.SwapMode != protocol.SwapModeSequential || in.PairedCoreNode != "" || in.CoreNodeName == "" {
 		return nil
@@ -857,25 +737,15 @@ func noPartnerWarning(in NodeClaimInput) []FieldError {
 }
 
 // SavedPair is the claim's paired position as the save stores it: as sent on a
-// mode whose flowspec row names the paired position (two_robot_press_index, its
-// back position; sequential, its partner), and blank on every other mode. The store's write (processes.UpsertClaim) and its
-// model (MaterializeClaim) both take it from here.
-//
-// WHY THE SAVE DROPS IT RATHER THAN LEAVING IT. The Edge's chain asks the
-// mode (NodeClaim.DependentPositions: a press-index claim's positions, none for
-// any other mode), while Core's FedClaimSQL, the SEND BACK line and every
-// mode-blind reader of the column (Positions, the cell picture, the bins watch
-// list, isInactivePairedNode) ask only whether a paired position is filled in.
-// A paired name left on a two_robot claim read as a press fed from behind at
-// Core and as nothing on the Edge's chain. Dropped here, the stored shape and
-// the mode agree by construction, so FedClaimSQL is DependentPositions
-// (store.TestFedShapeIsTheDependentPositions_ThroughTheSave). The editor already
-// cleared the field on a mode change (flowspec Forbidden); this is the
-// same answer for every other writer. A strict mode refuses the value before
-// this is asked (SteadyViolations), as D4 rules; rows stored before the rule
-// were cleared once by an Edge upgrade, since retired with the migration chain
-// onto the v59 baseline ("refactor(edge): retire the migration chain at v59
-// onto a baseline").
+// mode whose flowspec row names one (two_robot_press_index, its back;
+// sequential, its partner), blank on every other mode. The store's write
+// (processes.UpsertClaim) and its model (MaterializeClaim) take it from here.
+// The save drops it because the Edge's chain asks the mode
+// (NodeClaim.DependentPositions) while Core's FedClaimSQL and every mode-blind
+// reader (Positions, the cell picture, isInactivePairedNode) ask only whether
+// the column is filled, so the stored shape and the mode agree
+// (PIN: TestFedShapeIsTheDependentPositions_ThroughTheSave). A strict mode
+// refuses the value before this is asked (SteadyViolations).
 func (in NodeClaimInput) SavedPair() string {
 	if flowspec.Steady(in.Role, in.SwapMode)[flowspec.PairedCoreNode] == flowspec.Forbidden {
 		return ""
@@ -885,13 +755,12 @@ func (in NodeClaimInput) SavedPair() string {
 
 // SavedStaging is the inbound staging a claim is stored with. On a 2‑Robot Swap
 // with no keep-staged spot a staging equal to the source is No staging, and
-// No staging is stored blank (brief J J1): the screens wrote the source there
-// until then, and a preset, an import or an old screen may still, so one
-// choice keeps one stored form. spot is the keep-staged node and marked
-// whether the row marks positions for a tool change, both as they will be
-// stored. A marked row keeps its staging: it is the tool change's pick for
-// the row's own node (engine toolChangeHoldAt), kept as picked whatever node it
-// is. Every other claim keeps its staging as given.
+// No staging is stored blank, whatever a preset, an import or an old screen
+// sends, so one choice keeps one stored form. spot is the keep-staged node and
+// marked whether the row marks positions for a tool change, both as they will
+// be stored. A marked row keeps its staging: it is the tool change's pick for
+// the row's own node (engine toolChangeHoldAt), kept as picked whatever node
+// it is. Every other claim keeps its staging as given.
 func (in NodeClaimInput) SavedStaging(spot string, marked bool) string {
 	if in.SwapMode == protocol.SwapModeTwoRobot && spot == "" && !marked && in.InboundStaging != "" &&
 		strings.TrimSpace(in.InboundStaging) == strings.TrimSpace(in.InboundSource) {
@@ -902,13 +771,13 @@ func (in NodeClaimInput) SavedStaging(spot string, marked bool) string {
 
 // NoStagingRefusal is the save's one rule for a 2‑Robot Swap with No staging
 // (its staging as stored, SavedStaging, blank): the supply waits under the new
-// cart at the source (rule 6, engine changeoverPlaces.newBinWaitsAt), so the source must be a place
-// a robot can wait: one spot, or a group, where Core sends the wait to the
-// member its pickup resolves (owner, 2026-11-28, brief M answer 1a); a lane
-// is refused. A keep-staged spot leaves it nowhere to wait (the carrier is
-// fetched from the spot). The sentence names the source, or "" when the claim
-// is fine. A lane is told only when Core's node list says so; an empty list
-// refuses nothing on that account, as LegRefusal.
+// cart at the source (docs/changeover-rules.md rule 6, engine
+// changeoverPlaces.newBinWaitsAt), so the source must be a place a robot can
+// wait: one spot, or a group, where Core sends the wait to the member its
+// pickup resolves; a lane is refused. A keep-staged spot leaves it nowhere to
+// wait (the carrier is fetched from the spot). The sentence names the source,
+// or "" when the claim is fine. A lane is told only when Core's node list says
+// so; an empty list refuses nothing on that account, as LegRefusal.
 func (k CoreNodeKinds) NoStagingRefusal(in NodeClaimInput, spot string, marked bool) string {
 	if in.SwapMode != protocol.SwapModeTwoRobot || in.SavedStaging(spot, marked) != "" {
 		return ""
@@ -930,13 +799,12 @@ func (k CoreNodeKinds) NoStagingRefusal(in NodeClaimInput, spot string, marked b
 }
 
 // SingleRobotStagingRefusal is the save's rule for a 1‑Robot Swap's two
-// stagings (owner, 2026-11-28, brief M answer 2), the type that parks the old
-// bin (flowspec.Facts.ParksOldBin): both set, or neither. With
-// neither (No staging) one robot takes the old bin out to the outbound
-// destination, then fetches the new one from the inbound source and sets it
-// down (the direct trip, rule 8), so the source is required, and a kept spot is
-// refused (keep-staged needs a staging node, answer 1b). One staging set and
-// one blank is refused on the blank one. It returns the field and the
+// stagings, the type that parks the old bin (flowspec.Facts.ParksOldBin): both
+// set, or neither. With neither (No staging) one robot takes the old bin out to
+// the outbound destination, then fetches the new one from the inbound source
+// (the direct trip, docs/changeover-rules.md rule 8), so the source is
+// required, and a kept spot is refused (it needs a staging node). One staging
+// set and one blank is refused on the blank one. It returns the field and the
 // sentence, or "" when the claim is fine. spot is the keep-staged node as it
 // will be stored. The outbound destination is the row's own Required field.
 func SingleRobotStagingRefusal(in NodeClaimInput, spot string) (field, msg string) {
@@ -963,9 +831,8 @@ func SingleRobotStagingRefusal(in NodeClaimInput, spot string) (field, msg strin
 }
 
 // noStagingWarning is ValidateNodeClaim's one line on a 1‑Robot Swap with No
-// staging: a warning, never a refusal (owner, 2026-11-28, brief M answer 2),
-// in the words the changeover preview gives rule 8's direct trip. None for any
-// other claim.
+// staging: a warning, not a refusal, in the words the changeover preview gives
+// rule 8's direct trip. None for any other claim.
 func noStagingWarning(in NodeClaimInput) []FieldError {
 	if f, _ := flowspec.FactsOf(in.SwapMode); !f.ParksOldBin || strings.TrimSpace(in.InboundStaging) != "" ||
 		strings.TrimSpace(in.OutboundStaging) != "" || in.CoreNodeName == "" {
@@ -1002,29 +869,16 @@ func describeProcessIDs(ids []int64) string {
 
 // routingRequiredMessages is what each routing refusal says the mode requires,
 // per mode; validateSwapModeRouting puts swapModeLabel in front of it, so the
-// mode is named by the one word table and never spelled here.
-//
-// WHICH fields a mode requires is flowspec.Steady's answer, not this map's:
-// the map only says how to phrase it, in the words the editor has always
-// shown. An entry with no wording still refuses — validateSwapModeRouting
-// falls back to the field's label — so a table change cannot be silenced by
-// forgetting a sentence here; TestRoutingRequiredMessagesAreTotal says when
-// one is missing.
-//
-// The sequential arm is the reason this map exists at all. Every other mode's
-// routing was refused here, at save time, by the person who can fix it, and
-// sequential fell straight through the switch: a claim with no partner, no
-// destination or no source saved clean and failed much later at START, the
-// node naming a builder instead of a field. The fields worded here are the
-// ones the per-node builder cannot do without, the ones it names when it
-// refuses (engine needsDirectTripFields): the destination and the source. The
-// partner left the list with final brief 2b: a
-// sequential position with no partner is a one-node line, which the builder
-// plans as its own active side, so the save and the plan take it together.
+// mode is named by the one word table and never spelled here. Which fields a
+// mode requires is flowspec.Steady's answer; this map only phrases it, and an
+// entry with no wording still refuses, on the field's label. Sequential's
+// fields are the ones its per-node builder cannot do without and names when it
+// refuses (engine needsDirectTripFields), so the save refuses them rather than
+// START; its partner is not among them, since no partner is a one-node line.
+// PIN: TestRoutingRequiredMessagesAreTotal.
 var routingRequiredMessages = map[protocol.SwapMode]map[flowspec.Field]string{
 	protocol.SwapModeSingleRobot: {
-		// Its two stagings are Used: both or neither, SingleRobotStagingRefusal
-		// (brief M answer 2).
+		// Its two stagings are Used: both or neither, SingleRobotStagingRefusal.
 		flowspec.OutboundDestination: "an outbound destination",
 	},
 	protocol.SwapModeTwoRobot: {
@@ -1049,15 +903,14 @@ var routingRequiredMessages = map[protocol.SwapMode]map[flowspec.Field]string{
 
 // StagingsCollide is the refusal of a swap that parks the old bin (a 1-Robot
 // Swap, flowspec.Facts.ParksOldBin) whose inbound and outbound staging are one
-// node, or "" when the claim is fine. The one robot sets the new
-// bin down on its inbound staging, lifts the old bin off the line and parks it on
-// its outbound staging: with one node for both, the park is a set-down on a node
-// the new bin is standing on. Core's plant-spec check has refused it since it
-// was written (shingo-core plantspec Validate, the single_robot arm), in these
-// words; the Edge's save took it until brief M, M6.3 (2026-11-28). The API
+// node, or "" when the claim is fine. The one robot sets the new bin down on
+// its inbound staging, lifts the old bin off the line and parks it on its
+// outbound staging: with one node for both, the park is a set-down on a node
+// the new bin is standing on. Core's plant-spec check refuses it in these
+// words (shingo-core plantspec Validate, the single_robot arm). The API
 // (ValidateNodeClaim) and the store's guard (store/processes modeArmViolation)
-// both ask it. Pins: TestValidateNodeClaim_Invariants and the store's
-// TestUpsertClaim_EnforcesFlowspec.
+// both ask it.
+// PIN: TestValidateNodeClaim_Invariants, TestUpsertClaim_EnforcesFlowspec.
 func StagingsCollide(in NodeClaimInput) string {
 	if f, _ := flowspec.FactsOf(in.SwapMode); !f.ParksOldBin {
 		return ""
@@ -1087,13 +940,9 @@ func swapModeLabel(mode protocol.SwapMode) string {
 // validateSwapModeRouting refuses a claim whose ROUTING does not match the
 // choreography its swap mode will run. It consults flowspec.Steady for the
 // mode's Required routing fields — the same table the planner reads at plan
-// time — and reports them in flowspec.RoutingFields order, which is the order
-// the per-mode switch this replaced used to report them in.
-//
-// Split out of ValidateNodeClaim for length, and it is the right seam anyway:
-// everything left there is invariant over every claim (a style, a node, a legal
-// mode, a non-negative board order), while this is the per-mode half. It takes
-// the caller's `add` so findings keep their original order.
+// time — and reports them in flowspec.RoutingFields order. It is the per-mode
+// half of ValidateNodeClaim, and takes the caller's add so findings keep their
+// order.
 func validateSwapModeRouting(in NodeClaimInput, spec map[flowspec.Field]flowspec.Need, add func(field, msg string)) {
 	for _, f := range flowspec.RoutingFields() {
 		if spec[f] != flowspec.Required || ClaimInputHas(in, f) {

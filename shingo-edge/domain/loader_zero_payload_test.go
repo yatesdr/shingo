@@ -16,8 +16,8 @@ import (
 // TestSharedWindowZeroPayloads_ByRole: the constructor's answer for each role.
 // A loader stages empties for a payload, so a plain produce loader still needs
 // one. One that acts as an unloader may declare none — a consume loader, or
-// the stage 2 of a two-stage unloader (TakesBare), produce since 2026-10-29 —
-// and then serves no payload at all, not even the blank one.
+// the stage 2 of a two-stage unloader (TakesBare), a produce loader — and then
+// serves no payload at all, not even the blank one.
 func TestSharedWindowZeroPayloads_ByRole(t *testing.T) {
 	t.Parallel()
 	windows := []Window{{Node: "UNL-W1"}}
@@ -29,8 +29,8 @@ func TestSharedWindowZeroPayloads_ByRole(t *testing.T) {
 		t.Errorf("produce zero-payload error = %q, want the at-least-one-payload refusal", err)
 	}
 
-	// A stage 2 (TakesBare) is a produce loader with no payloads at SPR, and
-	// acts as an unloader: built.
+	// A stage 2 (TakesBare) is a produce loader that may declare no payloads,
+	// and acts as an unloader: built.
 	s2, err := NewSharedWindowLoader("loader:ZP-stage2", RoleProduce, ReplenishmentOperator, windows, nil, WithTakesBare(true))
 	if err != nil {
 		t.Fatalf("produce stage 2 (takes bare) with zero payloads: %v; want it built", err)

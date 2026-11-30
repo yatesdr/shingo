@@ -9,19 +9,14 @@ import (
 )
 
 // ClaimHas reports whether a stored claim carries a value for the named
-// field — the one accessor every reader of flowspec's tables uses to ask "is
-// this field blank" (a Required check) or "is this field populated" (a
-// Forbidden check), so the two questions cannot drift apart per reader.
-//
-// "Has a value" is the value-level rule the editor's drop note already uses:
-// a non-empty string, a true flag, a non-zero number, a non-empty list. The
-// carry-over disposition is the one exception — blank reads as replace, so
-// replace is the absence of an opinion and does not count as a value.
-//
-// TOTAL OVER flowspec.Fields(), and TestClaimAccessorsAreTotal says so: a
-// field added to the table without a case here reads as "never set", which
-// would make a Required check refuse every claim and a Forbidden check refuse
-// none. An unknown field is false for the same reason it is a test failure.
+// field: the one accessor every reader of flowspec's tables asks "is this
+// blank" (a Required check) or "is this populated" (a Forbidden check). A value
+// is what the editor's drop note counts: a non-empty string, a true flag, a
+// non-zero number, a non-empty list; the carry-over disposition's replace is
+// no value, since blank reads as replace. It is total over flowspec.Fields():
+// a field without a case would read as never set, so a Required check would
+// refuse every claim and a Forbidden check none; an unknown field is false.
+// PIN: TestClaimAccessorsAreTotal.
 func ClaimHas(c *NodeClaim, f flowspec.Field) bool {
 	if c == nil {
 		return false
@@ -160,8 +155,8 @@ func strictPackHas(f flowspec.Field, strict bool, pct, holdLimit int) (has, ok b
 // entry refused populated — by ValidateNodeClaim at the API and by
 // UpsertClaim at the store, both through SteadyViolations, so the two cannot
 // disagree. The list is the shared table's (claimrules.StrictModes, which
-// says why it is single_robot only, the D4 hold), so Core's plant-spec
-// checker enforces the same rows in full.
+// says why it is single_robot only), so Core's plant-spec checker enforces the
+// same rows in full.
 func StrictSteadyModes() []protocol.SwapMode { return claimrules.StrictModes() }
 
 // SteadyViolation is one field a claim lacks or carries against its mode's

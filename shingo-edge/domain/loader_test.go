@@ -114,23 +114,14 @@ func TestNewDedicatedPositionsLoader_Valid(t *testing.T) {
 	}
 }
 
-// TestUsesOperatorStaging_TheSwitchMeansWhatItSays.
+// TestUsesOperatorStaging_TheSwitchMeansWhatItSays pins that threshold is a mode
+// switched on, not one fallen into: a threshold loader runs Core's threshold
+// path whatever thresholds Core holds (none, and nothing fires), and only an
+// operator loader is operator-staged.
 //
-// THIS TEST PINNED THE OPPOSITE UNTIL THE DECISION WAS MADE, and it said so: it
-// was a characterization test recording that a threshold loader with no
-// threshold quietly re-routed to operator staging, with its own comment noting
-// that "whether this fallback survives... is a decision that needs the current
-// behavior nailed down first". The decision is made (owner, 2026-08-02):
-// threshold is a thing you switch ON, not a thing you end up in.
-//
-// So the fallback is gone. Threshold on means the threshold path runs, for
-// whatever thresholds are configured — none configured, nothing fires. That is a
-// visible "not set up yet" rather than a different mode wearing this one's name,
-// which is what the old behaviour was: every screen said "threshold" while the
-// carriers came from the operator push.
-//
-// Whether its thresholds are set is Core's to say (its loader and inventory
-// pages: "no threshold set"); the Edge holds no copy of the threshold.
+// Scar: a threshold loader with no threshold once fell back to operator staging
+// quietly, so every screen said "threshold" while its carriers came from the
+// operator push, and the only trace was one warning line at startup.
 func TestUsesOperatorStaging_TheSwitchMeansWhatItSays(t *testing.T) {
 	t.Parallel()
 	windows := []Window{{Node: "W1"}}
@@ -157,12 +148,12 @@ func TestUsesOperatorStaging_TheSwitchMeansWhatItSays(t *testing.T) {
 	}
 }
 
-// TestPositionIsBuffer pins the classification, which is the whole
-// point of carrying home_kind: an unpinned HOME and a BUFFER slot both have an
-// empty payload, and before Core said which was which the Edge called both of
-// them buffers. Core keeps them apart — InSourcePool leaves an unassigned home
-// out of the loader's source pool — so a carrier moved onto one is parked where
-// nothing will source it.
+// TestPositionIsBuffer pins the classification home_kind carries: an unpinned
+// home and a buffer slot both have an empty payload, and Core keeps them apart
+// (InSourcePool leaves an unassigned home out of the source pool).
+//
+// Scar: before Core said which was which, the Edge called both buffers, so a
+// carrier moved onto an unpinned home was parked where nothing would source it.
 func TestPositionIsBuffer(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -239,9 +230,8 @@ func TestLoader_BoardWindows(t *testing.T) {
 	}
 }
 
-// TestLoaderFlowOptions pins the config carried on the aggregate so the completion
-// handlers read outbound off the Loader instead of the legacy claim. Unset fields
-// are empty.
+// TestLoaderFlowOptions pins the config carried on the aggregate, which the
+// completion handlers read outbound off. Unset fields are empty.
 func TestLoaderFlowOptions(t *testing.T) {
 	t.Parallel()
 	l, err := NewDedicatedPositionsLoader("DECK", RoleProduce, ReplenishmentThreshold,

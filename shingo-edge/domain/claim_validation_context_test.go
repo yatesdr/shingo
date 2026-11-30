@@ -9,28 +9,15 @@ import (
 	"shingoedge/domain/flowspec"
 )
 
-// claim_validation_context_test.go — the refusal matrix does not depend on
-// whether the lookups resolved.
-//
-// TestFlowspecMatchesValidateNodeClaim walks every (role, mode) with an EMPTY
-// ClaimNodeContext — Checked false, which is what a validator gets when the
-// process could not be read, Core has not been heard from, or the plant map
-// has not arrived. That is the right context to prove the FIELD rules in,
-// because it isolates them.
-//
-// It is the wrong context to prove them in ALONE. "Checked stays false on any
-// lookup failure" is the rule the context exists for, and a matrix run only
-// against the failure case cannot tell a rule that is about fields from one
-// that quietly turns on when a lookup succeeds. A validator whose refusals
-// change with the weather is one whose answer depends on whether Core was
-// reachable, which is precisely the thing the Checked flag is there to stop.
-//
-// So the same matrix runs against a POPULATED context, and the two sets must
-// be identical. The context is built FROM the claim — every node it names is
-// a node the process has, every point it routes through is on the map — so it
-// can only ever add information, never withhold it. A difference is either a
-// field rule that needs a lookup (it should not) or a membership rule leaking
-// into the field matrix (it should not).
+// claim_validation_context_test.go: the refusal matrix does not depend on
+// whether the lookups resolved. TestFlowspecMatchesValidateNodeClaim walks
+// every (role, mode) with an empty ClaimNodeContext (Checked false), which
+// isolates the field rules but cannot tell a field rule from one that turns
+// on when a lookup succeeds. So the same matrix runs against a populated
+// context built from the claim (every node it names is the process's, every
+// route point is on the map), which only adds information, and the two sets
+// must be identical. A difference is a field rule that needs a lookup or a
+// membership rule leaking into the matrix.
 
 // contextFor is the friendliest possible context for one claim: the process
 // owns every node the claim names, Core knows them, and the map has every

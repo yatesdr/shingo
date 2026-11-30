@@ -2,15 +2,12 @@ package domain
 
 import "time"
 
-// HourlyCount aggregates counter_snapshots deltas into per-hour buckets
-// keyed by Process + Style + date + hour. Driven by a periodic roll-up
-// from the snapshots table.
-// BucketStart is the unix second at the start of the UTC hour this count
-// landed in. It is deliberately NOT a plant-local date and hour: storing
-// those put a timezone into the data, which made a wrong or unset zone
-// permanent instead of cosmetic, and merged two real hours into one row every
-// autumn when the local clock repeated 01:00. The plant zone is applied on
-// read, where it belongs. See store/schema/baseline.sql.
+// HourlyCount is one process and style's counted parts in one UTC hour, added
+// to on every counter delta (HourlyTracker.HandleDelta). BucketStart is the
+// unix second at the start of that hour, not a plant-local date and hour: a
+// stored zone would make a wrong or unset zone permanent, and the hour the
+// local clock repeats each autumn would merge two hours into one row. The
+// plant zone is applied on read (counters.DayBounds).
 type HourlyCount struct {
 	ID          int64 `json:"id"`
 	ProcessID   int64 `json:"process_id"`
@@ -19,11 +16,11 @@ type HourlyCount struct {
 	Delta       int64 `json:"delta"`
 }
 
-// ReportingPoint is one PLC counter binding — the (PLC, tag) pair, the
-// Process + Style it scores for, and the last polled count value used
-// to compute the next CounterSnapshot delta. WarlinkManaged means the
-// counter is driven by an external Warlink integration rather than
-// the edge poller.
+// ReportingPoint is one PLC counter binding: the (PLC, tag) pair, the process
+// and style it scores for, and the last polled count the next delta is taken
+// from. WarlinkManaged is set when shingo enabled the tag's WarLink
+// publishing, so a re-point or a removal unpublishes the tag only then
+// (Engine.ManageReportingPointTag).
 type ReportingPoint struct {
 	ID         int64      `json:"id"`
 	PLCName    string     `json:"plc_name"`

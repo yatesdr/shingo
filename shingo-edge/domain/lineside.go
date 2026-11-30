@@ -12,11 +12,9 @@ import "time"
 //     flip on the process). A permanent count-anomaly record: it never drains,
 //     never counts on either side, and never revives.
 //
-// THE IDENTIFIER IS A PAYLOAD CODE and the column said part_number until it
-// said cat_id, neither of which it ever held. Every writer feeds a payload
-// code: the release modal's chips are the claim's allowed payload codes, the
-// consume tick drains by payload, and ListLinesideLevels joins this straight
-// against process_node_runtime_states.lineside_payload_code.
+// The identifier is a payload code: the release modal's chips are the claim's
+// allowed payload codes, the consume tick drains by payload, and
+// ListLinesideLevels joins it against the runtime's lineside_payload_code.
 type LinesideBucket struct {
 	ID          int64     `json:"id"`
 	NodeID      int64     `json:"node_id"`

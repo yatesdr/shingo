@@ -7,10 +7,12 @@ import (
 )
 
 // TestLoader_LoadablePayloadCodesAt_Dedicated pins per-position payload scoping for
-// a dedicated home loader. Each home is bound to ONE part; the operator board and
-// the load/request gate must offer only that part at that node — never the loader's
-// other positions' parts. This is the fix for the "ton of payloads / duplicated
-// cards" board bug (every position was being fed the whole loader's payload set).
+// a dedicated home loader. Each home is bound to one part; the operator board and
+// the load/request gate offer only that part at that node, never the loader's
+// other positions' parts.
+//
+// Scar: every position was fed the whole loader's payload set, and the board
+// drew a card for every part at every home.
 func TestLoader_LoadablePayloadCodesAt_Dedicated(t *testing.T) {
 	t.Parallel()
 	l, err := NewDedicatedPositionsLoader("loader:7",
