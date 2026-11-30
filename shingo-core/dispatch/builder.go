@@ -15,21 +15,18 @@ import (
 	"shingocore/store/reservations"
 )
 
-// builder.go — the one issue (v4 §2.5; B2, and the round-2 unification's K).
-//
-// An order comes to exist one way: issued, through the single INSERT
-// (orders.Create), holding softly what its door already knows and will not
-// re-choose, in the issue's transaction or nothing. IssueOrder issues in a
-// transaction of its own; issue issues on the caller's (a compound's legs, a
-// home clear's parent and its first leg). The issue decides nothing a plan
-// decides: a plan whose verdict is not satisfiable never reaches it.
-// TestCensus_Issuers names every caller of the INSERT, and testdb.IssueDoors
-// says what each door's order holds at its commit.
+// builder.go is the one issue. An order comes to exist one way: through the
+// single INSERT (orders.Create), holding softly what its door already knows and
+// will not re-choose, in the issue's transaction or not at all. IssueOrder
+// issues in a transaction of its own; issue on the caller's (a compound's legs,
+// a home clear's parent and first leg). The issue decides nothing a plan
+// decides. TestCensus_Issuers names every caller of the INSERT, and
+// testdb.IssueDoors says what each door's order holds at its commit.
 
 // Need is what a door declares about the order it issues: the facts the row
 // records that no plan decides, and what the order holds from its issue. The
 // door fills it; the issue writes it verbatim. A door difference lives here,
-// never as a parameter on the issue (v4 §2.5).
+// never as a parameter on the issue.
 type Need struct {
 	Type protocol.OrderType
 	// Station is the uid of the station that asked; RequestedBy is the Core actor
@@ -52,15 +49,13 @@ type Need struct {
 	// there is its material notices alone: order.delivered and bin_picked_up,
 	// which bind the bin at a node that station's Edge models. A stage-2 pull
 	// names its window's Edge; a person's move names nobody (""), and then no
-	// station hears anything of it. The door says it; the notifier only reads
-	// it (the orc's ruling on Stop 1's delivery line, 2026-09-26, v4 §2.5).
+	// station hears anything of it. The door says it; the notifier only reads it.
 	Projects string
 
 	// StationKnows: the station the order names has its own row for it, because
-	// it sent the order (the wire door) or the door projects the order there (a
-	// Core ask). A door whose station has no row writes a station-unaware row:
-	// no ack, no waybill, no bookkeeping notice (v145; the orc's Stop 1 and 2
-	// rulings).
+	// it sent the order (the wire door) or the door projects it there (a Core
+	// ask). A door whose station has no row writes a station-unaware row: no ack,
+	// no waybill, no bookkeeping notice.
 	StationKnows bool
 	// Source and Delivery are the nodes as asked. The row's delivery is the
 	// plan's Dest when the planner chose one, else what was asked; its source is
@@ -112,21 +107,15 @@ type Need struct {
 	// one carrier"). 0: the acquire finds one, and the planner's pick rides the
 	// row as orders.plan.
 	Cart int64
-	// Window is the drop when it is one carrier's at a time (a loader window, a
-	// storage slot): it IS the order's delivery, so a need names it or
-	// Delivery, never both. It is held as a pending slot row taken in the
-	// issue's transaction, before the cart: an ask born after it chooses
-	// another window (plan.LoaderWindows passes over a reserved one), and the
-	// acquire's hold reuses the row (holdPosition, owner-idempotent). The doors
-	// that declare one: the window pulls (windowMove), the Core asks
-	// (AdmitCoreAsk: the loader loop's window, the level keeper's pre-resolved
-	// slot), a station's move whose settled drop is one carrier's at a time
-	// (CreateInboundOrder), and the carried-bin recovery's drop when it is
-	// (engine; both ask OneCarrierAt). A window another order holds refuses
-	// the issue (ErrWindowTaken), unless a person asked and the holder's row is
-	// pending: it is then taken out loud, as the cart's is (holdWindow). The row
-	// is a pending slot row like every other: a dig that outranks the order
-	// takes it out loud (store.TakeSlotByRank).
+	// Window is the drop when it is one carrier's at a time (a loader window,
+	// a storage slot): it is the order's delivery, so a need names it or
+	// Delivery, never both. It is held as a pending slot row in the issue's
+	// transaction, before the cart, so a later ask chooses another window
+	// (plan.LoaderWindows) and the acquire reuses the row (holdPosition). A
+	// window another order holds refuses the issue (ErrWindowTaken), unless a
+	// person asked and the holder's row is pending: then it is taken out loud
+	// (holdWindow). A dig that outranks the order may take it
+	// (store.TakeSlotByRank).
 	Window *nodes.Node
 	// By is who asked: Person(name) for a person (a station or a page), the zero
 	// value for Core's own errand. It decides whether a stranger's soft hold on
@@ -159,8 +148,8 @@ type ComplexSpec struct {
 }
 
 // Actor is who asked for an order. A person is authoritative over another
-// order's soft hold, never over a robot (v4 §2.7 Rule 4); Core's own errand
-// takes nothing. The zero value is Core's errand.
+// order's soft hold, never over a robot; Core's own errand takes nothing. The
+// zero value is Core's errand.
 type Actor struct{ person string }
 
 // Person is an order a person asked for: a station's or a page's actor.
@@ -181,8 +170,8 @@ type Taken struct {
 	windowTell store.HolderTell
 }
 
-// row is the order a need and a plan describe, born `pending` (v4 §2.6). It
-// writes nothing.
+// row is the order a need and a plan describe, born `pending`. It writes
+// nothing.
 func row(need Need, p plan.Plan) *orders.Order {
 	o := &orders.Order{
 		EdgeUUID:             need.Ref,
@@ -254,15 +243,11 @@ func row(need Need, p plan.Plan) *orders.Order {
 // issue writes the order a door's need and the planner's plan describe, on the
 // caller's transaction, holding what the need declares: the row (orders.Create,
 // with its creation history), the hold marker a station asked for
-// (QualityHoldBy), its window (Window), then the order's own soft hold on its
-// cart (reservations.Acquire). The take is who asked's: a person takes a
-// stranger's pending hold out loud, Core's own errand takes nothing, and nobody
-// takes a confirmed hold. A hold that cannot be taken refuses the issue: the
-// error is returned and the caller's transaction rolls back.
-//
-// The wire door brings a plan whose pick may have found nothing (the gate was
-// closed, or the pick waits, digs or fails): the row is issued either way, as it
-// always was, and the order's disposition is the door's business after.
+// (QualityHoldBy), its window, then the order's soft hold on its cart
+// (reservations.Acquire). A person takes a stranger's pending hold out loud,
+// Core's errand takes nothing, nobody takes a confirmed hold; a hold that
+// cannot be taken refuses the issue and rolls the transaction back. The wire
+// door's plan may have found nothing: the row is issued either way.
 func issue(tx *sql.Tx, need Need, p plan.Plan) (*orders.Order, Taken, error) {
 	if p.Refused != nil {
 		return nil, Taken{}, errors.New("issue: the plan is not satisfiable")

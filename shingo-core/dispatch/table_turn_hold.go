@@ -15,58 +15,25 @@ import (
 	"shingocore/store/orders"
 )
 
-// table_turn_hold.go — CORE HOLDS A LIFT UNTIL THE ROBOT'S TABLE IS TURNED.
-//
-// ── WHERE THE PAUSE COMES FROM ──────────────────────────────────────────────
-//
-// A turn needs the robot parked under the cart at the node with the jack down,
-// and recognize, drive-under and lift run as one robot task with no gap to
-// turn in. So the turn happens at a WAIT at the node, and the lift is the
-// segment after it:
-//
-//   - a swap's lift already has one: the station wait at the line. The swap
-//     does not change. Core sends the turn when the robot arrives (the staged
-//     hook), and the operator presses once. If the table is not ready when the
-//     press comes, Core TAKES the release (the count is written now) and marks
-//     the wait held (its TurnHeldAt, plan/legs.go), the same way the vacate hold takes
-//     one (holdRelease), and appends the lift when the table reads the angle;
-//   - a lift with no wait in front gets a turn wait Core inserts (the plan's
-//     phase 5), released by the same re-driver with nobody pressing.
-//
-// ── WHEN A TURN APPLIES (turnApplies) ───────────────────────────────────────
-//
-// The order is parked at (or driving to) a station or turn wait at node X, and
-// the segment after that wait opens with pickup(X) on a node set to turn before
-// the lift, or dropoff(X) on one set to turn before the set-down. A node with
-// no angle answers from the in-memory set (table_turn.go): no query, no robot
-// read.
-//
-// ── THE RE-DRIVER (redriveTurnOrder, PLAN §4) ───────────────────────────────
-//
-// It reads the robot and either sends the turn or appends the lift; it never
-// re-enters the release handler, so the operator's count is written once. The
-// send count and last send time live in memory: a restart forgets them, which
-// costs at most three more ABSOLUTE sends, each of which turns the table once.
-//
-// ── WHAT DRIVES IT ──────────────────────────────────────────────────────────
-//
-//   - the robot's arrival at the wait (the staged hook): one send, never a wait;
-//   - a robot status change (the 2 s poll, behind its unchanged-hash test), only
-//     while a turn is pending (TableTurnPending);
-//   - the 60 s floor (SweepLaneWaiters), which re-reads the population from the
-//     plans and is the restart hook.
-//
-// Nothing here waits: no sleep, no poll loop, and every fleet call is the
-// backend's own short-timeout call.
+// Core holds a lift until the robot's table is turned. A turn needs the robot
+// parked under the cart at the node with the jack down, so it happens at a wait
+// at the node, and the lift is the segment after it: a swap's station wait at
+// the line (Core sends the turn on arrival; if the table is not ready at the
+// press, Core takes the release and marks the wait held, TurnHeldAt), or a turn
+// wait Core inserts for a lift with no wait in front. turnApplies decides from
+// the in-memory set of turn nodes (table_turn.go). The re-driver
+// (redriveTurnOrder) reads the robot and sends the turn or appends the lift,
+// never re-entering the release handler. It runs on arrival, on a robot status
+// change while a turn is pending, and on the 60 s floor; nothing here waits.
 
-// The re-driver's bounds (PLAN §4).
+// The re-driver's bounds.
 const (
 	// turnMaxSends is how many turns Core sends at one wait before it stops
 	// and raises an alarm.
 	turnMaxSends = 3
 	// turnResendAfter is the least time between two sends at one wait: a 90°
-	// turn takes about 8 s (measured 2026-11-10), so a send this old that left
-	// the table off its angle did not take.
+	// turn takes about 8 s, so a send this old that left the table off its
+	// angle did not take.
 	turnResendAfter = 30 * time.Second
 )
 
@@ -312,8 +279,8 @@ func (d *Dispatcher) TableTurnPending() bool { return d.turnPending.Load() }
 // markTurnPending says a turn may be waiting.
 func (d *Dispatcher) markTurnPending() { d.turnPending.Store(true) }
 
-// redriveTurnOrder is §4 for one order. appended is true when it sent the
-// lift; owes is true while the order still waits on a turn here.
+// redriveTurnOrder re-drives one order's turn. appended is true when it sent
+// the lift; owes is true while the order still waits on a turn here.
 func (d *Dispatcher) redriveTurnOrder(o *orders.Order) (appended, owes bool) {
 	key := turnKey{orderID: o.ID, waitIndex: o.WaitIndex}
 	if protocol.IsTerminal(o.Status) {
@@ -367,7 +334,7 @@ func (d *Dispatcher) redriveTurnOrder(o *orders.Order) (appended, owes bool) {
 	return false, held
 }
 
-// sendTurn is §4's off-angle arms: send the turn if fewer than turnMaxSends
+// sendTurn is the off-angle arms: send the turn if fewer than turnMaxSends
 // have gone and none in the last turnResendAfter, re-reading the order and the
 // robot just before; after the last one, the failure cause and the alarm.
 func (d *Dispatcher) sendTurn(o *orders.Order, key turnKey, node string, t turnNode, held bool, r tableReading) {

@@ -18,24 +18,15 @@ import (
 // read that finds them). The engine confirms a landed one, as it does a window pull's.
 const SurplusEdgeUUIDPrefix = store.SurplusEdgeUUIDPrefix
 
-// SurplusToWindows moves carts, in the order given, into the free windows of a live
-// unloader, and returns the ids it moved and how many windows it found free.
-//
-// NEVER THE LAST FREE WINDOW, NOR ONE RESERVED: at most (free - 1 - reserve) moves, reserve
-// being what the keeper knows is coming off the line, and a window lost to another order since it
-// was read free takes one more off the count, so the process's next full has somewhere to land
-// whichever window went. The windows asked of are what the caller
-// read as candidates; freeWindows judges them again here.
-//
-// THE DECISION IS UNDER THE LOADER'S OWN LOCK (loaderLock, the one a full ask and a
-// drain hold): a full ask and the arm are decided one at a time, and no second lock or
-// rank is added. The keeper holds no lock of its own across this: KanbanKeeper.mu guards
-// its snapshot only and is the inner of the two by rank, so taking this under it fails a
-// lockcheck build. Pin: TestKanbanSurplus_TheLoaderLockOutranksTheKeepersOwn.
-//
-// A CART LOST TO ANOTHER MOVER IS PASSED OVER. The move takes no hold another order has
-// (windowMove, no person asked), so a cart a stranger reserved since it was read refuses
-// the issue and the next cart is asked.
+// SurplusToWindows moves carts, in the order given, into the free windows of a
+// live unloader, and returns the ids it moved and how many windows it found
+// free. At most (free - 1 - reserve) moves, reserve being what the keeper knows
+// is coming off the line, so the next full has somewhere to land; a window lost
+// since it was read takes one more off. It decides under the loader's own lock
+// (loaderLock); KanbanKeeper.mu is inner by rank, so taking this under it fails
+// a lockcheck build. A cart another mover reserved since it was read refuses
+// the issue, and the next cart is asked.
+// PIN: TestKanbanSurplus_TheLoaderLockOutranksTheKeepersOwn
 func (d *Dispatcher) SurplusToWindows(loaderID int64, windows []*nodes.Node, carts []*bins.Bin, desc string, reserve int) ([]int64, int, error) {
 	mu := d.loaderLock(loaderID)
 	mu.Lock()

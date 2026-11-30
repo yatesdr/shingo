@@ -12,22 +12,14 @@ import (
 	"shingocore/store/payloads"
 )
 
-// ── CARRIER KEYS ON THE BLOCKS: WHICH STEP SENDS ITS FAMILY'S KEY ────────────
-//
-// A family's lift key goes on the lift of a cart of that family, and its wait
-// key on a wait that stands directly in front of that lift at the same node:
-// the one place the robot stands at a cart it is about to recognize. Every
-// other step sends the default (seerrds.BinTaskForAction): a set-down, and a
-// wait made while carrying a cart (a lane gate point, a dig dwell, a turn wait
-// in front of a set-down), which sends what it sends today.
-//
-// ONE BUILDER. orderBlocks is the only caller of stepsToBlocks, and the four
-// sites that send an order's blocks call it: the sealed create
-// (dispatchToFleetCore), the unsealed create (buildUnsealedCreate), the
-// ungated complex create (buildComplexCommit) and the append (appendSegment).
-// A fifth site that built its own blocks would send the default key where a
-// family names one, the way a load sequence was once dropped by a path that
-// did not know it. Pinned by TestCensus_OneBlockBuilder.
+// Carrier keys on the blocks: a family's lift key goes on the lift of a cart of
+// that family, and its wait key on a wait directly in front of that lift at the
+// same node, where the robot stands at the cart it will recognize. Every other
+// step sends the default (seerrds.BinTaskForAction). orderBlocks is the only
+// caller of stepsToBlocks, and every site that sends an order's blocks calls
+// it (the sealed and unsealed creates, the ungated complex create, the append),
+// so no site sends the default where a family names a key.
+// PIN: TestCensus_OneBlockBuilder
 
 // blockRun is a run of an order's plan sent in one fleet call: its steps as
 // sent, the block number before the first (blockOffset), and how the keys find
@@ -135,16 +127,14 @@ func (d *Dispatcher) runKeyNames(order *orders.Order, run blockRun, loadSeq *pay
 }
 
 // namesTheSceneLists keeps each name that Core's copy of the RDS scene lists at
-// its step's location, in every row the copy holds for that location
-// (domain.ScenePoint.ListsBinTask), and blanks the rest: a location with no
-// row, without the key, or whose binTask property has no value sends the
-// default, as it does today. So an engineer adds a size's keys location by
-// location, and a location still without them gets today's block rather than
-// an order RDS refuses. One read for the run's locations, made only when a step
-// named a key; a read that fails sends the default for the whole run, said
-// once. nil when no name is kept. Pinned by
-// TestCarrierKeys_ALocationTheSceneDoesNotListGetsTheDefault and
-// TestCarrierKeys_AFailedSceneReadSendsTheDefaultOnce.
+// its step's location, in every row for that location
+// (domain.ScenePoint.ListsBinTask), and blanks the rest: a location without the
+// key sends the default, so keys are added location by location without RDS
+// refusing an order. One read for the run's locations, only when a step named a
+// key; a failed read sends the default for the whole run, said once. nil when
+// no name is kept.
+// PIN: TestCarrierKeys_ALocationTheSceneDoesNotListGetsTheDefault
+// PIN: TestCarrierKeys_AFailedSceneReadSendsTheDefaultOnce
 func (d *Dispatcher) namesTheSceneLists(orderID int64, steps []resolvedStep, names []string) []string {
 	var locations []string
 	for i, n := range names {
@@ -184,20 +174,14 @@ func (d *Dispatcher) namesTheSceneLists(orderID int64, steps []resolvedStep, nam
 }
 
 // carrierKeyNames is that rule, written once: the key each step of seg sends,
-// by step ("" for the default), or nil when every step sends the default.
-//
-// seg is a run of the order's plan as it is sent, and start is its first step's
-// position in plan. The rule reads seg's own steps (a redirect may have
-// re-pointed a node in it: patchRedirectSegments) and, for the wait rule's
-// look-ahead past seg's last step, the plan's next. rows are the order's carts
-// (order_bins), familyOf a cart's carrier family by bin id, asked only for a
-// cart a step lifts, and keys the families that name a key.
-//
-// It keys on the pick step, never on the bin: one cart can be lifted twice in
-// one order (a relay, the carryover round trip), each lift its own row. A step
-// no row lifts at, a cart with no family, a blank key, and rows at one step
-// whose keys disagree all send the default. Pinned by
-// TestCarrierKeyNames_TheRule.
+// by step ("" for the default), or nil when every step sends the default. seg
+// is a run of the plan as sent and start its first step's position in plan;
+// the wait rule looks one step past seg. rows are the order's carts, familyOf a
+// cart's carrier family by bin id, keys the families that name a key. It keys
+// on the pick step, never the bin (one cart can be lifted twice in an order). A
+// step no row lifts at, a cart with no family, a blank key, and disagreeing
+// rows at one step all send the default.
+// PIN: TestCarrierKeyNames_TheRule
 func carrierKeyNames(plan []resolvedStep, start int, seg []resolvedStep, rows []domain.Cart,
 	familyOf func(binID int64) (int64, bool), keys map[int64]familyKeys) []string {
 	var names []string

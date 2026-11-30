@@ -11,48 +11,14 @@ import (
 	"shingocore/store/reservations"
 )
 
-// THE LANE LIVENESS FLOOR — the periodic pass that wakes a quiesced plant.
-//
-// ── THE DEFECT IT CLOSES (F-22) ───────────────────────────────────────────
-//
-// EvaluateLaneReleases and RedriveHeldCompoundLegs are both level-triggered and
-// idempotent, and both are driven ONLY by change events. The evaluator's own doc
-// said a dropped event "costs only latency until the next firing" — which
-// assumes a next firing exists. When the plant quiesces there is none, and the
-// set of orders that could produce one is exactly the set waiting to be
-// released. Observed 2026-08-10: eight orders staged, thirteen minutes, no bin
-// movement, Edge reconciling every second against a wall.
-//
-// The acquiring set never had this problem, and the reason is instructive: the
-// fulfillment scanner has carried a 60-second periodic sweep since long before
-// any of this, described in its own source as "a safety net". Compound parents
-// stranded in `reshuffling` got theirs when AdvanceStuckReshuffleParents landed.
-// Two of the four machine-owned wait populations had a floor; the two that did
-// not are exactly the two F-22 named. This is not a new idea, it is the third
-// and fourth instances of an existing one.
-//
-// ── IT DECIDES NOTHING ────────────────────────────────────────────────────
-//
-// The pass derives lanes from the same durable state the event handlers derive
-// theirs from and calls the SAME two functions the wiring calls. It contains no
-// policy: not a threshold, not an age, not a "has this waited long enough". A
-// floor that decided anything would be a second answer to a question the event
-// path already answers, and the two would drift — which is why the trigger set
-// can be generous and why this can be added without touching either mechanism.
-//
-// BOTH POPULATIONS, ONE PASS. Splitting the mechanism is right (the evaluator
-// appends a tail to a waybill the fleet holds; the re-drive dispatches a
-// `pending` leg for the first time) but splitting the COVERAGE would recreate
-// F-22 in whichever population the floor skipped. So the lane set is the union
-// and both re-drivers run for every lane in it.
-//
-// ── CADENCE IS A MAXIMUM WAIT, NOT A POLL RATE ────────────────────────────
-//
-// 60 seconds is the longest a released-able order can sit after the event that
-// should have freed it went missing. It is not how often the system checks
-// whether work exists — events do that, continuously, and on a healthy plant
-// this pass finds nothing and releases nobody. On a plant with no marked lanes
-// and no dig in flight it costs three queries returning zero rows.
+// The lane liveness floor: the periodic pass that wakes a quiesced plant. The
+// evaluator and the held-leg re-drive are driven by change events, and when a
+// plant quiesces the orders that could produce the next event are the ones
+// waiting. So this pass derives lanes from the same durable state the handlers
+// do and calls the same two functions, for both populations. It decides
+// nothing (no threshold, no age). 60 seconds is the longest a releasable order
+// sits after its event went missing; on a healthy plant it releases nobody.
+// docs/lanes.md, "Liveness — every wait declares what ends it".
 
 // floorWaiter is one order the floor found waiting, and enough of its state to
 // tell afterwards whether the pass actually moved it.
@@ -141,12 +107,9 @@ func (d *Dispatcher) SweepLaneWaiters() int {
 		return 0
 	}
 
-	// Distinct lanes, so a lane holding six dwellers is evaluated once. The pass
-	// order is unspecified and does not matter: both re-drivers are idempotent
-	// and derive from live state, and the per-lane mutex inside the evaluator is
-	// what serializes this against a concurrent event firing — the floor takes no
-	// lock of its own and must not, or it would be a second arbitration of a
-	// question the evaluator already settles.
+	// Distinct lanes, so a lane holding six dwellers is evaluated once. The
+	// floor takes no lock of its own: the evaluator's mutex serializes it
+	// against a concurrent event.
 	lanes := make(map[int64]bool, len(before))
 	for _, w := range before {
 		lanes[w.laneID] = true
@@ -154,35 +117,22 @@ func (d *Dispatcher) SweepLaneWaiters() int {
 	if d.floorPassHook != nil {
 		d.floorPassHook()
 	}
-	// WHAT THIS CALL RELEASED, AND NOTHING ELSE (C2b F6). "Freed" used to be the
-	// before/after diff over the whole pass, so a release an event made while the
-	// pass ran was recorded as the floor's. The floor records a waiter only when
-	// its own evaluation released it, or its own re-drive advanced the compound a
-	// held leg belongs to.
+	// What this call released, and nothing else: the floor records a waiter
+	// only when its own evaluation released it, or its own re-drive advanced
+	// the compound a held leg belongs to.
 	mine := map[int64]bool{}
 	redriven := map[int64]bool{}
-	// ONE GROUP PASS PER GROUP (C2c ruling 4: a waiter is keyed by its group, and
-	// one pass sees every waiter of it). The held legs stay per lane. The floor
-	// is still the should-be-zero; its records are unchanged.
+	// One group pass per group (a waiter is keyed by its group); the held
+	// legs stay per lane.
 	passed := map[int64]bool{}
 	groupOf := make(map[int64]int64, len(lanes))
 	for laneID := range lanes {
 		groupOf[laneID] = d.groupOfLane(laneID)
 	}
 	for laneID := range lanes {
-		// RE-READ THE CAUSE FIRST, and read it HERE rather than after the release.
-		//
-		// The snapshot in `before` was taken for every lane at once, so by the time
-		// the last lane is re-driven its waiters' causes are as old as all the
-		// re-drives that ran in between — during which an evaluator may have written
-		// a more specific one. Reporting the opening snapshot then attributes the
-		// release to a cause that had already been superseded.
-		//
-		// After the release is too late: a successful release CLEARS the cause (it
-		// describes a wait that is over), so a post-release read returns blank and
-		// blank is a different defect record entirely. Immediately before the
-		// re-drive is the last moment the live value still means "why this order is
-		// waiting".
+		// Re-read the cause here, just before the re-drive: the opening
+		// snapshot is older than the re-drives that ran since, and after a
+		// release the cause is cleared.
 		if g := groupOf[laneID]; g != 0 && !passed[g] {
 			passed[g] = true
 			for other, og := range groupOf {
@@ -199,20 +149,11 @@ func (d *Dispatcher) SweepLaneWaiters() int {
 		}
 	}
 
-	// A WAITER BORN SINCE THE PREVIOUS PASS IS NOT A MISSED EVENT (DECISIONS D27
-	// R1, ruled 2026-10-10). All seven traced floor releases (TRACE-floor-
-	// releases.md) were this tick landing 5-60 ms after an order became a waiter,
-	// ahead of the event that made it one and was already on its way; the event
-	// and the floor run the same evaluator, so whoever goes first is right and
-	// only the record was wrong. So the floor still frees every waiter it finds
-	// (liveness unchanged, and no age threshold: it decides nothing), and writes
-	// the defect row only for a waiter whose same waiting state (order, its
-	// status|wait index|vendor tuple, cause) the previous pass left waiting: it
-	// waited a whole interval and nothing freed it. Cost: a missed event on a
-	// waiter that was releasable at first sight is freed unrecorded, and one on
-	// a waiter that was held shows one tick later. +0 statements (the previous
-	// pass's after-reads, kept in memory). Pin:
-	// TestR1Pin_AWaiterBornSinceThePreviousPassIsNotAMissedEvent.
+	// A waiter born since the previous pass is not a missed event: the floor
+	// still frees every waiter it finds, and writes the defect row only for one
+	// whose same waiting state (order, status|wait index|vendor tuple, cause)
+	// the previous pass also left waiting. +0 statements.
+	// PIN: TestR1Pin_AWaiterBornSinceThePreviousPassIsNotAMissedEvent
 	d.floorSeenMu.Lock()
 	seen := d.floorSeen
 	d.floorSeenMu.Unlock()
@@ -261,29 +202,12 @@ type floorKey struct {
 	cause   QueueCause
 }
 
-// sweepStrandedHandoffs gives maybeReleaseStrandedHandoff the level-triggered
-// door it landed without.
-//
-// ── F-22'S OWN RULE, APPLIED TO THE DOOR THAT MISSED IT ───────────────────
-//
-// Every path into that releaser is a lane-EXIT or teardown event, and the floor
-// reached it only through EvaluateLaneReleases' `if freed` arm. The wedge it
-// exists for is a corridor whose stranded row refuses every inbound comer: no
-// admits, no exits, `freed` false by construction. So the fix was silent in
-// exactly the state it was written for — the measured wedges (orders 163 and
-// 202, eighteen sim-hours) are quiesced lanes, not busy ones. This is the header
-// above's own sentence — "a dropped event costs only latency until the next
-// firing, which assumes a next firing exists" — asked of one more mechanism.
-//
-// THE LANE SET IS DERIVED FROM THE ROWS, not from laneWaiters. The population
-// queued behind a stranded handoff is waiting demands the resolver turned
-// away, which are neither gate-staged dwellers nor held legs; a waiter-derived
-// set would miss the lane and the pass would return before its loop on a plant
-// where nothing else is waiting at all. See reservations.LanesHeldByHandoff.
-//
-// IT DECIDES NOTHING, same as the rest of this file: it calls the same function
-// the event path calls, which re-reads every holder and fails closed on each.
-// On a healthy plant it is one query returning zero rows.
+// sweepStrandedHandoffs gives maybeReleaseStrandedHandoff a level-triggered
+// door: every other path into it is a lane exit or teardown, and the wedge it
+// exists for is a corridor nothing enters or leaves. The lane set comes from
+// the rows (reservations.LanesHeldByHandoff), not laneWaiters: the population
+// behind a stranded handoff is waiting demands. It calls the same function the
+// event path calls; on a healthy plant, one query returning nothing.
 func (d *Dispatcher) sweepStrandedHandoffs() {
 	lanes, err := reservations.LanesHeldByHandoff(d.db.DB)
 	if err != nil {
@@ -341,29 +265,12 @@ func (d *Dispatcher) laneWaiters() ([]floorWaiter, error) {
 }
 
 // MarkStationWaitIfOwned writes CauseStationWait on an order that has just
-// staged at a wait the STATION owns, and does nothing otherwise.
-//
-// ── WHY IT IS CONDITIONAL, AND WHY IT IS HERE AT ALL ──────────────────────
-//
-// An order dwelling at a station wait used to carry a blank row — no code, no
-// cause, no sentence — which on the board and in every diagnostic query looks
-// exactly like an order nobody has evaluated yet. That is the population the
-// liveness floor cannot cover (PopStationWait: Core must not auto-release a
-// wait whose precondition only the station observes), so a blank there is not
-// a gap a floor will later fill. It is the permanent state of the row.
-//
-// A LANE wait is left alone. Its cause is written by the evaluator when it
-// refuses, and those causes are specific — lane-occupied, lane-target-buried,
-// lane-deeper-pending. Stamping a generic one here would overwrite the useful
-// answer with a vague one, on the population that already has the machinery to
-// say something better.
-//
-// Best-effort: this is advisory metadata on a status the fleet already reported,
-// and failing to write it must not disturb the staged notification that follows.
-//
-// It returns the wait's point for the OrderStaged push, from the same decode:
-// its ordinal among the order's station waits (nil at a lane wait) and its
-// kind. An unreadable order or plan returns nil and "".
+// staged at a wait the station owns, and does nothing otherwise: a lane wait's
+// cause is the evaluator's, and more specific. Without it the row is blank,
+// permanently, since Core does not floor a station wait (PopStationWait).
+// Best-effort. It returns the wait's point for the OrderStaged push: its
+// ordinal among the order's station waits (nil at a lane wait) and its kind;
+// an unreadable order or plan returns nil and "".
 func (d *Dispatcher) MarkStationWaitIfOwned(orderID int64) (stationWait *int, waitKind string) {
 	order, err := d.db.GetOrder(orderID)
 	if err != nil || order == nil {
@@ -420,25 +327,11 @@ func stationPoint(steps []resolvedStep, waitIndex int) (stationWait *int, waitKi
 	return nil, "", false
 }
 
-// swapPartnerAlreadyFinished reports whether this leg is the SURVIVOR of a swap
-// whose other half already ran and confirmed.
-//
-// It narrows CauseStationWait to CauseSwapPartnerFinished, and the narrowing is
-// the whole point: both waits end the same way (the station releases) but they
-// read completely differently to whoever is looking. An ordinary station wait
-// means the choreography is mid-flight. This one means it is over on one side
-// and stalled on the other, with nothing further coming.
-//
-// SUCCESS ONLY, and the asymmetry is deliberate. A partner that FAILED, was
-// cancelled, or was skipped is HandleSwapPeerTerminal's business: that handler
-// unwinds the survivor, and stamping a "your partner finished" sentence on a leg
-// about to be cancelled would be a worse row than the generic one. Only
-// StatusConfirmed reaches here, which is exactly the terminal swapTerminalKind
-// returns "" for — the gap the whole swap-orphan round is about.
-//
-// Best-effort like its caller: an unreadable sibling, or no sibling at all,
-// leaves the generic cause. This decides which SENTENCE a board renders. It
-// releases nothing, terminalizes nothing, and is not a floor.
+// swapPartnerAlreadyFinished reports whether this leg is the survivor of a
+// swap whose other half already confirmed, which narrows CauseStationWait to
+// CauseSwapPartnerFinished. Success only: a failed, cancelled or skipped
+// partner is HandleSwapPeerTerminal's, which unwinds the survivor.
+// Best-effort; it chooses a sentence and releases nothing.
 func (d *Dispatcher) swapPartnerAlreadyFinished(order *orders.Order) bool {
 	sibUUID, err := d.db.OrderSiblingUUID(order.ID)
 	if err != nil || sibUUID == "" {
@@ -469,41 +362,18 @@ func laneOfGateWait(o *orders.Order) int64 {
 	return w.WaitLane
 }
 
-// floorReleaseAction is the recovery_actions verb. One string, because the
-// histogram this batch exists to produce is a GROUP BY over these rows.
+// floorReleaseAction is the recovery_actions verb: one string, because the
+// histogram of floor releases is a GROUP BY over these rows.
 const floorReleaseAction = "lane_floor_release"
 
-// recordFloorRelease writes the defect record for one order the floor freed.
-//
-// ── IT IS A RECORD, NOT A LOG LINE ────────────────────────────────────────
-//
-// Same footing as advance_stuck_reshuffle: a recovery_actions row, queryable,
-// on the operations surface. A log line is not a deliverable — the point of this
-// batch is a HISTOGRAM OF FLOOR RELEASES BY CAUSE, which is a ranked worklist of
-// missing emitters, and you cannot GROUP BY a log line.
-//
-// The cause is the payload. An order carries the cause it was refused under
-// while it waits, and causeReleasers turns that cause into the sentence naming
-// what should have ended the wait — so the record reads "this event did not
-// fire", not "something was slow". That is the difference between a work item
-// and a shrug.
-//
-// ── AND IT IS WRITTEN ONLY WHEN THE PASS ACTUALLY FREED SOMETHING ─────────
-//
-// AdvanceStuckReshuffleParents states the rule this obeys, and states it from
-// the scar: "A recovery log that fires when nothing was recovered destroys the
-// same thing an alarm that cannot fire destroys — the next reader's ability to
-// believe it — and it is arguably worse, because somebody will eventually count
-// these." Somebody is going to count these. On a healthy plant this function is
-// never called, and TestFloor_IsSilentWhenItFreesNobody is what keeps that true.
-//
-// ── ONE CAUSE IS EXPECTED RATHER THAN A DEFECT ────────────────────────────
-//
-// A fleet-refusal release is not a missing emitter — no event exists and none
-// should be invented (causeReleasers spells out why). Its records are a
-// fleet-health signal, and they are written the same way and separated at read
-// time by the cause, rather than suppressed here. Suppressing would hide the
-// gap exactly when it starts to matter, which is the burial shadow's lesson.
+// recordFloorRelease writes the defect record for one order the floor freed: a
+// recovery_actions row, so floor releases can be grouped by cause into a
+// ranked worklist of missing emitters. The cause is the payload, and
+// causeReleasers turns it into the sentence naming what should have ended the
+// wait. It is written only when the pass freed something. A fleet-refusal
+// release is expected, not a missing emitter; it is recorded the same way and
+// separated by cause at read time.
+// PIN: TestFloor_IsSilentWhenItFreesNobody
 func (d *Dispatcher) recordFloorRelease(w floorWaiter) {
 	// THREE CASES, AND THEY ARE DIFFERENT DEFECTS. Collapsing them was wrong on
 	// the first live run: an order parked before its refusal arm wrote a cause
@@ -513,22 +383,9 @@ func (d *Dispatcher) recordFloorRelease(w floorWaiter) {
 	var should string
 	switch r, ok := releaserFor(w.cause); {
 	case w.cause == "":
-		// A BLANK IS TWO DIFFERENT DEFECTS AND THIS USED TO NAME ONLY ONE.
-		//
-		// It said "find the arm that refused it without calling setQueueReason",
-		// which is right when an arm did refuse. It is wrong — and actively
-		// misdirecting — when NOTHING EVER EVALUATED the order, because then
-		// there is no arm to find. §12.49 traced one: order 56 went `staged` at
-		// 04:32:58 and the floor freed it 17 seconds later, while the evaluator's
-		// refusal line fired 77 times across the run and not once for it. Nobody
-		// refused it; nobody looked at it.
-		//
-		// The two want opposite investigations — fix an arm, versus find the
-		// event that should have triggered an evaluation — so the record names
-		// both and says how to tell them apart. Distinguishing them
-		// automatically would take a "was this ever evaluated" bit the order row
-		// does not carry; until it does, the reader is given the discriminator
-		// rather than a guess.
+		// A blank cause is two defects: an arm that refused without
+		// setQueueReason, or an order nothing ever evaluated. The record names
+		// both and how to tell them apart; the row carries no "evaluated" bit.
 		cause = "(none)"
 		should = "THE ROW CARRIED NO CAUSE, and that is TWO possible defects. Either (a) something " +
 			"refused this order without recording a reason — the log will show a refusal for it; " +
@@ -540,13 +397,8 @@ func (d *Dispatcher) recordFloorRelease(w floorWaiter) {
 		should = "no releaser is on file for this cause — the releaser inventory has no row for it, " +
 			"which is itself the defect"
 	case !slices.Contains(r.populations, w.pop):
-		// A CAUSE FROM ANOTHER POPULATION IS A STALE LABEL, not this wait's
-		// reason, and its releaser sentence would describe a different wait. The
-		// floor reaches only lane waits (waitingAtLane, held legs), yet it printed
-		// station-wait's "Core does not advance this one ... a robot into a
-		// working cell" for a gate-staged waiter still carrying the station wait
-		// it had just left (DECISIONS D27 F1; the wait_index write now clears it,
-		// this is the belt).
+		// A cause from another population is a stale label, not this wait's
+		// reason: the floor reaches only lane waits.
 		should = fmt.Sprintf("the row carried a cause from another population (%q is a wait of %v, "+
 			"this waiter is %s): a stale label left by the wait before this one, not why this one "+
 			"waited. Read it as a blank cause", w.cause, r.populations, w.pop)
@@ -563,16 +415,10 @@ func (d *Dispatcher) recordFloorRelease(w floorWaiter) {
 		log.Printf("lane floor: could not record the release of order %d: %v", w.orderID, err)
 	}
 
-	// THE ONE LOUD CASE. A gate-staged order is a robot committed to a lane wait
-	// on an unsealed waybill, so a floor release there means no event released a
-	// committed vehicle's wait: a plan without its releaser. It does NOT mean the
-	// robot waited. Its wait is the plan's, reached once its earlier steps are
-	// done, and the robot is usually still driving them: in C2a's floor census
-	// (STUDY-floor-and-gate.md §2) 97-98% of these rows came while the robot was
-	// en route, and it paid nothing. It pays only if it reaches the mark first. The
-	// vendor's arrival report is not read here, so the line claims neither. (A dig
-	// leg is counted only once its blocker is up, when it is standing in the lane:
-	// digLegNotYetLifted.) A held leg is a row; this is a robot.
+	// The one loud case: a floor release of a gate-staged order means no
+	// event released a committed robot's lane wait. It does not mean the robot
+	// waited: it is usually still driving its earlier steps (a dig leg counts
+	// only once its blocker is up, digLegNotYetLifted).
 	if w.pop == PopGateStaged {
 		log.Printf("LANE FLOOR: order %d was waiting at lane %d under %q and only the periodic floor "+
 			"freed it — no event released its wait. Its robot may still have been driving to the mark; "+

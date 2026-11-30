@@ -29,16 +29,12 @@ type CapacityBlock struct {
 }
 
 // CheckDropoffCapacity returns (false, zero) when the named delivery node can
-// accept a bin right now, and (true, block) when it cannot: plan.DropoffCapacity's
-// verdict, with its cause under dispatch's name (the same string,
+// accept a bin now, and (true, block) when it cannot: plan.DropoffCapacity's
+// verdict, its cause under dispatch's name (the same string,
 // TestPlanCausesAreDeclaredQueueCauses) and its params copied field for field.
-//
-// CALLERS MUST WRITE block.Cause THROUGH, not a coarse tag of their own. The
-// five causes have different releasers; see plan.DropoffCapacity.
-//
-// excludeOrderID is the caller's own order, excluded from the count so a gate
-// checking from inside the order's own dispatch/retry path cannot see itself;
-// 0 when the caller has no order of its own (previews).
+// Callers write block.Cause through: the five causes have different releasers.
+// excludeOrderID is the caller's own order, so a gate checking from inside the
+// order's own dispatch cannot see itself; 0 when it has none (previews).
 func CheckDropoffCapacity(db CapacityDB, deliveryNode string, excludeOrderID int64) (blocked bool, block CapacityBlock) {
 	blocked, v := plan.DropoffCapacity(db, deliveryNode, excludeOrderID)
 	return capacityBlockOf(blocked, v)

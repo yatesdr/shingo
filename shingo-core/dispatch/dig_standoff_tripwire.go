@@ -11,34 +11,14 @@ import (
 	"shingocore/store/reservations"
 )
 
-// ── THE MUTUAL DIG HOLD HAS TO APPEAR SOMEWHERE AS ITSELF (§R.75/§R.76) ────
-//
-// A dig-vs-dig standoff does not show as one. Every wait in it is recorded
-// correctly and individually — dig A parked naming lane Y, dig B parked naming
-// lane X — and nowhere does anything say that A and B are holding each other. The shape only
-// becomes visible when a human reads three rows side by side and notices the
-// names close a loop, which on the rig took a slot-by-slot walk of a frozen
-// database to establish.
-//
-// So the loop gets found by the machine and reported as one finding.
-//
-// ── ALARM ONLY. NOTHING RUNS IN THE TROUBLE PATH ──────────────────────────
-//
-// This detects and records; a human rules each incident. That is a ruling, not a
-// limitation to be designed around later: the automatic response that was drafted
-// for this — retreating one dig by putting its blocker back at its own lane's
-// mouth — is rejected outright, and bindChosenDestination asserts against it. If
-// a future reader is tempted to "just have the tripwire fix it", the fix it would
-// reach for is the one that is forbidden, and the assertion will stop it.
-//
-// ── QUIET WHEN ZERO (law 9) ───────────────────────────────────────────────
-//
-// The normal state of this sweep is finding nothing and saying nothing. Every
-// firing is a defect: admission is supposed to make this unreachable by refusing
-// digs the group cannot afford, so a closed walk means the capacity claim
-// mis-counted, or the room was eaten by something admission does not see. That is
-// the whole diagnostic value — this instrument only ever speaks when the thing
-// above it has already failed.
+// The mutual dig hold reported as itself: in a dig-vs-dig standoff every wait
+// is recorded correctly and individually, and nothing says the digs hold each
+// other, so the sweep finds the loop and records one finding. It only alarms; a
+// human rules each incident. The automatic retreat (a dig putting its blocker
+// back at its own lane's mouth) is ruled out, and bindChosenDestination asserts
+// against it. Its normal state is finding nothing: a firing means the plan-time
+// capacity check mis-counted or something it does not see ate the room.
+// docs/lanes.md, "The standoff tripwire".
 
 // standoffAction is the recovery-action name a mutual dig hold is filed under.
 const standoffAction = "dig_standoff_detected"
@@ -62,22 +42,12 @@ func (d *Dispatcher) SweepMutualDigHolds() int {
 	return recorded
 }
 
-// digBlockingEdges builds the holder-of-holder graph: an edge from each dig that
-// still owes a blocker a slot to the dig whose lane holds the parking it wanted.
-//
-// ── THE EDGE COMES FROM THE POOL WALK, NOT FROM THE CAUSE TEXT ────────────
-//
-// The cause rows do name the holding dig, and reading them back would mean
-// parsing queue_reason — a human-readable sentence — to make a structural
-// decision. This codebase has a scar exactly there: planUsedExposeMode recovered
-// a plan's mode by string-matching PayloadDesc, and a lock decision rode a
-// description field until it was deleted. So the edge is re-derived from state
-// through the same predicate that produced the wait in the first place:
-// findShuffleSlots with the dig's own asker, whose DigParkingHeldError already
-// carries the holder's id because right of way needed it to name the releaser.
-//
-// A dig with no outstanding claim has no edge — it is not waiting for parking, so
-// it cannot be a link in a standoff, whatever else it is doing.
+// digBlockingEdges builds the holder-of-holder graph: an edge from each dig
+// that still owes a blocker a slot to the dig whose lane holds the parking it
+// wanted. The edge is re-derived from state through the predicate that made
+// the wait (findShuffleSlots with the dig's asker, whose DigParkingHeldError
+// carries the holder's id), not parsed from queue_reason prose. A dig with no
+// outstanding claim has no edge.
 func (d *Dispatcher) digBlockingEdges() (map[int64]int64, map[int64]string) {
 	holds, err := reservations.ListDigHolds(d.db.DB)
 	if err != nil {
@@ -115,17 +85,11 @@ func (d *Dispatcher) digBlockingEdges() (map[int64]int64, map[int64]string) {
 	return edges, lanes
 }
 
-// closedWalks returns every distinct cycle in a graph where each node has at most
-// one outgoing edge.
-//
-// THE SHAPE MAKES THIS SIMPLE AND IT IS WORTH SAYING WHY. Each dig is waiting on
-// exactly one holder, so the graph is a functional graph: following edges from any
-// node walks a path that either runs out or enters a cycle, and it can never
-// branch. So there is no search here — just a walk per node, and a revisit inside
-// the current walk is the cycle.
-//
-// Cycles are canonicalised by their smallest order id and de-duplicated, so a
-// three-way standoff is reported once rather than once per participant.
+// closedWalks returns every distinct cycle in a graph where each node has at
+// most one outgoing edge (each dig waits on one holder): a walk per node, and
+// a revisit inside the current walk is the cycle. Cycles are canonicalised by
+// their smallest order id and de-duplicated, so a three-way standoff is
+// reported once.
 func closedWalks(edges map[int64]int64) [][]int64 {
 	var out [][]int64
 	seen := map[string]bool{}

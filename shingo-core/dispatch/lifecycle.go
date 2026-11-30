@@ -1,21 +1,10 @@
-// lifecycle.go — Order state machine driver.
-//
-// LifecycleService gains typed methods (CancelOrder, ConfirmReceipt,
-// Release, MarkInTransit, MarkStaged, MarkDelivered, Park,
-// Dispatch, Fail, BeginReshuffle) that
-// follow Derek's existing parameter pattern: caller supplies the loaded
-// *orders.Order; the lifecycle validates the transition against
-// protocol.validTransitions, persists atomically, then fires actions
-// from actionMap.
-//
-// CancelOrder and ConfirmReceipt preserve their existing public
-// signatures (the new typed methods replace the implementations, not the
-// public API).
-//
-// Side effects that need engine-level callbacks (sendToEdge, swap-peer
-// unwind, etc.) stay on the EventBus — actions emit events via the
-// existing Emitter interface; engine wiring subscribes and reacts. This
-// keeps the dispatch package self-contained.
+// lifecycle.go is the order state machine driver. LifecycleService's typed
+// methods (CancelOrder, ConfirmReceipt, Release, MarkInTransit, MarkStaged,
+// MarkDelivered, Park, Dispatch, Fail, BeginReshuffle) take the caller's loaded
+// *orders.Order, validate the transition against the transition table, persist
+// atomically, then fire actions from actionMap. Side effects that need the
+// engine go out as events through the Emitter, which engine wiring subscribes
+// to, so the package stays self-contained.
 
 package dispatch
 
@@ -42,9 +31,9 @@ func (e IllegalTransition) Error() string {
 }
 
 // WaitWithoutCause is returned when a write would move an order to `queued`
-// with no code on its row. `queued` is the one place an order rests short of the
-// fleet, and the row says why (v4 §2.6; C1.1.5): the caller writes the cause
-// first (WriteQueueDetail), then parks.
+// with no code on its row. `queued` is the one place an order rests short of
+// the fleet, and the row says why: the caller writes the cause first
+// (WriteQueueDetail), then parks.
 type WaitWithoutCause struct {
 	OrderID int64
 	From    protocol.Status
@@ -160,14 +149,10 @@ var actionMap = map[transitionKey][]Action{
 	// unlock the lane and clean up.
 	{from: StatusReshuffling, to: StatusConfirmed}: {fireCompleted},
 
-	// A parent back at the ladder's start: a complex parent whose dig finished
-	// (ResumeCompound), or a parent whose dig was dissolved (Restart). Neither is
-	// waiting on anything, so neither says `queued` (F2). fireResumed hands the
-	// parent to engine wiring, which runs its one acquire at once. The station
-	// hears each step from its write: `pending` from this one, then `queued`
-	// with the cause its park wrote, or `dispatched`. A mirror never told the
-	// parent left `reshuffling` refused every later push as an illegal jump
-	// (lane-stress 2026-08-11: three robots for a whole soak).
+	// A parent back at the ladder's start: a complex parent whose dig
+	// finished (ResumeCompound) or was dissolved (Restart). Not waiting, so not
+	// `queued`; fireResumed hands it to the engine's acquire, and the station
+	// hears each step from its write.
 	{from: StatusReshuffling, to: StatusPending}: {fireResumed},
 
 	// Cancel paths from any non-terminal status notify engine wiring
@@ -243,16 +228,10 @@ func (s *LifecycleService) transition(ord *orders.Order, to protocol.Status, ev 
 	}
 	ev.PreviousStatus = from
 
-	// One chokepoint: every terminal target releases the order's claims +
-	// reservations atomically via TerminalizeOrder; non-terminal targets are a
-	// status write that compares and swaps on `from`. Keying on IsTerminal (derived from validTransitions)
-	// means a future terminal status can't silently skip release the way the
-	// success terminal 'confirmed' used to on the old status switch.
-	// THE STATION IS TOLD BY THE WRITE ITSELF: each store write below queues the
-	// order.update for the order's station in its own transaction (store
-	// queueTellTx), carrying what the row says after the write and what ev.Tell
-	// adds. A write that is refused or loses its compare-and-swap writes nothing
-	// and tells nothing.
+	// One chokepoint: every terminal target releases claims and reservations
+	// atomically via TerminalizeOrder (keyed on IsTerminal, so a new terminal
+	// cannot skip release); a non-terminal target CASes on `from`. Each write
+	// tells the order's station in its own transaction (queueTellTx).
 	tell := s.tellOf(ev)
 	var err error
 	var told orders.Told
@@ -271,16 +250,11 @@ func (s *LifecycleService) transition(ord *orders.Order, to protocol.Status, ev 
 		if err == nil && !won {
 			return ConcurrentTransition{OrderID: ord.ID, Expected: from, To: to}
 		}
-		// A CANCEL STOPS THE JOB ITS ENDING FINDS ON THE ROW (docket B20).
-		// CancelOrder stopped the job its caller's copy names before this write,
-		// and the CAS is on "still live", not on that copy: a handover's yes that
-		// landed after the caller read the order (`dispatched`, naming the job) is
-		// ended here, and only this write sees the job. Stopped now, before the
-		// actions fire the cancelled event, as the copy's job was. Pinned by
-		// TestHandover_ACancelQueuedBehindTheYesStopsTheFleetJob (the wire door),
-		// TestCancelOrder_ACancelReadBeforeTheYesStopsTheFleetJob (the UI
-		// cancel) and TestHandover_AParentCancelListedBeforeTheYesStopsTheLegsJob
-		// (the parent's cascade).
+		// A cancel stops the job its ending finds on the row: a handover's yes
+		// that landed after the caller read the order names a job only this
+		// write sees, stopped before the cancelled event fires.
+		// PIN: TestHandover_ACancelQueuedBehindTheYesStopsTheFleetJob
+		// PIN: TestCancelOrder_ACancelReadBeforeTheYesStopsTheFleetJob
 		if err == nil && to == StatusCancelled && job != "" && job != ord.VendorOrderID {
 			s.stopFleetJob(job)
 		}
@@ -289,12 +263,9 @@ func (s *LifecycleService) transition(ord *orders.Order, to protocol.Status, ev 
 		if detail == "" {
 			detail = fmt.Sprintf("%s → %s by %s", from, to, ev.Actor)
 		}
-		// Compare-and-swap on `from`: the guard above only proves the
-		// transition is legal from the status this caller LOADED. Another
-		// goroutine may have moved (or terminalized) the order since, and an
-		// unconditional write by id would clobber it — CI #497, where a
-		// fulfillment tick's queued→sourcing resurrected an order the
-		// recovery op had just cancelled.
+		// Compare-and-swap on `from`: the guard above proves the transition
+		// legal only from the status this caller loaded, and another goroutine
+		// may have moved or terminalized the order since.
 		var moved bool
 		told, moved, err = s.db.UpdateOrderStatusFromWithReason(ord.ID, string(from), string(to), detail, s.historyReason(ord, to, ev), tell)
 		if err == nil && !moved {
@@ -364,13 +335,9 @@ func (s *LifecycleService) afterTransition(ord *orders.Order, from, to protocol.
 		ord.QueueReason, ord.QueueCode, ord.QueueCause = "", "", ""
 	}
 
-	// Futility accounting. Placed here so every write that goes through
-	// transition() feeds the detector without a per-caller hook. It is NOT
-	// every status write, and never was: OrderService.FailAtomic terminalizes an
-	// order with a direct store write, the orders.Create INSERT births a status
-	// outright, and the .golangci.yml
-	// exclusions.rules carveouts name the rest (see transitions.md, "What
-	// bypasses transition()"). Writes on those paths are invisible here.
+	// Futility accounting, for every write through transition(). Not every
+	// status write goes through it (FailAtomic, the orders.Create INSERT, the
+	// .golangci.yml carve-outs: transitions.md, "What bypasses transition()").
 	s.noteFutility(ord, from, to, ev)
 
 	for _, action := range actionMap[transitionKey{from, to}] {
@@ -380,24 +347,13 @@ func (s *LifecycleService) afterTransition(ord *orders.Order, from, to protocol.
 	}
 }
 
-// historyReason assembles the typed reason for the order_history row.
-//
-// Event.ErrorCode and Event.Actor were already being set at every Fail and
-// Skip call site and then dropped here — transition() passed only the prose
-// detail to the store, so the categories existed in memory and never reached
-// disk. This is the thread-through.
-//
-// On a row into `queued` (IsWaiting) the code is the QUEUE code, not a terminal
-// one: the order is not ending, it is waiting, and orders.queue_code is
-// overwritten in place so the history row is the only place that reason becomes
-// a time series. A door writes the reason while the order is still `pending`
-// (SetQueueDetail does not stamp a pending row), and this carries it onto the
-// park's row. The park refuses a row with no code (WaitWithoutCause), so a
-// `queued` row always has one.
-//
-// The reference defaults to the order's own node and payload when the call
-// site did not set one. That is not a guess — it is the node and payload the
-// order is FOR, which is exactly what "no_source_bin" concerns.
+// historyReason assembles the typed reason for the order_history row: the
+// event's ErrorCode and Actor, and on a row into `queued` the queue code (the
+// history row is that reason's only time series, since orders.queue_code is
+// overwritten in place). A door writes the reason while the order is still
+// `pending` and this carries it onto the park's row. The reference defaults to
+// the order's own node and payload when the call site set none: what the order
+// is for.
 func (s *LifecycleService) historyReason(ord *orders.Order, to protocol.Status, ev Event) store.HistoryReason {
 	r := store.HistoryReason{Code: ev.ErrorCode, Actor: ev.Actor, Ref: ev.Ref}
 
@@ -438,14 +394,9 @@ func (s *LifecycleService) noteFutility(ord *orders.Order, from, to protocol.Sta
 		return
 	}
 
-	// Did THIS order ever get a robot moving? `from` is not enough to answer
-	// it — an order can reach a terminal from half a dozen states, and
-	// in_transit → staged → cancelled is not futile while
-	// queued → cancelled is. Only the history distinguishes them.
-	//
-	// One indexed EXISTS per terminal. Terminals run ~50/day at a plant and
-	// ~242/h at the worst moment on record, so the cost is not a
-	// consideration; being wrong about which orders count is.
+	// Did this order ever get a robot moving? `from` cannot say (an order
+	// reaches a terminal from many states); the history can. One indexed
+	// EXISTS per terminal.
 	reached, err := s.db.OrderEverReachedStatus(ord.ID, string(StatusInTransit))
 	if err != nil {
 		// Fail closed: do not count an order we could not classify. An
@@ -467,23 +418,12 @@ func (s *LifecycleService) noteFutility(ord *orders.Order, from, to protocol.Sta
 
 // ── Public typed methods ────────────────────────────────────────────────
 
-// CancelCause is the machine-readable half of a cancel: WHO ended the order
-// and WHY, in the two order_history columns that already exist for exactly
-// this and were empty on every cancel until 2026-09-01.
-//
-// WHY IT IS A PARAMETER AND NOT DERIVED HERE. CancelOrder cannot tell a person
-// pressing Terminate from swap_peer.go unwinding a partner leg — both arrive as
-// a loaded order and a prose reason — so it wrote Actor: "system:"+stationID
-// for both, and the distinction survived only as English in the detail. That is
-// not a thing a board or a post-mortem can group by. The call site is the only
-// place that knows, so the call site says.
-//
-// Code is optional and empty is a legitimate answer. ClassifyTermCode buckets a
-// coded row and only falls back to reading the prose when the code is empty, so
-// stamping a code CHANGES which bucket a cancel lands in. The codes used here
-// are the ones that classify the same way the prose already did; the machine
-// teardowns whose honest code would move them from cancelled to failed are left
-// uncoded on purpose, and that call is noted at each of them.
+// CancelCause is the machine-readable half of a cancel: who ended the order and
+// why, in order_history's actor and code columns. A parameter, because only the
+// call site knows a person's Terminate from a machine's partner unwind. Code is
+// optional: ClassifyTermCode reads the prose only when the code is empty, so a
+// code changes a cancel's bucket; the machine teardowns whose honest code would
+// move them to failed are left uncoded, noted at each.
 type CancelCause struct {
 	// Code lands in order_history.code. Empty means "no better than the prose",
 	// which is where every cancel was before this existed.
@@ -494,18 +434,11 @@ type CancelCause struct {
 	Actor string
 }
 
-// CancelOrder transitions any non-terminal status to Cancelled. Cancels
-// the vendor order if active, then writes the new status atomically (with
-// bin claim release). Caller supplies the loaded order, station ID for
-// the emitter, a reason string, and who/why (see CancelCause).
-//
-// The vendor order stopped first is the one the caller's copy names. A job the
-// row names and the copy does not, from a yes that landed after the caller read
-// the order, is stopped by the ending itself, which reads the row's job back
-// (transition, docket B20).
-//
-// Signature preserved from Derek's original but for the cause. Internals now go
-// through transition().
+// CancelOrder transitions any non-terminal status to Cancelled: it cancels the
+// vendor order its caller's copy names, then writes the status atomically
+// (with bin claim release). A job the row names and the copy does not is
+// stopped by the ending itself (transition). Caller supplies the loaded order,
+// the station ID for the emitter, a reason, and who and why (CancelCause).
 func (s *LifecycleService) CancelOrder(ord *orders.Order, stationID, reason string, cause CancelCause) {
 	if protocol.IsTerminal(ord.Status) {
 		// Idempotent: already terminal, nothing to do. Mirrors the
@@ -625,16 +558,11 @@ func (s *LifecycleService) MarkDelivered(ord *orders.Order, actor string, tell p
 	})
 }
 
-// Park moves an order its hand could not take into `queued`: the one place an
-// order rests short of the fleet (v4 §2.6). The cause goes on the row FIRST
-// (WriteQueueDetail); Park refuses a row with none (WaitWithoutCause), and its
-// history row carries the code (historyReason). An order already `queued` is
-// left where it is: its new cause, if any, was written by the same door that
-// called this, and a wait re-asserted every pass writes nothing.
-//
-// No action fires on pending → queued. The station is told by the park's own
-// write, `queued` with the cause on the row, in the write's transaction (store
-// queueTellTx).
+// Park moves an order its hand could not take into `queued`, the one place an
+// order rests short of the fleet. The cause goes on the row first
+// (WriteQueueDetail); Park refuses a row with none (WaitWithoutCause). An order
+// already `queued` is left where it is. No action fires on pending → queued:
+// the park's own write tells the station, in its transaction (queueTellTx).
 func (s *LifecycleService) Park(ord *orders.Order, actor string) error {
 	if ord.Status == StatusQueued {
 		return nil
@@ -683,20 +611,12 @@ func (s *LifecycleService) Fail(ord *orders.Order, stationID, errorCode, detail 
 	return s.FailWithRef(ord, stationID, errorCode, detail, protocol.TermRef{})
 }
 
-// FailWithRef is Fail with an explicit reference on the terminal row.
-//
-// Exists for grace expiry. An order that times out was faulted for the whole
-// grace window and the fleet may have said why at the start of it; by the time
-// the deadline fires the poller has dropped its entry (rds/poller.go) so the
-// reason is gone from memory, and the terminal row is the last chance to keep
-// it. A failed order that says "gave up after 45m · cannot replan (60011)" is a
-// different artifact from one that says it timed out.
-//
-// An empty ref behaves exactly as before: historyReason fills in the order's own
-// node and payload.
-//
-// The station's tell carries errorCode (protocol.OrderUpdate.ErrorCode): the
-// Edge clears a changeover drop on it (engine.handleNodeOrderFailed).
+// FailWithRef is Fail with an explicit reference on the terminal row, for grace
+// expiry: the fleet's reason from the start of the fault window is gone from
+// the poller's memory by the deadline (rds/poller.go), and the terminal row is
+// the last place to keep it. An empty ref behaves as Fail. The station's tell
+// carries errorCode (protocol.OrderUpdate.ErrorCode), on which the Edge clears
+// a changeover drop (engine.handleNodeOrderFailed).
 func (s *LifecycleService) FailWithRef(ord *orders.Order, stationID, errorCode, detail string, ref protocol.TermRef) error {
 	if protocol.IsTerminal(ord.Status) {
 		return IllegalTransition{From: ord.Status, To: StatusFailed}
@@ -755,37 +675,19 @@ func (s *LifecycleService) CompleteCompound(ord *orders.Order) error {
 }
 
 // ResumeCompound transitions Reshuffling → Pending for a complex parent whose
-// buried-bin reshuffle compound finished successfully. The parent is back at
-// the ladder's start and gets its one acquire at once (fireResumed): it runs the
-// original complex-order resolve+dispatch against the now-accessible source
-// slot, and lands on `dispatched` or on `queued` with the cause its park writes.
-//
-// Distinct method (not parameterized CompleteCompound) because the two
-// have different downstream semantics: CompleteCompound terminates the
-// parent (lane unlock + EmitOrderCompleted); ResumeCompound hands the
-// parent back into the dispatch pipeline. AdvanceCompoundOrder's chapter end
-// picks between them on IsCoordinated (a gate-staged parent takes neither).
+// buried-bin reshuffle finished: its one acquire runs at once (fireResumed)
+// against the now-reachable source. A separate method from CompleteCompound,
+// which terminates the parent; AdvanceCompoundOrder's chapter end picks between
+// them on IsCoordinated.
 func (s *LifecycleService) ResumeCompound(ord *orders.Order) error {
 	return s.Restart(ord, "reshuffle complete; parent back to pending for its acquire")
 }
 
 // Restart moves a compound parent from `reshuffling` back to `pending`: its dig
-// finished (ResumeCompound) or was dissolved. It is not waiting on anything, so
-// it does not say `queued` (F2); the transition's action runs its one acquire.
-//
-// ── IT CLEARS THE CAUSE, AND CLEARING IS THE RIGHT WRITE HERE ─────────────
-//
-// The parent carries whatever cause parked it before the dig — "storage is
-// being rearranged", lane-locked, intake-buried. Every one of those describes a
-// wait that has now ENDED. Leaving it puts a stale sentence on an order that is
-// about to be asked, which is the same lie a blank row tells, told the other way
-// round. If the acquire parks the parent again, it writes the real reason.
-//
-// IT CLEARS BEFORE THE TRANSITION. The transition's action hands the acquire to
-// the engine's after queue (engine/wiring.go, the EventOrderResumed subscriber),
-// which can run it as soon as the transition returns; if it parks the parent,
-// the wait it writes is the parent's real reason, and a clear made after the
-// transition could land on top of it.
+// finished or was dissolved, and the transition's action runs its one acquire.
+// It clears the cause first: every cause that parked the parent before the dig
+// describes a wait that has ended, and the acquire writes the real one if it
+// parks again; cleared after the transition, the clear could land on top of it.
 func (s *LifecycleService) Restart(ord *orders.Order, reason string) error {
 	if err := s.db.SetOrderQueueDetail(ord.ID, "", "", ""); err != nil {
 		// Best-effort, like every other queue-detail write: a stale sentence is
@@ -801,18 +703,8 @@ func (s *LifecycleService) Restart(ord *orders.Order, reason string) error {
 	})
 }
 
-// MarkPending AND MarkReshuffling ARE BOTH DELETED, and the SHAPE is why this
-// says so rather than saying nothing: an entry-point write that sets a status as
-// an INITIAL value skips transition() and its validity check, and it is exactly
-// what a caller reaches for when a transition is refused. The refusal is usually
-// right.
-//
-// MarkPending served three doors that were already AT pending — the INSERT set
-// the column — so what it was really for was the history row. orders.Create
-// writes that now, in the order's own transaction, for every door including the
-// two that never had one. MarkReshuffling served one caller, the synthetic
-// restore-blockers parent, and that subsystem is gone; every live path into
-// Reshuffling goes through BeginReshuffle, which the transition table allows.
+// MarkPending and MarkReshuffling are deleted: a status written as an initial
+// value skips transition() and its check.
 
 // ── Action implementations ──────────────────────────────────────────────
 
@@ -827,13 +719,10 @@ func fireCancelled(s *LifecycleService, ord *orders.Order, ev Event) error {
 }
 
 // fireResumed hands a parent that left `reshuffling` for `pending` to engine
-// wiring, which runs its one acquire at once (engine/wiring.go, the resume
-// handler): the parent is not waiting on anything, and the periodic pass is up
-// to a minute away. Where the acquire lands reaches the station from the write
-// that put it there; the restart's own write tells it the parent left
-// `reshuffling` (lane-stress 2026-08-11: Core walked the parent on to `staged`
-// while the Edge sat at `reshuffling`; the board never offered Release and
-// three robots stood still for the whole soak).
+// wiring, which runs its one acquire at once (engine/wiring.go): it is waiting
+// on nothing, and the periodic pass is up to a minute away. The restart's own
+// write tells the station the parent left `reshuffling`.
+// Scar: dispatch-resume-tells-the-station
 func fireResumed(s *LifecycleService, ord *orders.Order, ev Event) error {
 	s.emitter.EmitOrderResumed(ord.ID, ord.EdgeUUID, ev.StationID)
 	return nil
@@ -875,20 +764,12 @@ func fireFaultedRecovered(s *LifecycleService, ord *orders.Order, ev Event) erro
 	return nil
 }
 
-// MarkFaulted transitions {Dispatched,Acknowledged,InTransit,Staged} to Faulted
-// when the fleet reports a transient failure. The grace timer is handled by
-// the engine wiring layer.
-//
-// ref carries the FLEET'S OWN REASON when it gave one — the vendor code and
-// text off the order's errors[]. It arrives on the status event and was dropped
-// here until 2026-08-22, which is why all 730 faulted rows in a 30-day window
-// carry the identical detail and a NULL code. It is usually empty: about 94% of
-// faulted orders have no errors[] entry, so the absence is the fleet's, not
-// ours.
-//
-// The caller must fill ref.Node and ref.Payload itself when it sets any vendor
-// field. historyReason only defaults those two when the ref is EMPTY, so a ref
-// carrying just a vendor code would otherwise record why and lose where.
+// MarkFaulted transitions {Dispatched, Acknowledged, InTransit, Staged} to
+// Faulted when the fleet reports a transient failure; the grace timer is the
+// engine's. ref carries the fleet's own reason when it gave one (the vendor
+// code and text off errors[]); usually it gave none. A caller setting any vendor
+// field fills ref.Node and ref.Payload too: historyReason defaults those only
+// for an empty ref.
 func (s *LifecycleService) MarkFaulted(ord *orders.Order, robotID string, ref protocol.TermRef, reason string, tell protocol.OrderUpdate) error {
 	return s.transition(ord, StatusFaulted, Event{
 		Actor:     "fleet",
@@ -901,18 +782,10 @@ func (s *LifecycleService) MarkFaulted(ord *orders.Order, robotID string, ref pr
 }
 
 // MarkFaultedRecovered transitions Faulted back to InTransit when the fleet
-// recovers within the grace window.
-//
-// THIS IS NOW THE RECOVERY PATH. It had no callers: the fleet reporting RUNNING
-// mapped to StatusInTransit and went through MarkInTransit, which writes
-// "fleet reported in transit" — the same row a normal transit transition
-// writes, making a recovery indistinguishable from an order that was never in
-// trouble. 706 of 730 faults recover, so that was the common case recording
-// nothing about itself.
-//
-// reason carries the dwell ("Recovered after 18 s"); ref is copied from the
-// faulted row so the recovery says what it recovered FROM, which is the only
-// place that reason survives once the order is moving again.
+// recovers within the grace window, so a recovery is recorded as one rather
+// than as an ordinary transit. reason carries the dwell ("Recovered after
+// 18 s"); ref is copied from the faulted row, so the recovery says what it
+// recovered from.
 func (s *LifecycleService) MarkFaultedRecovered(ord *orders.Order, robotID string, ref protocol.TermRef, reason string, tell protocol.OrderUpdate) error {
 	return s.transition(ord, StatusInTransit, Event{
 		Actor:     "fleet",
@@ -926,16 +799,10 @@ func (s *LifecycleService) MarkFaultedRecovered(ord *orders.Order, robotID strin
 
 // ── Derived status sets (Phase 6) ───────────────────────────────────────
 
-// IsPostDelivery returns true if the bin is at (or past) the destination
-// node. Replaces two inline status checks the engine carried, in its wiring.go
-// and orders.go.
-//
-// Note: a compound parent reaching StatusConfirmed via Reshuffling →
-// Confirmed never went through Delivered. A bin was never assigned to the
-// parent (children carry bin claims), so IsPostDelivery's "bin at
-// destination" semantics don't apply to compound parents in any state.
-// Callers that need to handle compound parents specially should check
-// ParentOrderID != nil first.
+// IsPostDelivery reports whether the bin is at or past the destination node. A
+// compound parent reaching Confirmed from Reshuffling never passed Delivered
+// and holds no bin, so callers that handle compound parents check
+// ParentOrderID first.
 func IsPostDelivery(status protocol.Status) bool {
 	return status == StatusDelivered || status == StatusConfirmed
 }

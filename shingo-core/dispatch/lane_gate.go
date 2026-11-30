@@ -12,78 +12,28 @@ import (
 	"shingocore/store/reservations"
 )
 
-// THE MARK IS THE GATE'S WHOLE CONFIGURATION. A lane is gated if, and only if,
-// it has a point for its robots to dwell at (PropLaneGatePoint on the LANE) —
-// one fact, set by the person who knows the aisle, and the thing they set IS the
-// thing that makes it true.
-//
-// ── THE MARK BUYS TWO THINGS AND THIS COMMENT USED TO NAME ONE ────────────
-//
-// It said the mark "chooses only the WAITING ROOM: park before dispatch, or
-// drive out and dwell at a point", and closed with "Both are safe; the mark
-// chooses which one the waiting happens in." The first half is true. The last
-// sentence is not, and it cost a diagnosis round: it reads as though the two
-// arms differ in comfort, when they differ in WHEN THE DESTINATION IS CHOSEN.
-//
-//	THE WAIT    where a robot stands while Core decides. This is the part the
-//	            mark is named for, and the part that needs a real map point.
-//	THE ORACLE  the dropoff slot chosen AT RELEASE (releaseStoreCandidate):
-//	            since C2c across the whole group, through the one chooser
-//	            (plan.Planner.ChooseDrop), for a group-stamped drop, and in its
-//	            own lane for any other. Reachable from the gated arm only.
-//
-// An UNMARKED lane binds its slot at dispatch and drives. Nothing re-asks. The
-// robot arrives minutes later at a lane that has changed underneath it, and the
-// two outcomes are `dropoff-occupied` and the air bubble — three stores each
-// correctly picking the three deepest free slots, then ARRIVING in whatever
-// order the fleet gives them, whoever lands first sealing the rest in. Neither
-// is a collision, so "both are safe" was true in the narrow sense the paragraph
-// above means it; both are also stale, which is what the old sentence hid.
-//
-// Collision safety genuinely does not live on the mark. The physical questions —
-// is a foreign dig holding this lane, is a robot inside it, is the target
-// reachable — are asked on every lane-entry path unconditionally, and occupancy
-// rows are written unconditionally. That is why an unmarked lane is safe to run
-// and still wrong about where the bin goes.
-//
-// So enablement is per-lane and incremental. A lane goes gated the day a human
-// places its mark, and rollback is clearing it (robots already dwelling complete
-// under the old rules). No marks existed at either plant as of 2026-08-31, which
-// means THE ORACLE HAD NEVER RUN IN PRODUCTION — every lane-bound store at every
-// plant has always used a slot chosen before the drive.
-//
-// (A three-valued `lane_enforcement` group property and a hardcoded
-// `laneShareBasePriority` both stood here and are gone. Neither was ever set or
-// applied at a plant — verified live 2026-08-08, zero rows on both cores — and
-// this branch has never been deployed to one, so neither leaves a note under law
-// 16. The ledger carries them.)
+// The lane gate: a lane is gated when it has a point for its robots to dwell at,
+// its mark, and every lane has one (store/nodes/marks.go). The mark buys the
+// wait (where a robot stands while Core decides) and the oracle (the dropoff
+// slot chosen at release, releaseStoreCandidate). Collision safety does not
+// live on the mark: the physical questions are asked on every lane-entry path
+// and occupancy rows are written unconditionally. docs/lanes.md, "The gate —
+// where an order waits".
 
-// laneGateReservedBy tags the mouth rows the gate writes. It used to say "for
-// forensics" and that is no longer all it is: §R.101 gave the SOURCE hold the
-// dig mode, so this tag is the only thing separating a demand that owns the lane
-// it sources from and a reshuffle that is excavating one. See
-// reservations.IsExcavation.
+// laneGateReservedBy tags the mouth rows the gate writes. A demand's source
+// hold has the dig mode, so this tag is what separates a demand that owns the
+// lane it sources from and a reshuffle excavating one
+// (reservations.IsExcavation).
 const laneGateReservedBy = reservations.BySourceLock
 
 // laneWaitPoints returns every point this lane's robots may dwell at, and
-// whether they came from the lane's own legacy key.
-//
-// ── THE ORDER OF RESOLUTION IS THE MIGRATION ──────────────────────────────
-//
-//  1. the LANE's own `lane_gate_point`, if set. Legacy, logged as such, and
-//     scheduled for deletion — an override is a set-of-one, which silently
-//     disables the group's benefit for that lane and makes a part-migrated rig
-//     the worst possible regression fixture.
-//  2. otherwise the GROUP's `group_wait_points`.
-//  3. otherwise none: an unmarked lane, which the store refuses to hold
-//     (store/nodes/marks.go); gateTargetForLane reports it as the breach.
-//
-// It reads and never refuses. A duplicate point across two groups is a real
-// configuration error and it is caught at the two doors where a person is
-// writing it — the seeder and the UI save — plus reported by the startup census.
-// It is NOT caught here, deliberately: this runs on the dispatch hot path, and a
-// config check that refuses here would strand every robot already standing at
-// that point rather than the person who typed it.
+// whether they came from the lane's own legacy key: the lane's lane_gate_point
+// if set (a set of one, logged as legacy), otherwise the group's
+// group_wait_points, otherwise none (an unmarked lane, which the store refuses
+// and gateTargetForLane reports). It reads and never refuses: a duplicate
+// point is caught where a person writes it (the seeder, the UI save) and by
+// the startup census, not on the dispatch hot path, where refusing would
+// strand every robot standing at that point.
 func (d *Dispatcher) laneWaitPoints(lane *nodes.Node) ([]string, bool) {
 	if lane == nil {
 		return nil, false
@@ -97,53 +47,22 @@ func (d *Dispatcher) laneWaitPoints(lane *nodes.Node) ([]string, bool) {
 	return ParseWaitPoints(d.db.GetNodeProperty(*lane.ParentID, PropGroupWaitPoints)), false
 }
 
-// laneHold is a (lane, mode) an order must hold to work that lane: THE FULL LANE
-// LOCK on the lane it picks from, inbound when it drops into one.
-//
-// ── THE SOURCE HOLD IS A LOCK, NOT A DOORWAY (§R.101) ─────────────────────
-//
-// The source used to be ModeOutbound, which shares: two orders both picking from
-// one lane were admitted together. §R.101 generalizes arm 2's dig rule to every
-// order — "a demand that resolves onto a bin owns that lane until the bin leaves
-// by its mover" — so the source hold is ModeDig, which excludes everyone.
-//
-// One law for lanes, and it buys a whole class of churn back. The shape it makes
-// unconstructible is just-moved-then-dug: a store places a bin in front of a
-// target another demand has already resolved onto, and a dig is then paid for to
-// un-place it. Under the lock the store is refused the lane and picks another,
-// before a drive is burned rather than after.
-//
-// THE DESTINATION IS UNCHANGED, deliberately. Destination-lane locking is not
-// ruled and belongs to the destination-owner batch; a dig's destination keeps the
-// dwell's late choice. Only the SOURCE side is the demand's to own.
-//
-// The serialization this adds is not new waiting. A lane is single-file, so two
-// orders picking from it were always going to take turns — the lock moves the
-// turn-taking from the mouth to the resolve, which is cheaper by exactly one
-// drive. §R.101 examined that cost and accepted it.
+// laneHold is a (lane, mode) an order must hold to work that lane: the full
+// lane lock (ModeDig) on the lane it picks from. A demand that resolves onto a
+// bin owns that lane until the bin leaves by its mover, so a store is refused
+// the lane before it places a bin in front of that target, rather than a dig
+// being paid for afterwards. The destination takes no hold: the gate's tail
+// append and its occupancy row serialize entry.
 type laneHold struct {
 	laneID int64
 	mode   reservations.Mode
 }
 
-// resolveOrderLaneHolds computes the mouth hold a plain order takes at dispatch:
-// the full lane lock on the lane it picks from (§R.101, see laneHold). A source
-// that is not a direct lane slot (LaneOf == nil) contributes no hold.
-//
-// ── THE SOURCE ONLY ───────────────────────────────────────────────────────
-//
-// There used to be a destination arm, an INBOUND hold on the lane the order drops
-// into. Every lane has a mark now (store/nodes/marks.go), so a plain order bound
-// for a lane stops at the mark with its slot not chosen yet, and the gate's tail
-// append is the moment it goes in: an inbound row taken here would reserve a
-// mouth for a destination the order has not committed to, and the occupancy row
-// at the append is what serialises the corridor. The arm skipped every lane and
-// is gone, and with it the same-lane dedupe it needed (one owner picking from and
-// dropping into one lane holds the one dig row).
-//
-// THE SOURCE HOLD IS UNTOUCHED AND MUST BE. A demand that resolves onto a bin owns
-// that lane until the bin leaves by its mover; the bin is chosen and in that lane,
-// and no gate changes which lane it is in.
+// resolveOrderLaneHolds computes the mouth hold a plain order takes at
+// dispatch: the full lane lock on the lane it picks from (see laneHold). A
+// source that is not a direct lane slot (LaneOf == nil) contributes no hold.
+// There is no destination hold: every lane has a mark, so a plain order bound
+// for a lane stops at the mark with its slot not chosen yet.
 func (d *Dispatcher) resolveOrderLaneHolds(sourceNode *nodes.Node) ([]laneHold, error) {
 	if sourceNode == nil {
 		return nil, nil
@@ -158,31 +77,13 @@ func (d *Dispatcher) resolveOrderLaneHolds(sourceNode *nodes.Node) ([]laneHold, 
 	return []laneHold{{laneID: lane.ID, mode: reservations.ModeDig}}, nil
 }
 
-// LaneRevisitError is the TRIPWIRE on a plan shape nothing builds: a pickup in
-// lane L, a LATER dropoff back into L, and a final destination outside L.
-//
-// ── WHY IT IS A REFUSAL AND NOT A HOLD ────────────────────────────────────
-//
-// A lane is held for one visit: the plan walk used to take a lane named twice as
-// one mouth row, and the gate's occupancy row now spans one entry, on the rule
-// that an order picking from and dropping into a lane "owns it for the whole
-// visit". That rule is honest for the two
-// shapes the plant actually emits — an in-lane MOVE (which finishes in the lane,
-// so the visit and the order end together) and a RELAY (whose bin stands parked
-// IN the lane between visits, claimed, where the lane's own state carries it).
-//
-// It is not honest for this one. The robot picks, LEAVES the lane entirely, and
-// comes back later — so a single row spans a departure, and the only truthful
-// lifetimes for it are both wrong: release at the lift and the corridor is open
-// when the robot drives back down it; hold to terminalization and the corridor is
-// shut through unrelated transport, which is the leak this whole seam was opened
-// to close.
-//
-// Reading the remaining ROUTE to tell those apart was tried and removed: the read
-// was wrong in both its regimes, and five reviewers plus the owner could not name
-// a door that emits the shape. So the shape is refused instead — loudly, by name,
-// at plan time. If a future door ever starts building one, this says so the first
-// time rather than mis-holding a corridor quietly and forever.
+// LaneRevisitError is the tripwire on a plan shape nothing builds: a pickup in
+// lane L, a later dropoff back into L, and a final destination outside L. A
+// lane is held for one visit; that is honest for an in-lane move (it finishes
+// in the lane) and a relay (its bin stands parked in the lane between visits),
+// but not for a robot that leaves the lane and comes back, where every
+// lifetime for the hold is wrong. So the shape is refused, by name, at plan
+// time, the first time a door builds it.
 type LaneRevisitError struct {
 	Lane        string // the lane the plan picks from and later returns to
 	PickupNode  string // the step it picks at
@@ -198,22 +99,11 @@ func (e *LaneRevisitError) Error() string {
 }
 
 // refuseLaneRevisit is the tripwire's walk over a coordinated plan (see
-// LaneRevisitError). It returns nil for every plan a door builds.
-//
-// ── IT USED TO BE resolvePlanLaneHolds, AND THE HOLDS ARE GONE ────────────
-//
-// This walk also took the plan's mouth holds: the full lock on every pickup's
-// lane, inbound on every dropoff's (§R.101 applied to complex orders). A
-// coordinated create bound for a marked lane stops at the mark and its entry is
-// the gate's tail append, so the walk skipped every marked lane; every lane has
-// a mark now (store/nodes/marks.go), so it took nothing, and the holds are gone.
-// What keeps a bin from being put in front of a complex order's target is the
-// burial guard on slot choice and the gate serialising entries by occupancy.
-//
-// The tripwire stays: a plan that picks from a lane, leaves, and comes back is
-// malformed whoever holds what, and a mark does not switch it off.
-//
-// reads is the attempt's read of its plan (attemptNodes), or nil for the store.
+// LaneRevisitError). It returns nil for every plan a door builds. It takes no
+// holds: a coordinated create bound for a lane stops at its mark, and what
+// keeps a bin from being put in front of the order's target is the burial
+// guard on slot choice. reads is the attempt's read of its plan (attemptNodes),
+// or nil for the store.
 func (d *Dispatcher) refuseLaneRevisit(steps []resolvedStep, reads nodeReads) error {
 	if reads == nil {
 		reads = d.db
@@ -270,17 +160,10 @@ func (d *Dispatcher) refuseLaneRevisit(steps []resolvedStep, reads nodeReads) er
 		}
 	}
 
-	// ── AND NOW THE TRIPWIRE CAN ANSWER ───────────────────────────────────
-	//
-	// A revisit is only the ghost when the plan LEAVES the lane for good: if it
-	// finishes there, the visit and the order end together, the single row is
-	// honest for the whole of it, and holderStillOwesTheLane's DeliveryNode arm
-	// releases it at the drop. That is the in-lane move, and it is ordinary.
-	//
-	// FAIL OPEN ON AN UNRESOLVED ENDING. If the last actionable step's node did
-	// not resolve, "where does this plan finish" has no answer, and a tripwire is
-	// the wrong thing to fire on a question it cannot ask. Admission owns an
-	// unresolvable node and has already run.
+	// A revisit is malformed only when the plan leaves the lane for good; one
+	// that finishes there is an in-lane move. Fail open on an unresolved
+	// ending: the tripwire cannot ask where the plan finishes, and admission
+	// owns an unresolvable node.
 	if revisit != nil && finalResolved && finalLane != revisitLane {
 		revisit.FinalNode = finalNode
 		return revisit
@@ -289,22 +172,9 @@ func (d *Dispatcher) refuseLaneRevisit(steps []resolvedStep, reads nodeReads) er
 }
 
 // laneAdmission is one acquireOrderLanes decision, carrying the cause the park
-// needs.
-//
-// ── THE REFUSAL AND ITS LABEL ARE ONE READ ────────────────────────────────
-//
-// Both callers used to refuse here and then call causeForLaneHolds separately,
-// which re-queries ActiveMouthRows for every lane the order wanted. That is a
-// SECOND read of the same state, taken after the first one had already decided —
-// and lane mouths are exactly the state that moves between two reads, because
-// the thing that refuses this order is another order finishing with the lane.
-// The two answers disagreeing is invisible at a park: the row would carry a
-// cause describing a hold that had already cleared, and the operator would be
-// sent to a lane nobody is in.
-//
-// One refusal, one classification, one value. Same shape as the swap gate's
-// verdict and the storage-dropoff verdict: the arm that made the decision is the
-// only thing that can name it.
+// needs. The refusal and its label come from one read: a second read after the
+// decision could describe a hold that has since cleared, because the thing
+// refusing this order is another order finishing with the lane.
 type laneAdmission struct {
 	admitted bool
 	cause    QueueCause // zero when admitted
@@ -313,18 +183,11 @@ type laneAdmission struct {
 
 // acquireOrderLanes takes every hold the order needs, all-or-nothing across
 // modes, and on a refusal names the cause the caller parks under. A non-nil
-// verdict.err is a transient DB failure; the caller requeues the order in
-// sourcing under WAITING_FOR_SLOT, per Rule 1. With no holds (the common,
-// unconfigured case) it admits immediately.
-//
-// AcquireLanes is per-mode all-or-nothing; an order picking from one lane and
-// dropping into another needs one call per mode, so a conflict on the second
-// mode rolls back the first via the order-scoped ReleaseLanesByOwner. All rows
-// are owned by the order, so that release reclaims exactly this gate's takes.
-//
-// THE CLASSIFICATION IS TAKEN AFTER THE ROLLBACK, which is where it always
-// happened — the callers ran it later still. Classifying before would read this
-// order's own rows as competing traffic and label its wait after itself.
+// err is a transient DB failure; the caller parks the order under
+// WAITING_FOR_SLOT. With no holds it admits at once. A conflict on a later
+// mode rolls back the earlier ones (ReleaseLanesByOwner, order-scoped). The
+// cause is classified after the rollback, so this order's own rows do not read
+// as competing traffic.
 func (d *Dispatcher) acquireOrderLanes(orderID int64, holds []laneHold) laneAdmission {
 	if len(holds) == 0 {
 		return laneAdmission{admitted: true}
@@ -333,49 +196,18 @@ func (d *Dispatcher) acquireOrderLanes(orderID int64, holds []laneHold) laneAdmi
 	for _, h := range holds {
 		byMode[h.mode] = append(byMode[h.mode], h.laneID)
 	}
-	// ── THE ACQUIRE IS TAKEN FOR THE ORDER ITSELF (§R.101) ────────────────
-	//
-	// Anyone would be wrong now that the source hold is ModeDig. A demand that
-	// re-enters — parked on a destination and retried next tick, or resuming out
-	// of its own excavation — already holds this lane, and an owner-blind acquire
-	// would have it refuse its own lock. Asking on its own behalf makes the
-	// re-entry idempotent (its row is its own) and lets a weaker row it already
-	// holds upgrade rather than collide, which is admitMouth's `admitUpgrade` arm
-	// and exactly the plain re-parented shape.
-	//
-	// laneOwnerFor, not the raw id: a compound leg's holds belong to its parent,
-	// so a leg working inside the lane its own demand locked must not be refused
-	// by it. That routing already exists for every other lane question.
+	// The acquire is taken for the order itself: a demand that re-enters
+	// already holds this lane in ModeDig and must not refuse its own lock, and
+	// a weaker row it holds upgrades (admitMouth's admitUpgrade). laneOwnerFor,
+	// so a compound leg asks as its parent.
 	owner, _ := d.laneOwnerFor(orderID)
 	asker := reservations.AskerFor(orderID, owner)
 	for mode, lanes := range byMode {
-		// ── THE MARK EXEMPTION APPLIES HERE TOO, AND IT USED NOT TO ───────
-		//
-		// This site passed nil, on the reasoning that §R.101 made an ordinary
-		// demand's SOURCE hold ModeDig so the mode alone does not make it an
-		// excavation, and that the exemption was a statement about excavations.
-		// That was right about the vocabulary and wrong about the physics, and a
-		// whole sim run paid for the distinction.
-		//
-		// GATED SIM, 2026-08-31, ~4,158 orders in. Order 22 gate-staged at
-		// Lane_08's mark holding that lane's inbound row. Order 23, a RETRIEVE,
-		// wanted the bin one slot deeper; its §R.101 source hold takes Lane_08 in
-		// ModeDig and was refused here — `lane-held-traffic`. Order 22's own
-		// re-bind was then refused BECAUSE order 23 was coming for that bin:
-		// storing at the mouth would seal it in. Each was the other's only
-		// releaser and the plant stopped.
-		//
-		// That is the order-22 deadlock with the requester's costume changed. The
-		// arm protects the CORRIDOR, and a corridor does not care whether the
-		// robot asking for it is an excavation compound or a plain retrieve — only
-		// that it is coming in, and that the holder is standing outside. So every
-		// ModeDig acquire gets the exemption, and the set's own membership rule is
-		// untouched: staged at this lane's GROUP's wait points.
-		//
-		// Computed only for the dig-mode lanes, because that is the only mode
-		// admitMouth consults it for, and it costs a scan of the live gate
-		// candidates. Resolved per lane, since a coordinated plan's lanes can
-		// belong to different groups (reservations.StagedOutsideByLane).
+		// The mark exemption applies to every ModeDig acquire: a holder
+		// standing at this lane's group's wait points does not refuse it, since
+		// the corridor does not care whether the asker is an excavation or a
+		// plain retrieve. Computed for the dig-mode lanes only, per lane.
+		// PIN: TestDigMarkExemption_SourceLockRetrieveIsAdmittedPastAMarkHolder
 		var staged reservations.StagedOutsideByLane
 		if mode == reservations.ModeDig {
 			staged = stagedAtMarkByLane(d.db, lanes...)
@@ -397,31 +229,21 @@ func (d *Dispatcher) acquireOrderLanes(orderID int64, holds []laneHold) laneAdmi
 	return laneAdmission{admitted: true}
 }
 
-// releaseOrderLaneFor releases the order's mouth hold on the lane that contains
-// node, if any — the early per-block handoff (§4): an outbound hold drops when
-// the bin leaves the lane, an inbound hold drops when the bin lands. Owner-scoped
-// and a no-op when no row exists, so it is byte-identical when the gate is off.
-//
-// A DIG CLAIM IS EXEMPT. This is a per-VISIT release and a dig's hold is
-// per-RESHUFFLE: it has to outlive several legs, and the first leg's pickup is
-// not the end of anything. Because laneOwnerFor routes a child's block progress
-// to the compound parent, this used to arrive owned by the parent, match the
-// parent's dig row, and delete it at leg one — leaving every later leg of the
-// reshuffle with no durable claim on the lane at all.
-//
-// The exemption lives in ReleaseLaneHandoff's SQL rather than here, so there is
-// no window between reading the mode and deleting the row. Everything else about
-// the handoff is unchanged, which is the point: it is right for plain orders and
-// was wrong only for digs.
 // laneRefusal names a mouth refusal: its cause and the lane to show. It is read
-// ONCE, at the refusal, after this order's half-taken rows are gone — by
-// acquireOrderLanes after its release, and by the hand (acquireHand) after its
-// rollback — so it describes the lane as it stands without this order in it. No
-// caller that already holds the answer reads it again.
+// once, at the refusal, after this order's half-taken rows are gone (by
+// acquireOrderLanes after its release, by acquireHand after its rollback), so
+// it describes the lane without this order in it.
 func (d *Dispatcher) laneRefusal(orderID int64, holds []laneHold) (QueueCause, string) {
 	return d.causeForLaneHolds(orderID, holds), d.laneDisplayName(holds)
 }
 
+// releaseOrderLaneFor releases the order's mouth hold on the lane that contains
+// node, if any: the early per-block handoff (an outbound hold drops when the bin
+// leaves the lane, an inbound hold when the bin lands). Owner-scoped, and a
+// no-op when no row exists. A dig claim is exempt (in ReleaseLaneHandoff's SQL,
+// so there is no window between reading the mode and deleting the row): a
+// dig's hold outlives several legs, and laneOwnerFor routes a leg's block
+// progress to the parent that holds it.
 func (d *Dispatcher) releaseOrderLaneFor(orderID int64, node *nodes.Node) error {
 	if node == nil {
 		return nil
@@ -436,37 +258,13 @@ func (d *Dispatcher) releaseOrderLaneFor(orderID int64, node *nodes.Node) error 
 	return reservations.ReleaseLaneHandoff(d.db.DB, orderID, lane.ID)
 }
 
-// TakeLaneOccupancy records that an order is INSIDE the lanes it was just
-// dispatched into — Hold B, the second of the two lane holds.
-//
-// Called at dispatch rather than on any robot signal, and that is the design
-// rather than a shortcut. Core cannot observe a robot entering a lane: every
-// available signal is lagging, the earliest being a block completing AT a slot,
-// which is already inside. It does not need to. Nothing enters a lane that Core
-// did not send there, so Core's own dispatch decision IS the entry moment, and
-// it is knowable exactly when it becomes true.
-//
-// Both endpoints are considered: a dig leg picks OUT of one lane and may place
-// INTO another, and the robot is inside each while it is there. A node that is
-// not a lane slot contributes nothing.
-//
-// NO LONGER ADVISORY. Step 6 removed the sibling-in-flight guard, and from that
-// moment this row is the ONLY thing keeping two legs of one reshuffle out of one
-// lane: admission reads it and holds the child. The doc that used to
-// stand here — "it records; it does not arbitrate", true while the compound
-// scheduler dispatched one child at a time — described a world that ended with
-// that guard.
-//
-// So the error is returned rather than logged. The read side fails CLOSED (an
-// unreadable lane is a busy lane, compound.go); a write side that logged and
-// carried on meant a lane whose occupancy could not be RECORDED read as empty to
-// the next leg — the same collision, arrived at from the other direction.
-//
-// Returns on the FIRST failure, deliberately leaving any rows already taken in
-// place. A partial take is over-restrictive, never under: the extra row makes a
-// lane look busier than it is, which costs a wait. Rolling it back would be the
-// unsafe direction, and the caller holds the child rather than dispatching, so
-// nothing is inside the lanes this reported.
+// TakeLaneOccupancy records that an order is inside the lanes it was just
+// dispatched into: Hold B. Core's own dispatch decision is the entry moment,
+// since nothing enters a lane Core did not send there. Both endpoints count (a
+// dig leg picks out of one lane and may place into another); a node that is
+// not a lane slot contributes nothing. The row arbitrates (admission reads
+// it), so the error is returned, on the first failure, leaving rows already
+// taken: a partial take is over-restrictive, never under.
 func (d *Dispatcher) TakeLaneOccupancy(orderID int64, nodes ...*nodes.Node) error {
 	for _, laneID := range d.lanesFor(nodes...) {
 		if _, err := reservations.AcquireOccupancy(d.db.DB, orderID, laneID); err != nil {
@@ -476,19 +274,11 @@ func (d *Dispatcher) TakeLaneOccupancy(orderID int64, nodes ...*nodes.Node) erro
 	return nil
 }
 
-// takeLaneOccupancyByID is TakeLaneOccupancy for a caller that already knows the
-// lane rather than a node in it — the gated append, whose lane comes off the
-// wait step it is releasing (WaitLane) instead of off an endpoint column.
-//
-// Same semantics as the node-taking form: idempotent per (order, lane), and the
-// error is RETURNED rather than logged, because a presence that could not be
-// recorded reads as an empty lane to the next entrant.
-//
-// It carries the take's own report out (AcquireOccupancy's first return):
-// took=true means THIS call inserted the row, took=false means the row was
-// already there — a dweller's release re-taking the source-lane row its own
-// dispatch took. The append's failure rollback gives back only what it took,
-// so the two outcomes have to be distinguishable at the release site.
+// takeLaneOccupancyByID is TakeLaneOccupancy for a caller that already knows
+// the lane: the gated append, whose lane comes off the wait step (WaitLane).
+// Idempotent per (order, lane), the error returned. took reports whether this
+// call inserted the row or found it there (a dweller's release re-taking its
+// own source-lane row), so the append's rollback gives back only what it took.
 func (d *Dispatcher) takeLaneOccupancyByID(orderID, laneID int64) (took bool, err error) {
 	if laneID == 0 {
 		return false, nil // not a lane-owned wait — nothing to record
@@ -500,47 +290,12 @@ func (d *Dispatcher) takeLaneOccupancyByID(orderID, laneID int64) (took bool, er
 	return took, nil
 }
 
-// ReleaseLaneOccupancy records that an order is out of every lane it occupied.
-//
-// Fired on DROPOFF completion. It is NO LONGER THE ONLY RELEASE, and the reason
-// it used to be is now on file as wrong.
-//
-// ── WHAT THIS DOC USED TO ARGUE, AND WHY IT NO LONGER DOES ───────────────
-//
-// It said: "Fired on DROPOFF completion, not on pickup. After a pickup the robot
-// is holding the bin and still physically in the lane; it is out once it has
-// placed at the destination. Releasing at pickup would declare the lane free
-// with a robot still standing in it, which is the whole failure this hold exists
-// to prevent."
-//
-// That is true of ONE shape — a leg that picks and places inside the same lane —
-// and it was applied to all of them. For every other shape the robot picks,
-// drives out, and the row outlives its presence: five robots were refused at the
-// mouth of an EMPTY lane on the lane-stress rig, 2026-08-10, by an order that had
-// gone, with the holder itself queued behind its own stale row. So occupancy also
-// releases on the exit now (HandleTransitForLaneGate), on the same
-// EventBinEnteredTransit the mouth hold has used since §4.
-//
-// The argument above is kept verbatim rather than deleted because it is the case
-// AGAINST what is there now, and it survives in one shape. It is preserved the
-// same way in the test that pinned it —
-// TestLaneOccupancy_EndsWhenTheRobotLeavesTheLane — which also carries the owner
-// ruling, the window the early release opens, and the standing instruction: if
-// two robots are ever seen in one lane, build the exit marker. Do not move the
-// release back here. That reinstates the five-robot jam.
-//
-// THIS RELEASE STILL EARNS ITS PLACE. It is the right release for the drop end:
-// an order that PLACES into a lane never hits the pickup path for it, and a
-// store's only visit ends here.
-//
-// It releases ALL of the order's occupancy rather than the drop node's lane,
-// because a dig leg's two endpoints are usually different lanes: it is the
-// SOURCE lane the robot has finally left by placing elsewhere. "This leg has
-// placed its bin and is out" is a statement about the leg, not about one node.
-//
-// Terminalization needs no separate arm: TerminalizeOrder's ReleaseByOrder is
-// order-keyed and kind-agnostic, so a child that fails or is cancelled drops its
-// occupancy in the same transaction that ends it.
+// ReleaseLaneOccupancy records that an order is out of every lane it occupied,
+// on dropoff completion: the drop end's release, since an order that places
+// into a lane never takes the pickup path. It releases all the order's rows
+// (a dig leg has left its source lane by placing elsewhere). The exit release
+// is HandleTransitForLaneGate's; terminalization is ReleaseByOrder's.
+// PIN: TestLaneOccupancy_EndsWhenTheRobotLeavesTheLane
 func (d *Dispatcher) ReleaseLaneOccupancy(orderID int64) {
 	if err := reservations.ReleaseAllOccupancy(d.db.DB, orderID); err != nil {
 		log.Printf("lanegate: release occupancy for order %d: %v", orderID, err)
@@ -579,52 +334,16 @@ type laneHoldRead struct {
 }
 
 // classifyLaneHoldCause turns those reads into the engineer-facing cause.
+// Pure, so the failed-read arm can be handed a failure directly. Precedence:
 //
-// Pure, and split out from the gathering for one reason: the interesting arm is
-// the one where a read FAILED, and there is no way to make a SELECT fail for one
-// lane in a shared test database without breaking every other test using the
-// table. A pure classifier can be handed the failure directly. (The gathering
-// half is a loop and a call; the decision is what had the bug.)
-//
-// Precedence is deliberate and is the fix. It used to read:
-//
-//	a readable dig anywhere  -> lane-held-dig        (definite, and it wins)
-//	otherwise any failed read -> lane-held-unreadable (we cannot rule a dig out)
+//	a readable excavation     -> lane-held-dig        (definite, and it wins)
+//	otherwise any failed read -> lane-held-unreadable (one cannot be ruled out)
+//	otherwise a source lock   -> lane-held-source     (definite)
 //	otherwise                 -> lane-held-traffic    (definite)
 //
-// and it now reads:
-//
-//	a readable EXCAVATION     -> lane-held-dig        (definite, and it wins)
-//	otherwise any failed read -> lane-held-unreadable (we cannot rule one out)
-//	otherwise a source lock   -> lane-held-source     (definite, §R.101)
-//	otherwise                 -> lane-held-traffic    (definite)
-//
-// ── WHY THE MIDDLE ROW HAD TO BE ADDED (§R.101) ───────────────────────────
-//
-// The old table had "a dig" meaning mode='dig', which was the same thing as an
-// excavation until §R.101 gave every demand's SOURCE hold that mode. After it,
-// every ordinary retrieve holding the lane it sources from was reported as a
-// dig — and the paragraph below about a dig stall and a traffic stall being
-// investigated differently is exactly why that matters: the engineer goes
-// looking for a reshuffle that was never planned. It also made lane-held-traffic
-// nearly unreachable, since a source lock outranked it on every lane a demand
-// had resolved onto.
-//
-// The kind comes off reserved_by (reservations.IsExcavation), a fact every
-// writer already stamped and nothing read.
-//
-// It used to `continue` past a failed read and fall through to traffic, so a
-// dig-held lane whose row could not be read was filed as ordinary traffic
-// contention. Nothing was unsafe — admission had already refused, and this only
-// labels that refusal — but the label is what an engineer reads when a lane
-// stalls, and a dig stall and a traffic stall are investigated differently. It
-// is the §17.5/§17.8 family: not an alarm that fails to fire, an alarm that
-// fires with the wrong name on it, which costs the next reader more than silence
-// would.
-//
-// A definite dig still wins over an unreadable sibling lane, because a dig
-// SEEN is a stronger fact than a lane not seen; reporting unreadable there
-// would hide an answer we actually have.
+// The kind comes off reserved_by (reservations.IsExcavation). It only labels a
+// refusal admission already made, but a dig stall and a traffic stall are
+// investigated differently.
 func classifyLaneHoldCause(orderID int64, reads []laneHoldRead) QueueCause {
 	unreadable := false
 	sourceLocked := false
@@ -640,10 +359,9 @@ func classifyLaneHoldCause(orderID int64, reads []laneHoldRead) QueueCause {
 			if reservations.IsExcavation(row.ReservedBy) {
 				return CauseLaneHeldDig
 			}
-			// A dig-mode row that is not an excavation is §R.101's source lock.
-			// Recorded rather than returned: an excavation on a LATER lane is the
-			// stronger fact and must still win, the same way it wins over an
-			// unreadable sibling.
+			// A dig-mode row that is not an excavation is a source lock.
+			// Recorded rather than returned: an excavation on a later lane is
+			// the stronger fact and still wins.
 			sourceLocked = true
 		}
 	}
@@ -657,7 +375,7 @@ func classifyLaneHoldCause(orderID int64, reads []laneHoldRead) QueueCause {
 }
 
 // causeForLaneHolds classifies a lane conflict for the engineer-facing queue
-// cause (§6). The operator sees the same "Waiting for a slot at ‹lane›" in every
+// cause. The operator sees the same "Waiting for a slot at ‹lane›" in every
 // case; this is the tag underneath it.
 func (d *Dispatcher) causeForLaneHolds(orderID int64, holds []laneHold) QueueCause {
 	reads := make([]laneHoldRead, 0, len(holds))
@@ -672,63 +390,16 @@ func (d *Dispatcher) causeForLaneHolds(orderID int64, holds []laneHold) QueueCau
 	return classifyLaneHoldCause(orderID, reads)
 }
 
-// ownsDig reports whether an order may pass a dig hold on a lane: it either IS
-// the dig owner, or it is a leg of that dig.
-//
-// THE ONE DIG EXEMPTION. It absorbed isOwnDigLeg, which was the same predicate
-// minus the owner arm and which admission and the retrieve classifier used
-// while this one served the plain entry path. Two answers to one question is
-// what the convergence ended; this is the answer that survived, because the
-// arm it has and the other lacked is load-bearing and the arm it lacks is not
-// reachable.
-//
-// ── THE OWNER ARM, WHICH isOwnDigLeg COULD NOT EXPRESS ────────────────────
-//
-// laneOwnerFor returns the order itself when it has no parent, and isOwnDigLeg
-// required owner != order.ID, so a dig's own OWNER failed it. On the entry path
-// that case is routine rather than exotic: in expose mode the lane lock is
-// transferred to the complex parent (compound.go), and ResumeCompound puts that
-// parent back through the scanner to re-resolve its own pickup — so the order
-// asking is the dig owner, entering the lane its own dig holds, and that pickup
-// is what releases the lock. Refusing it would not be a wait, it would be a
-// wedge. Pinned by TestAcquireLanesForOrder_OwnDigAdmitsTheDigOwner.
-//
-// ── WHAT isOwnDigLeg's NARROWING PROTECTED, AND WHY LOSING IT IS SAFE ─────
-//
-// Carried forward verbatim from its doc, because it is a real future hazard
-// rather than a historical note. The narrowing to CHILDREN existed so that a
-// GATE-STAGED digger could not be released into the lane its own dig is still
-// working: laneOwnerFor would return its own id, match, and open the gate.
-//
-// It cannot happen today, and not by luck — both planners divert a buried
-// retrieve to Reshuffling before it ever reaches the fleet
-// (complex_reshuffle.go planBuriedReshuffleAtIntake / handleComplexBuriedOnReplay,
-// planning_service.go planBuriedReshuffle), so the digger carries no vendor
-// order and is never gate-staged. GIVE THE DIGGER A PRE-POSITION AND THIS IS
-// THE LINE TO REVISIT: the exemption would then need to be claim-scoped, or the
-// release path would need the narrowing back on its own terms.
-//
-// The other line that makes this wrong if it moves is unchanged:
-// reservations.AcquireLanes' dig rule. If it ever admits two claims on one
-// lane, "the dig" stops being singular and parent identity stops identifying
-// it. A lane carries exactly one dig claim because admitMouth refuses a second
-// outright.
-//
-// Order-id only, deliberately: laneOwnerFor already answers the parent question,
-// so nothing here needs the order struct and the common path costs no extra read.
-//
-// ── IT IS NOW A CALLER, NOT A SIBLING ─────────────────────────────────────
-//
-// The two comparisons below used to be written out here, and that made this
-// one of three places answering "does a dig hold exclude this order" — the
-// other two being store.ListChildNodesUnlocked (which exempted nobody) and
-// dig planning (which did not ask). They disagreed, and the disagreement
-// arrested the ring: see store/reservations/dig_exclusion.go.
-//
-// The self arm is no longer special-cased ahead of the parent read. It saved
-// one GetOrder on a path that has just done a reservations round trip for
-// DigOwner, and buying that back would mean writing half the predicate out
-// again right underneath a comment saying not to.
+// ownsDig reports whether an order may pass a dig hold on a lane: it is the
+// dig's owner or a leg of that dig (digAsker routes a leg to its parent). The
+// owner arm admits a dig owner re-entering the lane its own dig holds; refusing
+// it would be a wedge.
+// PIN: TestAcquireLanesForOrder_OwnDigAdmitsTheDigOwner
+// A gate-staged digger would be released into its own dig by the owner arm;
+// that is unreachable while both planners divert a buried retrieve to
+// reshuffling before it reaches the fleet. Should a digger ever be given a
+// pre-position, the exemption needs scoping. One spelling across admission and
+// sourcing: store/reservations/dig_exclusion.go.
 func (d *Dispatcher) ownsDig(orderID, digOwner int64) bool {
 	return !d.digAsker(orderID).ExcludedBy(digOwner)
 }
@@ -767,63 +438,12 @@ func digAskerFor(o *orders.Order) reservations.DigAsker {
 	return reservations.AskerFor(o.ID, owner)
 }
 
-// digRefusalFor WAS HERE AND IS NOW admission (admission.go).
-//
-// It answered the DIG question for an order about to work a set of nodes,
-// REGARDLESS OF ENFORCEMENT MODE — the correction that closed the floor defect
-// where a plain retrieve walked into a corridor another reshuffle owned. That
-// correction is intact; only its implementation moved.
-//
-// It went because it was a second spelling of admission's first arm, and the
-// two had drifted: this one exempted the dig's own OWNER (ownsDig) and
-// admission's did not (isOwnDigLeg). One question with two answers is the thing
-// the convergence exists to end. The surviving answer is ownsDig's — see the
-// note on that function for which arm is load-bearing and why.
-//
-// AcquireLanesForOrder now asks the same question through the same function,
-// declaring skipsForPlainEntry: the dig only, which is exactly what this asked.
-
-// AcquireLanesForOrder takes the mouth holds a plain order needs before it
-// dispatches — outbound on its source lane, inbound on its destination lane, for
-// lanes whose group is configured for mouth enforcement. The scanner calls it
-// just before the fleet commit; on a conflict it returns admitted=false plus the
-// operator cause and the contended lane's name, and the scanner parks the order
-// in sourcing under WAITING_FOR_SLOT holding its soft reservations (Rule 1).
-//
-// admitted=true with empty cause/lane means there was nothing to gate (no
-// mouth-enforced lane on the order's path), so an unconfigured plant is a no-op
-// and behavior is byte-identical. A non-nil error is a transient DB failure.
-//
-// IT DELEGATES THE PHYSICAL QUESTIONS AND KEEPS THE MOUTH. That split is the
-// whole of its relationship with admission, and each half has its own reason.
-//
-// The physical questions — dig exclusion, presence, reachability — are ordinary
-// reads with no transaction to hold, so they go through admit() like every other
-// entry path. Answering them here in a second spelling is exactly what the
-// convergence ended; digRefusalFor above is the tombstone of the last one, and
-// the drift it had accumulated is why one function now owns the answer.
-//
-// The MOUTH stays, because admitMouth is not a decision this site could lift
-// out. It runs under pg_advisory_xact_lock inside the acquire's own transaction
-// (mouth.go), so moving it would either drop the lock or hold the transaction
-// open across a decision made outside it. It is the acquisition, not a judgement
-// about one — which is why admission.go's boundary map files it under IS NOT A
-// DECISION AT ALL rather than under a missing delegate.
-//
-// So this site is both a caller of admission and the place the acquire happens,
-// in that order, and that is not a cycle: admit() runs before the acquire and
-// admission never calls back into here.
-//
-// The audit of where a plain order gets each admission question answered is
-// beside that boundary map. It has one empty cell — reachability for a held-bin
-// order — declared as skipsForPlainEntry rather than left to be inferred from
-// missing code, and the caller says which of the two it is via EntryKind.
-// AdmitLanesForOrder is AcquireLanesForOrder's physical question with NO row
-// written: admission's verdict (a dig excludes everything, a buried target, an
-// occupied corridor) for this order on this path. The plain dispatch door asks it
-// before building the order's hand, and the hand takes the mouth rows in the same
-// transaction as the slot, the bins and the status (DispatchHand) — so a mouth
-// refusal is a hand refusal, and no mouth row is ever held by a waiting order.
+// AdmitLanesForOrder is AcquireLanesForOrder's physical question with no row
+// written: admission's verdict for this order on this path, with the caller's
+// skip set (skipsForEntry). The plain dispatch door asks it before building
+// the order's hand, and the hand takes the mouth rows in one transaction with
+// the slot, the bins and the status (DispatchHand), so no mouth row is held by
+// a waiting order.
 func (d *Dispatcher) AdmitLanesForOrder(order *orders.Order, sourceNode, destNode *nodes.Node, kind EntryKind) (admitted bool, cause QueueCause, laneName string, err error) {
 	if order == nil {
 		return false, "", "", fmt.Errorf("lane gate: no order to admit")
@@ -843,6 +463,13 @@ func (d *Dispatcher) AdmitLanesForOrder(order *orders.Order, sourceNode, destNod
 	return true, "", "", nil
 }
 
+// AcquireLanesForOrder asks admission (AdmitLanesForOrder) and then takes the
+// mouth holds a plain order needs (resolveOrderLaneHolds). The mouth stays
+// here: admitMouth runs under pg_advisory_xact_lock inside the acquire's own
+// transaction (store/reservations/mouth.go). On a refusal it returns
+// admitted=false with the cause and the contended lane's name; admitted with
+// an empty cause means nothing was gated. A non-nil error is a transient DB
+// failure.
 func (d *Dispatcher) AcquireLanesForOrder(order *orders.Order, sourceNode, destNode *nodes.Node, kind EntryKind) (admitted bool, cause QueueCause, laneName string, err error) {
 	if order == nil {
 		// A caller bug, not a refusal with a cause: there is no order to park and
@@ -850,15 +477,9 @@ func (d *Dispatcher) AcquireLanesForOrder(order *orders.Order, sourceNode, destN
 		// nil-order arm, for the same reason.
 		return false, "", "", fmt.Errorf("lane gate: no order to acquire lanes for")
 	}
-	// THE PHYSICAL QUESTIONS FIRST, through admission — one function, one answer
-	// per question. The skip set comes from the CALLER's kind (EntryFreshBin /
-	// EntryHeldBin), because the one surviving skip — reachability — is justified
-	// by the finder having answered it, and only the fresh caller went through the
-	// finder. See skipsForEntry.
-	//
-	// Asked ahead of the mouth holds because a dig EXCLUDES everything: there is
-	// no point taking holds on a lane that is not open to this order at all, and
-	// the refusal carries its own cause and its own lane name.
+	// The physical questions first, through admission, with the caller's
+	// skip set (skipsForEntry): there is no point taking holds on a lane not
+	// open to this order.
 	if admitted, cause, laneName, err := d.AdmitLanesForOrder(order, sourceNode, destNode, kind); err != nil || !admitted {
 		return admitted, cause, laneName, err
 	}
@@ -902,18 +523,11 @@ func (d *Dispatcher) ReleaseLanesForOrder(orderID int64) error {
 	return err
 }
 
-// laneOwnerFor resolves the order that OWNS a lane mouth row for a block: the
-// order itself for a plain order, or its complex parent for a compound child
-// (children never own rows, §2). So a child's block progress releases the
-// parent-owned hold.
-//
-// THE SECOND RETURN IS "I ANSWERED", and it exists for the one caller that sits
-// beside a destructive write. The owner-scoped releases can take the fallback
-// safely — aimed at the wrong order their WHERE matches nothing — but the fleet
-// demote door turns this into "may I DELETE this order's lane rows", and there
-// the fallback answers YES for a leg whose parent simply could not be read. That
-// tears the corridor out from under a live dig. Beside a destructive write an
-// unreadable answer is "no", and the next pass re-asks.
+// laneOwnerFor resolves the order that owns a lane mouth row for a block: the
+// order itself for a plain order, its complex parent for a compound child. The
+// second return is "I answered": the owner-scoped releases can take the
+// fallback, but the fleet demote door asks "may I delete this order's lane
+// rows", and there an unreadable parent must answer no.
 func (d *Dispatcher) laneOwnerFor(orderID int64) (int64, bool) {
 	o, err := d.db.GetOrder(orderID)
 	if err != nil || o == nil {
@@ -927,50 +541,15 @@ func (d *Dispatcher) laneOwnerFor(orderID int64) (int64, bool) {
 	return *o.ParentOrderID, true
 }
 
-// HandleTransitForLaneGate releases BOTH of the owner's holds on the lane a
-// picked bin just LEFT (§4 pickup / early handoff). Fired on
-// EventBinEnteredTransit, routed to the compound parent for a child. A no-op when
-// the from-node is not a lane or no rows are held — byte-identical when the gate
-// is off.
-//
-// ── OCCUPANCY LEAVES HERE TOO, AND IT USED NOT TO ─────────────────────────
-//
-// The mouth hold has released on this signal since §4. Occupancy did not: its
-// only release was the DROPOFF completing (wiring_block_completed.go), on the
-// stated reasoning that "after a pickup the robot is still in the lane holding
-// the bin". True for a pickup whose dropoff is in the SAME lane — and false for
-// every other shape, where the robot picks, drives out, and the row it leaves
-// behind declares it present in a corridor it has left.
-//
-// The cost of that was measured on the lane-stress rig, 2026-08-10: a robot
-// entered a lane, picked, and drove to its next gate point. Its occupancy row
-// stayed. Four other robots queued at the mouth of that lane refused with
-// lane-occupied, by an order that had gone — and the one holding the stale row
-// was itself queued behind it, self-exempting, so nothing in the set could move.
-// Five robots, an EMPTY lane, indefinitely.
-//
-// Waiting for the dropoff is not an option worth having: the next drop can be a
-// line delivery ten or twenty minutes away, and the corridor is falsely occupied
-// for all of it.
-//
-// ── WHAT THIS TRADES, STATED PLAINLY ──────────────────────────────────────
-//
-// The bin entering transit means the robot has LIFTED it and is driving out — it
-// is not yet through the mouth. So this releases while the robot is still
-// physically inside, and a second order can be admitted into a lane the first is
-// still leaving. That window is the deliberate trade: an owner ruling took it
-// because the alternative is a corridor held for the length of a line run, and
-// because the mouth hold has been releasing on this exact signal all along.
-//
-// IF IT BITES, THE FIX IS A REAL EXIT EVENT, NOT A LONGER HOLD. The gate already
-// splices a wait block at the gate point on the way IN; the symmetric move is a
-// marker at the mouth on the way OUT, whose completion is the exit. That makes
-// the moment observable instead of inferred, and it is the first thing to reach
-// for if two robots are ever seen in one lane. Do not simply move this back to
-// the dropoff — that reinstates the five-robot jam.
-//
-// PER-LANE, NOT PER-ORDER. ReleaseAllOccupancy would drop the order's presence in
-// every corridor it is in, and leaving one says nothing about the other.
+// HandleTransitForLaneGate releases the owner's mouth hold and the order's
+// occupancy on the lane a picked bin just left (EventBinEnteredTransit, routed
+// to the compound parent for a child). A no-op when the from-node is not a lane
+// or no rows are held. It releases while the robot is still driving out, so a
+// second order may be admitted into a lane the first is leaving: the deliberate
+// trade against a corridor held until a drop that can be twenty minutes away.
+// If two robots are ever seen in one lane, the fix is a real exit marker, not
+// moving the release back to the drop. Per lane, not per order.
+// PIN: TestOccupancy_ReleasedWhenTheRobotLeavesNotWhenItDrops
 func (d *Dispatcher) HandleTransitForLaneGate(orderID, fromNodeID int64) {
 	if fromNodeID == 0 {
 		return
@@ -984,99 +563,45 @@ func (d *Dispatcher) HandleTransitForLaneGate(orderID, fromNodeID int64) {
 		log.Printf("lanegate: release hold for order %d (owner %d) on transit from node %d: %v",
 			orderID, owner, fromNodeID, err)
 	}
-	// ── THE TWO ARGUMENTS DIFFER ON PURPOSE. DO NOT "FIX" THEM TO MATCH. ──
-	//
-	// The mouth hold above is PARENT-owned: a compound's legs share one inbound
-	// row taken by the parent, so it is released by `owner`. Occupancy is
-	// ORDER-owned: every writer keys it on the order that is physically inside —
-	// TakeLaneOccupancy(next.ID) at the compound leg's dispatch (compound.go),
-	// takeLaneOccupancyByID(order.ID) at the gated append, commitToFleet's take
-	// for a complex order — and ReleaseLaneOccupancy on the dropoff releases it
-	// the same way. So the exit release must use `orderID` too.
-	//
-	// IT DID NOT, AND THAT MADE THIS ENTIRE FIX A NO-OP FOR DIG LEGS. The delete
-	// is `WHERE order_id=$1`, so releasing a child's row under its PARENT's id
-	// matched nothing: the row survived to the dropoff exactly as it had before
-	// the exit release existed, and the five-robot jam stayed reachable on the
-	// compound-leg population — which is most of the lane traffic a dig produces.
-	// It read as correct because the routing was copied from the line above it,
-	// where it IS correct, and because every test order was parentless, so
-	// owner == orderID and the two spellings were indistinguishable.
+	// The two releases differ on purpose: the mouth hold is parent-owned
+	// (owner), occupancy is order-owned (orderID; every writer keys it on the
+	// order inside the lane). Releasing a leg's row under its parent's id
+	// matches nothing.
+	// PIN: TestOccupancy_ExitReleasesTheLEGsRowNotItsParents
 	d.releaseOccupancyOnExit(orderID, node)
 }
 
-// releaseOccupancyOnExit drops ONE ORDER's occupancy on the lane containing node,
-// and re-evaluates that lane because a corridor that just emptied is exactly the
-// condition a dweller at its mark is waiting on.
-//
-// orderID is the order that HOLDS the row, never its compound parent — see the
-// note at the call site for why that distinction is load-bearing and why the
-// mouth release one line above it legitimately uses the other one.
-//
-// The evaluation is the half that makes this a fix rather than a bookkeeping
-// correction: without it the row goes but nobody re-asks, and on a quiet lane the
-// next firing is the 60-second floor. Same reasoning, same shape, as the dig
-// lock's release (unlockLaneForCompound).
+// releaseOccupancyOnExit drops one order's occupancy on the lane containing
+// node, and re-evaluates that lane: a corridor that just emptied is what a
+// dweller at its mark waits on. orderID is the order holding the row, never
+// its compound parent.
 func (d *Dispatcher) releaseOccupancyOnExit(orderID int64, node *nodes.Node) {
 	lane, err := d.db.LaneOf(node)
 	if err != nil || lane == nil {
 		return
 	}
-	// ── THE LIFT IS NOT AN EXIT FOR A DWELLER ─────────────────────────────
-	//
-	// This whole path rests on one inference: a bin entering transit means the
-	// robot has it up and is driving OUT. That is true of every leg that knows
-	// where it is going, and false of a dig leg under the outbound dwell — it
-	// lifts and then STAYS, standing in the shallowest slot of the lane it is
-	// digging while Core chooses a destination.
-	//
-	// Releasing here would drop the row while the robot is still in the corridor,
-	// and the next sibling leg would be admitted in behind it. `ModeDig` does not
-	// contain that, which is the correction this fix exists for: a sibling leg is
-	// exempt from its own parent's dig lock BY DESIGN (ownsDig routes the leg's
-	// question to its parent), so the lock excludes everyone EXCEPT the exact
-	// population that queues behind a dwelling robot. Two robots nose to tail in
-	// one single-file lane, the deeper one's exit behind the shallower one's — and
-	// in-lane stacking is an unproven property of the fleet, not a thing to
-	// discover in production.
-	//
-	// WHAT IS GIVEN UP IS ONLY THE DWELL'S OWN OVERLAP. The row still drops when
-	// the robot actually drives out, which is the moment its tail is appended
-	// (releaseDwellingDigLeg → releaseOccupancyForExitFromLane), so the next leg
-	// still enters during the drive-out — where the pipelining gain of retiring
-	// the sibling-in-flight guard actually lives. The part surrendered is the part
-	// that did not exist before the dwell.
+	// The lift is not an exit for a dweller: a dig leg under the outbound
+	// dwell lifts and stays in the lane while Core chooses its destination, and
+	// its sibling legs are exempt from their parent's dig lock. Its row drops
+	// when it drives out, at its tail's release (dig_dwell.go).
 	if d.holdsOccupancyThroughDwell(orderID, lane.ID) {
 		d.dbg("lane occupancy: order %d lifted in lane %s and is DWELLING there — the row is held until "+
 			"its tail is appended and it drives out", orderID, lane.Name)
-		// FLIP 2 IS STILL ASKED, AND ITS ANSWER HERE IS "NO" — which is the whole
-		// reason its predicate had to be restated.
-		//
-		// The two facts are independent: occupancy says whether THIS ROBOT is in the
-		// corridor, the dig claim says whether THE EXCAVATION still has work in it.
-		// A lift is the natural moment to ask the second, and asking it only on the
-		// paths where the first says "gone" would make the dweller invisible to it —
-		// so the arm that keeps the claim for a dwelling leg would be a guard nothing
-		// could ever exercise, which is a guard nobody can trust.
+		// The dig claim is asked here too, and answers no for a dweller:
+		// occupancy says whether this robot is in the corridor, the dig claim
+		// whether the excavation still has work in it.
 		d.maybeReleaseDigOnLastBlockerOut(lane.ID)
 		return
 	}
-	// THE WAKE IS THE PICKOUT'S OWN (RULINGS-C2c-run-through §3.3: the group's
-	// slot state is read once per event). The bin entering transit is the event
-	// the engine's lane-gate subscriber answers with the group's one pass and
-	// this lane's held legs (wireLaneGateHandlers' PICKOUT, registered after this
-	// handler, so it sees the row gone). Waking here as well ran the group's
-	// pass twice for one event.
+	// No wake here: the engine's lane-gate subscriber answers this event with
+	// the group's pass and this lane's held legs (wireLaneGateHandlers,
+	// registered after this handler, so it sees the row gone).
 	d.releaseOccupancyForExitFromLane(orderID, lane)
 }
 
 // releaseOccupancyForExitFromLane is the release proper: drop the row, and the
-// dig's claim with the last blocker. It used to wake the lane too; the pickout
-// that calls it is answered by the engine's lane-gate subscriber with the
-// group's pass and the lane's held legs, so the wake here ran the group's pass
-// a second time for one event (RULINGS-C2c-run-through §3.3). Its comment also
-// named the dwell's exit at its append as a second caller; there is none at
-// this tree (grep), so that reasoning was not checked and is retired with it.
+// dig's claim with the last blocker. It does not wake the lane: the engine's
+// lane-gate subscriber answers the pickout with the group's pass.
 func (d *Dispatcher) releaseOccupancyForExitFromLane(orderID int64, lane *nodes.Node) {
 	if err := reservations.ReleaseOccupancyForLane(d.db.DB, orderID, lane.ID); err != nil {
 		log.Printf("lanegate: release occupancy for order %d on lane %d: %v", orderID, lane.ID, err)
@@ -1113,11 +638,11 @@ func (d *Dispatcher) holdsOccupancyThroughDwell(orderID, laneID int64) bool {
 	return ok && w.WaitLane == laneID
 }
 
-// ReleaseInboundLaneForOrder releases the owner's mouth hold on the lane an order
-// just DROPPED into (§4 dropoff / early handoff). Fired from the store block-
-// completion handler BEFORE the delivery-node early-return, routed to the compound
-// parent for a child. A no-op when the drop node is not a lane or no mouth row is
-// held.
+// ReleaseInboundLaneForOrder releases the owner's mouth hold on the lane an
+// order just dropped into (the early handoff). Fired from the store
+// block-completion handler before the delivery-node early return, routed to
+// the compound parent for a child. A no-op when the drop node is not a lane or
+// no mouth row is held.
 func (d *Dispatcher) ReleaseInboundLaneForOrder(orderID int64, dropNodeName string) {
 	if dropNodeName == "" {
 		return

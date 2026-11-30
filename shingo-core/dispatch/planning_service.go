@@ -22,7 +22,7 @@ type PlanningResult struct {
 	// Queued: the order waits, and its cause is on the row; the door parks it.
 	Queued bool
 	// Buried: the source the door picked is buried; the door's acquire plans
-	// the dig from this pick (C1.1, under the door's scan lock).
+	// the dig from this pick, under the door's scan lock.
 	Buried *BuriedError
 }
 
@@ -32,28 +32,12 @@ type planningError struct {
 	Err    error
 }
 
-// planningError code values. These strings are matched as literals at producer
-// and consumer sites (the Transient() switch, the complex-dispatch router) and
-// serialize verbatim into the orders.queue_reason / skip-reason DB columns, so
-// the values are part of a persisted, compared contract: renaming a constant is
-// safe, changing the string it holds is not.
-//
-// Every one of these is the SAME STRING as a protocol.TermCode, and used to be
-// spelled out a second time here — two vocabularies for one contract, kept equal
-// by nobody. They are bound to the protocol constants now, so the compiler holds
-// them together and the warning above has something enforcing it.
-//
-// There used to be one exception, codeLoaderSource, carrying the note "it never
-// reaches a terminal row". It did: the finder raised it as a structural outcome,
-// which every caller terminal-fails. It is gone now — a failed read of a loader
-// pool waits (source_finder.go), so there is nothing left to classify — and with
-// it the exception this list had to keep explaining.
-//
-// This is also where a terminal code on an order row comes from: the planner
-// returns one of these, failOrder hands it to lifecycle.Fail, and it lands in
-// the row's code column. protocol.TermSameNode looked like a declared value
-// with no producer precisely because the producer spelled the string out again
-// instead of naming it.
+// planningError code values. Each is bound to the protocol.TermCode of the same
+// string, and they are matched as literals at producer and consumer sites (the
+// Transient() switch, the complex-dispatch router) and serialize verbatim into
+// orders.queue_reason and the skip-reason columns: renaming a constant is
+// safe, changing its string is not. A terminal code on an order row comes from
+// here: the planner returns one, failOrder hands it to lifecycle.Fail.
 const (
 	codeUnknownType   = string(protocol.TermUnknownType)
 	codeStructural    = string(protocol.TermStructural)
@@ -103,27 +87,16 @@ func (e *planningError) Unwrap() error {
 	return e.Err
 }
 
-// Transient reports whether the planning failure is contention that clears on its
-// own, so the order must be QUEUED for the fulfillment scanner to retry rather than
-// terminally failed:
-//   - claim_failed: a source bin existed but was claimed by a concurrent order in the
-//     TOCTOU gap between FindSourceBin and ClaimBin.
-//   - lane_locked: the buried source bin's lane is mid-reshuffle for another order.
-//   - no_shuffle_slot: the dig has nowhere to park its blockers right now.
-//   - blocker_claimed: a bin the dig must move is held by an order outside the
-//     compound.
+// Transient reports whether the planning failure is contention that clears on
+// its own, so the order is queued for the scanner to retry rather than failed:
+//   - claim_failed: a source bin was claimed by a concurrent order between the
+//     find and the claim;
+//   - lane_locked: the buried source's lane is mid-reshuffle for another order;
+//   - no_shuffle_slot: the dig has nowhere to park its blockers now;
+//   - blocker_claimed: a bin the dig must move is held outside the compound.
 //
-// Failing any of them drops an order that just needed to wait — and multi-window
-// loaders pulling empties in parallel make this contention routine. The
-// reshuffle/complex dispatch path already queues lane_locked; Transient() makes
-// every simple-planner path (retrieve, store, ingest) agree.
-//
-// They do NOT all clear on the same timescale, and the set must not be read as
-// if they did. claim_failed is a lost race and clears in the next moment;
-// blocker_claimed waits out a robot's drive time, minutes. Both WAIT — the
-// disposition is the same — but a caller that retries on a tight loop is right
-// for one and wasteful for the other, and anything that reports on these codes
-// should keep them apart rather than average them into "contention".
+// They clear on different timescales (a lost race, a robot's drive), so a
+// report on these codes should keep them apart.
 func (e *planningError) Transient() bool {
 	if e == nil {
 		return false
@@ -250,21 +223,11 @@ func (s *PlanningService) Plan(order *orders.Order, env *protocol.Envelope, payl
 }
 
 // disposeSource maps the shared SourceFinder's answer for one intent to caller
-// return values. On OutcomeFound it returns the bin + its node with
-// proceed=true; on every other outcome it returns the queue/reshuffle/terminal
-// result with proceed=false, so the caller can:
-//
-//	source, sourceNode, pr, pe, ok := s.disposeSource(order, res)
-//	if !ok { return pr, pe }
-//
-// The disposition (queue vs reshuffle vs terminal) lives in the finder, so
-// intake and scanner-replay can no longer drift on it. OutcomeWait now writes
-// queue_reason (intake used to queue silently on no-source); OutcomeStructural
-// re-raises the finder's TermCode verbatim (the codeStructural / codeNode
-// strings are the persisted contract intake already used).
-//
-// The answer is taken before the row exists (decideTransport) and disposed of
-// on the born row, which is why the pick and the disposition are two calls.
+// return values: on OutcomeFound the bin and its node with proceed=true; on
+// every other outcome the queue, reshuffle or terminal result with
+// proceed=false. The disposition lives in the finder, so intake and scanner
+// replay agree. The answer is taken before the row exists (decideTransport)
+// and disposed of on the born row, hence two calls.
 func (s *PlanningService) disposeSource(order *orders.Order, res SourceResult) (*bins.Bin, *nodes.Node, *PlanningResult, *planningError, bool) {
 	// mapFinderOutcome is the shared admission point (see finder_outcome.go):
 	// unknown outcomes fail loudly there, so every arm here is explicit and
@@ -294,33 +257,16 @@ func (s *PlanningService) setQueueReason(order *orders.Order, code protocol.Queu
 	WriteQueueDetail(s.db, log.Printf, "dispatch", order, code, cause, params)
 }
 
-// planTransport is the single planner for the plain family (plainFamily) —
-// retrieve, retrieve_empty and move — folded into one. It parameterizes on
-// order.SourceIntent (the label→data field stamped once at intake by
-// SourceIntentForType): an intent that SourcesEmpty sources an empty carrier
-// (IntentEmpty, Empty pickup step; a height its asker stated rides the order's
-// want into FindSource); SourceIntentLocal is a node-local move (an explicit
-// branch carrying move's own source_node/same-node validations and
-// synthetic-NGRP-dest resolution); SourceIntentFull is a payload-matched
-// retrieve.
-//
-// The claim-move to the scanner: intake does NOT claim the bin — the fulfillment
-// scanner is the SINGLE claim point. planTransport validates, resolves the
-// source, gates capacity and resolves a move's concrete dest; the door's acquire
-// claims, reserves and dispatches. Source resolution stays at intake so a
-// WAIT/STRUCTURAL outcome sets the queue reason / terminal error at submit time,
-// and a BURIED source comes back to the door, whose acquire plans its dig from
-// this pick (C1.1). On Found the wire door writes the pick
-// onto the row at birth (orders.plan, v147), and the scanner takes it instead of
-// picking again while it still stands (SYNTH F4). The one datum the scanner
-// cannot recompute — the operator's declared release-correction count
-// (RemainingUOP, carried only by a
-// move) — is persisted onto the order so the scanner's claim seeds the same
-// manifest sync.
-//
-// It is decideTransport (reads) then applyTransport (writes). The wire door
-// calls the two apart, deciding before its INSERT (B3); a caller holding a born
-// row calls this.
+// planTransport is the one planner for the plain family (plainFamily):
+// retrieve, retrieve_empty and move (the former planMove), on order.SourceIntent
+// (stamped at intake by SourceIntentForType): SourcesEmpty sources an empty
+// carrier, SourceIntentLocal is a node-local move with its own validations,
+// SourceIntentFull a payload-matched retrieve. Intake does not claim: the
+// scanner is the one claim point. It validates, resolves the source, gates
+// capacity and resolves a move's dest; a buried source goes back to the door,
+// whose acquire plans the dig. It is decideTransport (reads) then
+// applyTransport (writes): the wire door calls them apart, deciding before its
+// INSERT; a caller holding a born row calls this.
 func (s *PlanningService) planTransport(order *orders.Order, env *protocol.Envelope, payloadCode string) (*PlanningResult, *planningError) {
 	var cart *bins.Bin
 	if order.NamedBinID != nil {
@@ -448,23 +394,11 @@ func (s *PlanningService) decideTransport(order *orders.Order, payloadCode strin
 		}
 	}
 
-	// Phase 4 of bin-transit-state: shared dropoff-capacity gate. Self-exclusion
-	// (order.ID) keeps the order's own row out of the in-flight count, which
-	// reads orders holding a claimed bin.
-	// Blocked → queue; the scanner replays when slot vacancy fires.
-	//
-	// This gate MUST stay above source resolution. A simple-retrieve reshuffle
-	// compound IS the delivery — PlanReshuffle's retrieve step leaves ToNode nil so
-	// compound.go defaults it to the parent's DeliveryNode — and compound children
-	// are dispatched by AdvanceCompoundOrder, which never re-checks capacity (the
-	// scanner skips anything carrying a ParentOrderID). So resolving the source
-	// first lets a buried retrieve plan a compound that drives a bin into an
-	// occupied line, laundering the deadlock_gate_test invariant through the
-	// compound machinery. Gate first, then resolve.
-	//
-	// A MOVE THAT NAMES ITS BIN (a clear, SEND BACK's move) HAS ITS DROP CHOSEN
-	// FIRST, by what the bin holds (byContentsDrop), so the gate asks about the
-	// drop the carrier will take and not the one the station authored.
+	// The dropoff-capacity gate, above source resolution: a reshuffle's
+	// retrieve is the delivery, and AdvanceCompoundOrder does not re-check
+	// capacity, so resolving first could drive a bin into an occupied line.
+	// A move that names its bin has its drop chosen first (byContentsDrop).
+	// PIN: TestDeadlockGate_PlainRetrieveToOccupiedLine_Gated
 	gateNode := order.DeliveryNode
 	if isMove {
 		if d.byContents, d.byContentsWhy = s.byContentsDrop(order, cart); d.byContents != nil {
@@ -503,12 +437,10 @@ func (s *PlanningService) decideTransport(order *orders.Order, payloadCode strin
 	if isEmpty {
 		intent = IntentEmpty
 	}
-	// A MOVE FOR ONE CART HAS ITS CART (cart, read once by the door): the find
-	// scopes the source, not the bin, and with two bins on the source would
-	// return the other. The pick is the cart where the station read it; the
-	// issue holds it, and its statements check it still stands there
-	// (reservations.NamedBinSQL). A buried cart is the gate's to dig out at
-	// dispatch, as every held bin's is.
+	// A move for one cart picks that cart (read once by the door): the find
+	// scopes the source, and with two bins there would return the other. The
+	// issue holds it (reservations.NamedBinSQL); a buried cart is the gate's
+	// to dig out at dispatch.
 	if cart != nil && isMove {
 		d.picked, d.pick = true, SourceResult{Outcome: OutcomeFound, Bin: cart, Node: moveSrc}
 	} else {
@@ -522,39 +454,11 @@ func (s *PlanningService) decideTransport(order *orders.Order, payloadCode strin
 		return d
 	}
 
-	// ── The synthetic-destination re-resolution ──────────────────────────────
-	//
-	// AN EMPTY NEEDS THIS AS MUCH AS A MOVE DOES, and until MG2-9 only a move got
-	// it. That was a gap, not a scoping decision.
-	//
-	// Intake resolves a group destination for EVERY order type
-	// (lifecycle_service.resolveSyntheticDestination), and deliberately does not
-	// fail when the group is full: it leaves the group name on the order and lets
-	// it queue, on the promise its own comment makes — "planMove resolves a
-	// concrete child at dispatch time". The promise was kept for moves and
-	// silently broken for empties, because this branch asked isMove.
-	//
-	// Nothing downstream covers for it. The fulfillment scanner reads
-	// order.DeliveryNode and looks it up with GetNodeByDotName, which FINDS a
-	// synthetic group — it is a real row — so there is no error to catch and no
-	// second resolver. The order goes to the fleet naming a node no robot can
-	// drive to.
-	//
-	// It is not only the queued path either: a retrieve_empty to a group with
-	// free capacity passes CheckDropoffCapacity on the first pass and reaches
-	// here with the group name still on it.
-	//
-	// KANBAN ASKS DO NOT DEPEND ON THIS. The keeper pre-resolves each
-	// ask to a concrete position before admitting it, so this branch is a no-op
-	// for them by construction — which is the point of pre-resolving. This fixes
-	// the OTHER empties: the ones that arrive from a station naming a group.
-	//
-	// If the destination is still a synthetic NGRP, resolve a concrete child slot
-	// now. Intake (CreateInboundOrder) deferred it because the group was full;
-	// the scanner dispatches to order.DeliveryNode verbatim (it does not resolve
-	// NGRPs), so the concrete resolution must land on the order (applyTransport).
-	// On a still-full group this is a TOCTOU race — re-queue and let the scanner
-	// retry.
+	// A synthetic NGRP destination is re-resolved to a concrete child, for an
+	// empty as for a move: intake leaves a full group's name on the order, and
+	// the scanner dispatches order.DeliveryNode verbatim, so the child must
+	// land on the order here (applyTransport). Still full is a race: re-queue.
+	// A kanban ask arrives pre-resolved.
 	if (isMove || isEmpty) && d.destNode.IsSynthetic && d.destNode.NodeTypeCode == protocol.NodeClassNGRP && s.resolver != nil {
 		result, rErr := s.pure.StoreDestination(d.destNode, payloadCode,
 			binresolver.UnknownBinType("plan-move: order holds no bin and no hold"), digAskerFor(order))
@@ -567,24 +471,13 @@ func (s *PlanningService) decideTransport(order *orders.Order, payloadCode strin
 	return d
 }
 
-// holdFullOnForeignCarrier is the store door judging a full by the thing it is
-// (C2a A.3; the press known issue, keep-staged handoff). A produce press whose
-// carrier changes fills the outgoing part into the incoming carriers left on
-// its positions. The finder used to refuse such a full for its part, so the
-// move out of the press waited "for material" with the full standing on the
-// position it had to leave.
-//
-// It is STORED, not refused, and stored HELD (bins.quality_hold): every finder
-// passes it by (EmptyCarrierWhere, BinSourceableSQL), hold_by names the rule it
-// broke, and a person clears it. The move carrying it is move-shaped, which the
-// hold does not outrank, so it still goes. The finder decides (plan.Plan's
-// ForeignCarrier: a store, nothing lawful at the source, refused by the carrier
-// rule alone); this writes the marker. Role-blind (owner's rule 1): the finder
-// read the bin and its part, never the line. One guarded UPDATE, only for such
-// a full; no read, because the finder's own rule read decided it.
-//
-// A failure logs and stores the bin unheld: the marker is a flag on a move that
-// has to happen either way.
+// holdFullOnForeignCarrier stores a full on a carrier its part may not ride,
+// held (bins.quality_hold, hold_by naming the rule), rather than refusing it:
+// a produce press whose carrier changes fills the outgoing part into incoming
+// carriers, and the move out of the press must still go. Every finder passes a
+// held bin by; a person clears it. The finder decides (plan.Plan's
+// ForeignCarrier); this writes the marker in one guarded UPDATE. A failure
+// logs and stores the bin unheld.
 func (s *PlanningService) holdFullOnForeignCarrier(pick SourceResult) {
 	if !pick.ForeignCarrier || pick.Bin == nil {
 		return
@@ -608,14 +501,10 @@ func (s *PlanningService) applyTransport(order *orders.Order, env *protocol.Enve
 	isEmpty := SourcesEmpty(order.SourceIntent)
 	isMove := order.SourceIntent == SourceIntentLocal
 
-	// Persist the operator's declared release-correction count onto the order so the
-	// scanner — the single claim point, which has no envelope — seeds the same
-	// atomic claim+manifest-sync (bin_manifest.ClaimForDispatch: nil=plain claim,
-	// >0 syncs, <=0 clears). In practice only a move carries it
-	// (CreateMoveOrderWithUOP → OrderRequest.RemainingUOP); retrieve carries none,
-	// and an empty carrier forces nil (the bin is already empty). Bridge column:
-	// the unified-create follow-up carries the count in the persisted plan and this
-	// write retires.
+	// Persist the operator's declared release-correction count so the
+	// scanner, the claim point with no envelope, seeds the same claim and
+	// manifest sync (ClaimForDispatch: nil plain, >0 syncs, <=0 clears). Only a
+	// move carries it; an empty carrier forces nil.
 	var remainingUOP *int
 	if !isEmpty {
 		remainingUOP = extractRemainingUOP(env)
@@ -653,12 +542,8 @@ func (s *PlanningService) applyTransport(order *orders.Order, env *protocol.Enve
 	if isMove || isEmpty {
 		if d.groupErr != nil {
 			s.dbg("move: dest group %s unresolved (%v), queuing order %d", order.DeliveryNode, d.groupErr, order.ID)
-			// AND THE ROW SAYS WHY. This queued the order and wrote nothing, so a
-			// move parked on a full destination group was indistinguishable on the
-			// row from one nobody had planned yet — and blank is the one wait state
-			// no operator and no query can explain. Same cause the complex path uses
-			// for the same fact (a step still names a group with no free child), so
-			// the two cannot drift.
+			// And the row says why (CauseNGRPResolve, the complex path's cause
+			// for the same fact): a blank row is a wait nobody can explain.
 			s.setQueueReason(order, protocol.QueueWaitingForSlot, CauseNGRPResolve,
 				QueueParams{Destination: order.DeliveryNode})
 			return &PlanningResult{Queued: true}, nil
@@ -714,18 +599,9 @@ func (s *PlanningService) applyTransport(order *orders.Order, env *protocol.Enve
 				}
 			}
 		}
-		// A same-node move is physically impossible and would waste a fleet order.
-		//
-		// STAYS MOVE-ONLY. The same argument reads as though it applies to an
-		// empty — pick up here, put down here, the fleet cancels src == dst — but
-		// turning it into a hard planning error for empties is a REFUSAL this
-		// change has no evidence for. A move names its own source, so a same-node
-		// move is the operator having asked for something impossible. An empty's
-		// source is chosen by the finder, so the same condition would be Core
-		// refusing an order over its own selection, and the right answer there is
-		// probably to pick a different empty rather than to fail. Widening the
-		// resolution is a fix; widening the refusal would be a new behaviour
-		// riding along with it.
+		// A same-node move is impossible and would waste a fleet order. Move
+		// only: an empty's source is the finder's choice, so the same condition
+		// should pick another empty rather than refuse the order.
 		if isMove && sourceNode.ID == destNode.ID {
 			return nil, &planningError{Code: codeSameNode, Detail: fmt.Sprintf("source and destination are the same node (%s)", sourceNode.Name)}
 		}
@@ -746,33 +622,15 @@ func (s *PlanningService) applyTransport(order *orders.Order, env *protocol.Enve
 }
 
 func (s *PlanningService) planBuriedReshuffle(order *orders.Order, buried *BuriedError) (*PlanningResult, *planningError) {
-	// ASKS A DIFFERENT QUESTION FROM admission, and does not delegate.
-	//
-	// "May I CLAIM this lane for a dig" is an acquisition precondition. "May this
-	// move happen now" is about one leg against the lane as it stands. They are
-	// not the same question and the tell is decisive: a buried retrieve is buried
-	// BY CONSTRUCTION — BuriedError carries the slot the wanted bin sits behind —
-	// so admission's reachability arm would refuse every reshuffle plan with
-	// lane-target-buried. A planner that consulted admission could never plan the
-	// reshuffle that fixes the burial.
-	//
-	// Occupancy is wrong here for the same reason at lower stakes: somebody
-	// transiently inside a lane is no reason to refuse to PLAN, and the legs get
-	// admitted individually anyway.
-	//
-	// IsLocked rather than DigOwner is right at this site: it fails closed by
-	// discarding the read error, and this caller has no way to report one.
+	// Asks a different question from admission and must not delegate: a
+	// buried retrieve is buried by construction, so admission's reachability
+	// arm would refuse every plan (docs/lanes.md, "Who asks admission").
+	// IsLocked, not DigOwner: it fails closed, and this caller cannot report.
 	if s.laneLock.IsLocked(buried.LaneID) {
 		return nil, &planningError{Code: codeLaneLocked, Detail: fmt.Sprintf("lane %d is locked by another reshuffle", buried.LaneID)}
 	}
-	// THREE OUTCOMES, NOT TWO. This read used to be `if err != nil ||
-	// lane.ParentID == nil`, which filed a database that did not answer under the
-	// same terminal as a lane that is not there.
-	//
-	// Releaser for the park: this planner is reached from the fulfillment
-	// scanner's OutcomeReshuffle arm (fulfillment/scanner.go tryFulfill) and from
-	// its held-bin dig, so the ordinary retry loop re-drives it — no new
-	// subscription, and a read that failed once usually succeeds next time.
+	// Three outcomes: a lane that does not answer parks (the scanner's retry
+	// re-drives it), a lane that is not there is terminal, a lane goes on.
 	lane, err := s.db.GetNode(buried.LaneID)
 	if readFailed(err) {
 		s.setQueueReason(order, protocol.QueueWaitingForSlot, CauseReadFailed, QueueParams{})
@@ -795,16 +653,10 @@ func (s *PlanningService) planBuriedReshuffle(order *orders.Order, buried *Burie
 			Detail: fmt.Sprintf("config failure: lane %s is not in a node group, so it has nowhere to park a blocker", lane.Name),
 		}
 	}
-	// THE ASKER IS THE ORDER THAT WILL OWN THIS DIG. planBuriedReshuffle re-parents
-	// the demand itself — the TryLock two calls down is taken in order.ID's name —
-	// so right of way exempts a lane this same order is already digging (an earlier
-	// generation of the same episode) and refuses every other dig's lane.
-	//
-	// AND THE DIG MUST NOT COUNT THE DELIVERY IT IS DIGGING FOR. The plan's retrieve
-	// delivers to order.DeliveryNode (compound.go copies it onto the child), so that
-	// slot is never parking for this dig — see planUnbury. A read that fails parks
-	// like the lane read above; a destination that does not resolve excludes
-	// nothing, and the retrieve fails at its own dispatch with the real error.
+	// The asker is the order that will own this dig (the TryLock below is in
+	// order.ID's name), so right of way exempts a lane this order already
+	// digs. The dig does not count its own delivery as parking (planUnbury).
+	// A destination that does not resolve excludes nothing.
 	deliverTo, err := s.db.GetNodeByDotName(order.DeliveryNode)
 	if readFailed(err) {
 		s.setQueueReason(order, protocol.QueueWaitingForSlot, CauseReadFailed, QueueParams{})
@@ -816,26 +668,14 @@ func (s *PlanningService) planBuriedReshuffle(order *orders.Order, buried *Burie
 	}
 	plan, err := PlanReshuffle(s.db, buried.Bin, buried.Slot, lane, *lane.ParentID, digAskerFor(order), deliverTo)
 	if err != nil {
-		// "No free shuffle slot" is CONGESTION, not a fault — a slot frees as soon
-		// as any other order clears one. It must wait and retry, never fail: demand
-		// does not terminate for congestion (surfaced by sim order 21). Every other
-		// planning failure here is real lane geometry and stays terminal.
-		// RIGHT OF WAY, asked before the general shortage for the same reason
-		// classifyPlanError asks it first: it names an order, and the general arm
-		// would file it as a full group. The demand parks with the lane that has to
-		// free, and the dig is NOT started — no lock has been taken at this point,
-		// which is what makes the refusal free.
+		// No free shuffle slot is congestion: wait and retry. Right of way is
+		// asked first: it names an order, and the dig is not started (no lock
+		// is held yet). Other failures here are lane geometry and terminal.
 		var held *DigParkingHeldError
 		if errors.As(err, &held) {
-			// Name the dig holding that parking. The lane in this sentence is
-			// SOMEBODY ELSE'S — the one right of way refused us — so without the
-			// excavation's id the operator has a lane they do not own and no way
-			// to tell which dig has to finish.
-			// AND WHICH KIND OF HOLDER, because §R.101 put two of them behind one
-			// refusal. A reshuffle and a demand sourcing from the lane both remove
-			// it from the dig-free pool, and they clear on different events — see
-			// CauseDemandHoldsParking. Reporting both as a dig sends the operator
-			// looking for an excavation that was never planned.
+			// Name the holder of that parking, and its kind (a reshuffle or a
+			// demand's source hold, which clear on different events,
+			// CauseDemandHoldsParking).
 			parkingCause := CauseDigHoldsParking
 			if !held.HolderIsExcavation {
 				parkingCause = CauseDemandHoldsParking
@@ -845,17 +685,9 @@ func (s *PlanningService) planBuriedReshuffle(order *orders.Order, buried *Burie
 					DigOrderID: digWaitByLaneName(s.db, s.laneLock, held.Lane)})
 			return nil, &planningError{Code: codeNoShuffleSlot, Detail: fmt.Sprintf("cannot plan reshuffle yet: %v", err), Err: err}
 		}
-		// THE MOUTH'S TWO REFUSALS, BOTH TRANSIENT (§R.96 stage 2). Neither is a
-		// full group, and neither is geometry: one is a lane whose entry another
-		// order owns, the other is a lane nobody could read. Both wait.
-		//
-		// codeNoShuffleSlot carries the transience; the CAUSE on the row is what
-		// keeps them apart for whoever reads the board, which is the same split
-		// right of way takes three lines up.
-		//
-		// ASKED OF THE SENTINEL, NOT THE TYPE, since the dug lane's own granted
-		// mouth refuses with it too (plan.DugMouthGrantedError, C2a): matched by
-		// type only, that refusal fell to the read-failure arm below.
+		// The mouth's two refusals, both transient: a lane another order owns,
+		// a lane nobody could read. Asked of the sentinel, since the dug lane's
+		// own granted mouth refuses with it too (plan.DugMouthGrantedError).
 		if errors.Is(err, ErrLaneMouthHeld) {
 			s.setQueueReason(order, protocol.QueueStorageRearranging, CauseLaneHeldTraffic,
 				QueueParams{Lane: mouthHeldLane(err), Payload: order.PayloadCode})
@@ -873,16 +705,9 @@ func (s *PlanningService) planBuriedReshuffle(order *orders.Order, buried *Burie
 		if errors.Is(err, ErrNoShuffleSlot) {
 			return nil, &planningError{Code: codeNoShuffleSlot, Detail: fmt.Sprintf("cannot plan reshuffle yet: %v", err), Err: err}
 		}
-		// ONE SPELLING OF THE READ-FAILURE DISPOSITION, ACROSS BOTH LAYERS. The
-		// lane read at the top of this function has parked on a failed read since
-		// read_vs_missing.go landed; the PLANNER's own reads — the blockers in front
-		// of the slot, the bins in them, the group's children — fell through to
-		// codeReshuffle, which is terminal. Same event, same demand, opposite
-		// disposition, decided by which SELECT happened to fail (PLAN §R.45).
-		//
-		// A SLOT WITH NO NAME IS CONFIGURATION TOO, asked before the read arm for
-		// the reason below: the demand fails with the slot named by id, the sentence
-		// the advance would end the leg with (NamelessSlotError).
+		// A read failure in the planner parks, as the lane read above does. A
+		// slot with no name is configuration, asked first: the demand fails with
+		// the slot named by id (NamelessSlotError).
 		if isNamelessSlot(err) {
 			return nil, &planningError{Code: codeReshuffle, Detail: err.Error(), Err: err}
 		}
@@ -899,55 +724,22 @@ func (s *PlanningService) planBuriedReshuffle(order *orders.Order, buried *Burie
 		}
 		return nil, &planningError{Code: codeReshuffle, Detail: fmt.Sprintf("cannot plan reshuffle: %v", err), Err: err}
 	}
-	// THE SAME ASKER THE PLANNER GOT, ONE LAYER DOWN. This dig is the demand's
-	// own — owner and beneficiary are one order — so a mouth hold it already
-	// carries on this lane is UPGRADED to the dig rather than refusing it.
-	// Owner-blind, that pairing was not a wait but a wedge: admitMouth refuses
-	// one owner two modes on one lane, so a demand that had taken an outbound
-	// hold could never dig the lane it was holding, and the answer would never
-	// change. Orders parked at this lane's mark do not refuse the excavation:
-	// their robots are outside the corridor. Same set, same reason as the heal
-	// path — see stagedAtMarkOnLane.
-	//
-	// THE LANE IS TAKEN IN THE DEMAND'S HAND, with the legs (digLaneTake): a
-	// refusal anywhere in that transaction holds nothing, so no arm below
-	// releases a lane.
+	// The asker the planner got: this dig is the demand's own, so a mouth
+	// hold it carries on the lane upgrades to the dig rather than refusing it.
+	// Orders at the lane's mark do not refuse it (stagedAtMarkOnLane). The
+	// lane is taken in the demand's hand with the legs (digLaneTake).
 	if err := s.createCompound(order, plan, &digLaneTake{laneID: buried.LaneID, asker: digAskerFor(order),
 		staged: stagedAtMarkOnLane(s.db, buried.LaneID)}); err != nil {
 		if digLaneRefused(err) {
 			return nil, &planningError{Code: codeLaneLocked, Detail: "lane locked concurrently"}
 		}
-		// A blocker held by an order outside the compound is CONGESTION, and the
-		// purest kind: the commonest holder is a dispatched retrieve whose robot is
-		// at that moment driving that very bin out of this lane. The blocker is
-		// ceasing to exist. Same shape as ErrNoShuffleSlot three lines up — park
-		// with a cause, re-plan when the lane changes — and the refused transaction
-		// took no lane, so the lane is free for whoever can use it while we wait.
-		//
-		// The releaser is already wired, and nothing is added for it: the shallow
-		// bin's pickup moves it to _TRANSIT and its arrival clears the claim, both
-		// of which fire bin events the fulfillment scanner is subscribed to, and
-		// the holder going terminal releases through TerminalizeOrder and emits as
-		// well. The next scan re-runs findBuriedBlockers against a lane that no
-		// longer contains the bin, and the dig plans clean.
+		// A blocker held outside the compound is congestion: the commonest
+		// holder is a robot driving that bin out of the lane. Park with a cause;
+		// the bin's moves and the holder's terminal fire events the scanner
+		// re-plans on.
 		if errors.Is(err, store.ErrBlockerClaimed) {
-			// TWO REFUSALS, TWO RELEASERS, and the cause has to say which: a claimed
-			// blocker is waiting out a robot's drive, a promised one (§7's ranked
-			// take) is waiting on a holder that has no robot at all.
-			//
-			// digBlockerCause IS THE ONE PLACE THAT READS THEM APART. It used to be
-			// four: this site, the lane-gate acceptance path, the complex reshuffle
-			// path, and parkOnClaimedBlocker each wrote the same `promised ?
-			// promised : claimed` fork in its own words, off the same fact. The
-			// three that hold a laneClearResult now read the cause the producer
-			// decided (laneClearResult.blockerCause, itself set from this
-			// function); this path has no such result — its input is the typed
-			// error straight from the store — so it calls the decider directly.
-			// One decision, one function, one field carrying it.
-			//
-			// The scanner re-derives this same cause off the wait error and writes
-			// it over the top, so a fork spelled only here is a fork the plain path
-			// undoes.
+			// Two refusals, two releasers: digBlockerCause reads them apart, and
+			// the scanner re-derives the same cause off the wait error.
 			s.setQueueReason(order, protocol.QueueStorageRearranging, digBlockerCause(err),
 				QueueParams{Lane: lane.Name, Payload: order.PayloadCode,
 					HolderOrderID: promisedHolder(err)})
@@ -969,13 +761,10 @@ func (s *PlanningService) planBuriedReshuffle(order *orders.Order, buried *Burie
 		}
 		return nil, &planningError{Code: codeReshuffle, Detail: fmt.Sprintf("cannot create compound order: %v", err), Err: err}
 	}
-	// createCompound already transitioned the parent to Reshuffling via
-	// lifecycle.BeginReshuffle and dispatched the first child via the
-	// tail AdvanceCompoundOrder call in CreateCompoundOrder — any
-	// dispatch error from that path is surfaced through the createCompound
-	// error wrap above. Do NOT add a second advanceCompound here: stacking
-	// two advances within milliseconds dispatched a second child before
-	// the first left the dock on the 2026-05-27 production reshuffle.
+	// createCompound already began the reshuffle and dispatched the first
+	// child. Do not add a second advanceCompound here: two advances within
+	// milliseconds dispatch a second child before the first leaves.
+	// Scar: dispatch-single-advance-after-create
 	s.dbg("retrieve: compound reshuffle created for order %d: %d steps", order.ID, len(plan.Steps))
 	return &PlanningResult{Handled: true}, nil
 }

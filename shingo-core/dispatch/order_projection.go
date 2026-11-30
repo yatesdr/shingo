@@ -13,17 +13,10 @@ import (
 // this order", and the reconcile exists precisely to correct disagreements.
 
 // ProjectionFor renders an order as the row the Edge should hold.
-//
-// process_node_id is absent by design, not by omission: it is an Edge-local
-// foreign key that Core has never had. The Edge resolves it from DeliveryNode
-// and tolerates not finding one.
-//
-// THE TWO forbidigo EXEMPTIONS BELOW ARE PROJECTION, NOT ROUTING. The guard on
-// order.OrderType exists because dispatch and fulfillment must not BRANCH on it
-// — they route on plan provenance, SourceIntent, or resolvedStep data. This
-// function decides nothing. It copies the order onto the wire so the Edge's
-// board can render a row, and the Edge has always held both fields as its own
-// columns. Reading the value to send it is the one use the rule is not about.
+// process_node_id is absent by design: it is an Edge-local foreign key, which
+// the Edge resolves from DeliveryNode. The two forbidigo exemptions below are
+// projection, not routing: the rule forbids branching on order.OrderType, and
+// this copies the field onto the wire for the Edge's board, deciding nothing.
 func ProjectionFor(o *orders.Order) protocol.OrderProjection {
 	if o == nil {
 		return protocol.OrderProjection{}

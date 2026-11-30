@@ -17,43 +17,16 @@ import (
 	"shingocore/store/orders"
 )
 
-// place_by_contents.go — choosing a lifted carrier's drop by what it holds
-// (dropByContents): the other-part arm, then the partial arm, then the keeper
-// arm.
-//
-// A carrier leaves a line full, empty, or UNFINISHED: its part set, its count
-// above 0 and below the part's capacity. A full goes where the claim for its
-// part at that node sends it: the order's claim's outbound for the order's
-// part, another claim's for another part. So does an unfinished one, unless
-// the claim names a partial home (partial_destination), where it waits to be
-// called back and finished. An EMPTY lifted off a line position goes to a
-// kanban supporting that position whenever a slot of it takes the cart: the
-// keeper wins over the planned drop. Core holds the bin and owns the count, so
-// Core decides: the Edge authors the route with the claim's ordinary
-// destinations and never reads the carrier to choose a drop. A carrier set
-// down at the node it was lifted from (a round trip to staging and back) has
-// not left, and keeps its drop.
-//
-// ── WHEN ──────────────────────────────────────────────────────────────────
-// At the moment the count is final and before the drop reaches the fleet:
-//   - a staged leg's release of the segment that lifts the carrier off the
-//     line (HandleOrderRelease and the vacate hold, after
-//     syncManifestForRelease; a produce release's ingest is ahead of it in the
-//     same outbox, so the bin row holds the shipped count):
-//     placeByContentsAtRelease;
-//   - a plain move's planning, where the count is the operator's, declared on
-//     the order (placeByContentsMove); a move that names its bin has its drop
-//     chosen before the capacity gate, so the gate asks about the chosen drop
-//     (decideTransport);
-//   - a lift with no wait ahead of it (the tooling evac), which no release can
-//     divert: at the reserve pass, once the removal pickup has bound its bin
-//     (placeByContentsAtReserve).
-//
-// ── WHICH DROP ────────────────────────────────────────────────────────────
-// The one that sets the lifted carrier down for good (carrierSetDown), which is
-// not always the order's last: a press's R1 drops the old tote at the outbound
-// and goes on to fill the back position, and the single robot parks the line's
-// bin on outbound staging and lifts it again later.
+// Choosing a lifted carrier's drop by what it holds (dropByContents). A full
+// goes where the claim for its part at that node sends it; an unfinished one
+// too, unless the claim names a partial home; an empty off a line position goes
+// to a kanban supporting that position when a slot takes it. Core owns the
+// count, so Core decides; a carrier set down where it was lifted keeps its
+// drop. It runs once the count is final, before the drop reaches the fleet: a
+// staged leg's release (placeByContentsAtRelease), a plain move's planning
+// (placeByContentsMove), the reserve pass for a lift with no wait ahead
+// (placeByContentsAtReserve). The drop is the one that sets the carrier down
+// for good (carrierSetDown).
 
 // isUnfinished is the partial predicate: the carrier's part set, its count
 // above 0 and below the part's capacity. Both defaults a count can hold (0, the
@@ -165,24 +138,14 @@ func dropByContents(db *store.DB, pure *plan.Planner, order *orders.Order, b *bi
 }
 
 // otherPartHome is the other-part arm: where a carrier aimed at another part's
-// outbound goes, the outbound of the claim at liftNode for the carrier's own
-// part, a concrete node as named, a group's free slot for this carrier.
-//
-// KEYED ON THE CARRIER AND THE DROP, NOT THE ORDER'S PART. The Edge aims every
-// leg at the outbound of the claim the leg is for, and a cell left holding
-// another style's carrier (a changeover leg cancelled, a carrier set down by
-// hand) would send it to that claim's outbound, where it blocks the part that
-// lives there. An order's part does not say which carrier it lifts: a swap's
-// legs carry the requested claim's, the Material page's release the
-// carrier's own. The drop does: asked is another part's outbound at this node
-// and not the carrier's own, so the claim the order was for aimed it. A drop
-// that is nobody's outbound (SEND BACK's kanban, a staging spot, a partial
-// home, containment) was chosen for the carrier and is left alone.
-//
-// "" when the carrier holds no part, its part's claim sends it where it is
-// aimed already (two parts may share an outbound), or the drop is no other
-// part's outbound; and, said in the log, when no claim at the node names its
-// part, the claims for it disagree, or its home has no room.
+// outbound goes instead, the outbound of the claim at liftNode for the
+// carrier's own part (a concrete node as named, a group's free slot for this
+// carrier). Keyed on the carrier and the drop, not the order's part: a cell
+// left holding another style's carrier would otherwise send it to the outbound
+// where it blocks the part that lives there. A drop that is nobody's outbound
+// is left alone. "" when the carrier holds no part, is aimed home already, or
+// the drop is no other part's outbound; and, logged, when no claim names its
+// part, the claims disagree, or its home has no room.
 func otherPartHome(db *store.DB, pure *plan.Planner, order *orders.Order, b *bins.Bin, liftNode, asked string,
 	stated binresolver.BinTypeStatement) (target, why string) {
 	if b.PayloadCode == "" || asked == "" {
@@ -308,33 +271,17 @@ func partialHome(db *store.DB, pure *plan.Planner, order *orders.Order, b *bins.
 	return res.Node.Name
 }
 
-// kanbanSlot is the keeper arm: where an empty lifted off a line
-// position goes when a kanban supporting that position takes it,
-// "" when none does. The keeper is absolute where it takes the carrier and
-// the door knows what the carrier is.
+// kanbanSlot is the keeper arm: where an empty lifted off a line position goes
+// when a kanban supporting that position takes it, "" when none does:
+//   - empty (no part), not bare, lifted off a line position (IsLinePosition);
+//   - a tote cart only as tops & bottoms or an empty at whole layers, and never
+//     off a fed press's outside (IsFedOutside), whose count is exact only at lift;
+//   - a cart of the kanban's loop lands whenever a slot admits it, whatever the
+//     level (plan.Planner.ChoosePush); with no slot, the first of the kanban's
+//     sources short of its type; with none, the planned drop stands.
 //
-//   - The carrier is empty (no part) and not bare; the lift node is a line
-//     position (IsLinePosition): never a move off a loader window, a storage
-//     node or a group.
-//   - A tote cart goes only as tops & bottoms or an empty at whole layers, by
-//     its carrier state; a leftover or an unverified cart keeps the planned
-//     drop, where the unloader's card decides. A tote cart lifted off a fed
-//     press's outside (IsFedOutside) always keeps the planned drop: its count
-//     is exact only at its lift, after every door.
-//   - The cart is of the supporting kanban's loop (a cart off a position it
-//     supports, nodes.KanbanDoor.Loop), so it lands in the kanban whenever a
-//     slot admits it, whatever the level says (plan.Planner.ChoosePush; the
-//     group resolver asks no level of a loop cart). With no slot free, it goes
-//     to the first of the kanban's sources short of its type; with none, it
-//     keeps the planned drop.
-//   - Kanbans supporting the position are asked in the order
-//     KanbansSupporting reads them, the first with a slot taking the cart.
-//
-// Reads, only for an empty off a line position: the line-position read, the
-// fed-outside read for a tote cart, the supporting groups; per supporting
-// group its node and levels; once, the open kanban episodes; per group with a
-// level of the type, the keeper's count (two or three statements) and, for a
-// tote cart, its layer wants and residents by totes; then the slot choice.
+// Kanbans are asked in KanbansSupporting's order. Reads happen only for an
+// empty off a line position.
 func kanbanSlot(db *store.DB, pure *plan.Planner, order *orders.Order, b *bins.Bin, liftNode, current string) string {
 	if b == nil || pure == nil || liftNode == "" {
 		return ""
@@ -499,17 +446,13 @@ func (d *Dispatcher) laneAt(steps []resolvedStep, from int) (int64, error) {
 }
 
 // placeByContentsAtReserve is the door for a lift with no wait ahead of it (the
-// tooling evac lifts at its first step), which no release can divert: once the
-// reserve has bound the removal pickup's bin, its drop goes where the bin goes
-// by what it holds (dropByContents). The reserve is pure of claims, so the
-// re-point is a pending slot reservation at the chosen slot, taken first
-// (refused: nothing moves and the planned drop stands); then the plan's drop
-// is re-pointed and the slot reconcile re-run over the re-pointed steps, which
-// keeps that reservation and releases the planned drop's. The plan is marked
-// re-anchored, so the caller persists it with its delivery node; the hand then
-// confirms the re-pointed slot and writes the junction from the re-pointed
-// steps. The order's bin is written with it, so the keeper counts the carrier
-// coming before the confirm and asks for nothing more.
+// tooling evac), which no release can divert: once the reserve has bound the
+// removal pickup's bin, its drop goes by what the bin holds. A pending slot
+// reservation at the chosen slot is taken first (refused: the planned drop
+// stands); then the plan's drop is re-pointed and the slot reconcile re-run,
+// which keeps that reservation and releases the planned one. The plan is marked
+// re-anchored for the caller to persist; the order's bin is written with it, so
+// the keeper counts the carrier coming.
 func (d *Dispatcher) placeByContentsAtReserve(order *orders.Order, plan *ComplexPlan, assigned []reservedPickup) {
 	line := order.ProcessNode
 	steps := plan.ResolvedSteps

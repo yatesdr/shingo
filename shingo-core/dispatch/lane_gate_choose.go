@@ -14,46 +14,24 @@ import (
 	"shingocore/store/orders"
 )
 
-// lane_gate_choose.go — C2c (Lane C): a gate-staged store's drop is chosen
-// across its group at release, by the one chooser.
-//
-// The rule (owner, 2026-10-08 §2): the plan targets the group; the oracle
-// chooses the drop across the whole node group at every release, by the
-// group's configured store algorithm, hard rules first and no scoring. The
-// orc's rulings in advance bound it (BRIEF-unification-C2c, Lane C):
-//
-//	1  one spelling — plan.Planner.ChooseDrop — at acquiring and at release
-//	2  between plan and release the drop holds paper (a pending slot row tagged
-//	   groupRoom, D13 F1), taken by rank or yielding to a committed robot
-//	3  at release the hand takes the chosen slot as armor, and a refused mouth is
-//	   the next candidate, not a wait, while the group has one
-//	6  a relay is not re-aimed; a re-aimed mid-trip drop gates its later entries
-//
-// D13 Q-NAMED keeps a drop with no group stamp lane-scoped: the same chooser,
-// asked of its own lane only.
-//
-// THIS REPLACED THREE CHOOSERS (DESIGN-C2c §1 #10-#12): the in-lane re-bind
-// (rebindGatedDropoff, which asked FindStoreSlotInLaneExcluding and skipped the
-// payload, carrier, empties-only and level fences: §0 finding 4), the widen
-// (widenDropoffToGroup, which asked with the order's payload and no carrier —
-// a carried empty asked as the full, §0.5(a) — and did not set aside the lane
-// it was widening off, so a group whose like-kind answer was the walled lane
-// left the robot standing beside a sibling with room, §0.5(b)), and the refused
-// widen (widenRefusedDropoff / refusalCanWiden, which re-aimed only three named
-// refusal causes). Pinned: TestC2cPin_OneChooserNoWidenArm,
-// TestWiden_ACarriedEmptyIsAskedAsAnEmpty, TestWiden_AWidenNeverAnswersTheLaneItWalled.
+// A gate-staged store's drop is chosen across its group at release, by the one
+// chooser (plan.Planner.ChooseDrop), at acquiring and at release alike: the
+// plan targets the group, the group's store algorithm chooses, hard rules
+// first. Between plan and release the drop holds paper (a pending slot row
+// tagged groupRoom), taken by rank or yielding to a committed robot. At release
+// the hand takes the chosen slot as armor, and a refused mouth is the next
+// candidate, not a wait, while the group has one. A relay is not re-aimed. A
+// drop with no group stamp is asked of its own lane only.
+// PIN: TestC2cPin_OneChooserNoWidenArm
+// PIN: TestWiden_AWidenNeverAnswersTheLaneItWalled
 
 // gatedGroupDrop reports whether the drop at step i is a group drop the gate
-// chooses at release (C2c rulings 2 and 3): stamped with its group, standing in
-// a LANE of it (a laned group is always marked, nodes.UnmarkedLanes, so it has
-// a waiting spot), not a relay (ruling 6), and not a no-demand order (which the
-// widen and redirectStoreOffDugLane both left alone). The hand leaves its slot
-// as paper (handFromComplexPlan) and the release asks the whole group. Every
-// other drop keeps today's moment: a flat group's (ruling 5), a person-named
-// slot's (D13 Q-NAMED) and a relay's.
-//
-// slot is the drop's current node; a slot whose parent is the group itself is a
-// flat child.
+// chooses at release: stamped with its group, standing in a lane of it (a laned
+// group always has a waiting spot, nodes.UnmarkedLanes), not a relay, and not a
+// drop a person named (aPersonNamedTheDrop). The hand leaves its slot as paper
+// (handFromComplexPlan). Every other drop keeps its moment: a flat group's, a
+// person-named slot's, a relay's. slot is the drop's current node; one whose
+// parent is the group is a flat child.
 func gatedGroupDrop(order *orders.Order, steps []resolvedStep, i int, slot *nodes.Node) bool {
 	if i < 0 || i >= len(steps) || steps[i].Action != protocol.ActionDropoff || steps[i].Group == "" {
 		return false
@@ -68,41 +46,29 @@ func gatedGroupDrop(order *orders.Order, steps []resolvedStep, i int, slot *node
 }
 
 // aPersonNamedTheDrop reports whether order's drop is one a person named: a
-// no-demand order (a bin move, a spot order, a redirect — a door with a person
-// at it). Lane-scoped, unchanged (RULINGS-C2c-run-through §3.2: "a slot a
-// person named (no-demand / person-named)"): Core does not re-choose what
-// somebody chose. The one spelling of the exception, for the complex step's
-// group drop (gatedGroupDrop) and the plain one (plainGroupDrop).
-//
-// IT KEEPS THE no_demand PROXY ON PURPOSE. The takers ask "is this holder an
-// order for the cart" and read named_bin_id; this asks "did a door name the
-// drop", which no column records but the origin class a person's door stamps
-// (a Core errand for a cart names its cart, not its drop).
+// no-demand order (a bin move, a spot order, a redirect). Lane-scoped: Core does
+// not re-choose what somebody chose. The one spelling of the exception, for the
+// complex step's group drop and the plain one. It reads the no_demand origin
+// class on purpose: no column records "a door named the drop", and a Core
+// errand for a cart names its cart, not its drop.
 func aPersonNamedTheDrop(order *orders.Order) bool {
 	return order != nil && order.OriginClass == protocol.OriginClassNoDemand
 }
 
-// plainGroupDrop reports whether a PLAIN order's drop onto a slot of lane is a
-// group drop (RULINGS-C2c-run-through §3.2, the owner at 19:57: "why wouldnt
-// they all pick across a group?"): the slot stands in a LANE of a group, Core
-// chose it — no person named it — and the order is nobody's leg (a dig leg's
-// parking is the dig's own walk, D13 Q-SCOPE).
-//
-// WHERE THE PLAIN PATH KEEPS THE GROUP IT CHOSE FROM. A plain order has no plan
-// until its create, and its delivery_node names the slot, so the group is the
-// one the slot stands in: lane.ParentName, read off the lane row the storage
-// question already reads (storageDropoffOf). It is written down twice, each in
-// a write the path already made: the slot row's tag (claimStoreSlot reserves it
-// as reservations.GroupRoomTag, the group's paper, in the INSERT it always
-// made) and the drop step's Group in the plan the gated create persists
-// (dispatchToFleetCore, in the UPDATE buildGatedCreate always made).
+// plainGroupDrop reports whether a plain order's drop onto a slot of lane is a
+// group drop: the slot stands in a lane of a group, Core chose it, and the order
+// is nobody's leg (a dig leg's parking is the dig's own walk). The group is the
+// slot's lane's parent (lane.ParentName). It is written down in writes the path
+// already makes: the slot row's tag (claimStoreSlot reserves it as
+// reservations.GroupRoomTag) and the drop step's Group in the plan the gated
+// create persists.
 func plainGroupDrop(order *orders.Order, lane *nodes.Node) bool {
 	return lane != nil && lane.NodeTypeCode == protocol.NodeClassLANE && lane.ParentName != "" &&
 		order != nil && order.ParentOrderID == nil && !order.Coordinated && !aPersonNamedTheDrop(order)
 }
 
-// GroupIDForLane is the group whose gate a change in the lane concerns (C2c
-// ruling 4), or 0. For the engine's lane-gate subscribers.
+// GroupIDForLane is the group whose gate a change in the lane concerns, or 0.
+// For the engine's lane-gate subscribers.
 func (d *Dispatcher) GroupIDForLane(laneID int64) int64 { return d.groupOfLane(laneID) }
 
 // GateKeysForNode is the lane a node stands in (0 when it is not a lane slot)
@@ -137,11 +103,10 @@ func (d *Dispatcher) gateKeysOf(node *nodes.Node) (laneID, groupID int64) {
 
 // takeGroupRoomByRank takes slot from the stranger whose groupRoom paper is on
 // it, for order at acquiring, when order's demand outranks the holder's and the
-// holder was never sent (C2c ruling 2: "taken by rank"; DESIGN-C2c §7.2
-// generalises the dig leg's door to any outranking chooser). The rank is
-// re-checked under lock, the holder's row deleted, its wait written naming the
-// taker (slot-taken), the slot reserved as this order's paper — one
-// transaction (store.TakeGroupRoomByRank). Reports whether the slot is now held.
+// holder was never sent. The rank is re-checked under lock, the holder's row
+// deleted, its wait written naming the taker (slot-taken), and the slot
+// reserved as this order's paper, in one transaction
+// (store.TakeGroupRoomByRank). Reports whether the slot is now held.
 func (d *Dispatcher) takeGroupRoomByRank(order *orders.Order, slot *nodes.Node) bool {
 	named := order.ID
 	if order.ParentOrderID != nil {
@@ -174,9 +139,9 @@ func groupIDOf(lane *nodes.Node) int64 {
 	return *lane.ParentID
 }
 
-// relaysInPlan reports whether a step after i picks up from the very node the
-// drop at i names: a relay (ruling 6). Re-aiming one half would send the robot
-// to fetch from a slot it never filled, and no paired-index writer moves both.
+// relaysInPlan reports whether a step after i picks up from the node the drop
+// at i names: a relay. Re-aiming one half would send the robot to fetch from a
+// slot it never filled.
 func relaysInPlan(steps []resolvedStep, i int) bool {
 	if i < 0 || i >= len(steps) {
 		return true // unreadable answers yes, the side that does not re-aim
@@ -190,14 +155,11 @@ func relaysInPlan(steps []resolvedStep, i int) bool {
 	return false
 }
 
-// gateStagedForGroup returns every order dwelling at one of THIS group's lane
-// waits (C2c ruling 4), and the group's lanes by id.
-//
-// A wait belongs to the group its WaitGroup names, or — for a plan written
-// before that field — to the parent of its WaitLane (DESIGN-C2c §7.8, the one
-// reader rule). The group's lanes are read once, and only when somebody is
-// waiting at all; each candidate is then built exactly as the per-lane
-// derivation builds it (gateCandidateAt), against the lane its wait names.
+// gateStagedForGroup returns every order dwelling at one of this group's lane
+// waits, and the group's lanes by id. A wait belongs to the group its WaitGroup
+// names, or for an older plan to its WaitLane's parent. The lanes are read once,
+// only when somebody is waiting; each candidate is built as the per-lane
+// derivation builds it (gateCandidateAt).
 func (d *Dispatcher) gateStagedForGroup(groupID int64) ([]gateCandidate, map[int64]*nodes.Node, error) {
 	active, err := d.db.ActiveGateCandidates()
 	if err != nil {
@@ -246,31 +208,16 @@ func (d *Dispatcher) gateStagedForGroup(groupID int64) ([]gateCandidate, map[int
 	return out, lanes, nil
 }
 
-// releaseStoreCandidate is a gate-staged STORE's release, at all three moments
-// (C2c ruling 1: "called at acquiring and at release"; DESIGN-C2c §7.3): the
-// group pass, the valve at create (P0's premise correction 2: the valve is a
-// release and calls the same chooser) and the own-dig resume.
-//
-//  1. ChooseDrop over the group: the hard rules, then the group's algorithm,
-//     with the lanes of the plan's later pickups set aside. A committed robot,
-//     so a never-sent plan's paper is offered to it (ruling 2).
-//  2. The chosen lane's admission (gateEntryVerdict: the physical questions,
-//     then the Tier 1/2 ordering — lane facts asked after the choice).
-//  3. A refusal sets that lane aside and asks again (ruling 3); the group
-//     running out is a wait, under the FIRST refusal's cause, which names the
-//     lane the group preferred.
-//  4. Admitted: the release hand (releaseChosenDrop), then the tail.
-//
-// ownLane is a lane admitted without asking: the lane the order's own dig just
-// opened for it (releaseAfterOwnDig: "the dig having opened the lane for this
-// order is the admission"). 0 asks every lane. propose is the pass's heal
-// prompt, nil where no heal is decided (the valve, the resume). reads is the
-// pass's one read of the group (store.GroupPassReads, RULINGS-C2c-run-through
-// §3.3): the chooser asks through it, and the release writes its take into it,
-// so the next waiter is answered with no statement; nil asks the store.
-//
-// It reports whether the order went in, the lane its append left it waiting at
-// (0 for none), and whether the release failed after an admission.
+// releaseStoreCandidate is a gate-staged store's release, at the group pass,
+// the valve at create and the own-dig resume: ChooseDrop over the group (the
+// lanes of later pickups set aside), the chosen lane's admission
+// (gateEntryVerdict), a refusal setting that lane aside to ask again (the group
+// running out is a wait under the first refusal's cause), then the release
+// hand (releaseChosenDrop) and the tail. ownLane is a lane admitted without
+// asking (opened by the order's own dig), 0 for none; propose is the heal
+// prompt, nil where none is decided; reads is the pass's one read of the group
+// (store.GroupPassReads), nil for the store. It reports whether the order went
+// in, the lane its append left it at, and whether a release failed.
 func (d *Dispatcher) releaseStoreCandidate(c gateCandidate, group *nodes.Node, lanes map[int64]*nodes.Node,
 	propose func(gateCandidate, *nodes.Node, QueueCause), ownLane int64, reads *store.GroupPassReads,
 	what string) (in bool, next int64, failed bool) {
@@ -299,9 +246,9 @@ func (d *Dispatcher) releaseStoreCandidate(c gateCandidate, group *nodes.Node, l
 		return false, 0, true
 	}
 	need := d.dropNeedFor(fresh, steps, c)
-	// ONE ASK, WALKED IN ORDER (DESIGN-C2c §7.3: the group's slot state read once
-	// per release). The chooser answers the group's whole order; a lane that
-	// refuses sends the drop to the next answer without a second read.
+	// One ask, walked in order: the chooser answers the group's whole order,
+	// and a lane that refuses sends the drop to the next answer without a
+	// second read.
 	need.Ranked = need.Lane == nil
 	choice, cErr := chooser.ChooseDrop(group, need)
 	if cErr != nil {
@@ -322,13 +269,9 @@ func (d *Dispatcher) releaseStoreCandidate(c gateCandidate, group *nodes.Node, l
 		}
 		laneSeen = true
 		if lane == nil {
-			// A FLAT CHILD OF THE GROUP IS A CANDIDATE LIKE ANY OTHER
-			// (RULINGS-C2c-run-through §3.2: "the chooser considers every child of
-			// the group"). It used to be passed over because the robot stands at a
-			// lane's wait. That wait is the group's spot (WaitGroup), and a flat
-			// child is a place beside the lanes, not in one: there is no corridor
-			// to admit it to and no lane to occupy, so the release takes the child
-			// as armor and appends the tail with no lane question.
+			// A flat child of the group is a candidate like any other: there is
+			// no corridor to admit it to and no lane to occupy, so the release
+			// takes the child as armor and appends the tail with no lane question.
 			return d.releaseChosenDrop(fresh, c, steps, nil, ch, reads, what)
 		}
 		if lane.ID != ownLane {
@@ -357,7 +300,7 @@ func (d *Dispatcher) releaseStoreCandidate(c gateCandidate, group *nodes.Node, l
 					vv := v
 					first, firstLane = &vv, lane
 				}
-				// A REFUSED MOUTH IS THE NEXT CANDIDATE, NOT A WAIT (ruling 3).
+				// A refused mouth is the next candidate, not a wait.
 				d.dbg("lane gate: order %d refused at %s (%s) — the group's next answer",
 					fresh.ID, lane.Name, v.Cause())
 				continue
@@ -366,8 +309,8 @@ func (d *Dispatcher) releaseStoreCandidate(c gateCandidate, group *nodes.Node, l
 		return d.releaseChosenDrop(fresh, c, steps, lane, ch, reads, what)
 	}
 	if first != nil {
-		// THE GROUP RAN OUT AFTER A REFUSAL: a wait, and the row says why in the
-		// words of the lane the group preferred (F2, F5's blocker).
+		// The group ran out after a refusal: a wait, in the words of the lane
+		// the group preferred.
 		d.recordLaneWait(fresh, firstLane, *first)
 		d.dbg("lane gate: order %d still held at group %s (%s at %s; no other lane can take it)",
 			fresh.ID, group.Name, first.Cause(), firstLane.Name)
@@ -380,14 +323,11 @@ func (d *Dispatcher) releaseStoreCandidate(c gateCandidate, group *nodes.Node, l
 }
 
 // waitWithNoCandidate is a store's wait when its group offered it nothing at
-// all. Heal first holds here, and only here (D13 F3): a wall in front of the
-// pencilled slot is a reason to dig when no lane of the group can take the drop.
-//
-// THE ROW SAYS WHY IN THE PENCILLED LANE'S WORDS when that lane refuses the
-// order outright (a dig holds it, a robot is in it), and says Core could not
-// tell when it could not read it — the per-lane evaluator asked that lane's
-// admission first and wrote either. Otherwise the lane is simply full:
-// gate-rebind-unavailable, as the re-bind wrote. It reports false: not released.
+// all; only here does the heal hold, since a wall in front of the pencilled
+// slot is a reason to dig only when no lane of the group can take the drop. The
+// row speaks in the pencilled lane's words when that lane refuses outright,
+// says Core could not tell when it could not read it, and is otherwise
+// gate-rebind-unavailable. It reports false: not released.
 func (d *Dispatcher) waitWithNoCandidate(order *orders.Order, c gateCandidate, group *nodes.Node, cErr error,
 	propose func(gateCandidate, *nodes.Node, QueueCause)) bool {
 	d.dbg("lane gate: order %d has nowhere in group %s: %v", order.ID, group.Name, cErr)
@@ -409,10 +349,10 @@ func (d *Dispatcher) waitWithNoCandidate(order *orders.Order, c gateCandidate, g
 }
 
 // dropNeedFor is what a gate-staged drop asks the chooser with: the drop's own
-// payload (none for a carried empty — C2b Q4, the leak §0.5(a) found at
-// release), the carried bin's type, the asker, the plan's later pickups, and
-// that it is a committed robot. A drop the gate does not choose across the group
-// is asked of its own lane only.
+// payload (none for a carried empty), the carried bin's type, the asker, the
+// plan's later pickups, and that it is a committed robot. A drop the gate does
+// not choose across the group is asked of its own lane only.
+// PIN: TestWiden_ACarriedEmptyIsAskedAsAnEmpty
 func (d *Dispatcher) dropNeedFor(order *orders.Order, steps []resolvedStep, c gateCandidate) plan.DropNeed {
 	i := c.entryIndex
 	need := plan.DropNeed{
@@ -450,14 +390,12 @@ func (d *Dispatcher) carriedType(order *orders.Order, i int) binresolver.BinType
 	return binresolver.UnknownBinType("lane-gate release: the carried bin is not known")
 }
 
-// releaseChosenDrop is the release hand and the tail (C2c ruling 3): the chosen
-// slot taken as armor in one transaction (DB.ConfirmReleaseDrop: the lane's
-// lock, a stranger's paper taken when the chooser offered it, the order's paper
-// moved and confirmed, the old slot let go), the plan patched to the choice,
-// then the tail appended.
-//
-// A drop that is already armor on the chosen slot (a person-named slot the hand
-// confirmed at dispatch, still the right one) writes nothing before the append.
+// releaseChosenDrop is the release hand and the tail: the chosen slot taken as
+// armor in one transaction (DB.ConfirmReleaseDrop: the lane's lock, a
+// stranger's paper taken when the chooser offered it, the order's paper moved
+// and confirmed, the old slot let go), the plan patched to the choice, then the
+// tail appended. A drop already armor on the chosen slot writes nothing before
+// the append.
 func (d *Dispatcher) releaseChosenDrop(order *orders.Order, c gateCandidate, steps []resolvedStep, lane *nodes.Node,
 	choice plan.DropChoice, reads *store.GroupPassReads, what string) (in bool, next int64, failed bool) {
 	current := c.node
@@ -552,17 +490,12 @@ func (d *Dispatcher) releaseChosenDrop(order *orders.Order, c gateCandidate, ste
 	return true, laneWaitAfterAppend(order), false
 }
 
-// giveBackRelease is the occupancy pin's answer (RULINGS-C2c-run-through §3.2):
-// lane occupancy is taken at the tail append, after the release transaction
-// made the chosen slot armor, so an append refused there — the occupancy row
-// refused, or the fleet never taking the segment — leaves a robot at the
-// group's spot holding armor on a slot nothing is driving to. The order does
-// not strand either way (it is still gate-staged, under gate-release-failed,
-// and the next pass or the floor releases it), but it must wait holding what it
-// held before the release: the slot goes back to paper (DB.GiveBackReleaseDrop).
-// took is whether this release made the armor; a drop armored before it (a
-// person-named slot the hand confirmed at dispatch) keeps its armor.
-// Pinned: TestC2cPin_ARefusedOccupancyAtTheAppendGivesTheSlotBack.
+// giveBackRelease gives the chosen slot back to paper (DB.GiveBackReleaseDrop)
+// when the tail append is refused after the release made it armor (occupancy
+// refused, or the fleet never taking the segment): the order stays
+// gate-staged and waits holding what it held before. took is whether this
+// release made the armor; a drop armored earlier keeps it.
+// PIN: TestC2cPin_ARefusedOccupancyAtTheAppendGivesTheSlotBack
 func (d *Dispatcher) giveBackRelease(order *orders.Order, slot *nodes.Node, took bool, reads *store.GroupPassReads) {
 	if !took {
 		return
@@ -578,19 +511,15 @@ func (d *Dispatcher) giveBackRelease(order *orders.Order, slot *nodes.Node, took
 
 // patchChosenDrop moves the plan to the chosen slot, all or none:
 //
-//	the WAIT step's WaitLane           whose occupancy the append takes — a stale
-//	                                    one takes the wrong lane's (F-12's shape)
-//	the entry step, and the rest of    repoint, from the entry with the robot in
-//	  the route after it                the chosen lane: delivery_node when the
-//	                                    entry is the plan's last drop (C2a A.5),
-//	                                    and the waits of every step after it
-//	                                    planned again by the splice
+//	the wait step's WaitLane           whose occupancy the append takes
+//	the entry step, and the route      repoint, from the entry in the chosen
+//	  after it                          lane: delivery_node when the entry is the
+//	                                    last drop, and the waits of every later
+//	                                    step planned again by the splice
 //
-// A mid-trip drop that changed lane leaves the steps after it entering a lane the
-// robot is not in; the splice gives each such entry its wait (ruling 6), drops a
-// wait spliced for the lane the drop left, and turns a table where the new route
-// meets a turn node. The waits are checked by the splice that planned them: a
-// guard that runs only where a value is born stops guarding once it can change.
+// A mid-trip drop that changed lane leaves later steps entering a lane the
+// robot is not in; the splice gives each its wait, drops one spliced for the
+// lane left, and turns a table where the new route meets a turn node.
 func (d *Dispatcher) patchChosenDrop(order *orders.Order, c gateCandidate, steps []resolvedStep, lane, slot *nodes.Node) error {
 	// A FLAT CHILD (lane nil) is in no lane: the wait it is released from names
 	// no lane after it (WaitLane 0) and keeps its group, so the tail takes no

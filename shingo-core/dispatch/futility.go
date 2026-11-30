@@ -1,76 +1,13 @@
-// futility.go — rate-per-tuple futility detector.
-//
-// The failure class this watches for: a LEVEL trigger converts a bounded
-// physical condition into unbounded orchestration work. Springfield,
-// 2026-07-21 — zero system stock on SYN-PART07A.06, the supply leg parked on a
-// dry source, the evac cancelled by the peer handler, and then the level fired
-// again on the next PLC tick. 484 doomed swaps in under two hours, not one of
-// which reached a robot. Every surface stayed green because every surface
-// measures state, and the state at any instant was "a couple of orders in
-// flight".
-//
-// WHAT ACTUALLY RE-ARMED IT — an earlier version of this comment said "the
-// monitor re-armed, and the planner rebuilt the pair", which reads as Core's
-// ThresholdMonitor and the changeover planner. Neither was involved, and that
-// sentence sent three of five reviewers to the wrong subsystem before anyone
-// checked. For the record:
-//
-//   - The trigger was CELL AUTOREORDER, on the Edge — style_node_claims.
-//     auto_reorder + reorder_point, then evaluated on EVERY PLC consume tick
-//     by the Edge's counter-delta handler (the demand reconciler's
-//     sweepNodeLevel evaluates it now). Claim 31 (SNF3 / ALN_003 /
-//     SYN-PART07A.06) had reorder_point = 50, so every tick below 50 re-fired.
-//   - The planner was BuildConsumePlan / applyConsumePlan, which expands one
-//     RequestNodeMaterial call into a supply + evac pair — the shape that
-//     produced "242 skipped + 242 cancelled".
-//   - The changeover is the incident's PREHISTORY, not a participant: it is
-//     why a bin with a fictional count came to sit on ALN_003.
-//     applyChangeoverPlan has one caller (StartProcessChangeover)
-//     and does not loop.
-//   - CanAcceptOrders is the only guard between the level and unbounded
-//     creation, and it only blocks while tracked orders are non-terminal. Both
-//     legs terminalised in seconds, so the guard cleared faster than the tick.
-//
-// Toggling auto_reorder off on claim 31 stopped the loop — one boolean. See
-// changeover-sourcing-review-2026-07-21/
-// INCIDENT-springfield-negative-uop-runaway-2026-07-21.md.
-//
-// Five commits in three weeks fixed five instances of this class. It recurs.
-//
-// WHY RATE, NOT A RUN COUNT
-//
-// The obvious detector — N consecutive futile orders on one tuple — is refuted
-// by the plant's own history. Over 120 days, on real plant tuples with the
-// incident window excluded, normal operation produced runs of 5 (six times),
-// 6 (twice), 8, and 9 (three times), plus one run of 26. There is no knee: the
-// distribution is a power-law tail, so a run threshold either fires ~7 times a
-// quarter on healthy operation or sits above 26 and catches nothing.
-//
-// Time separates them cleanly:
-//
-//	ALN_001/SYN-PART13E.06, 2026-06-23   26 futile terminals over 6.6h   ~4/h
-//	the 07-21 cascade                   484 futile terminals over <2h  ~242/h
-//
-// 60x. So the counter needed a clock, not a bigger number.
-//
-// The threshold is ABSOLUTE, not learned. A trailing baseline is not available
-// here and would not help if it were: a 30-day window spanning the incident
-// would be trained on it, and the database has a 2.5-week hole (06-27 → 07-15)
-// that mis-baselines anything computed across it.
-//
-// SHIPS OBSERVE-ONLY. One log line and one audit_log row. No chip, no alert,
-// no brake. A brake on an unmeasured threshold stops real work; the record
-// comes first and the threshold gets set from it.
-//
-// AND IT RECORDS EVERYWHERE. It used to carry an `enabled` flag, default off,
-// for a plant to opt into — which meant that in the whole time it has been in
-// the tree it recorded nothing at any site, because opting in requires somebody
-// to remember a detector exists. A switch on a thing that only observes has no
-// safety to buy: the cost of running is one map lookup per terminal transition,
-// bounded by (rate × window), and the benefit is the only measurement anybody
-// has of how often a cell asks futilely under normal operation. That number is
-// the precondition for every threshold argument this file makes, including the
-// one it makes against itself.
+// futility.go is the rate-per-tuple futility detector. It watches for a level
+// trigger turning a bounded physical condition into unbounded orchestration
+// work: orders created and ended on one (station, process node, payload) tuple
+// without a robot ever moving, faster than normal operation produces them. A
+// rate, not a run count: healthy operation produces runs of futile terminals
+// with no knee in the distribution, while a runaway differs by its rate. The
+// threshold is absolute, not learned. It only observes (one log line and one
+// audit_log row; no brake), and it records everywhere, with no switch.
+// PIN: TestFutility_CascadeFires
+// PIN: TestFutility_LegitimateSlowRunDoesNotFire
 
 package dispatch
 

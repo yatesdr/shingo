@@ -81,8 +81,8 @@ type Dispatcher struct {
 
 	// floorPassHook is a test-only seam the lane floor fires after it has read
 	// the waiting set and before it evaluates: the window an event can release a
-	// waiter in, which the floor must not record as its own (C2b F6). Nil in
-	// production; set directly by tests in this package.
+	// waiter in, which the floor must not record as its own. Nil in production;
+	// set directly by tests in this package.
 	floorPassHook func()
 
 	// floorSeen is what the previous lane floor pass left waiting (DECISIONS D27
@@ -198,7 +198,7 @@ func (d *Dispatcher) RegisterPlanner(orderType protocol.OrderType, handler Plann
 func (d *Dispatcher) HandleOrderRequest(env *protocol.Envelope, p *protocol.OrderRequest) {
 	d.dbg("order request: station=%s uuid=%s type=%s payload=%s delivery=%s source=%s",
 		env.Src.Station, p.OrderUUID, p.OrderType, p.PayloadCode, p.DeliveryNode, p.SourceNode)
-	// ONE UNIT UNDER THE SCAN LOCK (door.go, F1): the decision, the birth, the
+	// One unit under the scan lock (door.go): the decision, the birth, the
 	// apply and the one acquire. The lock is taken before the decision, so the
 	// dropoff gate the door decides with and the claim its acquire takes are
 	// under one hold.
@@ -206,18 +206,14 @@ func (d *Dispatcher) HandleOrderRequest(env *protocol.Envelope, p *protocol.Orde
 }
 
 // requestHeld reports whether Core already holds the order a request names for
-// the station that sent it, and logs the repeat. The same station and the same
-// order uuid are the same order (docket B11): the inbox row is written after
-// the handler (middleware.NewInboxDedup), so a request whose first run was cut
-// by a crash is delivered again and meets the order that run issued. Refused,
-// it was answered internal_error (its INSERT collides on idx_orders_uuid), and
-// an Edge that had heard nothing else of the order yet ended its row as failed
-// while Core ran it. Answered with nothing instead: the order's own writes tell
-// its station, a terminal one included (store/order_tell.go), and an order cut
-// before its apply is pending, for the scanner's next pass. Another station's
-// order under the uuid is not this one: that request goes on to its refusal, as
-// before. One read on idx_orders_uuid per request. Pinned by
-// TestRunTwice_OrderRequest and TestRunTwice_ComplexRequest.
+// the station that sent it, and logs the repeat. The inbox row is written after
+// the handler (middleware.NewInboxDedup), so a request whose first run a crash
+// cut is delivered again and meets the order that run issued; it is answered
+// with nothing, since the order's own writes tell its station
+// (store/order_tell.go). Another station's order under the uuid goes on to its
+// refusal. One read on idx_orders_uuid per request.
+// PIN: TestRunTwice_OrderRequest
+// PIN: TestRunTwice_ComplexRequest
 func (d *Dispatcher) requestHeld(env *protocol.Envelope, orderUUID, what string) bool {
 	if orderUUID == "" {
 		return false
@@ -237,8 +233,8 @@ func (d *Dispatcher) handleOrderRequest(env *protocol.Envelope, p *protocol.Orde
 		return
 	}
 	// The planner decides before the row is born, so the pick rides the INSERT
-	// (orders.plan) and the scanner does not pick again (B3's first item). The
-	// decision is applied to the born row below, as planTransport applied it.
+	// (orders.plan) and the scanner does not pick again. The decision is
+	// applied to the born row below, as planTransport applied it.
 	var decided *transportDecision
 	order, payloadCode, lifecycleErr := d.lifecycle.CreateInboundOrder(stationID, p,
 		func(o *orders.Order, payloadCode string, cart *bins.Bin) plan.Plan {
@@ -306,7 +302,7 @@ func (d *Dispatcher) handleOrderRequest(env *protocol.Envelope, p *protocol.Orde
 	// wait parks with its cause; a buried pick goes to the acquire, which plans
 	// the dig from it; a found one is asked for its whole hand once. Either way
 	// the scanner is the single claimer, and an order that dispatches now is
-	// never told `queued` (C1.1.2).
+	// not told `queued`.
 	switch {
 	case result.Queued:
 		d.parkBorn(order)
@@ -323,52 +319,25 @@ func (d *Dispatcher) handleOrderRequest(env *protocol.Envelope, p *protocol.Orde
 var ErrParentGone = store.ErrParentGone
 
 // PlanBuriedReshuffle plans and dispatches the reshuffle compound for an order
-// whose source resolved BURIED in the fulfillment scanner. It is the only place a
-// plain order's dig is planned: the wire door hands its buried pick to its one
-// acquire, which plans it under the scan lock the door holds, before
-// HandleOrderRequest returns (C1.1). Burial also arises over TIME — an order that
-// waits with an accessible source can be buried by a later store — and the same
-// arm serves both.
-//
-// PRECONDITION: the caller must have cleared the dropoff-capacity gate. A
-// simple-retrieve reshuffle compound IS the delivery — PlanReshuffle's retrieve
-// step leaves ToNode nil and compound.go backfills the parent's DeliveryNode —
-// and compound children are dispatched by AdvanceCompoundOrder, which never
-// re-checks capacity. So planning a reshuffle COMMITS the delivery, and may only
-// be done against a destination already known clear. Scanner.tryFulfill checks
-// CheckDropoffCapacity before it resolves the source, under scanMu, which is
-// exactly that — and every plain dig is planned there, the door's included, so
-// the precondition holds for every compound AdvanceCompoundOrder will ever
-// dispatch (TestTwoHoldersThroughIntakeBuriedArm).
-//
-// Do NOT advance the compound after this returns: createCompound already
-// dispatched the first child. Stacking a second advance is the 2026-05-27
-// three-robots-in-one-corridor failure (see planBuriedReshuffle).
-//
-// An ErrReshuffleWait error means requeue and retry; anything else is structural
-// and fails the order, matching intake's disposition on a non-transient planErr.
+// whose source resolved buried in the fulfillment scanner: the one place a
+// plain order's dig is planned, whether burial is found at the wire door's
+// acquire or arises later. The caller must have cleared the dropoff-capacity
+// gate: the compound's retrieve is the delivery, and AdvanceCompoundOrder does
+// not re-check capacity (Scanner.tryFulfill checks it first, under scanMu).
+// PIN: TestTwoHoldersThroughIntakeBuriedArm
+// Do not advance the compound after this returns: createCompound already
+// dispatched the first child (see planBuriedReshuffle). An ErrReshuffleWait
+// error means requeue and retry; anything else fails the order.
 func (d *Dispatcher) PlanBuriedReshuffle(order *orders.Order, buried *BuriedError) error {
 	if _, pe := d.planner.planBuriedReshuffle(order, buried); pe != nil {
 		if pe.Transient() {
 			return &ReshuffleWaitError{
 				Cause:  reshuffleWaitCause(pe),
 				Detail: pe.Detail,
-				// THE PARAMS ARE ATTACHED HERE BECAUSE HERE IS WHERE THEY ARE
-				// KNOWN. The scanner writes this park and holds neither the lane
-				// nor the lane lock; it was writing only the payload, so a
-				// lane-locked row said "storage rearranging" and named neither the
-				// corridor nor the excavation holding it — the two facts an
-				// operator needs and cannot get from the board.
-				//
-				// The complex path has named them since it existed
-				// (complex_reshuffle.go). The plain path is what was thin.
-				//
-				// THE HOLDER RIDES HERE TOO, and it has to: the planner's own park
-				// names it directly, but the SCANNER parks from this error and its
-				// write lands on top. Without it the same wait read one way from the
-				// planner and another from the plain path — reopening, one field
-				// over, the split that "the promised cause survives the trip through
-				// the wait error" closed for the CAUSE.
+				// The params are attached here, where they are known: the scanner
+				// writes this park on top of the planner's and holds neither the
+				// lane nor its lock, so the corridor, the excavation and the
+				// holder ride the error to keep both writes saying the same thing.
 				Params: buriedWaitParams(d.db, d.laneLock, order, buried).withHolder(promisedHolder(pe.Err)),
 			}
 		}
@@ -377,14 +346,10 @@ func (d *Dispatcher) PlanBuriedReshuffle(order *orders.Order, buried *BuriedErro
 	return nil
 }
 
-// ReshuffleWaitError is ErrReshuffleWait plus WHICH congestion it was.
-//
-// The sentinel alone tells a caller to wait; it does not tell the operator
-// anything, and the callers were all writing the same blanket
-// "reshuffle-congestion" onto the row. Three genuinely different waits — a lane
-// reserved for someone else's dig, no free shuffle slot, a blocker bin claimed
-// by an order that is carrying it out — arrived indistinguishable, with three
-// different releasers and three different answers to "should I go look at it".
+// ReshuffleWaitError is ErrReshuffleWait plus which congestion it was: a lane
+// reserved for someone else's dig, no free shuffle slot, or a blocker bin
+// claimed by an order carrying it out. Each has its own releaser, so each
+// gets its own cause on the row rather than the blanket reshuffle-congestion.
 type ReshuffleWaitError struct {
 	Cause  QueueCause
 	Detail string
@@ -395,13 +360,8 @@ type ReshuffleWaitError struct {
 }
 
 // buriedWaitParams names the corridor and the excavation for a buried-source
-// wait.
-//
-// DigOrderID IS BEST-EFFORT AND ZERO IS HONEST. digWaitFor reads the lane's
-// EXCAVATION owner, and the §R.101 source-lock case has no excavation — the
-// hold is a demand's, not a dig's. A zero there says "nothing is digging this
-// lane on anybody's behalf", which is exactly the situation the releaser
-// sentence had been lying about.
+// wait. DigOrderID is best-effort and zero is honest: digWaitFor reads the
+// lane's excavation owner, and a demand's source hold has none.
 func buriedWaitParams(db *store.DB, laneLock *LaneLock, order *orders.Order, buried *BuriedError) QueueParams {
 	p := QueueParams{}
 	if order != nil {
@@ -410,16 +370,9 @@ func buriedWaitParams(db *store.DB, laneLock *LaneLock, order *orders.Order, bur
 	if buried == nil {
 		return p
 	}
-	// THE LANE NAME, WHICH THIS DID NOT CARRY. BuriedError holds the lane's ID,
-	// not its name, and the name was simply left out — so every wait the SCANNER
-	// parked read "Rearranging storage to reach PART-A" while the planner's own
-	// park of the same wait read "Rearranging lane LSD_01 to reach PART-A". The
-	// scanner's write lands on top, so the weaker sentence is the one an operator
-	// sees, and the corridor — the single most useful fact in the wait — was
-	// missing from the plain path entirely.
-	//
-	// A lane whose name cannot be read still gets its dig id and its holder: the
-	// facts fail independently and half an answer beats none.
+	// The lane's name: BuriedError carries only its id, and the corridor is
+	// the most useful fact in the wait. A name that cannot be read still
+	// leaves the dig id and the holder: the facts fail independently.
 	if n, err := db.GetNode(buried.LaneID); err == nil && n != nil {
 		p.Lane = n.Name
 	}
@@ -475,24 +428,13 @@ func reshuffleWaitCause(pe *planningError) QueueCause {
 	return CauseReshuffleCongestion
 }
 
-// digBlockerCause picks between the two blocker waits. They share a planning
-// code and differ in the only thing a wait is FOR: its releaser. A CLAIMED
-// blocker has a robot driving it out, so the wait is that drive. A PROMISED one
-// (§7's ranked take) was kept by a holder that outranked the dig and has no
-// robot at all, so the wait ends when that demand takes its bin or ends.
-//
-// THE DISTINCTION TRAVELS ON THE ERROR, not on the code: codeBlockerClaimed is
-// the same string as protocol.TermBlockerClaimed and serializes verbatim into
-// orders.queue_reason, which is a persisted, compared contract — splitting it
-// is a vocabulary change, not a bug fix.
-//
-// ONE SPELLING, TWO CALLERS, and that is the whole reason it is a function.
-// planBuriedReshuffle parks with this cause directly; the scanner parks from the
-// ReshuffleWaitError instead, re-deriving the cause and landing it on top of
-// what the planner wrote. Forking in the planner alone left the plain path
-// overwriting every promised park with dig-blocker-claimed — telling an operator
-// to wait for a drive that had not started, which is exactly the wrong-name
-// defect the cause vocabulary exists to prevent.
+// digBlockerCause picks between the two blocker waits, which share a planning
+// code and differ in their releaser: a claimed blocker has a robot driving it
+// out; a promised one is held by a demand that outranks the dig and has no
+// robot yet. The distinction travels on the error, not the code:
+// codeBlockerClaimed is protocol.TermBlockerClaimed, a persisted string.
+// planBuriedReshuffle parks with this cause and the scanner re-derives it from
+// the ReshuffleWaitError, so the two writes agree.
 func digBlockerCause(err error) QueueCause {
 	var refused *store.BlockerClaimedError
 	if errors.As(err, &refused) && refused.Promised {
@@ -501,13 +443,9 @@ func digBlockerCause(err error) QueueCause {
 	return CauseDigBlockerClaimed
 }
 
-// promisedHolder is digBlockerCause's other half: WHO the dig is waiting behind,
-// or 0 when this refusal is not the ranked one.
-//
-// Only the promised park names a holder. A claimed blocker's wait is a robot's
-// drive and its sentence says so; naming the claimant there would change a
-// sentence that is already true, for no gain. Zero is "not known", and the
-// clause renders nothing — the same rule DigOrderID follows.
+// promisedHolder is digBlockerCause's other half: who the dig is waiting
+// behind, or 0 when this refusal is not the ranked one. Only the promised park
+// names a holder; zero renders nothing, the rule DigOrderID follows.
 func promisedHolder(err error) int64 {
 	var refused *store.BlockerClaimedError
 	if errors.As(err, &refused) && refused.Promised {
@@ -516,43 +454,21 @@ func promisedHolder(err error) int64 {
 	return 0
 }
 
-// ErrReshuffleWait reports planning-time CONGESTION rather than a fault: the
-// reshuffle cannot be planned RIGHT NOW, but will be plannable once other work
-// clears. Two causes, both routine:
-//
-//   - the lane is mid-reshuffle for ANOTHER order (lane_locked) — the ordinary
-//     shape when two queued orders are buried in the same lane;
-//   - there is no free shuffle slot to park the blockers in (no_shuffle_slot) —
-//     a slot frees as soon as any other order releases one.
-//
-// Callers WAIT and retry. They must NOT fail the order: "no room to dig right
-// now" is not a broken lane, and demand never terminates for congestion. The
-// no-shuffle-slot half used to fail terminally at intake — sim order 21 on the
-// 2026-07-10 houseserver run died that way — and the fix belongs here, because it
-// is only actually FIXED once the scanner can re-plan on a later tick.
-//
-// A sentinel (rather than an exported predicate over the unexported
-// planningError) so callers outside the package — and their tests — can both
-// match it with errors.Is and construct it.
+// ErrReshuffleWait reports planning-time congestion rather than a fault: the
+// lane is mid-reshuffle for another order (lane_locked), or no shuffle slot is
+// free to park the blockers (no_shuffle_slot). Callers wait and retry; demand
+// does not terminate for congestion. A sentinel, so callers outside the
+// package and their tests can match it with errors.Is and construct it.
+// PIN: TestComplexIntake_NoShuffleSlot_WaitsThenReshuffles
 var ErrReshuffleWait = errors.New("reshuffle not plannable yet")
 
 // dispatchToFleet sends the order and acks the station that asked, when that
-// station has a row for it (a dig's leg is acked to nobody). IT RETURNS
-// THE REFUSAL RATHER THAN DISPOSING OF IT, and that is the same rule
-// handoverToFleet states one layer down: "FAILING THE ORDER IS THE CALLER'S JOB
-// … the callers already do it and they do it differently."
-//
-// It used to call failOrder itself, which made one disposition — terminal —
-// binding on both callers, and the two are not alike:
-//
-//   - THE REDIRECT has a person waiting on a reply. A fleet that will not take
-//     the order is the end of that request, and the operator is told.
-//   - A COMPOUND LEG has no person and no reply. Failing it fails the parent
-//     through the sibling cascade (HandleChildOrderFailure), and the parent IS
-//     the demand — so a robot-system blip terminated a demand for congestion,
-//     which is the one thing the wait-not-fail rule forbids. `51a97a56` fixed
-//     exactly this on the plain path (DispatchDirect) and the dig path, whose
-//     only caller is this function, never got it.
+// station has a row for it (a dig's leg is acked to nobody). It returns the
+// refusal rather than disposing of it, because its callers dispose
+// differently: the redirect has a person waiting and fails the request; a
+// compound leg waits, since failing it would fail the parent, which is the
+// demand.
+// PIN: TestCompound_FleetRefusalParksTheLegAndKeepsTheDemand
 func (d *Dispatcher) dispatchToFleet(order *orders.Order, env *protocol.Envelope, sourceNode, destNode *nodes.Node, hand Hand) error {
 	// A redirect passes an empty hand (its bins are already held); a compound leg
 	// passes its bin (legHand), which it takes at this handover and not at birth.
@@ -567,48 +483,22 @@ func (d *Dispatcher) dispatchToFleet(order *orders.Order, env *protocol.Envelope
 	return nil
 }
 
-// payloadForDispatch answers what the robot is actually being asked to carry.
-//
-// Two fleet-facing decisions are made from it, both immediately below: the robot
-// GROUP — which robots are eligible to take the job — and the advanced load
-// sequence. A move order carried no payload at all. Nothing wrote one: the
-// operator is not asked, and the planner resolves the source bin without writing
-// its payload back. So every move in the plant has been dispatched against the
-// vendor's default robot group.
-//
-// That is a capability question, not a label. A payload that needs a 1500 kg
-// robot could be handed to a 600 kg one, and nothing in the system would say so.
-//
-// When the order does not name a payload, the BIN does. By the time this runs
-// the order names its bin — the fulfillment scanner writes bin_id at claim time
-// immediately before dispatching, and the bin-move door stamps it at creation —
-// so this reads the carrier that is actually about to be picked up. That is why
-// this sits here and not in the planner: the planner's resolved bin is advisory
-// (its own doc says so; the scanner's re-find is authoritative), and the
-// bin-move door never goes through the planner at all. This is the one place
-// every simple-transport door passes through, on the way to the only two reads
-// that care.
-//
-// AN EMPTY-INTENT ORDER IS DELIBERATELY EXCLUDED. An empty carrier is generic on
-// purpose — Edge ships a blank code so the bin is not pre-tagged and the real
-// payload binds at load time (lookupPayloadMeta in shingo-edge documents the same
-// rule from the other side). Stamping a leftover code off a carrier that is
-// supposed to be empty would re-tag it, and the tag would then pick the robot.
-//
-// The value is written back to the order, best-effort, so the row says what
-// moved — the orders table is where "how much of payload X moves" gets answered.
-// A failed write still dispatches with the right group; the reverse would be the
-// bad trade.
+// payloadForDispatch answers what the robot is asked to carry, for the two
+// fleet-facing decisions below: the robot group and the advanced load
+// sequence. When the order names no payload the bin does: by now the order
+// names its bin (the scanner writes bin_id at claim time; the bin-move door at
+// creation), and this is the one place every simple-transport door passes
+// through. An empty-intent order is excluded: an empty carrier is generic on
+// purpose, and a leftover code would re-tag it and pick the robot. The value
+// is written back best-effort, so the row says what moved.
+// PIN: TestPayloadForDispatch_ReadsTheBinOnlyForABlankNeed
 func (d *Dispatcher) payloadForDispatch(order *orders.Order) string {
 	if order.PayloadCode != "" || SourcesEmpty(order.SourceIntent) {
 		return order.PayloadCode
 	}
-	// Read the bin id fresh. The scanner writes it moments before calling here,
-	// and after the snapshot the caller is holding — so the copy in hand is
-	// routinely nil when the database already knows the answer.
-	// The order's carts as written moments ago (the copy in hand is routinely
-	// stale): its one cart, or of several the one its plan leaves at its
-	// process node — the material the order is for.
+	// Read the bin id and the carts fresh: the scanner writes them moments
+	// before calling here, after the snapshot in hand. Its one cart, or of
+	// several the one its plan leaves at its process node.
 	fresh, err := d.db.GetOrder(order.ID)
 	if err != nil || fresh == nil {
 		return order.PayloadCode
@@ -633,15 +523,10 @@ func (d *Dispatcher) payloadForDispatch(order *orders.Order) string {
 }
 
 // pinnedVehicleFor returns the robot an order must go to, or "" when the fleet
-// is free to choose — which is every order in the plant except a carried-bin
-// recovery.
-//
-// KEYED ON THE INTENT, NOT ON robot_id BEING SET. orders.robot_id is written
-// when the fleet ASSIGNS a robot, so it is populated on most live orders; using
-// it as the pin would re-pin every redispatch to whichever robot happened to
-// take the job last time, quietly turning fleet assignment off across the
-// plant. On an on-deck order robot_id is written by the CREATOR and means the
-// opposite thing: this robot and no other.
+// is free to choose, which is every order but a carried-bin recovery. It keys
+// on the intent, not on robot_id being set: the fleet writes robot_id when it
+// assigns a robot, so pinning on it would re-pin every redispatch to the last
+// robot.
 func pinnedVehicleFor(order *orders.Order) string {
 	if order == nil || order.SourceIntent != SourceIntentOnDeck {
 		return ""
@@ -652,14 +537,9 @@ func pinnedVehicleFor(order *orders.Order) string {
 // robotGroupForPayload resolves the SEER robot-dispatch group configured on a
 // payload template (→ rds.SetOrderRequest.Group). An empty code, an unknown
 // payload, or a lookup error degrades to "" (the vendor's default robot
-// assignment) — a robot-group lookup must never block material flow.
-//
-// THIS IS NO LONGER THE CAPABILITY DECISION. robotGroupForOrder
-// (dispatch/robot_group.go) is, and it reads the BIN, because how full the bin
-// is decides which robots can carry it. This function is what remains for the
-// one case where there is no bin to read: the order's payload, and nothing
-// else, exactly as every dispatch resolved it before the near-empty
-// relaxation existed. Call robotGroupForOrder, not this.
+// assignment): a robot-group lookup should not block material flow. It is the
+// fallback for an order with no bin to read; the capability decision is
+// robotGroupForOrder (robot_group.go), which reads the bin.
 func (d *Dispatcher) robotGroupForPayload(payloadCode string) string {
 	if payloadCode == "" {
 		return ""
@@ -672,14 +552,12 @@ func (d *Dispatcher) robotGroupForPayload(payloadCode string) string {
 	return p.RobotGroup
 }
 
-// loadSequenceForPayload resolves a payload's configured advanced load sequence
-// (F4c): its ordered binTask names and the one that lifts. nil when the payload
-// has none (the field is empty), the payload is unknown, the named sequence
-// isn't in the registry, or it names no binTask. A nil result means the load leg
-// emits today's single JackLoad block, unchanged. Like robotGroupForPayload it
-// never blocks material flow: any lookup failure degrades to nil — config-time
-// validation and RDS's 50001 order-issue rejection are the guards, not the
-// dispatch hot path.
+// loadSequenceForPayload resolves a payload's configured advanced load
+// sequence: its ordered binTask names and the one that lifts. nil when the
+// payload has none, the payload is unknown, the named sequence is not in the
+// registry, or it names no binTask; nil emits today's single JackLoad block.
+// A lookup failure degrades to nil: config-time validation and RDS's 50001
+// order-issue rejection are the guards, not the dispatch hot path.
 func (d *Dispatcher) loadSequenceForPayload(payloadCode string) *payloads.LoadSequence {
 	if payloadCode == "" {
 		return nil
@@ -700,37 +578,20 @@ func (d *Dispatcher) loadSequenceForPayload(payloadCode string) *payloads.LoadSe
 	return seq
 }
 
-// dispatchToFleetCore contains the shared fleet dispatch sequence: generate
-// vendor order ID, build the plan-shaped blocks, create the fleet order (no-wait,
-// Complete=true single-shot), update vendor state, transition lifecycle, emit
-// event. Both dispatchToFleet (Kafka/envelope path) and DispatchDirect
-// (UI/scanner path) call this core.
-//
-// A simple order's plan [pickup@src, dropoff@dst] is a 2-block no-wait staged
-// order — the same shape the complex tail builds, just Complete=true. The blocks
-// come from buildTransportPlan (the plan-builder the simple planner emits) via
-// the one block builder (orderBlocks), so simple and complex share one create
-// primitive (CreateOrder); the only difference is the Complete flag.
-// blockId/goodsId differ from the old dedicated transport primitive, but SEER
-// acts only on location + binTask (blockId/goodsId are cosmetic) — both
-// preserved here.
-//
-// It is also the single fleet-create seam for every plain order, which is why the
-// gated-lane valve branches HERE rather than in the scanner: routing on the
-// destination at the one create site is what makes "every lane-bound order ships
-// unsealed" structurally true, instead of true-for-the-callers-we-remembered. Both
-// callers (Kafka/envelope and UI/scanner) inherit it.
+// dispatchToFleetCore is the plain path's fleet create: vendor order ID, the
+// plan-shaped blocks from buildTransportPlan through orderBlocks, the create
+// (CreateOrder, Complete=true for a sealed order), the vendor state, the
+// lifecycle transition and the event. dispatchToFleet (the envelope path) and
+// DispatchDirect (the UI and scanner path) both call it. It is the one create
+// seam for every plain order, so the gated-lane valve branches here: every
+// lane-bound plain order ships unsealed whichever caller sent it.
 func (d *Dispatcher) dispatchToFleetCore(order *orders.Order, sourceNode, destNode *nodes.Node, hand Hand) (string, error) {
 	payloadCode := d.payloadForDispatch(order)
 
-	// A HOME CLEAR'S TRADE LEG SHIPS THE PLAN IT WAS BORN WITH, the dig dwell's
-	// sibling: [pickup, wait(vacate), drop], so the create is its lift alone,
-	// unsealed, and the robot stands under its lifted bin until Core appends the
-	// drop on its partner's lift (clear_home.go, issueClearTrade).
-	//
-	// It skips the splice (a trade never touches a lane), so the turn rule is
-	// asked here: a trade whose lift is at a node that turns the table gets its
-	// turn wait in front of the lift too.
+	// A home clear's trade leg ships the plan it was born with,
+	// [pickup, wait(vacate), drop]: the create is its lift alone, unsealed,
+	// until Core appends the drop on its partner's lift (issueClearTrade). It
+	// skips the splice, so the turn rule is asked here.
 	if held, ok := heldTradePlan(order); ok {
 		turned, tErr := d.spliceTurnWaits(held)
 		if tErr != nil {
@@ -739,38 +600,11 @@ func (d *Dispatcher) dispatchToFleetCore(order *orders.Order, sourceNode, destNo
 		return d.dispatchHeldTrade(order, turned, sourceNode, payloadCode, hand)
 	}
 
-	// BUILD THE PLAN, THEN SPLICE IT. One rule for every order type: a plain
-	// order has no steps_json at this point, so its plan is built here and then
-	// goes through the SAME spliceCoreWaits a coordinated order's authored plan
-	// goes through at complex_dispatch.go. The valve stopped authoring.
-	//
-	// The two conditions that used to sit here -- `gated && !order.Coordinated`
-	// on the destination, and a mirror of it on the source -- are gone. They were
-	// INERT: a coordinated order never reaches this function (the scanner branches
-	// on IsCoordinated to DispatchPreparedComplex, whose create is
-	// dispatchComplexToFleet), so deleting them changes nothing and is tidying
-	// rather than the mechanism. The mechanism is the splice, and it is installed
-	// at both create sites.
-	//
-	// No-op for a plan that enters no lane: the walk finds no lane step, so the
-	// plan comes back unchanged and the sealed path below runs byte-identically.
-	// A plan that enters a lane is always gated, since every lane carries a mark
-	// (store/nodes/marks.go: a lane is never without a waiting spot).
-	// THE DESTINATION-DEFERRED LEG BUILDS A DIFFERENT PLAN, AND THE SAME VALVE
-	// SHIPS IT.
-	//
-	// A dig leg whose destination is chosen at release has no dropoff step to
-	// build, so its plan is [pickup, wait@shallowest-slot] and it must go out
-	// UNSEALED — a sealed order ending in a Wait block is a robot nothing can ever
-	// append to. That is true whether or not the lane carries a gate mark, which
-	// is why the dwell supplies its own lane target: the mark decides where an
-	// INBOUND robot waits and has nothing to say about an outbound one.
-	//
-	// When the lane IS marked, the splice below inserts the inbound wait ahead of
-	// the pickup and returns that mark as the first gate — the create stops
-	// outside, the robot is admitted, enters, lifts, and dwells at the second
-	// wait. Two waits, one plan, released independently: the multi-gate shape rule
-	// 2 already builds.
+	// Build the plan, then splice it (spliceCoreWaits), the same splice a
+	// coordinated plan goes through. A plan that enters a lane is gated, since
+	// every lane carries a mark. A destination-deferred dig leg builds
+	// [pickup, wait@shallowest-slot] and ships unsealed whatever its lane's
+	// mark; a marked lane adds the inbound wait in front of the pickup.
 	plan, _, dwelling, err := d.digDwellPlan(order, sourceNode)
 	if err != nil {
 		return "", err
@@ -808,23 +642,10 @@ func (d *Dispatcher) dispatchToFleetCore(order *orders.Order, sourceNode, destNo
 		hand.Slots = append(hand.Slots, HandSlot{Node: destNode})
 		hand.DropGroup = ""
 	}
-	// A GATED ORDER'S PLAN IS PERSISTED (the valve, buildUnsealedCreate), so its
-	// cart's rows are written against the plan it will run, by the walk: the
-	// lane wait moves the pickup, a dig leg's tail-less drop becomes a dwell and
-	// its lift an open one, and a cart already on the robot is in hand from the
-	// start. An order that is not gated keeps the plan its endpoints imply, which
-	// its rows were written against.
-	//
-	// THE CAUSE GOES ON THE ROW HERE, because neither caller downstream can name
-	// this one. A failed write is a database error; both of this function's
-	// callers treat any error from it as a FLEET refusal, which is the vocabulary
-	// they were built for — the scanner parks under fleet-unavailable (a wait, so
-	// wait-not-fail holds, but the sentence is wrong), and the redirect door
-	// fails the row because a person is waiting on the reply. Writing the real
-	// cause at the moment it happens is the only place the truth is still known.
-	//
-	// A PLAN THAT GAINED A TURN WAIT is persisted the same way (it goes out
-	// unsealed), so its rows are written against it too.
+	// A gated order's plan is persisted (buildUnsealedCreate), so its carts'
+	// rows are written against it by the walk; so is a plan that gained a turn
+	// wait. The cause goes on the row here: both callers read any error from
+	// this function as a fleet refusal, so only here is the real cause known.
 	turned := hasTurnWait(spliced)
 	if gated || turned {
 		if rErr := d.recordCartsForPlan(order, spliced); rErr != nil {
@@ -834,9 +655,9 @@ func (d *Dispatcher) dispatchToFleetCore(order *orders.Order, sourceNode, destNo
 		}
 	}
 	loadSeq := d.loadSequenceForPayload(payloadCode)
-	// THE LOAD SEQUENCE CANNOT RIDE A TURN. F4c expands only the create's
-	// pickups, and at a turn node the lift is in an append, which is never
-	// expanded: the sequence would be silently dropped. So the order waits, named.
+	// The load sequence cannot ride a turn: it expands only the create's
+	// pickups, and at a turn node the lift is an append, never expanded. So
+	// the order waits, named.
 	if turned && loadSeq != nil {
 		if node, ok := d.turnLiftWithSequence(spliced); ok {
 			d.setQueueReason(order, protocol.QueueWaitingForSlot, CauseTurnLoadSequence,
@@ -856,10 +677,9 @@ func (d *Dispatcher) dispatchToFleetCore(order *orders.Order, sourceNode, destNo
 
 	vendorOrderID := mintVendorOrderID(order.ID)
 
-	// F4c: expand the load leg into the payload's configured binTask sequence
-	// (nil for an unconfigured payload → byte-identical single JackLoad block),
-	// the sequence resolved once, above. The carts are read once, for the
-	// robot group and the carrier keys both.
+	// Expand the load leg into the payload's configured binTask sequence (nil
+	// for an unconfigured payload: the single JackLoad block), resolved once
+	// above. The carts are read once, for the robot group and the carrier keys.
 	carts := d.capabilityBins(order)
 	blocks := d.orderBlocks(order, vendorOrderID, createRun(plan, plan, carts), loadSeq)
 	// The order's own priority, and nothing else. Core used to add a depth-derived
@@ -880,43 +700,16 @@ func (d *Dispatcher) dispatchToFleetCore(order *orders.Order, sourceNode, destNo
 		Complete: true, // no-wait: the fleet completes the order once its 2 blocks finish
 	}
 
-	// payload= and robot_group= stay on this line because together they name what
-	// the job carries and which robots may take it. A blank group is the vendor
-	// default — any robot — which is the right answer for an unrestricted part
-	// and the wrong one for a heavy part whose payload never made it onto the
-	// order. Distinguishable only if both are recorded.
-	//
-	// WHY the group came out this way is a separate line, emitted by
-	// robotGroupForOrder at the moment it decides: the bin, its count, and the
-	// rule that fired. It lives there rather than here because this line exists
-	// on the plain path only, and the complex and gated paths need the same
-	// answer recorded.
+	// payload= and robot_group= together name what the job carries and which
+	// robots may take it; a blank group is the vendor default. Why the group
+	// came out so is logged by robotGroupForOrder, for every path.
 	d.dbg("fleet dispatch: order=%d vendor_id=%s from=%s to=%s priority=%d payload=%q robot_group=%q",
 		order.ID, vendorOrderID, sourceNode.Name, destNode.Name, priority,
 		payloadCode, req.RobotGroup)
 
-	// HOLD B, THE TAKE HALF, ON THE PLAIN PATH — the other half of the
-	// unification. Admission now asks "is anyone inside this lane" for plain
-	// orders (admission.go, skipsForPlainEntry), and that question is meaningless
-	// while the asker never appears in the answer: before this, TakeLaneOccupancy
-	// had exactly one caller (compound.go), so the only presence Core recorded was
-	// a reshuffle leg's.
-	//
-	// HERE and not in the scanner, because this is the fleet-create seam every
-	// plain order passes through — both callers inherit it, the same reason the
-	// gate valve branches here. Core's own decision to send IS the entry moment
-	// (TakeLaneOccupancy), and this is where that decision becomes irreversible.
-	//
-	// BEFORE the handover, so there is no window where a robot is committed and
-	// its presence unrecorded — a lane whose occupancy could not be WRITTEN would
-	// read empty to the next order, which is the same collision from the other
-	// side. The failure arms below are what make taking first safe.
-	// Record the presence, then claim, commit and name it — commitToFleet
-	// (fleet_handover.go) is the seam every arm goes through, and both rules that
-	// used to be spelled out here live in it now: take before the handover, and
-	// release on every failure except a lost CAS. The pre-dispatch terminal
-	// re-read that used to sit here is absorbed by the CAS, which asks a strictly
-	// stronger question atomically.
+	// Record the presence, then claim, commit and name it: commitToFleet
+	// (fleet_handover.go) takes occupancy before the handover and releases it
+	// on every failure except a lost CAS.
 	if err := d.commitToFleet(order, req, "dispatcher", hand, sourceNode, destNode); err != nil {
 		return "", err
 	}
@@ -926,71 +719,16 @@ func (d *Dispatcher) dispatchToFleetCore(order *orders.Order, sourceNode, destNo
 	return vendorOrderID, nil
 }
 
-// DispatchDirect dispatches an order to the fleet without a protocol envelope.
-// Used for orders created internally (e.g. direct orders from the UI) and
-// from the fulfillment scanner after a bin claim resolves.
-//
-// DemoteAfterFleetRefusal is THE ONE DOOR every fleet refusal goes through.
-//
-// A fleet refusal is a blip: everything fired, the order got all its claims, and
-// the failure landed with RDS. So it is not failed and its paper is not burned —
-// armor off, paper demoted, pointer kept, back in the line under a named cause.
-// On a blip it re-wins its own uncontested bin seconds later; in a real outage
-// the paper yields by rank like everyone else's (§8).
-//
-// It replaced four rollback arms with three release policies between them, one
-// of which built the pointer wedge AssertNoPointerWedge found — see "one door
-// for every fleet refusal, armor off, paper kept".
-//
-// ── THE CLAUSES ───────────────────────────────────────────────────────────
-//
-// THE ASK AND THE ARMOR GO FIRST, TOGETHER, AND NOT HERE. A refusal the fleet
-// answered reaches this door as AskClosed: the handover closed the order's ask
-// and demoted its hard holds in one transaction (refuseAsk) before it returned,
-// because closing the ask makes the order acquiring again, and a demote after
-// that could release the holds a second pass had just taken. An order whose ask
-// is still open (that write failed) is held as asked, for a person, and this
-// door writes nothing on it.
-//
-// LOST CAS TOUCHES NOTHING. IsConcurrentTransition means another caller owns
-// this order and is dispatching it; writing a cause or releasing its holds would
-// describe the loser's failure on the winner's live row. Same rule, same reason,
-// as the occupancy release in commitToFleet.
-//
-// THE WAIT, TOLD ONLY IF IT CHANGED; THE STATUS ONLY FROM `pending`. The cause
-// goes on the row first because `queued` refuses a row without one
-// (WaitWithoutCause, C1.1.5). An order on its first refusal is `pending` and
-// parks `queued`, which tells its station the wait; one already `queued` stays
-// there, and its station hears the new cause only when the cause changed
-// (WriteQueueDetail short-circuits an unchanged one, and the store tells a wait
-// only when it changed). A refusal after the first therefore tells nothing:
-// the order never left the status its station holds.
-//
-// The order keeps its paper and its bin pointer, holds no claim, so the dropoff
-// gate counts it for nothing (orders.InFlightForDropoffSQL reads holders) and it
-// re-competes for its node. What stops a refusal burst double-booking a node
-// when the fleet comes back is the gate re-run: the scanner runs the dropoff
-// gate before it routes a held-bin order to dispatchHeldBin, and the hand takes
-// the claim before the fleet call, so the first order to re-dispatch claims and
-// every other order bound there parks behind it. Pinned by
-// TestFleetRecovery_TwoDemotedOrdersToOneLineOnlyOneGoes (engine).
-//
-// THE CAUSE IS THE CALLER'S, AND THERE ALWAYS IS ONE (F5). The callers differ —
-// the scanner parks under fleet_unavailable or its ngrp-resolve carve-out, a
-// compound leg under fleet_unavailable — but every one of them waits, so every
-// one names why. A door with a person waiting does not come here: it fails the
-// row (a legal edge from `pending` or `queued`). An empty code is refused and
-// nothing is undone; dispatchDirect returns the refusal to its caller and undoes
-// nothing itself.
-//
-// A REFUSAL BEFORE ANY ASK (a synthetic destination or an undeclared lane,
-// refused at the commit seam; refusal is not AskClosed) took no hand. Its armor,
-// if it holds any (a compound leg is born holding its part of the parent's
-// hand), is demoted here, after the status, as every refusal's was.
-//
-// The cause is FLOORED, NOT EVENTED. causeReleasers records a reasoned absence
-// for fleet-error — "the fleet became willing" is not an event — so nothing here
-// subscribes anything, and the releaser is the ordinary scanner pass.
+// DemoteAfterFleetRefusal is the one door every fleet refusal of a waiting
+// order goes through. A refusal is a blip, so the order is not failed: its hard
+// holds go, its paper and its bin pointer stay, and it waits under the
+// caller's named cause. The handover closes the ask and demotes the holds in
+// one transaction (refuseAsk), so this door writes nothing on an ask still
+// open, nothing on a lost CAS, and the cause before `pending → queued` (a
+// `queued` row needs one). The scanner's dropoff gate re-runs before the next
+// hand, so the first order to re-dispatch claims and the rest park behind it.
+// PIN: TestFleetRecovery_TwoDemotedOrdersToOneLineOnlyOneGoes
+// PIN: TestDemoteAfterFleetRefusal_OnlyTheFirstRefusalTellsThePark
 func (d *Dispatcher) DemoteAfterFleetRefusal(order *orders.Order, refusal error, code protocol.QueueCode, cause QueueCause, params QueueParams) {
 	if order == nil {
 		return
@@ -1033,24 +771,12 @@ func (d *Dispatcher) DemoteAfterFleetRefusal(order *orders.Order, refusal error,
 	}
 }
 
-// FleetRefusalCause names the wait a fleet-refused order is about to park under,
-// for a caller that parks. It is the shared spelling of one carve-out.
-//
-// A refusal is `fleet-error` — "Robot system not responding — retrying" — UNLESS
-// THE FLEET WAS NEVER ASKED. A synthetic destination is refused at the commit
-// seam before any create, so fleet_unavailable there would state a robot-system
-// outage that is not happening and send whoever reads the row to the wrong system
-// entirely. That is the blank-wait problem one level up: not an absent cause, a
-// confidently wrong one. It parks under the cause planning already writes for the
-// same fact, so the two cannot drift.
-//
-// It is a function rather than a comment repeated at each park because it WAS a
-// comment repeated at each park — the two scanner arms carried the carve-out
-// separately, and the door's other two callers carried neither.
-//
-// A fleet that ANSWERED with its own refusal (fleet.VendorError) has its words
-// carried onto the wait — "Fleet refused: RDS error N: … — retrying" — because
-// "not responding" is false of a system that just responded.
+// FleetRefusalCause names the wait a fleet-refused order parks under. It is
+// fleet-error ("Robot system not responding — retrying") unless the fleet was
+// never asked: a synthetic destination is refused at the commit seam before
+// any create, and parks under the cause planning writes for the same fact. A
+// fleet that answered (fleet.VendorError) has its words carried onto the
+// wait, since "not responding" is false of a system that responded.
 func FleetRefusalCause(err error, destination string) (protocol.QueueCode, QueueCause, QueueParams) {
 	if IsSyntheticLocation(err) {
 		return protocol.QueueWaitingForSlot, CauseNGRPResolve, QueueParams{Destination: destination}
@@ -1068,20 +794,16 @@ func FleetAnswer(err error) string {
 	return fleet.FormatVendorError(ve.VendorCode(), ve.VendorText())
 }
 
-// Callers reach this function with the order `pending` (its first hand) or
-// `queued` (a parked order asked again); both go straight to `dispatched` in the
-// hand (v4 §2.6).
-//
-// Returns the vendor order ID on success.
-//
-// DispatchDirect takes no hand beyond the occupancy and the status: it is for a
-// caller whose bins are already held. A caller that soft-held a bin and a slot
-// and wants them made hard with the dispatch uses DispatchHand.
+// DispatchDirect dispatches an order to the fleet without a protocol
+// envelope: orders created inside Core and the scanner's after a bin claim
+// resolves. The order is `pending` or `queued` and goes to `dispatched` in the
+// hand, which takes only the occupancy and the status: the caller's bins are
+// already held (a caller that soft-held them uses DispatchHand). Returns the
+// vendor order ID.
 func (d *Dispatcher) DispatchDirect(order *orders.Order, sourceNode, destNode *nodes.Node) (string, error) {
-	// THE SAME RULE AS THE HAND'S (RULINGS-C2c-run-through §3.2): a plain drop
-	// into a lane of a group that Core chose is a group drop, whichever door
-	// sends it, so its plan keeps the group and the group's pass releases it.
-	// It takes nothing here: the caller holds what it holds.
+	// The hand's rule: a plain drop into a lane of a group Core chose is a
+	// group drop, whichever door sends it, so its plan keeps the group and the
+	// group's pass releases it. It takes nothing here.
 	var hand Hand
 	if destNode != nil && destNode.Name == order.DeliveryNode {
 		if storage, lane := storageDropoffOf(d.db, destNode); storage && plainGroupDrop(order, lane) {
@@ -1104,14 +826,9 @@ func (d *Dispatcher) DispatchDirect(order *orders.Order, sourceNode, destNode *n
 func (d *Dispatcher) DispatchHand(order *orders.Order, binID int64, sourceNode, destNode *nodes.Node) (string, error) {
 	hand := Hand{Bins: []HandBin{{BinID: binID, RemainingUOP: order.RemainingUOP}}}
 	// Only a concrete storage dropoff is hard-claimed; a line or consume point
-	// has no slot reservation to confirm, and a loader window's row stays pending
-	// to the order's end (holdPosition). Same test the split confirm used.
-	//
-	// A GROUP DROP IS NOT (RULINGS-C2c-run-through §3.2: a plain store into a
-	// group is a group drop): its slot stays paper and the release takes the
-	// slot the group's pass chooses, as a complex group drop's does
-	// (handFromComplexPlan). The storage question is asked of the node in hand,
-	// so the lane it stands in comes with it at one read.
+	// has no slot reservation, and a loader window's row stays pending
+	// (holdPosition). A group drop keeps its slot as paper, as a complex group
+	// drop does (handFromComplexPlan).
 	if destNode != nil {
 		if destNode.Name != order.DeliveryNode {
 			if isStorageDropoff(d.db, order.DeliveryNode) {
@@ -1135,46 +852,22 @@ func (d *Dispatcher) DispatchHand(order *orders.Order, binID int64, sourceNode, 
 }
 
 func (d *Dispatcher) dispatchDirect(order *orders.Order, sourceNode, destNode *nodes.Node, hand Hand) (string, error) {
-	// IT DOES NOT TERMINALIZE ON A FLEET REFUSAL, AND IT DOES NOT UNDO ITS OWN
-	// MOVE EITHER: it returns the refusal, and the caller disposes (F5). The hand
-	// CASes the order to `dispatched` before the fleet create, deliberately, so a
-	// refused create leaves it `dispatched` with no vendor order — a state nothing
-	// tracks — until the caller moves it. The callers differ, which is why it is
-	// theirs: the scanner and a compound leg wait (DemoteAfterFleetRefusal, under a
-	// cause they name, `dispatched → queued`); a door with a person waiting fails
-	// the row from `dispatched`, a legal edge. Undoing here used to mean an undo
-	// with no cause on it — a `sourcing` row nobody could explain for a moment,
-	// which under C1 would be a cause-less `queued`.
-	//
-	// A REFUSED HAND IS NOT A FLEET REFUSAL. It held nothing — the hand rolled
-	// back — and the order never left pending/queued. It goes back to the caller
-	// to park. An ended order or a gone named bin (NotAWait) held nothing either;
-	// it goes back to the caller to stop or skip. A lost CAS (another caller owns
-	// the order) likewise goes back untouched.
+	// A fleet refusal is returned, not terminalized or undone: the hand has
+	// CASed the order to `dispatched`, and the caller moves it (a wait goes
+	// through DemoteAfterFleetRefusal; a door with a person fails the row). A
+	// refused hand, an ended order, a gone bin (NotAWait) or a lost CAS held
+	// nothing and also goes back to the caller.
 	return d.dispatchToFleetCore(order, sourceNode, destNode, hand)
 }
 
-// checkOwnership verifies the envelope sender owns the order.
-// Core-role senders (e.g. UI-initiated actions) are always allowed.
-//
-// A COMPOUND CHILD IS NEVER STATION-COMMANDABLE. `ParentOrderID != nil` means
-// Core created this order as a step of something it is running — a reshuffle leg
-// — and no station has standing to release, cancel, redirect or file a receipt
-// against one. All four handlers behind getOwnedOrder inherit this.
-//
-// It is needed because the requester does NOT mean what the comparison below
-// assumes for such an order. A leg inherits its parent's station (compound.go),
-// and the parent is a real station-originated retrieve, so the comparison passes. And a
-// station can genuinely hold a row for a leg: the reconcile heals an Edge with
-// every active order for the asking station (CoreDataService.unlistedFor →
-// ListActiveOrdersByStation), and that query carries no parent filter, so legs are
-// projected down and Edge creates rows for them.
-//
-// The requester is doing three jobs — authorization, addressing, attribution —
-// and only the first is wrong here. Hence a separate structural discriminator
-// rather than blanking the column: blanking would lose the audit actor on the compound
-// Fail/Cancel paths, and a new originating-station column would duplicate
-// origin_id/origin_class, which is already copied parent→child.
+// checkOwnership verifies the envelope sender owns the order. Core-role
+// senders (UI-initiated actions) are allowed. A compound child is not
+// station-commandable: ParentOrderID != nil means Core runs it as a step of
+// something, and no station may release, cancel, redirect or receipt it, though
+// it inherits its parent's station (compound.go) and the reconcile can project
+// it to an Edge (CoreDataService.unlistedFor). The requester column keeps its
+// audit job; the parent pointer is the discriminator.
+// PIN: TestPinDispatch_ChildOrderRefusal
 func (d *Dispatcher) checkOwnership(env *protocol.Envelope, order *orders.Order) bool {
 	if env.Src.Role == protocol.RoleCore {
 		return true
@@ -1215,18 +908,14 @@ func (d *Dispatcher) getOwnedOrder(env *protocol.Envelope, orderUUID string) (*o
 	return order, true
 }
 
-// HandleOrderCancel processes a cancellation request from ShinGo Edge.
-//
-// TWO KINDS OF CANCEL (final brief 5b). One that asks (OrderCancel.Intent)
-// comes from a station that has not ended its row and waits for Core's word:
-// Core decides it (cancelRefusal), and its answer is the terminal write's own
-// tell when it cancels, or one order.error when it does not; the dispatcher's
-// own order.cancelled is not sent. One that does not ask comes from a station
-// that ended its row before it sent (an older Edge) or from a raw Kafka Direct
-// envelope: a decision already applied, which Core follows as it always has,
-// answer and all (final brief 1f). Both are pinned, one row each, by
-// TestHandleOrderCancel_AskingIsDecidedByWhereTheCartIs, and run twice by
-// TestRunTwice_Cancel.
+// HandleOrderCancel processes a cancellation request from ShinGo Edge. A
+// cancel that asks (OrderCancel.Intent) comes from a station that has not
+// ended its row: Core decides it (cancelRefusal) and answers with the terminal
+// write's own tell, or one order.error. One that does not ask (an older Edge,
+// a raw Kafka Direct envelope) is a decision already applied, which Core
+// follows, answer and all.
+// PIN: TestHandleOrderCancel_AskingIsDecidedByWhereTheCartIs
+// PIN: TestRunTwice_Cancel
 func (d *Dispatcher) HandleOrderCancel(env *protocol.Envelope, p *protocol.OrderCancel) {
 	stationID := env.Src.Station
 	d.dbg("cancel request: station=%s uuid=%s reason=%s asks=%t", stationID, p.OrderUUID, p.Reason, p.Intent)
@@ -1236,13 +925,9 @@ func (d *Dispatcher) HandleOrderCancel(env *protocol.Envelope, p *protocol.Order
 		d.replies.SendError(env, p.OrderUUID, "not_found", "order not found or access denied")
 		return
 	}
-	// CODED BY WHO DECIDED IT. Every Edge door but one is a person's — the abort
-	// button, the changeover abandon / cancel / start paths — and sends no
-	// actor: operator_cancelled, without a name (Core knows a station asked, not
-	// who at it). The Edge's idle rule, which sends back robots parked at a line
-	// that has counted nothing for its hour, says so with
-	// protocol.CancelActorEdge: abandoned, the machine's. An older Edge sends no
-	// actor and every cancel reads as a person's, as it always did.
+	// Coded by who decided it: an Edge door is a person's (operator_cancelled,
+	// unnamed); the Edge's idle rule says protocol.CancelActorEdge
+	// (abandoned); an older Edge sends no actor, read as a person's.
 	cause := CancelCause{Code: protocol.TermOperatorCancelled}
 	if p.Actor == protocol.CancelActorEdge {
 		cause = CancelCause{Code: protocol.TermAbandoned} // the station itself: "system:"+station
@@ -1262,61 +947,26 @@ func (d *Dispatcher) HandleOrderCancel(env *protocol.Envelope, p *protocol.Order
 		}
 	}
 
-	// THE PARENT GOES FIRST, and the order is load-bearing rather than stylistic.
-	//
-	// It used to cancel the children first. Every child cancel fires
-	// EventOrderCancelled SYNCHRONOUSLY, and the lane-clearing subscribers react to
-	// it — RedriveHeldCompoundLegs calls AdvanceCompoundOrder on the very compound
-	// being torn down. Those observers found a parent that still read
-	// `reshuffling` with half its legs cancelled: a half-torn-down compound that
-	// looks exactly like a live one.
-	//
-	// Harmless while the only reaction was to re-admit a leg. It stopped being
-	// harmless with the dissolve disposition: the redrive admitted the next leg,
-	// hit a reachability refusal, DISSOLVED the dig, and the terminal arm then
-	// raced the parent's own cancel to a `failed` finish. An operator asked for
-	// cancelled and got failed.
-	//
-	// Cancelling the parent first makes the teardown atomic from every observer's
-	// point of view: the first thing anyone can see is a parent that has left
-	// `reshuffling`, which is precisely what the dissolve and the terminal arm
-	// check before doing anything. Nothing is lost by the swap — the children are
-	// still cancelled unconditionally on the next line, so their fleet orders are
-	// still cancelled, their bins still unclaimed, and the lane still released.
-	//
-	// The cascade is UNCONDITIONAL, and stays that way. It used to be gated on
-	// order.Status == StatusReshuffling, which is brittle: once a complex parent
-	// resumes to Queued (lifecycle.ResumeCompound), a cancel against the Queued
-	// parent skipped the cascade and orphaned still-running children.
-	// cancelCompoundChildren is idempotent for non-compound orders —
-	// ListChildOrders returns an empty slice and the loop no-ops — so the
-	// unconditional call costs one extra SELECT per cancel of a plain order.
-	// ONE DOOR. It takes the lane snapshot before the parent's cancel deletes the
-	// reservations that are the lock, then cancels parent-then-children in that
-	// order. See CancelOrderWithCascade for why both orderings matter and why
-	// they are in tension.
+	// One door (CancelOrderWithCascade): the lane snapshot before the parent's
+	// cancel deletes the reservations, then the parent before its children, so
+	// no observer sees a `reshuffling` parent with half its legs cancelled. The
+	// cascade is unconditional. Scar: dispatch-cancel-parent-first
+	// PIN: TestCancelOrder_CascadesAfterResume
 	d.CancelOrderWithCascade(order, stationID, p.Reason, cause)
 	if !p.Intent {
 		d.replies.SendCancelled(env, p.OrderUUID, p.Reason)
 	}
 }
 
-// finishCutCascade finishes a cancel cut inside its cascade, for a parent the
-// cancel's first run ended (docket B11), and reports whether it ran. The inbox
-// row is written after the handler (middleware.NewInboxDedup), so a cancel cut
-// by a crash between the parent's ending and its legs' is delivered again and
-// meets a cancelled parent with live legs. Left alone, a dispatched leg drives
-// its job to its end with the parent's lane already let go (the lane goes with
-// the parent's ending), and the pending legs wait for the compound's next
-// advance, whose terminal-parent arm cancels them (AdvanceCompoundOrder). When
-// the cascade has a leg to cancel, it runs as the first run's would have, with
-// the lanes the parent still holds, and the station is answered as that run
-// would have answered it: order.cancelled to a cancel that does not ask, and
-// to one that asks nothing beyond the legs' own tells (final brief 5b). A leg
-// whose bin has left its pickup, carried or set down, is kept, as the cascade
-// keeps it (splitLiftedLegs), so the repeat of a cancel that finished has
-// nothing to cancel and does nothing: no fleet stop, no second answer. Pinned
-// by TestRunTwice_CancelCutInsideTheCascade and TestDeliveredLeg_CutCascade.
+// finishCutCascade finishes a cancel that a crash cut inside its cascade, for
+// a parent the first run ended, and reports whether it ran. The inbox row is
+// written after the handler, so the cancel is delivered again and meets a
+// cancelled parent with live legs. The cascade runs with the lanes the parent
+// still holds and answers as the first run would have; a leg whose bin has
+// left its pickup is kept (splitLiftedLegs), so a repeat of a cancel that
+// finished does nothing.
+// PIN: TestRunTwice_CancelCutInsideTheCascade
+// PIN: TestDeliveredLeg_CutCascade
 func (d *Dispatcher) finishCutCascade(env *protocol.Envelope, parent *orders.Order, p *protocol.OrderCancel, cause CancelCause) bool {
 	children, err := d.db.ListChildOrders(parent.ID)
 	if err != nil {
@@ -1346,26 +996,15 @@ func (d *Dispatcher) finishCutCascade(env *protocol.Envelope, parent *orders.Ord
 	return true
 }
 
-// cancelRefusal is Core's "cannot" to a cancel that asks (OrderCancel.Intent,
-// final brief 5b): the order.error code and the sentence a person reads, or
-// refused=false when the cancel goes ahead. It decides on the order's row and
-// where its cart is (store.DB.OrderTrips, final brief 1b); the station's own
-// copy of the status is not a vote. An order already cancelled never reaches
-// it (HandleOrderCancel answers that one as done).
-//   - Ended another way (confirmed, failed, skipped): CancelRefusedEnded.
-//   - Its cart set down where the order takes it (delivered, or landed with its
-//     claim released while the order still reads in_transit):
-//     CancelRefusedSetDown. There is nothing left to stop; the order ends by
-//     its confirm.
-//   - Not lifted, or carried: no refusal. A station may stop a carrying robot.
-//   - A trip that cannot be read: no refusal. Core never refuses the cancel of
-//     an order it cannot show is set down, so one still on its way is not
-//     refused.
+// cancelRefusal is Core's "cannot" to a cancel that asks (OrderCancel.Intent):
+// the order.error code and the sentence a person reads, or refused=false when
+// the cancel goes ahead. It decides on the order's row and where its cart is
+// (store.DB.OrderTrips), not on the station's copy of the status:
+//   - ended another way (confirmed, failed, skipped): CancelRefusedEnded;
+//   - its cart set down where the order takes it: CancelRefusedSetDown;
+//   - not lifted, carried, or a trip that cannot be read: no refusal.
 //
-// Pinned, one row each, by TestHandleOrderCancel_AskingIsDecidedByWhereTheCartIs.
-// The trip read costs one statement, only for a live order that is not
-// delivered and carries a cart (OrderTrips answers the rest from the row); a
-// refusal reads one more, for its sentence's time.
+// PIN: TestHandleOrderCancel_AskingIsDecidedByWhereTheCartIs
 func (d *Dispatcher) cancelRefusal(order *orders.Order) (code, why string, refused bool) {
 	if protocol.IsTerminal(order.Status) {
 		return protocol.CancelRefusedEnded, d.endedSentence(order), true
@@ -1414,14 +1053,11 @@ func (d *Dispatcher) setDownSentence(order *orders.Order) string {
 
 // endedSentence is an ended order's refusal sentence: how it ended and when,
 // the time from the ending's history row (the order's own row when there is
-// none).
-//
-// NOT CORE'S REASON (brief G D, DOCKET R146a). The ending's detail, e.g.
-// "receipt: auto_confirm_timeout, count: 0", is history words, not a
-// sentence for the person who pressed Cancel; it stays where it was written,
-// on that history row (the order page's history, the detail read's History)
-// and the order's error_detail. Pinned by
-// TestHandleOrderCancel_AskingIsDecidedByWhereTheCartIs's ended rows.
+// none). It does not quote the ending's detail ("receipt:
+// auto_confirm_timeout, count: 0"), which is history words, not a sentence for
+// the person who pressed Cancel; that detail stays on the history row and in
+// error_detail.
+// PIN: TestHandleOrderCancel_AskingIsDecidedByWhereTheCartIs
 func (d *Dispatcher) endedSentence(order *orders.Order) string {
 	at := order.UpdatedAt
 	if order.CompletedAt != nil {
@@ -1459,37 +1095,14 @@ func (d *Dispatcher) HandleOrderReceipt(env *protocol.Envelope, p *protocol.Orde
 	}
 }
 
-// ╔═══════════════════════════════════════════════════════════════════════════╗
-// ║  STUB — NEVER TESTED.                                                     ║
-// ║                                                                           ║
-// ║  Redirect is NOT an RDS feature. RDS exposes create, terminate, get,      ║
-// ║  set-priority, set-label, add-blocks and mark-complete — there is no      ║
-// ║  modify-destination call anywhere in its API (docs/rds-api-reference.md). ║
-// ║  Core fakes one: PrepareRedirect TERMINATES the live vendor order         ║
-// ║  (lifecycle_service.go → seerrds/adapter.go → POST /terminate) and then   ║
-// ║  dispatchToFleet creates a brand new one.                                 ║
-// ║                                                                           ║
-// ║  MID-TRANSIT IT IS ALMOST CERTAINLY BROKEN. The re-issued plan is         ║
-// ║  buildTransportPlan(ORIGINAL source, new dest) = [pickup@source,          ║
-// ║  dropoff@newDest] (plan_simple.go). Once a robot has picked up, the bin   ║
-// ║  is on the deck and the source slot is EMPTY — so the new order tells a   ║
-// ║  loaded robot to go fetch a bin from a node that no longer has one.       ║
-// ║                                                                           ║
-// ║  The only coverage is TestRedirect_MidTransit, which runs against the     ║
-// ║  SIMULATOR and asserts exactly one thing: that the bin CLAIM survived.    ║
-// ║  It never checks the robot reaches the new destination and never inspects ║
-// ║  the re-issued blocks. A green suite says nothing about this working.     ║
-// ║                                                                           ║
-// ║  Reachable only from the Edge manual-message page (diagnostics); the      ║
-// ║  operator redirect route and Manager.RedirectOrder were deleted as dead.  ║
-// ║                                                                           ║
-// ║  BEFORE RELYING ON THIS: decide whether redirect is pre-dispatch only     ║
-// ║  (coherent — nothing picked up yet, terminate+recreate is honest), and if ║
-// ║  mid-transit is wanted, the re-issued plan must drop the pickup step and  ║
-// ║  carry the already-held bin. Do not treat the passing test as evidence.   ║
-// ╚═══════════════════════════════════════════════════════════════════════════╝
-//
-// HandleOrderRedirect processes a redirect request from ShinGo Edge.
+// HandleOrderRedirect processes a redirect request from ShinGo Edge, sent only
+// from the Edge's manual-message page. RDS has no modify-destination call
+// (docs/rds-api-reference.md): PrepareRedirect terminates the vendor order and
+// a new one is created from the original source to the new destination. That
+// is coherent only before dispatch, so a dispatched order is refused below.
+// TestRedirect_MidTransit runs on the simulator and asserts only that the bin
+// claim survives; it does not check the new plan. A mid-transit redirect would
+// need a plan that drops the pickup and carries the held bin.
 func (d *Dispatcher) HandleOrderRedirect(env *protocol.Envelope, p *protocol.OrderRedirect) {
 	d.dbg("redirect: uuid=%s new_dest=%s", p.OrderUUID, p.NewDeliveryNode)
 
@@ -1499,40 +1112,16 @@ func (d *Dispatcher) HandleOrderRedirect(env *protocol.Envelope, p *protocol.Ord
 		return
 	}
 
-	// THE CIRCUIT BREAKER. Redirect is only coherent BEFORE the job reaches the
-	// fleet.
-	//
-	// Pre-dispatch, a redirect is an edit: nothing has been sent, no robot is
-	// committed, no bin has moved, and changing delivery_node is just changing a
-	// column before the plan is built from it. That case is fine and still works.
-	//
-	// After dispatch it is not an edit, it is a terminate-and-recreate against a
-	// running robot, and the recreate is wrong: buildTransportPlan re-issues
-	// [pickup@ORIGINAL source, dropoff@new dest], so a robot that has already
-	// picked up is told to fetch a bin from a slot it already emptied. RDS has no
-	// modify-destination call to do this properly with — see the box above.
-	//
-	// Refused rather than repaired, deliberately, and refused HERE rather than
-	// deeper: PrepareRedirect's first act is to terminate the vendor order, so by
-	// the time any lower layer could notice, the robot's job is already gone.
-	// Repairing it means deciding what a redirect of a loaded robot should even
-	// mean (drop the pickup and carry the held bin), and that is a design question
-	// with no answer yet, not a missing line.
-	//
-	// invalid_state for the same reason the coordinated arm below uses it: Edge
-	// treats that code as recoverable, so the operator sees a refusal and the Edge
-	// mirror survives. Any other code terminalizes the Edge row.
+	// Redirect is an edit only before the job reaches the fleet; after, the
+	// recreate would send a loaded robot to fetch from the slot it emptied.
+	// Refused here, before PrepareRedirect terminates the vendor order.
+	// invalid_state, which the Edge treats as recoverable.
 	if !order.PreDispatch() {
-		// A REPEAT OF A REDIRECT THAT HAPPENED answers as its first run did
-		// (docket B11). The inbox row is written after the handler
-		// (middleware.NewInboxDedup), so a redirect cut by a crash after its fleet
-		// create is delivered again and meets the order it re-aimed: past
-		// dispatch, bound for the node it asks for. It was refused here, the
-		// station told invalid_state for a redirect that happened. A live order
-		// bound for the asked node is sent the ack dispatchToFleet sends, naming
-		// the source as PrepareRedirect resolves it; its dispatch told the station
-		// its status from the write. An order that has ended is refused, as
-		// before. Pinned by TestRunTwice_Redirect.
+		// A repeat of a redirect that happened, cut by a crash after its fleet
+		// create, answers as its first run did: a live order bound for the
+		// asked node gets the ack, naming the source as PrepareRedirect
+		// resolves it. An ended order is refused.
+		// PIN: TestRunTwice_Redirect
 		if order.DeliveryNode == p.NewDeliveryNode && !protocol.IsTerminal(order.Status) {
 			if src, err := d.db.GetNodeByDotName(order.SourceNode); err == nil && src != nil {
 				log.Printf("dispatch: redirect %s from %s: order %d is already bound for %s (%s): a repeat, answered with its ack",
@@ -1548,27 +1137,11 @@ func (d *Dispatcher) HandleOrderRedirect(env *protocol.Envelope, p *protocol.Ord
 		return
 	}
 
-	// A COORDINATED ORDER CANNOT BE REDIRECTED, and this is not a lane rule.
-	// PrepareRedirect below is destructive — it rewrites the destination and drops
-	// the old slot's hold — and what follows it is dispatchToFleetCore, which builds
-	// a two-block transport from the source/delivery COLUMNS. An Edge-authored step
-	// plan does not survive that trip whether or not a lane is involved; its waits,
-	// its intermediate legs and its ordering are simply not read.
-	//
-	// With gating on it also destroys the plan on disk: a lane-slot destination
-	// takes the store valve, which overwrites steps_json with [pickup, wait@gate,
-	// dropoff]. The order's own station wait becomes a gate wait and its
-	// choreography is gone.
-	//
-	// Refusing rather than guarding the valve is deliberate. A !Coordinated guard on
-	// the valve alone would make this fall through to UNGATED dispatch — a robot
-	// entering a gated lane with no gate at all, which is the failure the
-	// gate exists to prevent. That trades a plan bug for a lane-safety bug.
-	//
-	// Refused HERE and not at Edge's API because whether a destination is a gated
-	// lane is Core's configuration; asking Edge to know it would put one decision in
-	// two places. invalid_state for the same reason the release fence uses it: Edge
-	// treats that code as recoverable and any other code terminalizes the Edge row.
+	// A coordinated order cannot be redirected: PrepareRedirect rewrites the
+	// destination and the recreate builds a two-block transport from the
+	// columns, so an Edge-authored plan does not survive, gated lane or not.
+	// Refused in Core, which owns the lane configuration; invalid_state, which
+	// the Edge treats as recoverable.
 	if order.Coordinated {
 		d.dbg("redirect refused: order %d is coordinated — redirect would discard its step plan", order.ID)
 		d.replies.SendError(env, p.OrderUUID, "invalid_state",
@@ -1598,20 +1171,11 @@ func (d *Dispatcher) HandleOrderRedirect(env *protocol.Envelope, p *protocol.Ord
 		return
 	}
 
-	// MAY THIS MOVE HAPPEN NOW. A redirect points a live order at a node it was
-	// never admitted for, so its original admission answers nothing about the new
-	// destination — and this path went straight from "the operator typed a node"
-	// to the fleet. Redirect a bin into a lane slot and a robot entered a corridor
-	// nothing had asked about.
-	//
-	// EntryHeldBin: a redirected order is in flight, so it holds its bin and never
-	// called the finder for it. Same caller shape as the scanner's held-bin path.
-	//
-	// The park is safe here BECAUSE the order is pre-dispatch (the gate above):
-	// it parks in `queued` under the lane's cause, still holding its bin, and the
-	// scanner's held-bin path re-asks this question on every lane-clearing event.
-	// The redirect is not lost, it waits — the only honest answer available, since
-	// PrepareRedirect has already rewritten the destination.
+	// May this move happen now: the redirect's destination was never
+	// admitted. EntryHeldBin, since the order holds its bin and never called the
+	// finder for it. A refusal parks the pre-dispatch order in `queued`, still
+	// holding its bin, and the scanner's held-bin path asks again.
+	// PIN: TestRedirect_AsksAdmission
 	if admitted, cause, laneName, aerr := d.AcquireLanesForOrder(order, sourceNode, newDest, EntryHeldBin); aerr != nil || !admitted {
 		if aerr != nil {
 			log.Printf("dispatch: redirect for order %d — lane admission could not be read: %v (holding)", order.ID, aerr)
@@ -1707,17 +1271,11 @@ func (d *Dispatcher) SetPostBirthHook(fn func(orderID int64)) {
 func (d *Dispatcher) LaneLock() *LaneLock { return d.laneLock }
 
 // LaneForNode reports the lane a node sits in, or nil when the node is not a
-// lane slot. A read error is returned, never swallowed — a caller that cannot
-// tell whether a node is in a lane must fail closed, not assume it is not.
-//
-// Exported for the callers that must answer this question WITHOUT admission,
-// because they create no Core order and so have nothing to park, nothing to
-// release, and nothing to wake: the manual robot-move command
-// (www/handlers_robots.go) and the cleaning mission's points check
-// (engine.CleaningPointProblems, at save, in the cleaning tick, and on the
-// Cleaning tab). Their rule is geometry rather than state — a lane point is
-// refused outright — and that rule needs the lane fact and nothing else. Any
-// caller that has an order should be asking admission instead.
+// lane slot. A read error is returned: a caller that cannot tell must fail
+// closed. Exported for callers that create no Core order and so must answer
+// without admission: the manual robot move (www/handlers_robots.go) and the
+// cleaning points check (engine.CleaningPointProblems), whose rule is
+// geometry: a lane point is refused. A caller with an order asks admission.
 func (d *Dispatcher) LaneForNode(nodeID int64) (*nodes.Node, error) {
 	return d.db.LaneForNode(nodeID)
 }

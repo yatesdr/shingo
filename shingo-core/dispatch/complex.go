@@ -40,31 +40,15 @@ func CoreOwnsWaitAt(stepsJSON string, waitIndex int) bool {
 	return coreOwnsWait(steps, waitIndex)
 }
 
-// coreOwnsWait is THE answer to "whose turn is it at this wait". Every guard
-// that keys on the owner asks it and nothing else: the station release refusal
-// (HandleOrderRelease), the hard-release button and HardReleaseStagedOrder's own refusal, and the
-// owner stationPoint reports to the station.
-//
-// Two questions, answered by two different things (ruled 2026-10-18):
-//   - WHO RELEASES is the wait's stored kind, read by protocol.IsCoreWaitKind:
-//     lane and vacate are Core's, station and untagged the station's.
-//   - WHAT MUST HOLD FIRST is a held vacate stamp on the wait's next drop: the
-//     station released this wait while the bin that drop needs gone still
-//     stood on the node, so the station's part is done and the rest is Core's.
-//
-// A THIRD QUESTION, the table turn's (table_turn.go): the station released this
-// wait before the robot's jack table was turned at the node, so Core took the
-// release and holds the lift (TurnHeldAt on the wait step). The station's part
-// is done here too.
-//
-// So: a Core kind, the next drop carries a held vacate stamp, or the wait
-// carries the turn's held mark. An untagged wait is the station's (protocol.IsStationWaitKind's drain window). An
-// unrecognised kind is Core's, as it is on the Edge (protocol.IsCoreWaitKind):
-// assertEveryWaitDeclaresAnOwner refuses one before it is persisted, so none
-// should reach here, and one that did is held for Core's hard release rather
-// than released from a station. Pinned by TestCoreOwnsWait; that nothing
-// else reads the held stamp to decide ownership, by
-// TestOnlyCoreOwnsWaitReadsTheHeldStamp.
+// coreOwnsWait answers whose turn it is at a wait, for every guard that keys
+// on the owner (HandleOrderRelease's refusal, the hard release and
+// HardReleaseStagedOrder's refusal, stationPoint). The wait is Core's when its
+// stored kind is (protocol.IsCoreWaitKind: lane and vacate; an unrecognised
+// kind too, which assertEveryWaitDeclaresAnOwner refuses before persisting),
+// when its next drop carries a held vacate stamp, or when it carries the table
+// turn's held mark (TurnHeldAt). Station and untagged waits are the station's.
+// PIN: TestCoreOwnsWait
+// PIN: TestOnlyCoreOwnsWaitReadsTheHeldStamp
 func coreOwnsWait(steps []resolvedStep, waitIndex int) bool {
 	w, ok := waitAt(steps, waitIndex)
 	if !ok {
@@ -154,36 +138,25 @@ const (
 	// configuration failure (group has no enabled children, or no
 	// child accepts the payload). Terminal-fail.
 	ResolutionStructural
-	// ResolutionTransient covers wrapped DB errors that the
-	// resolver surfaces as "list children of N: ...", "get target
-	// depth: ...", etc. We treat them as terminal here rather than
-	// looping on them — see §3 in the scope doc for the rationale.
+	// ResolutionTransient covers wrapped DB errors the resolver surfaces
+	// ("list children of N: ...", "get target depth: ..."). They are treated
+	// as terminal here rather than looped on.
 	ResolutionTransient
 	// ResolutionFatal covers everything else — unknown shape, treat
 	// as terminal.
 	ResolutionFatal
 )
 
-// capacityKind is the typed payload classifyResolutionError returns alongside
-// ResolutionCapacity, naming WHICH of the four capacity shapes matched. The four
-// shapes split into two operator-facing categories:
+// capacityKind is the typed payload classifyResolutionError returns with
+// ResolutionCapacity, naming which capacity shape matched, in two
+// operator-facing categories:
+//   - capacitySlot: a saturated dropoff group, waiting on a slot;
+//   - capacityPayload, capacityBin: the group lacks contents (a payload bin, an
+//     empty carrier), waiting on material.
 //
-//   - capacitySlot: a saturated dropoff group ("no available slot in node
-//     group") → the order is waiting on a SLOT at its destination.
-//   - capacityPayload / capacityBin: the group is missing CONTENTS — a payload
-//     bin or an empty carrier → the order is waiting on MATERIAL.
-//
-// The split is what lets intake/ngrp resolution pick the right queue code
-// (waiting_for_slot vs waiting_for_material) without re-sniffing the same
-// substrings at the call site.
-//
-// capacityPayload used to share capacitySlot's branch, which is the F1 defect
-// from the 2026-07-20 Springfield study: "no bin of requested payload in node
-// group AMR Supermarket" is a MATERIAL shortage in the SUPERMARKET, but it was
-// coded waiting_for_slot and rendered "Waiting for a slot at ALN_003" — the
-// wrong problem at the wrong node. Every "Waiting for a slot" order on the floor
-// that morning was actually this. Splitting the kind changes the recorded
-// queue_code for that condition, which is intended.
+// The split lets intake and NGRP resolution pick waiting_for_slot or
+// waiting_for_material without re-reading the message. A payload shortage is
+// material, not a slot: it names the group it is short in.
 type capacityKind int
 
 const (
@@ -261,31 +234,20 @@ func stepFromResolutionError(msg string) (int, bool) {
 	return n, true
 }
 
-// classifyResolutionError inspects err and returns the typed class
-// plus the typed-payload pointer when the class carries one
-// (*BuriedError for ResolutionBuried, *StructuralError for
-// ResolutionStructural, capacityKind for ResolutionCapacity). The payload is
-// nil for the other classes.
-//
-// Replaces the v6 pair (isCapacityResolutionError + isBuriedResolutionError)
-// with a single decision point so both the complex-intake and the
-// simple-retrieve paths route through the same classifier. Buried
-// detection uses errors.Is against the ErrBuried sentinel so it
-// survives any wrap chain; capacity detection still uses substring
-// match against the resolver's stable error shapes (the resolver
-// returns plain `fmt.Errorf` for those, with no typed sentinel to
-// match), but now ALSO returns a typed kind so callers pick the right
-// queue code without re-sniffing the same substrings.
+// classifyResolutionError returns the typed class of err and, when the class
+// carries one, its payload (*BuriedError for ResolutionBuried, *StructuralError
+// for ResolutionStructural, capacityKind for ResolutionCapacity; nil
+// otherwise). It is the one decision point for complex intake and the simple
+// retrieve. Burial is matched with errors.Is on ErrBuried; capacity by the
+// resolver's stable message shapes (plain fmt.Errorf, no sentinel), returned as
+// a typed kind.
 func classifyResolutionError(err error) (ResolutionErrorClass, any) {
 	if err == nil {
 		return ResolutionOK, nil
 	}
-	// Typed sentinel / typed wrapper detection first — they're more
-	// specific than the substring shapes.
-	//
-	// The buried and structural arms are the planner's reading
-	// (plan.BuriedOrStructural): the picker asks the same two questions of
-	// the same errors, so the two cannot disagree.
+	// The typed sentinel and wrapper first: more specific than the message
+	// shapes. Burial and structure are the planner's reading
+	// (plan.BuriedOrStructural), so the picker and this cannot disagree.
 	if buriedErr, structErr := plan.BuriedOrStructural(err); buriedErr != nil {
 		return ResolutionBuried, buriedErr
 	} else if structErr != nil {
@@ -296,26 +258,11 @@ func classifyResolutionError(err error) (ResolutionErrorClass, any) {
 		// fatal rather than crashing.
 		return ResolutionFatal, nil
 	}
-	// Capacity-shaped errors (untyped fmt.Errorf strings from the
-	// resolver). resolveStepNode wraps with "cannot resolve group X:
-	// <original>" — the substring survives.
-	//
-	// Two shapes per direction, because a swap has both:
-	//   - consume/full retrieve, dropoff into a saturated group:
-	//     "no available slot in node group", "no bin of requested payload in node group"
-	//   - produce/empty fetch, the "bring a fresh carrier to fill the press" leg
-	//     resolving against a momentarily DRY empty pool (resolveStepNode's
-	//     step.Empty branch): "cannot resolve empty in group", "no empty carrier in group".
-	// Both are sourceable-eventually — an empty returns to the pool, a slot frees —
-	// so both QUEUE and retry rather than terminal-reject at intake. The empty pair
-	// was missed when the empty-fetch leg was added (0b665a4d, after this classifier
-	// already existed for the full pair), so a dry pool aborted produce swaps and
-	// half-stranded the press until an operator intervened (2026-07-14 sim run).
-	//
-	// Still substring-matched, like the rest of this classifier — the resolver
-	// returns plain fmt.Errorf for all four with no typed sentinel — but the kind
-	// is returned typed so a caller picks its queue code from the kind, not by
-	// re-sniffing the message.
+	// Capacity-shaped errors (untyped strings from the resolver; the wrap
+	// "cannot resolve group X: <original>" keeps them). Two shapes per
+	// direction: a full dropoff group or a payload shortage, and a dry empty
+	// pool for a produce swap's fetch. All queue and retry: a slot frees, an
+	// empty returns.
 	msg := err.Error()
 	detail := func(k capacityKind) (ResolutionErrorClass, any) {
 		d := &capacityDetail{Kind: k, Group: groupFromResolutionError(msg)}
@@ -326,12 +273,10 @@ func classifyResolutionError(err error) (ResolutionErrorClass, any) {
 		}
 		return ResolutionCapacity, d
 	}
-	// The four capacity shapes are the planner's to name (plan.CapacityShape), so
-	// the vacated-slot arm, which asks the same question, cannot disagree with
-	// this classifier. Most specific first: the empties-only statement is about
-	// the same destination as the slot shape, and the group may well have free
-	// slots. MATERIAL (the group has room but not the CONTENTS) is kept apart
-	// from SLOT — see the capacityKind doc comment (F1).
+	// The shapes are the planner's to name (plan.CapacityShape), shared with
+	// the vacated-slot arm. Most specific first: the empties-only statement
+	// is about the same destination as the slot shape. Material stays apart
+	// from slot (capacityKind).
 	switch plan.CapacityShape(err) {
 	case plan.CapacityEmptiesOnly:
 		return detail(capacityEmptiesOnly)
@@ -371,19 +316,11 @@ func queueCodeForCapacity(k capacityKind) protocol.QueueCode {
 }
 
 // causeForCapacity gives a classified capacity shape its own queue cause, or
-// zero to keep the call site's coarse cause.
-//
-// ONLY THE NEW SHAPES OVERRIDE. The two call sites write CauseIntakeResolve and
-// CauseNGRPResolve — the site's own name for "resolution could not place this",
-// which is honest for the shortage shapes, where the group really is short.
-// Rewriting those would re-code rows at both plants for no gain. The
-// empties-only refusal is a different question with a different answer ("this
-// will never fit, look at the overflow"), so it names itself. A loader's group
-// with no room for the cart is the loader's wait (B6-21), the one the park
-// writes for a named home, CauseLoaderParkNoSlot, saying which members to
-// empty (queueParamsForCapacity); it is known by the resolver's takers, which
-// no group without a pinned member carries, so no plant group's cause moves.
-// The rest are left alone.
+// zero to keep the call site's coarse cause (CauseIntakeResolve,
+// CauseNGRPResolve, honest for a shortage). Only the empties-only refusal
+// names itself ("this will never fit, look at the overflow"), and a loader's
+// group with no room for the cart is CauseLoaderParkNoSlot, naming which
+// members to empty (queueParamsForCapacity); the resolver's takers mark it.
 func causeForCapacity(d *capacityDetail, siteCause QueueCause) QueueCause {
 	switch {
 	case d.kindOf() == capacityEmptiesOnly:
@@ -395,18 +332,11 @@ func causeForCapacity(d *capacityDetail, siteCause QueueCause) QueueCause {
 }
 
 // queueParamsForCapacity builds the sentence params for a classified capacity
-// error. It is the single place the F1 location rule is enforced: a payload
-// shortage names the GROUP it is short in, never the order's lineside delivery
-// node, because the operator has to go look in the group.
-//
-// For capacityUnknown the payload is deliberately withheld. Classification is
-// substring matching over untyped resolver errors, so an unrecognised message is
-// a real possibility — and "Waiting for material: SYN-PART06A.06" would be a
-// confident claim derived from an unclassified error. It renders "Waiting for
-// material" instead (F7).
-// payloadCode and deliveryNode come from the order at replay, or from the parsed
-// envelope at intake where no order row exists yet — hence plain values rather
-// than an *orders.Order.
+// error. A payload shortage names the group it is short in, never the order's
+// lineside delivery node. For capacityUnknown the payload is withheld: an
+// unrecognised message is possible, and naming a payload from it would be a
+// confident claim. payloadCode and deliveryNode come from the order at replay,
+// or from the envelope at intake, where no row exists yet.
 func queueParamsForCapacity(d *capacityDetail, payloadCode, deliveryNode string) QueueParams {
 	if d == nil {
 		return QueueParams{}

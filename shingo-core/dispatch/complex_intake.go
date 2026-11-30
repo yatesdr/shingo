@@ -12,22 +12,14 @@ import (
 	"shingocore/store/reservations"
 )
 
-// HandleComplexOrderRequest processes a multi-step transport order from
-// edge. Phase 4b of bin-transit-state moved this from "dispatch
-// synchronously" to "queue-then-let-scanner-dispatch" so that the
-// dropoff-capacity gate in fulfillment.Scanner.tryFulfill is the single
-// sync point for capacity decisions across fresh-intake AND queue-
-// replay paths. See dispatch/capacity.go for the rationale (race
-// between two concurrent fresh intakes + scanner targeting the same
-// dropoff would otherwise have a TOCTOU window).
-//
-// Flow, one unit under the scan lock (door.go, F1):
-//  1. Validate + resolve steps.
-//  2. Create the order born `pending`, like every order (v4 §2.6).
-//  3. Ack to edge.
-//  4. One acquire: the scanner calls Dispatcher.DispatchPreparedComplex, and
-//     the order dispatches, or parks in `queued` with its cause and its station
-//     is told. An intake that already knows it waits parks at once.
+// HandleComplexOrderRequest processes a multi-step transport order from the
+// Edge. It queues the order and lets the scanner dispatch it, so the
+// dropoff-capacity gate (Scanner.tryFulfill) is the one sync point for
+// capacity across fresh intake and replay (capacity.go). One unit under the
+// scan lock (door.go): validate and resolve the steps; create the order born
+// `pending`; ack the Edge; one acquire (DispatchPreparedComplex), which
+// dispatches or parks in `queued` with its cause. An intake that already knows
+// it waits parks at once.
 func (d *Dispatcher) HandleComplexOrderRequest(env *protocol.Envelope, p *protocol.ComplexOrderRequest) {
 	d.door(func() { d.handleComplexOrderRequest(env, p) })
 }
@@ -46,30 +38,11 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 		return
 	}
 
-	// A SET-DOWN MUST NAME WHERE THE CART GOES (brief J J3). Nothing in Core
-	// fills a dropoff with no node: the create, or the release that appends it,
-	// sent the fleet a set-down with no location. The loader park filled one
-	// only for a leg with no wait lifted at a loader home, which it set back down
-	// on that home (Pattern A, deleted in brief J J3). So the order is refused
-	// here, naming the step, and no row is written
-	// (TestComplexIntake_RefusesASetDownThatNamesNoNode).
-	//
-	// The Edge's step builders should never send one: each of their set-downs
-	// names the claim's node, a staging spot (built only when the claim names
-	// one: shingo-edge engine/material_orders.go stageSteps,
-	// BuildSingleSwapSteps), the containment destination (refused blank:
-	// engine/operator_quality_hold.go) or the outbound destination, and a blank
-	// outbound destination is refused at save (domain/claim_validation.go
-	// validateSwapModeRouting), at REQUEST (engine/swap_dispatch.go
-	// requireOutboundDestination) and at START (the changeover builders name it,
-	// engine/material_orders.go buildChangeoverSwap, and START refuses whole on
-	// it). The Edge's Manual Order and production pages
-	// refuse a blank node (createOrder in manual-order.js and in production.js). The
-	// door this refusal answers: the Edge's /api/orders/complex posted by hand
-	// (www/handlers_api_orders.go apiCreateComplexOrder checks only that steps
-	// exist). Core's test-orders complex forms sent one with no outgoing node
-	// until 2026-11-28; they now refuse the blank themselves
-	// (www/handlers_test_orders_helpers.go buildPageSwap).
+	// A set-down must name where the cart goes: nothing in Core fills a
+	// dropoff with no node. Refused here, naming the step, with no row
+	// written. The Edge's step builders name one; the door this answers is
+	// the Edge's /api/orders/complex posted by hand.
+	// PIN: TestComplexIntake_RefusesASetDownThatNamesNoNode
 	for i, s := range p.Steps {
 		if s.Action == protocol.ActionDropoff && s.Node == "" {
 			d.refuseComplexIntake(env, p, "invalid_steps", fmt.Sprintf(
@@ -81,24 +54,11 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 
 	payloadCode := p.PayloadCode
 
-	// Resolve steps up-front so the scanner doesn't have to re-resolve
-	// on the happy path (NGRP children may shift between intake and
-	// dispatch — locking the choice at intake is the original
-	// optimization).
-	//
-	// Round-3 follow-up: capacity-shaped resolution failures
-	// ("no available slot in node group X", "no bin of requested
-	// payload in node group X") used to terminal-reject the order at
-	// intake — Edge got an error, no Core-side row created, no retry.
-	// Now they create the order and park it with the resolver message as
-	// queue_reason, and DispatchPreparedComplex re-resolves on each
-	// scanner tick. Structural / unknown-action / unknown-node errors
-	// still reject synchronously — those aren't fixable by waiting.
-	// reservations.Anyone, and it is not a shortcut: the order row does not
-	// exist yet, so there is no id a dig could be held for. Every dig excludes
-	// it, which is correct — a lane somebody else is excavating is no place to
-	// resolve a brand-new order into. The asker starts mattering on replay
-	// (complex_dispatch.go), where the parent may own a lock.
+	// Resolve steps up front, so the scanner does not re-resolve on the happy
+	// path. A capacity-shaped failure creates the order and parks it with the
+	// resolver's message (DispatchPreparedComplex re-resolves each tick);
+	// structural, unknown-action and unknown-node errors reject at once. The
+	// asker is reservations.Anyone: the order has no id a dig could be held for.
 	resolvedSteps, err := d.pure.ComplexSteps(p.Steps,
 		SourceNeed{PayloadCode: payloadCode, Asker: reservations.Anyone, ProcessNode: p.ProcessNode})
 	var (
@@ -114,21 +74,11 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 		class, payload := classifyResolutionError(err)
 		switch class {
 		case ResolutionBuried:
-			// The source bin is behind another bin. The parent is still an
-			// ordinary complex parent — born pending from this envelope,
-			// same as every other one — so it takes the same path down to
-			// the persist as the capacity case beside it. What differs is
-			// what happens AFTER: instead of handing off to the scanner,
-			// the tail plans and dispatches an unbury (or unbury+retrieve)
-			// compound and pivots the parent to Reshuffling. When that
-			// compound completes the parent resumes back to pending and its
-			// one acquire runs the original first pickup against
-			// the now-accessible slot.
-			//
-			// Preserve the original NGRP-bearing step shape so the resume
-			// path (parent -> pending -> acquire -> reResolveComplexStepsFor)
-			// has the input it needs to re-resolve — the same reason the
-			// capacity case below does it.
+			// The source bin is buried. The parent is born pending as any
+			// other; the tail then plans an unbury compound and pivots it to
+			// reshuffling, and it resumes to pending and its acquire when the
+			// compound completes. The NGRP-bearing steps are kept for the
+			// resume's re-resolution (reResolveComplexStepsFor).
 			buried = payload.(*BuriedError)
 			resolvedSteps = stepsAsResolved(p.Steps)
 		case ResolutionCapacity:
@@ -158,17 +108,10 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 
 	need := complexNeed(stationID, p, resolvedSteps, string(stepsJSON))
 
-	// Do the things this order names exist? The wire door has always asked; this
-	// one never did, so an order naming a payload Core does not have got a row,
-	// an announcement, and an ACK telling the Edge it was accepted — and then
-	// waited for material that cannot arrive.
-	//
-	// The checks only. Not the synthetic-destination resolution that sits beside
-	// them at the other door: that rewrites where the order is going, and this
-	// order's steps have already chosen the concrete nodes its robot will visit.
-	//
-	// Before the issue, so a refusal leaves nothing behind, and well before the
-	// ack — the ack is the part that made this worse than a slow failure.
+	// Do the things this order names exist (checkOrderRefs)? Before the issue
+	// and the ack, so a refusal leaves nothing behind. Only the checks: the
+	// synthetic-destination rewrite does not apply, since the steps already
+	// name concrete nodes.
 	if _, lerr := d.lifecycle.checkOrderRefs(row(need, plan.Plan{})); lerr != nil {
 		d.refuseComplexIntake(env, p, lerr.Code, lerr.Detail)
 		return
@@ -184,36 +127,19 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 		return
 	}
 	if queueCode != "" {
-		// Queue detail is written after the issue, never by it: orders.Create does
-		// not persist the QueueReason/QueueCode/QueueCause fields, so assigning
-		// them above would look like it worked and do nothing. It goes through
-		// the one door rather than the bare store call so the struct carries the
-		// wait too: the announcement below reads it, and the push after the scan
-		// compares against it (orders.WaitTold). This is the order's first wait, so the
-		// door tells nobody; the announcement does.
+		// Queue detail is written after the issue, never by it (orders.Create
+		// does not persist it), through the one door so the struct carries the
+		// wait for the announcement and the push (orders.WaitTold). This first wait
+		// tells nobody; the announcement does.
 		d.setQueueReason(order, queueCode, queueCause, queueParams)
 		log.Printf("dispatch: complex order %d parked at intake — %s", order.ID, order.QueueReason)
 	}
 
-	// Two-robot swap pairing, back-link reconcile: the forward pointer
-	// (evac→supply) is already persisted atomically in the issue's INSERT above,
-	// so PAIR RECOGNITION no longer depends on this call succeeding — which matters
-	// more now than when it was written: the pointer used to arm a hold, and it
-	// now decides whether dispatch sees a pair at all (complex_pair.go). This call
-	// additionally records the supply's back-link (supply→evac) — bidirectional
-	// via LinkSiblingsByEdgeUUID's CASE — so either leg can find its peer, which
-	// the peer-death handler needs. Runs before the acquire triggers the
-	// synchronous scanner. The supply row already exists (supply is created
-	// first). Best-effort on the BACK-link only: a failure here leaves the
-	// durable forward link intact and is healed on-read next tick.
-	//
-	// The buried path is excluded because it always has been: when it built its
-	// own parent it never made this call, and folding the two creation sites is
-	// not the place to start. Whether that exclusion was ever a decision is a
-	// separate question — the forward link is written either way and the
-	// back-link is healed on read, so the gap is bounded — but it is a real
-	// difference between the two paths and it is now visible in one place
-	// instead of hidden by them being two functions.
+	// Two-robot swap pairing, the back-link (supply→evac,
+	// LinkSiblingsByEdgeUUID): the forward pointer is already in the issue's
+	// INSERT, so pair recognition does not depend on this; the peer-death
+	// handler needs the back-link, healed on read if this fails. Not on the
+	// buried path, which never made this call.
 	if p.SiblingOrderUUID != "" && buried == nil {
 		if _, err := d.db.LinkOrderSiblingsByEdgeUUID(order.EdgeUUID, p.SiblingOrderUUID); err != nil {
 			log.Printf("dispatch: link complex order %d sibling %s: %v", order.ID, p.SiblingOrderUUID, err)
@@ -247,19 +173,14 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 	d.acquireBorn(order, nil)
 }
 
-// complexNeed is the row complex intake writes, stated as a need: the facts
-// the request carries, its endpoints and steps as resolved at intake, and its
-// coordinated part (ComplexSpec). It is issued pending like every order (v4
-// §2.6; C1.1.1): its hand is not whole at its issue — resolved steps and no
-// bins — and its one acquire is what goes looking, resting in `queued` with its
-// cause when the hand cannot be had. The dropoff-capacity gate counts HOLDERS,
-// not statuses (orders.InFlightForDropoffSQL).
-//
-// BOTH LEGS OF A SWAP CARRY THE SAME ORIGIN (intake site 2 of 3 for the demand
-// grain): one fire of applyConsumePlan is one demand served by two order rows,
-// so the Edge sends the pair with one id and Core stores it twice. Counting the
-// legs as two demands would read every swap-mode episode 2x high, which is the
-// ratio the whole surface is built to read.
+// complexNeed is the row complex intake writes, stated as a need: the request's
+// facts, its endpoints and steps as resolved at intake, and its coordinated
+// part (ComplexSpec). It is issued pending like every order; its one acquire
+// goes looking, resting in `queued` with its cause. The dropoff-capacity gate
+// counts holders, not statuses (orders.InFlightForDropoffSQL). Both legs of a
+// swap carry the same origin: one fire of applyConsumePlan is one demand
+// served by two rows, so counting the legs as two would read every swap-mode
+// episode twice.
 func complexNeed(stationID string, p *protocol.ComplexOrderRequest, steps []resolvedStep, stepsJSON string) Need {
 	source, delivery := extractEndpoints(steps)
 	originID, originClass := classifyInboundOrigin(p.OriginID, p.OriginClass, stationID, p.OrderUUID)
@@ -288,22 +209,13 @@ func complexNeed(stationID string, p *protocol.ComplexOrderRequest, steps []reso
 	}
 }
 
-// refuseComplexIntake answers a complex request Core will not ingest.
-//
-// For a solo request the reply is the whole of it: a refusal leaves nothing
-// behind. For one leg of a pair it is not, because the other leg names this one
-// and would otherwise wait for a row that will never exist. So a refused request
-// that names a sibling is RECORDED (orders.IntakeRefusal), and a partner that is
-// already here, names this leg and is still acquiring fails on the spot, with
-// this refusal as its reason. A partner that arrives later, or is digging its own
-// bin out, finds the record on its next pass (coordinatedPairLegs).
-//
-// A ROW UNDER THIS UUID MEANS IT WAS NOT REFUSED. A resend from the station
-// whose order it is returns before any of this (Dispatcher.requestHeld); a
-// request naming a uuid another station's order holds fails its create on the
-// duplicate uuid and lands here, but the leg under that uuid was accepted, and
-// failing its partner over a duplicate would kill a live pair. Neither the
-// record nor the partner is touched then.
+// refuseComplexIntake answers a complex request Core will not ingest. A solo
+// request's reply is all of it. A refused leg of a pair is recorded
+// (orders.IntakeRefusal), and a partner already here, naming this leg and
+// still acquiring, fails on the spot with this refusal as its reason; a later
+// partner finds the record (coordinatedPairLegs). A row under this UUID means
+// it was not refused: a duplicate-uuid create from another station lands here,
+// and neither the record nor the partner is touched.
 func (d *Dispatcher) refuseComplexIntake(env *protocol.Envelope, p *protocol.ComplexOrderRequest, code, detail string) {
 	d.sendError(env, p.OrderUUID, code, detail)
 	if p.SiblingOrderUUID == "" {

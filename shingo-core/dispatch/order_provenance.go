@@ -79,38 +79,13 @@ func carrierPullIntent(t protocol.OrderType) (string, bool) {
 
 // classifyInboundOrigin is the intake half of the demand grain: it turns what an
 // Edge said about an order's origin into the (origin_id, origin_class) pair Core
-// stores. Called at the TWO intake sites — CreateInboundOrder and
-// HandleComplexOrderRequest — and nowhere else. (There used to be a third: the
-// buried branch built its own parent. It now falls through to the same create,
-// so there are two intake sites, not three.)
-// Derivative orders do not come through here; they inherit the parent's pair
-// verbatim, because re-classifying a child would let a parent's judgement be
-// overturned one level down.
-//
-// The three outcomes, and why an absent origin is NOT automatically a finding:
-//
-//   - an id, and it parses          → attached. The id wins over whatever class
-//     came with it; an order carrying an episode IS attached by definition.
-//   - no id, class says no_demand   → no_demand. Edge stamped this at ITS create
-//     site, where the answer was known. Opportunistic loader staging and the
-//     unloader U1 full-in are the two that reach here.
-//   - anything else                 → orphan. Should have had an episode and
-//     didn't.
-//
-// SKEW IS THE MOTIVATING CASE AND IT LANDS ORPHAN ON PURPOSE. Edge ships before
-// Core, so during the window a plant runs new Core against an old Edge every
-// threshold-driven order arrives with no origin at all — indistinguishable, at
-// this seam, from a genuine lost origin. Guessing no_demand to keep the bucket
-// quiet would hide the real ones for as long as the skew lasted; orphan is the
-// honest reading, and the Core sweep's childless auto-close is what keeps the
-// deploy artifact from reading as a permanent alarm.
-//
-// A MALFORMED ID DOES NOT FAIL THE ORDER. origin_id is a UUID column, so a
-// non-UUID string would abort the INSERT and lose the transport work over a
-// telemetry field. It lands orphan with a loud log instead — the same
-// accept-and-log posture HandleDemandOrigin takes on an unparseable episode key,
-// and for the same reason: the order is worth more than its attribution, and
-// dropping the evidence is what makes such a bug unfindable.
+// stores. Called at the two intake sites, CreateInboundOrder and
+// HandleComplexOrderRequest; derivative orders inherit the parent's pair. An id
+// that parses: attached. No id and class no_demand: no_demand (the Edge stamped
+// it where the answer was known). Anything else: orphan, including an older
+// Edge that sends no origin, since guessing no_demand would hide real losses.
+// A malformed id does not fail the order (origin_id is a UUID column): it lands
+// orphan with a loud log, since the order is worth more than its attribution.
 func classifyInboundOrigin(originID, originClass, station, orderUUID string) (string, string) {
 	if originID != "" {
 		if _, err := uuid.Parse(originID); err != nil {
@@ -137,42 +112,22 @@ func classifyInboundOrigin(originID, originClass, station, orderUUID string) (st
 	}
 }
 
-// IsCoordinated is the Stage-3 dispatch discriminator: it reports whether an
-// order carries an Edge-authored coordinated (multi-leg) plan, i.e. whether it
-// is a complex/changeover/swap order rather than a plain single-transport one.
-// It REPLACES the OrderType read that used to select the collision gate and
-// dispatch tail — dispatch control flow branches on this plan-provenance signal,
-// not on the type label.
-//
-// The signal is now the order.Coordinated COLUMN, stamped once at intake (complex
-// intake → true, every other intake → false; backfilled from steps_json). It used
-// to be StepsJSON != "", but that heuristic is unsound the moment a simple plan
-// persists to steps_json — a plain order and a coordinated changeover leg can
-// be byte-identical plans ([pickup@line, dropoff@storage]), so no structural
-// predicate separates them; only provenance does. The column IS that provenance.
-//
-// The organizing principle this discriminator expresses: a simple order is
-// add-only — it owns exactly one bin and has no incumbent-moving (evac) leg — so
-// it WAITS at both ends (source empty → wait, dest occupied → wait). An order is
-// coordinated exactly when resolving a conflict needs a second leg to move another
-// bin. IsCoordinated is really hasEvacLeg.
+// IsCoordinated reports whether an order carries an Edge-authored coordinated
+// (multi-leg) plan: a complex, changeover or swap order rather than a plain
+// single transport. Dispatch branches on it, not on the type label. The signal
+// is the order.Coordinated column, stamped at intake: a plain order and a
+// coordinated leg can be byte-identical plans, so only provenance separates
+// them. A plain order owns one bin and waits at both ends; an order is
+// coordinated when resolving a conflict needs a second leg to move another bin.
 func IsCoordinated(order *orders.Order) bool {
 	return order.Coordinated
 }
 
-// AssertSimpleNotCoordinated is the tripwire protecting the dispatch
-// discriminator: a plain-class order (a simple single-transport type) must never
-// be classified coordinated, or the discriminator inverts and routes it to the
-// coordinated tail (role gate + complex reserve/confirm — the round-7 leak). It
-// fails loudly.
-//
-// It keys on order.Coordinated, NOT StepsJSON: steps-presence is not a proxy for
-// coordinated (a plain order may carry a plan; the column is the provenance), so a
-// StepsJSON check would misfire. The name says "NotCoordinated" because that is the
-// invariant — the old "HasNoSteps" name lied, since the body has always checked the
-// column. The OrderType read here is a legitimate ASSERTION, not control flow (a
-// Stage-5 forbidigo carve-out) — a plain-family label stamped coordinated is a
-// construction bug we want surfaced.
+// AssertSimpleNotCoordinated is the tripwire on the dispatch discriminator: a
+// plain-class order must never be classified coordinated, or it would be routed
+// to the coordinated tail. It keys on order.Coordinated, not StepsJSON (a plain
+// order may carry a plan), and fails loudly. Its OrderType read is an
+// assertion, not control flow (a forbidigo carve-out).
 func AssertSimpleNotCoordinated(order *orders.Order) {
 	if order.Coordinated && slices.Contains(plainFamily, order.OrderType) {
 		log.Printf("CONSTRUCTION BUG: plain-family order %d (%s) is stamped coordinated — "+
