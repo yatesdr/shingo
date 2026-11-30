@@ -17,7 +17,8 @@ type Entry struct {
 	Message   string    `json:"message"`
 }
 
-// Logger provides an always-active ring buffer and optional file output for debug logging.
+// Logger keeps the last entries in a ring buffer, mirrors them to stderr
+// (SetStderr, SetStderrSubsystems) and writes them to a file when New opened one.
 type Logger struct {
 	mu      lockcheck.Mutex[lockcheck.DebugLog]
 	entries []Entry
@@ -29,20 +30,12 @@ type Logger struct {
 	fileLog *log.Logger
 	filter  map[string]bool // nil = all subsystems to file; non-nil = only these
 
-	// stderr mirror: when non-nil, every Log() also writes a single
-	// formatted line here. Default is os.Stderr, set in New(). Lets
-	// engine/dispatch error diagnostics that used to go through
-	// log.Printf reach the ring buffer + browser UI without losing
-	// stderr/journal coverage that ops may grep during incidents.
+	// stderr is the mirror (the journal, under systemd): one formatted line
+	// per entry stderrFilter passes. New sets os.Stderr; nil mutes it.
 	stderr io.Writer
 
-	// stderrFilter restricts which subsystems reach the stderr mirror.
-	// nil = every subsystem mirrors, which is both the pre-2026-07-25
-	// behaviour and the state during early boot before config is read.
-	//
-	// This gates the journal only. The ring buffer and the browser log UI
-	// below are deliberately unfiltered — muting a subsystem here still
-	// leaves it fully readable in the UI during an incident.
+	// stderrFilter is SetStderrSubsystems' allow-list for the mirror. nil
+	// mirrors every subsystem, as in early boot before config is read.
 	stderrFilter map[string]bool
 
 	onEntry func(Entry)
@@ -50,11 +43,11 @@ type Logger struct {
 
 // New creates a Logger with a ring buffer of the given size.
 // fileFilter controls file output:
-//   - nil: no file output (ring buffer only)
+//   - nil: no file output
 //   - empty slice: file output for all subsystems
 //   - non-empty: file output only for listed subsystems
 //
-// The file is always "shingo-debug.log", truncated on open.
+// The file is "shingo-debug.log" in the working directory, truncated on open.
 func New(ringSize int, fileFilter []string) (*Logger, error) {
 	l := &Logger{
 		entries: make([]Entry, ringSize),
@@ -63,10 +56,9 @@ func New(ringSize int, fileFilter []string) (*Logger, error) {
 	}
 
 	if fileFilter != nil {
-		// O_APPEND matters with logrotate copytruncate: the process never
-		// reopens the file, and truncation does not reset this fd's offset.
-		// Without O_APPEND the next write lands at the pre-rotation offset,
-		// leaving a hole of NUL bytes and an ever-growing apparent size.
+		// O_APPEND, so a write after logrotate's copytruncate lands at the
+		// file's new end, not at the old offset past a hole of NUL bytes.
+		// PIN: TestOpenUsesAppendMode
 		f, err := os.OpenFile("shingo-debug.log", os.O_WRONLY|os.O_CREATE|os.O_TRUNC|os.O_APPEND, 0644)
 		if err != nil {
 			return nil, fmt.Errorf("open debug log: %w", err)
@@ -94,35 +86,30 @@ func (l *Logger) Close() error {
 	return nil
 }
 
-// SetOnEntry sets a callback invoked for each new entry (e.g. SSE broadcast).
-// The callback is called outside the lock, so it is safe to do blocking work.
+// SetOnEntry sets a callback invoked for each new entry (the log UI's SSE
+// broadcast). It runs on the goroutine that called Log, outside the logger's
+// lock, and holds that caller up while it runs.
 func (l *Logger) SetOnEntry(fn func(Entry)) {
 	l.mu.Lock()
 	l.onEntry = fn
 	l.mu.Unlock()
 }
 
-// SetStderr sets (or clears, with nil) the stderr mirror writer. Each Log
-// call writes one formatted line here outside the ring buffer mutex.
-// Defaults to os.Stderr; set to nil in tests that want quiet output.
+// SetStderr sets (or clears, with nil) the stderr mirror writer. Each entry
+// the stderr filter passes is written here as one line, outside the logger's
+// lock. New sets os.Stderr; tests set nil for quiet output.
 func (l *Logger) SetStderr(w io.Writer) {
 	l.mu.Lock()
 	l.stderr = w
 	l.mu.Unlock()
 }
 
-// SetStderrSubsystems restricts the stderr mirror to the named subsystems.
-// nil clears the restriction (every subsystem mirrors); a non-nil empty slice
-// mutes the mirror entirely.
-//
-// Under systemd, stderr is journald. Until 2026-07-25 the mirror was
-// unconditional and Springfield's journal ran at 633,129 lines/day — over half
-// of it a single 500ms poll loop's two trace lines — which collapsed retention
-// to ~15 days, shorter than the incidents being investigated. The allow-list is
-// the knob that makes journal retention a decision instead of a side effect.
-//
-// The ring buffer and the browser log UI are unaffected: a muted subsystem is
-// still fully readable there.
+// SetStderrSubsystems restricts the stderr mirror (journald, under systemd) to
+// the named subsystems. nil clears the restriction (every subsystem mirrors);
+// a non-nil empty slice mutes the mirror entirely. The allow-list makes journal
+// retention a decision instead of a side effect. The ring buffer and the
+// browser log UI are unaffected: a muted subsystem stays readable there.
+// PIN: TestStderrGate_AllowListDropsOthers, TestStderrGate_RingBufferKeepsMutedSubsystems
 func (l *Logger) SetStderrSubsystems(subsystems []string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -138,8 +125,8 @@ func (l *Logger) SetStderrSubsystems(subsystems []string) {
 }
 
 // StderrMirrors reports whether the given subsystem currently reaches the
-// stderr mirror. Exists so callers can log the effective allow-list at boot
-// and so tests can assert the gate without capturing output.
+// stderr mirror, so a test can assert the gate without capturing output
+// (TestLogGate_DefaultMutesThePerTickSubsystems).
 func (l *Logger) StderrMirrors(subsystem string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -149,8 +136,9 @@ func (l *Logger) StderrMirrors(subsystem string) bool {
 	return l.stderrFilter == nil || l.stderrFilter[subsystem]
 }
 
-// Log writes an entry to the ring buffer (always), mirrors to stderr (if
-// configured), and writes to the file (if enabled and subsystem passes filter).
+// Log adds an entry to the ring buffer, hands it to the SetOnEntry callback,
+// mirrors it to stderr when the stderr filter passes it, and writes it to the
+// file when one is open and the file filter passes it.
 func (l *Logger) Log(subsystem, format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
 	e := Entry{
@@ -187,7 +175,7 @@ func (l *Logger) Log(subsystem, format string, args ...any) {
 	}
 }
 
-// Func returns a log function scoped to a subsystem. Always returns a non-nil function.
+// Func returns a non-nil log function scoped to a subsystem.
 func (l *Logger) Func(subsystem string) func(string, ...any) {
 	return func(format string, args ...any) {
 		l.Log(subsystem, format, args...)

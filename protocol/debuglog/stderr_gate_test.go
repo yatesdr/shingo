@@ -6,11 +6,6 @@ import (
 	"testing"
 )
 
-// The stderr mirror is what reaches journald under systemd. Until 2026-07-25
-// it was unconditional; these pin the allow-list that replaced it, and — the
-// part that matters — that the ring buffer stays complete regardless, so
-// muting a subsystem never costs an incident its trace.
-
 func newTestLogger(t *testing.T) (*Logger, *bytes.Buffer) {
 	t.Helper()
 	l, err := New(64, nil)
@@ -34,6 +29,13 @@ func TestStderrGate_NoFilterMirrorsEverything(t *testing.T) {
 	}
 }
 
+// TestStderrGate_AllowListDropsOthers pins the allow-list: a subsystem off it
+// does not reach stderr, which under systemd is the journal.
+//
+// Scar: with the mirror unconditional, Springfield's journal ran at 633,129
+// lines a day, over half of it one 500 ms poll loop's two trace lines, and
+// journal retention fell to about 15 days, shorter than the incidents being
+// investigated.
 func TestStderrGate_AllowListDropsOthers(t *testing.T) {
 	l, buf := newTestLogger(t)
 	l.SetStderrSubsystems([]string{"dispatch", "engine"})
@@ -51,9 +53,9 @@ func TestStderrGate_AllowListDropsOthers(t *testing.T) {
 	}
 }
 
-// The whole point of gating rather than deleting the dbg() calls: the browser
-// log UI reads the ring buffer, and it must still show what the journal no
-// longer does.
+// TestStderrGate_RingBufferKeepsMutedSubsystems pins why the mirror is gated
+// rather than the dbg() calls deleted: the browser log UI reads the ring
+// buffer, so a muted subsystem's entries stay there for an incident.
 func TestStderrGate_RingBufferKeepsMutedSubsystems(t *testing.T) {
 	l, buf := newTestLogger(t)
 	l.SetStderrSubsystems([]string{"dispatch"})
