@@ -13,6 +13,7 @@ shingo-core/internal/lockorder
 shingo-core/kanban
 shingo-core/material
 shingo-core/notify
+shingo-core/plantspec
 shingo-core/scenesync
 shingo-core/scripts/shardplan
 shingo-core/testharness

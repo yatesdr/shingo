@@ -103,12 +103,6 @@ shingo-core/messaging/core_handler_test.go comment-outside-refs 1
 shingo-core/messaging/middleware/dedup.go comment-dates 1
 shingo-core/messaging/middleware/dedup.go comment-outside-refs 1
 shingo-core/messaging/node_feed_test.go comment-dates 1
-shingo-core/plantspec/plantspec.go comment-dates 5
-shingo-core/plantspec/plantspec.go comment-outside-refs 8
-shingo-core/plantspec/plantspec_test.go comment-dates 2
-shingo-core/plantspec/plantspec_test.go comment-outside-refs 4
-shingo-core/plantspec/validate.go comment-dates 6
-shingo-core/plantspec/validate.go comment-outside-refs 6
 shingo-core/rds/poller_unreadable_test.go comment-dates 2
 shingo-core/store/loaders/loaders.go comment-dates 2
 shingo-core/store/loaders/loaders.go comment-outside-refs 3
