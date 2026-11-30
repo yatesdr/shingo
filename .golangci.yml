@@ -872,9 +872,6 @@ linters:
       - {path: '^shingo-edge/plc/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
       - {path: '^shingo-edge/plc/simwarlink/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
       - {path: '^shingo-edge/release/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
-      - {path: '^shingo-edge/store/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
-      - {path: '^shingo-edge/store/orders/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
-      - {path: '^shingo-edge/store/processes/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
       - {path: '^shingo-edge/uop/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
 
       # No ratcheted www-no-direct-store exemptions remain.
