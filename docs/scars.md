@@ -348,3 +348,10 @@ unloads also wrote released_capture_empty and released_underpack, so it
 undercounted every day. footprint writes no op list: store.DB.GetFootprint
 passes audit.ReleaseFamilyOps, so a new release op is counted with no edit.
 Owes a test: GetFootprint over a ledger holding one released_capture_empty row counts it as unloaded.
+
+### store-orders-created-at-on-the-process-clock
+created_at and updated_at took the column default NOW(), the database's clock,
+while every duration is measured on clock.Now(): under the sim's fast-forward
+clock an order was born hours after its own transitions and most rows' order
+durations came out non-positive. orders.Create binds both from clock.Now().
+Owes a test: orders.Create under a set clock.Default stores created_at at that clock's now.
