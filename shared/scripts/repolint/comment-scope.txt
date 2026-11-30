@@ -47,3 +47,4 @@ shingo-core/store/schema
 shingo-core/domain
 shingo-core/internal/testdb
 shingo-core/cmd/soakstat
+shingo-core/store/loaders
