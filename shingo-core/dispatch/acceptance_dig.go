@@ -11,41 +11,20 @@ import (
 	"shingocore/store/reservations"
 )
 
-// THE ACCEPTANCE ARM — a staged order digs its own lane open (§R.104).
-//
-// ── ONE LAW, TWO MOMENTS ──────────────────────────────────────────────────
-//
-// §R.101a stated the law at RESOLVE: a demand that resolves onto a bin locks
-// that bin's lane, and if the bin is buried it summons its own digs and comes
-// back through the queue when the chapter closes. §R.104 states the SAME
-// SENTENCE at ACCEPTANCE — the moment a staged order's lane step comes due, with
-// its robot already standing at the mark:
+// The acceptance arm: a staged order digs its own lane open. The rule a
+// demand follows at resolve (it locks its bin's lane and, if the bin is
+// buried, summons its own digs) applies when a staged order's lane step comes
+// due, with its robot standing at the mark:
 //
 //	CLEAR  → claim the bin, LOCK the lane, THEN append the tail.
 //	BURIED → LOCK the lane, summon ITS OWN digs, and the robot keeps standing
 //	         at the mark until they finish.
 //
-// ── THE LAW-14 REVERSAL THIS RESTS ON ─────────────────────────────────────
-//
-// Two review rounds concluded, 5/5 both times, that this shape was impossible:
-// {staged → reshuffling} is not a legal transition, therefore a dwelling order
-// that needs a dig must have a synthetic parent dig on its behalf, forever, as a
-// physics carve-out.
-//
-// The rounds were right about RE-PLANNING and wrong about OWNERSHIP. A committed
-// robot cannot be re-planned — but it does not need to be. Its plan is intact and
-// merely PRECEDED by a dig chapter, so its resume is the SPLICE-APPEND rather
-// than the queue round-trip that would need the transition. No status moves at
-// either end, so the illegal transition is never reached, and the order is
-// recognised as a parent by the only thing that ever mattered: it has children.
-//
-// ── WHAT THE ROBOT DOES MEANWHILE: NOTHING (§R.104a) ──────────────────────
-//
-// The dig children dispatch to the fleet like any other work, in parallel where
-// the fleet allows, and RDS picks whatever robot is nearest and free. The staged
-// robot does not moonlight on the excavation — one mission per vehicle makes
-// that a serializer today rather than an optimization, and it stays PARKED as a
-// named idea rather than being half-built.
+// The robot's plan is intact and only preceded by a dig chapter, so it resumes
+// by the splice-append, not through the queue, and no status moves (staged to
+// reshuffling is no legal transition). The staged robot does not work the
+// excavation; the dig children dispatch like any other work.
+// PIN: TestAcceptance_NoAppendWhileItsOwnChapterIsOpen
 
 // acceptanceRequest is a staged order the oracle answered BURIED for, plus the
 // node its step works and the wall it is behind.
@@ -55,54 +34,17 @@ type acceptanceRequest struct {
 	blockers []reshuffleBlocker
 }
 
-// acceptanceDigNeeded reports whether this candidate's refusal is the shape a dig
-// fixes: bins physically in the corridor, nobody coming for them.
-//
-// It is asked of every candidate the pass did not release, whatever the reason it
-// was not released, and that generosity is deliberate. The refusal REASON is not
-// the question — a Tier-2 park, a lane-occupied refusal and a failed re-bind can
-// all be sitting on top of the same wall, and any of them noticing it is enough.
-// The question is the PHYSICS, and the physics is read directly.
-//
-// Four facts, all of them reads:
-//
-//  1. SOMETHING IS IN FRONT OF THE ENTRY SLOT. No blockers means the wait is
-//     traffic, ordering, or the fleet — all of which clear themselves, and none of
-//     which a dig would help. This is the common answer.
-//
-//  2. THE ORDER'S OWN SLOT IS FREE (stores only). If a bin is already sitting in
-//     the slot a store is aimed at, the store's problem is not that it is walled —
-//     it is that its destination is taken, and the answer to that is a re-bind or
-//     another lane, not an excavation. Digging the corridor open would deliver the
-//     robot to an occupied slot. Retrieves are exempt because a retrieve's entry
-//     slot holding a bin is the entire point.
-//
-//  3. NOBODY LIVE IS COMING FOR ANY BLOCKER. A hard claim is a robot in motion,
-//     so the bin is leaving anyway and the correct disposition is the one the
-//     floor already has: wait.
-//
-//     THE WORD "LIVE" IS THE 2e CORRECTION, and the old text is kept here because
-//     it is what the arm believed: "A hard claim is a robot in motion, so the bin
-//     is leaving anyway… This mirrors the burial guard's own hard-claims-only rule
-//     rather than inventing a second definition of 'somebody is coming'." It
-//     mirrored the burial guard faithfully and asked the question with a bare
-//     `ClaimedBy == nil`, which reads IDENTICALLY for a robot driving the bin out
-//     and for an order that stopped moving an hour ago. The second one suppressed
-//     the dig forever. The question is now put to blockersSpokenFor — §R.98 stage
-//     C's liveness-scoped predicate, the same one the dissolve path uses — so a
-//     dead claim is not a releaser and does not stand in a dig's way.
-//
-//  4. THE LANE IS OTHERWISE QUIET. An occupied lane is being worked, and whoever
-//     is inside it may be the releaser. Digging into a corridor that already has a
-//     robot in it would take the dig lock and then park the dig's own first leg
-//     behind that robot — a wait, not a fault, but a wait that holds a whole lane
-//     hostage to make a decision that is one pass away from being free. Occupancy
-//     is transient by construction, so this costs at most one firing of latency.
-//
-// A read that fails answers NO. The disposition for "I could not tell" is to leave
-// the order dwelling and re-ask, which is exactly what it was already doing; the
-// cost of guessing wrong in the other direction is a robot sent to dig a lane
-// whose contents we could not read.
+// acceptanceDigNeeded reports whether this candidate's refusal is the shape a
+// dig fixes: bins physically in the corridor, nobody coming for them. It is
+// asked of every candidate the pass did not release, whatever the refusal
+// reason, because any of them can sit on the same wall; the question is the
+// physics, read directly, four facts: something stands in front of the entry
+// slot; a store's own slot is free (else its problem is its destination, not
+// the wall); nobody live is coming for any blocker (blockersSpokenFor, the
+// liveness-scoped predicate the dissolve path uses, so a dead claim does not
+// stand in a dig's way); and the lane is otherwise quiet. A read that fails
+// answers no: the order keeps dwelling and is asked again.
+// PIN: TestAcceptanceDig_TellsASlowClaimantFromAStoppedOne
 func (d *Dispatcher) acceptanceDigNeeded(lane *nodes.Node, c gateCandidate) (acceptanceRequest, bool) {
 	blockers, err := findBuriedBlockers(d.db, c.node.ID)
 	if err != nil {
@@ -161,23 +103,15 @@ func (d *Dispatcher) acceptanceDigNeeded(lane *nodes.Node, c gateCandidate) (acc
 	return acceptanceRequest{order: c.order, entry: c.node, blockers: blockers}, true
 }
 
-// summonOwnDigs is the BURIED arm. Called OUTSIDE the evaluator's per-lane mutex
-// — creating a compound dispatches its first leg synchronously, which emits, and
-// the bus delivers on this goroutine to subscribers that re-enter the evaluator
-// for this same lane. The mutex is not reentrant.
-//
-// ── LOCK → DIG CHAPTER → APPEND, AND THE LOCK IS ALREADY HELD ─────────────
-//
-// §R.104a makes the ordering law: the first act of ownership is the lock, and an
-// append that precedes its lock is a defect. This arm satisfies it twice over.
-// The order took its source lane at RESOLVE (§R.101), so by the time its step
-// comes due the lock is in hand; and proposeLaneClearDig takes the lane again in
-// the requester's own name before writing a single child, which is idempotent on
-// a lock the order already holds (admitMouth's `admitIdempotent`) and is the
-// acquisition for the case where the step's lane is not the one it resolved into.
-//
-// Summon-before-lock is outlawed by name: it would leave the corridor open to
-// ordinary traffic for the length of an excavation.
+// summonOwnDigs is the BURIED arm, called outside the evaluator's per-lane
+// mutex: creating a compound dispatches its first leg synchronously, which
+// emits, and subscribers on this goroutine re-enter the evaluator for this
+// lane (the mutex is not reentrant). The first act of ownership is the lock:
+// the order took its source lane at resolve, and proposeLaneClearDig takes the
+// lane again in the requester's name before writing a child (idempotent on a
+// lock it holds, admitMouth's admitIdempotent), which acquires it when the
+// step's lane is not the one it resolved into. A summon before the lock would
+// leave the corridor open to traffic for the length of an excavation.
 func (d *Dispatcher) summonOwnDigs(lane *nodes.Node, req acceptanceRequest) {
 	defer d.endSummon(req.order.ID) // taken by the pass that decided this summon
 	res := d.proposeLaneClearDig(lane, req.entry, req.order)
@@ -192,13 +126,10 @@ func (d *Dispatcher) summonOwnDigs(lane *nodes.Node, req acceptanceRequest) {
 		d.dbg("lane gate: order %d cannot dig %s open — the lane is held", req.order.ID, lane.Name)
 	case laneClearBlockerClaimed:
 		if res.blockerPromised {
-			// THE RANKED REFUSAL IS NOT THE CLAIMED ONE (§7), and it must not reach
-			// parkOnClaimedBlocker. That fork asks whether the holder's ROBOT has
-			// stopped and files a RESOLVE-BY-HAND recovery row when it has; a
-			// promise-holder has no robot, so the liveness question is meaningless
-			// and the escalation would call an engineer out on a demand that is
-			// simply ahead in the queue. The wait ends when that demand takes its
-			// bin or ends — which is what dig-blocker-promised's releaser says.
+			// A ranked refusal is not the claimed one and must not reach
+			// parkOnClaimedBlocker: a promise-holder has no robot to ask about, and the
+			// escalation would call an engineer out on a demand that is only ahead in the
+			// queue. Its wait ends when that demand takes its bin or ends.
 			log.Printf("lane gate: order %d is walled at %s and yielded the dig — bin %d is promised "+
 				"to order %d, whose demand outranks it. No robot is moving that bin; the wait ends "+
 				"when order %d takes it or ends",
@@ -222,20 +153,12 @@ func (d *Dispatcher) summonOwnDigs(lane *nodes.Node, req acceptanceRequest) {
 		// on the row already names the one that applies. Nothing to arrange.
 		d.dbg("lane gate: order %d cannot dig %s open yet (%v)", req.order.ID, lane.Name, res.outcome)
 	case laneClearNoGroup, laneClearSlotNotInLane, laneClearBlockerAtDisabledNode, laneClearNamelessSlot, laneClearUnplannable:
-		// Geometry and configuration: the lane is in no group, the slot belongs to
-		// no lane, a bin in front of the target stands on a node the plant has
-		// switched off, or the plan could not be built. Same arm and same shape as
-		// the complex path's
-		// (complex_dispatch.go), for the same reason this is LOUD: nothing in the
-		// plant will clear any of these on its own — no bin moving anywhere changes
-		// which nodes exist — so the dweller's wait has no releaser, and a quiet
-		// line here is a robot standing at a mark with nobody told why. §R.45
-		// ruled a slot attached to no lane keeps failing loudly WITH THE SLOT
-		// NAMED; res.err carries the slot from the planner's sentinel.
-		//
-		// The order is NOT failed: a committed robot cannot be re-planned, and the
-		// next pass re-asks in case the configuration is fixed underneath it. Every
-		// arm here leaves the floor exactly as it found it.
+		// Geometry and configuration (the lane in no group, a slot in no lane, a
+		// blocker on a switched-off node, an unbuildable plan) is loud, as on the
+		// complex path: nothing in the plant clears it, so the dweller's wait has no
+		// releaser, and res.err names the slot. The order is not failed (a committed
+		// robot cannot be re-planned); the next pass re-asks.
+		// PIN: TestSummonOwnDigs_GeometryFaultIsLoudAndNamesTheSlot
 		log.Printf("lane gate: order %d is walled at %s (entry %s) and no dig can be planned there "+
 			"(%v): %v — the robot is waiting on a corridor nothing is going to open; this is a "+
 			"configuration fault, not congestion",
@@ -255,45 +178,21 @@ func (d *Dispatcher) summonOwnDigs(lane *nodes.Node, req acceptanceRequest) {
 // written there is worse served than one told nothing.
 const StoppedBlockerAction = "dig_blocker_order_stopped"
 
-// parkOnClaimedBlocker is the fork §R.115 ruled: the plan was refused because a
-// bin it must move is hard-claimed, and the two worlds behind that one refusal
-// get different waits because they have different releasers.
-//
-//   - THE HOLDER IS MOVING. A robot is carrying the wall out. Ordinary congestion,
-//     the wait ends by itself, and it stays exactly as quiet as it always was.
-//
-//   - THE HOLDER HAS STOPPED WITHOUT TERMINATING. Nothing in the plant is going to
-//     move that bin: the claim CAS will not take it from a live order (and must
-//     not — R.30's JackUnload maximum is longer than any stall window we run), the
-//     orphan sweep only reaches TERMINAL holders, and no timer is allowed to reap
-//     it (§R.115 refused the age-based reaper and the automatic dissolve by name).
-//     The releaser is a PERSON, so the wait says so and the alarm names who has to
-//     act on what.
-//
-// ── WHY THIS ARM CAN TELL THEM APART AND THE OTHER TWO DOORS CANNOT ───────
-//
-// Because the acceptance arm asked (fact 3, blockersSpokenFor) before it summoned.
-// The complex doors and the plain path do not ask the liveness question, so they
-// cannot honestly write the stopped cause and they keep the congestion tag. That
-// is a scope statement, not a gap: one spelling of "is somebody coming" exists,
-// and only its callers may report what it answered.
-//
-// ── THE ALARM FIRES ON THE EDGE, NOT ON THE PASS ──────────────────────────
-//
-// setQueueReason no-ops when the sentence, code and cause are all unchanged, so
-// "the row actually changed" IS "this is a new wait", and the alarm rides that
-// edge. It has to: this arm re-runs on every lane event, and an alarm per pass is
-// the 38,203-row shape this house has already paid for once. What stays
-// continuously visible is the WAIT — the operator sentence naming the stopped
-// order sits on the board for as long as the condition lasts — while the alarm is
-// the durable, timestamped row that says a person was told. A wait that flips to
-// another cause and back re-alarms, which is honest: it is a new wait.
+// parkOnClaimedBlocker splits a plan refused because a bin it must move is
+// hard-claimed into the two waits behind it. The holder moving: a robot is
+// carrying the wall out, ordinary congestion. The holder stopped without
+// ending: nothing will move that bin (the claim CAS does not take it from a
+// live order, the orphan sweep reaches only terminal holders, and no timer
+// reaps it), so the releaser is a person and the alarm names who and what.
+// Only this arm can tell them apart, because it asked blockersSpokenFor before
+// summoning. The alarm fires on the edge of a new wait (setQueueReason reports
+// a changed row), not on every pass this arm re-runs.
+// PIN: TestSummonOwnDigs_StoppedBlockerNamesTheOrderAndCallsAHuman
 func (d *Dispatcher) parkOnClaimedBlocker(lane *nodes.Node, req acceptanceRequest, res laneClearResult) {
-	// IS THE HOLDER STOPPED, OR ARE WE THE REASON IT STOPPED? Asked BEFORE the
-	// liveness question, because the stall window cannot tell them apart: a holder
-	// refused at our own lane gate is never touched, so its updated_at freezes and
-	// it ages into "stopped" no matter how healthy it is. §R.115a named that false
-	// alarm as the trigger to split this population, and this is the split.
+	// Is the holder stopped, or is this dig why it stopped? Asked before the
+	// liveness question: a holder refused at this dig's own lane is not touched,
+	// so it ages into "stopped" however healthy it is.
+	// PIN: TestSummonOwnDigs_AWalledBlockerIsNotAccused
 	if d.blockerIsWalledByThisDig(lane, res.blockerClaimant) {
 		if d.setQueueReason(req.order, protocol.QueueStorageRearranging, CauseDigBlockerWaitsOnThisDig,
 			QueueParams{Lane: lane.Name, HolderOrderID: res.blockerClaimant}) {
@@ -354,21 +253,12 @@ func (d *Dispatcher) parkOnClaimedBlocker(lane *nodes.Node, req acceptanceReques
 }
 
 // blockerIsWalledByThisDig reports whether the order holding our blocker is
-// itself refused at the lane THIS dig holds — the circular wait behind
-// CauseDigBlockerWaitsOnThisDig.
-//
-// TWO FACTS, BOTH ALREADY ON THE ROWS. The holder's queue_cause is a lane-gate
-// refusal produced by an exclusive mouth hold, and the exclusive hold on the lane
-// its blocker sits in is OURS. Neither is inferred from timing, which is what
-// separates this from claimantStopped's age test: that one asks "has it been
-// still for a while", this one asks "is it standing there because of us".
-//
-// CONSERVATIVE ON EVERY UNREADABLE ANSWER, and the direction is deliberate.
-// Returning false hands the decision back to the stall window, which is exactly
-// today's behaviour — at worst a healthy order is named, which is the pre-existing
-// accepted risk. Returning true on a guess would suppress a REAL stopped-blocker
-// alarm and leave a genuine fault unreported, which is strictly worse than the
-// false alarm this exists to remove.
+// itself refused at the lane this dig holds, the circular wait behind
+// CauseDigBlockerWaitsOnThisDig: its queue_cause is a refusal by an exclusive
+// mouth hold, and that hold is ours. Both facts are on the rows; neither is
+// timing. Every unreadable answer returns false, handing the question back to
+// the stall window: at worst a healthy order is named, where a guessed true
+// would suppress a real stopped-blocker alarm.
 func (d *Dispatcher) blockerIsWalledByThisDig(lane *nodes.Node, claimantID int64) bool {
 	if lane == nil || claimantID == 0 {
 		return false

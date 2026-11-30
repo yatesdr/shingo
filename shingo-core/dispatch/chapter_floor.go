@@ -10,78 +10,27 @@ import (
 	"shingocore/store/orders"
 )
 
-// THE STALLED-CHAPTER WATCHDOG — the floor §R.91 owed and the one that ACTS.
+// The stalled-chapter floor covers a compound parent in `reshuffling` (or
+// gate-staged) with an open leg whose whole family has gone quiet: the half
+// AdvanceStuckReshuffleParents (every child terminal) does not reach. Unlike
+// the lane floor, which decides nothing, it resolves. It asks whether the
+// chapter can be safely re-planned now, and the answer is a fact about the
+// fleet, not a timer (mid-order fleet waits run to minutes):
 //
-// ── THE GAP (law 8) ───────────────────────────────────────────────────────
+//	no open leg handed to the fleet     dissolve (dissolveCompound); the demand re-queues
+//	an open leg's mission is live       a wait: a cause and a releaser on the parent
+//	a mission finished, its leg open    a dropped status event: an alarm for a human
 //
-// Before §R.91 a complex demand whose source was buried waited in `queued`,
-// inside IsAcquiring, swept by the fulfillment scanner every 60 seconds, while a
-// synthetic folder wore `reshuffling` on its behalf. §R.91 made the demand ITSELF
-// wear `reshuffling` — which is the one non-terminal status no floor covers.
-// AdvanceStuckReshuffleParents sweeps the half of it where every child is
-// terminal; the half where a leg is still open had nothing. A machine-owned wait
-// population with no periodic floor is a law-8 violation, and this one was found
-// by a reviewer reading the run rather than by anything in the tree.
-//
-// ── AND IT RESOLVES RATHER THAN POINTS (§R.99) ────────────────────────────
-//
-// The lane floor next door says, in its own header, that a floor DECIDES NOTHING
-// — it re-triggers level-triggered machinery and contains no policy, because a
-// floor that decided anything would be a second answer to a question the event
-// path already answers. That sentence still governs the lane floor. It does not
-// govern this one, and the difference is a ruling rather than an oversight:
-//
-//	"the watchdog RESOLVES: dissolve-and-re-plan is the default disposition
-//	 wherever re-planning is safe … the oracle adapts, the demand re-queues,
-//	 the scanner re-resolves … I really don't like seeing the corpses."
-//
-// So this asks ONE question of a chapter that has stopped — can it be safely
-// re-planned now? — and there are exactly three answers.
-//
-// ── THE THREE ANSWERS, AND WHY THE TEST IS A FACT AND NOT A TIMER ─────────
-//
-//	NO VEHICLE IS COMMITTED. Every open leg is still pre-fleet: Core has not
-//	handed any of them to a robot. Nothing is moving, so nothing can be
-//	disturbed, and what has gone stale is a PLAN. DISSOLVE — through the same
-//	dissolveCompound the dispatch path calls, so there is one dissolver with two
-//	triggers rather than two policies that drift. The demand re-queues with its
-//	cause and the scanner re-resolves against the world as it now is (law 7: the
-//	reserve is a plan).
-//
-//	A VEHICLE IS COMMITTED. Some open leg is a mission the fleet holds and has
-//	not finished. A robot may be carrying a bin down a lane right now, and no
-//	elapsed time on Core's side is evidence about that — R.30 measured mid-order
-//	JackUnload waits at p50 91s and max 959s, so any bound tight enough to catch
-//	a dead mission terminates normal production. This is a WAIT, and it gets what
-//	a wait owes: a cause and a live releaser on the parent, so the board says
-//	which leg and what will end it.
-//
-//	THE FLEET IS DONE AND CORE NEVER HEARD. An open leg's mission reached a
-//	terminal vendor state while the leg stayed non-terminal — a dropped event,
-//	not congestion. Nobody is coming, but the robot has already acted, and
-//	dissolving would cancel a leg whose bin may be somewhere Core has not
-//	written down yet. ALARM. This is the residue §R.99 leaves for a human, and
-//	it is the only arm here that neither moves nor waits.
-//
-// TERMINATION: NEVER, on any path (§R.98, refused 4/4). The dissolve arm cancels
-// the dig's own legs — which it already does by design — and the demand behind
-// them survives every branch.
+// No arm terminates the demand. PIN: TestChapterFloor_NoVehicleCommitted_DissolvesAndRequeues
 
 // stalledChapterAction is the recovery-action name the residue is filed under.
 const stalledChapterAction = "chapter_stalled_unresolvable"
 
-// chapterStallWindow is how long a whole family may go without a single write
-// before this pass treats the chapter as stopped.
-//
-// Three floor ticks, the same number and the same reasoning as
-// claimantStallWindow: one tick cannot tell "between passes" from "stopped", and
-// the two windows answer the same kind of question about the same kind of row, so
-// two different numbers would only invite the question of why.
-//
-// IT IS NOT A DEADLINE. Nothing here terminates when it expires; it decides when
-// to ASK, and the answer is then taken from facts about the fleet rather than
-// from the clock. A chapter with a live mission stays waiting no matter how long
-// this window is.
+// chapterStallWindow is how long a whole family may go without a write before
+// this pass asks whether its chapter stopped: three floor ticks, as
+// claimantStallWindow, since one tick cannot tell "between passes" from
+// "stopped". It is not a deadline: the answer comes from the fleet's facts, and
+// a chapter with a live mission stays waiting however long it is quiet.
 const chapterStallWindow = claimantStallWindow
 
 // chapterVerdict is what one stalled chapter turned out to be.
@@ -112,21 +61,11 @@ func (d *Dispatcher) SweepStalledChapters() ChapterSweepResult {
 		return out
 	}
 	for _, parentID := range parents {
-		// ── `staged` IS TWO POPULATIONS, AND THIS WATCHDOG WANTS ONE OF THEM ──
-		//
-		// The SQL below now admits both statuses, because a §R.104 parent digs
-		// its own lane open from `staged` and is exactly the wedge this pass
-		// exists for: its chapter can go quiet with no vehicle committed, and
-		// nothing else will dissolve it — the evaluator skips it (an open
-		// chapter is a running dig) and the dissolver used to refuse it ("not
-		// reshuffling").
-		//
-		// But `staged` is also the OPERATOR's word for a robot staged at a
-		// station wait, and those rows are a person's: they wait on RELEASE (and
-		// the Edge's idle rule sends back an Edge-authored one at a line idle past
-		// its hour). This filter reads IsGateStaged, the owner line, off the row,
-		// and a staged parent this pass does not recognize falls through
-		// untouched.
+		// `staged` is two populations. A gate-staged parent digging its own lane
+		// open is this pass's (the evaluator skips an open chapter); an
+		// operator-staged row waits on a person's release, so a staged parent that is
+		// not IsGateStaged falls through untouched.
+		// PIN: TestStagedParent_StaleChapter_WatchdogSeesIt
 		parent, pErr := d.db.GetOrder(parentID)
 		if pErr != nil || parent == nil {
 			log.Printf("chapter floor: could not reload parent %d: %v (holding)", parentID, pErr)
@@ -209,13 +148,10 @@ func isTerminalVendorState(vendorState string) bool {
 }
 
 // replanStalledChapter is the resolve arm: the plan is stale and nothing is
-// moving, so it goes, and the demand behind it re-queues.
-//
-// It calls the SAME dissolveCompound the dispatch-time reachability refusal
-// calls. Two triggers, one dissolver — a second implementation would be a second
-// policy, and the two would drift on exactly the questions (which legs cancel,
-// whether the lane lock drops, whether the parent transitions here) that took
-// three rulings to settle.
+// moving, so it goes, and the demand behind it re-queues. It calls the
+// dissolveCompound handleStaleDigLeg calls, so which legs cancel, whether the
+// lane lock drops and whether the parent transitions are one policy with two
+// triggers.
 func (d *Dispatcher) replanStalledChapter(parentID int64) {
 	log.Printf("chapter floor: compound %d has an open leg and nothing has moved in the whole family "+
 		"for %s, and no leg was ever handed to the fleet — the plan is what went stale, so it is "+
@@ -228,14 +164,10 @@ func (d *Dispatcher) replanStalledChapter(parentID int64) {
 	}
 }
 
-// markChapterWaiting is the visible-wait arm: a robot is genuinely out there, so
-// the chapter waits — and says so, with a cause and a releaser, on the parent the
-// board renders.
-//
-// STAMPED ON THE PARENT, not the leg. The leg is doing exactly what it should;
-// the row that looks stuck to an operator is the demand, and until now that row
-// carried nothing at all — `reshuffling` with a blank cause, which reads as an
-// order nobody has looked at.
+// markChapterWaiting is the visible-wait arm: a robot is out there, so the
+// chapter waits and says so, with a cause and a releaser, on the parent the
+// board renders. The leg is doing what it should; the row that looks stuck to
+// an operator is the demand.
 func (d *Dispatcher) markChapterWaiting(parentID int64, leg *orders.Order) {
 	parent, err := d.db.GetOrder(parentID)
 	if err != nil || parent == nil {

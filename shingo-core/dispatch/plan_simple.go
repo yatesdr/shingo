@@ -4,12 +4,12 @@ import (
 	"shingocore/dispatch/plan"
 )
 
-// Order-builder foundation: express the "simple" order families as plans —
-// resolvedStep lists over the closed pickup/dropoff/wait vocabulary — so that
-// dispatch control flow can branch on plan PROPERTIES rather than OrderType. Each
-// builder is a pure function of the already-resolved endpoints. dispatchToFleetCore
-// builds the plain path's fleet request from buildTransportPlan; a differential
-// test pins the transport plan fleet-equivalent to what the scanner dispatches.
+// The simple order families as plans: resolvedStep lists over the closed
+// pickup/dropoff/wait vocabulary, each a pure function of the resolved
+// endpoints, so dispatch branches on plan properties rather than OrderType.
+// dispatchToFleetCore builds the plain path's fleet request from
+// buildTransportPlan, fleet-equivalent to what the scanner dispatches.
+// PIN: TestStage2_MovePlanDifferential_Dispatch
 
 // buildTransportPlan expresses a single-bin transport as the canonical two-step
 // plan: the planner's leg shape (plan.TransportLegs).

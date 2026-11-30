@@ -1,57 +1,15 @@
 package dispatch
 
-// THE RELEASER INVENTORY — for every wait Core can record, what ends it.
-//
-// ── WHY IT IS A TABLE AND NOT PROSE ───────────────────────────────────────
-//
-// The doctrine is that every machine-owned wait has (a) a named event releaser,
-// (b) a periodic floor that re-evaluates it, and (c) a record when the floor is
-// what freed it. Prose cannot be asserted. F-22 was not a missing idea — the
-// evaluator's own doc said "a dropped event costs only latency until the next
-// firing" — it was that nothing checked whether a next firing could exist. Every
-// individual comment was defensible; nothing connected them.
-//
-// So the connection is data. causeReleasers is TOTAL over the QueueCause
-// constants (TestEveryQueueCauseHasAReleaser), the populations it references
-// each carry an event set and a floor (TestEveryWaitPopulationHasBothPaths), and
-// the events it names are really subscribed to the re-driver that serves that
-// population (engine's TestDeclaredReleaserEventsAreSubscribed).
-//
-// ── AND IT IS THE FLOOR'S VOCABULARY ──────────────────────────────────────
-//
-// The liveness floor records the cause an order was carrying when the floor —
-// rather than an event — freed it. `what` is the sentence that record prints:
-// it says what SHOULD have ended the wait, so the record reads as "this event
-// did not fire" rather than "something was slow". The histogram of floor
-// releases grouped by cause is therefore a ranked worklist of missing emitters,
-// which is the artifact the emitter hunt runs on.
-//
-// ── HONEST ENTRIES ONLY ───────────────────────────────────────────────────
-//
-// A cause whose row cannot be written truthfully carries a `finding` instead of
-// a plausible sentence. Two exist today, and BOTH ARE REASONED ABSENCES rather
-// than defects: the fleet-refusal cause has no event (nothing emits "the fleet
-// became willing", so the floor is the answer), and CauseHeldBinMissing has none
-// for a stated reason of its own.
-//
-// This paragraph said "two" while four rows carried a finding, and the
-// miscount mattered: the two it did not name were the real defects. Both are now
-// resolved — CauseLaneEntryError was declared and never set, and
-// CauseLaneLockRace shared "lock-race" with CauseBinLockRace and had no writer.
-// Both constants are deleted, so what is left is the honest two.
-//
-// Keep the count right. It is the number a reader uses to decide whether the
-// findings are worth reading.
-//
-// IT WAS WRONG AGAIN, and is corrected here (2026-10-18): eight rows carried a
-// finding while this said two — CauseLaneLocked, CauseHeldBinMissing,
-// CauseNGRPAtLevel, CauseGroupHoldsEmptiesOnly, CauseFinderGroupFenced,
-// CauseFinderSourceMissing, CauseFleetRefusedCreate and
-// CauseFinderCarrierRefused. CauseVacateLifterGone carried a ninth until the
-// home clear's re-run became its releaser; eight again. CauseFinderNoToteCarrier
-// is the ninth (2026-10-25).
-// The paragraph above describes the first two it names; the rest say what they
-// are in their own rows.
+// The releaser inventory: for every wait Core can record, what ends it. Every
+// machine-owned wait has an event releaser, a periodic floor that re-asks it,
+// and a record when the floor is what freed it, and the table is data so that
+// is checked rather than claimed: causeReleasers is total over the QueueCause
+// constants (TestEveryQueueCauseHasAReleaser), each population has an event set
+// and a floor (TestEveryWaitPopulationHasBothPaths), and the events are
+// subscribed to the population's re-driver (engine's
+// TestDeclaredReleaserEventsAreSubscribed). `what` is what the floor's record
+// prints, what should have ended the wait, so floor releases grouped by cause
+// rank the missing emitters. A row that cannot name an event has a `finding`.
 
 // WaitPopulation names a set of orders that wait together because one mechanism
 // re-drives all of them. It is the unit the wiring and the floors are built on —
@@ -73,36 +31,18 @@ const (
 	// re-drive is the only thing that can find it.
 	PopCompoundLeg WaitPopulation = "compound-leg"
 	// PopCompoundParent is a compound parent sitting in `reshuffling` while its
-	// children run. It is in the table because the status partition classifies
-	// `reshuffling` to it.
-	//
-	// IT CARRIED NO CAUSE, AND §R.91 ENDED THAT. The old text read: "A parent in
-	// `reshuffling` waits because its children are not finished, which is
-	// structural rather than a refusal, and structure needs no cause." That was
-	// true while every occupant was a synthetic folder and the DEMAND waited
-	// elsewhere, in `queued`, where the scanner could see it. §R.91 moved the
-	// demand itself here. The ordinary case is still structural and still
-	// causeless — legs are running, nothing is wrong. What is not structural is a
-	// chapter that has STOPPED with a leg still open: that is a real order, on a
-	// real board, rendering blank. It now carries CauseChapterLegInFlight when a
-	// vehicle is committed, and when one is not it is not a wait at all — the
-	// watchdog dissolves it (§R.99).
+	// children run. The ordinary case carries no cause: legs are running and
+	// nothing is wrong. A chapter that has stopped with a leg open carries
+	// CauseChapterLegInFlight while a vehicle is committed; with none committed it
+	// is not a wait, and the chapter floor dissolves it (SweepStalledChapters).
 	PopCompoundParent WaitPopulation = "compound-parent"
 	// PopStationWait is an order `staged` at a wait the STATION owns — the swap
-	// choreography's own gates, WaitKindStation. It is the fourth population, and
-	// it was invisible until W1 made ownership explicit.
-	//
-	// IT IS DELIBERATELY UNFLOORED, which is the whole reason it needed naming.
-	// Every other population here is machine-owned: Core knows the precondition
-	// and may re-drive it. This one's precondition is a fact only the station can
-	// observe — the line has cleared, the tooling is done, the operator is ready
-	// — so a periodic pass that "freed" one would drive a robot into a cell
-	// somebody is still working in. The floor is not missing; it is refused.
-	//
-	// What it needs instead is DWELL MONITORING: somebody should be told a
-	// station wait has been standing for a long time, because the usual cause is
-	// that nobody knows it is their turn. That surface is item 7's, and the
-	// Core-side hard release (W3) is the escape hatch until it exists.
+	// choreography's own gates, WaitKindStation. It is unfloored on purpose: its
+	// precondition is a fact only the station can observe (the line has cleared,
+	// the tooling is done, the operator is ready), so a periodic pass that freed
+	// one would drive a robot into a cell somebody is still working in. Its
+	// backstop should be telling a person a station wait has stood a long time;
+	// Core's hard release is the operator's escape hatch.
 	PopStationWait WaitPopulation = "station-wait"
 	// PopVacateHeld is an order parked at a wait Core releases on the vacate
 	// fact (coreOwnsWait): a station wait whose release Core took and holds on a
@@ -124,13 +64,13 @@ const (
 	PopNone WaitPopulation = "none"
 )
 
-// WaitOwner is the axis W1 added: who may advance the waits in a population.
-// It is what decides whether a population may have a floor at all.
+// WaitOwner is who may advance the waits in a population, which decides
+// whether the population may have a floor at all.
 type WaitOwner string
 
 const (
 	// OwnerCore — the precondition is a fact Core observes, so Core may re-drive
-	// it and MUST have a floor for it. Every F-22 instance lives here.
+	// it and must have a floor for it.
 	OwnerCore WaitOwner = "core"
 	// OwnerStation — the precondition is a fact only the station observes. Core
 	// must NOT auto-release these; the correct backstop is telling a human, not
@@ -156,21 +96,19 @@ type populationReleaser struct {
 	events   []string
 	floor    string
 	// noFloorBecause is required when owner is OwnerStation and forbidden
-	// otherwise: an unfloored population must say why the absence is a decision
-	// rather than the F-22 gap, and a floored one has nothing to excuse.
+	// otherwise: an unfloored population says why the absence is a decision, and
+	// a floored one has nothing to excuse.
 	noFloorBecause string
 }
 
-// waitPopulations is the mechanism table. Every population has both paths, which
-// is the doctrine's (a) and (b), and TestEveryWaitPopulationHasBothPaths asserts
-// it rather than trusting this comment.
+// waitPopulations is the mechanism table: every population has an event set
+// and a floor. PIN: TestEveryWaitPopulationHasBothPaths
 var waitPopulations = []populationReleaser{
 	{
 		population: PopAcquiring,
 		owner:      OwnerCore,
 		redriver:   "fulfillment.Scanner.Trigger",
-		// EventBinEnteredTransit was subscribed (engine/wiring.go) and missing
-		// here: a lift frees the slot a queued order waits on.
+		// EventBinEnteredTransit: a lift frees the slot a queued order waits on.
 		events: []string{
 			"EventBinUpdated", "EventOrderCompleted", "EventOrderCancelled",
 			"EventOrderFailed", "EventOrderSkipped", "EventBlockCompleted",
@@ -202,18 +140,9 @@ var waitPopulations = []populationReleaser{
 		floor: "Dispatcher.SweepLaneWaiters (60s)",
 	},
 	{
-		// Already floored before this batch — AdvanceStuckReshuffleParents was the
-		// second instance of the shape the lane floor is the third and fourth of.
-		// Listed so the doctrine's table is the whole picture rather than the part
-		// this batch happened to build.
-		//
-		// THE FLOOR NAMED HERE ONLY EVER COVERED HALF OF IT, and the half it
-		// covered is the one where every child is already terminal — a chapter
-		// that finished and did not get returned. The half where a leg is still
-		// open had no periodic pass at all, which nobody noticed while its only
-		// occupants were synthetic folders. §R.91 put demands there.
-		// SweepStalledChapters is that missing half, and unlike every other floor
-		// in this table it may ACT on what it finds (§R.99).
+		// AdvanceStuckReshuffleParents floors the half where every child is
+		// terminal; SweepStalledChapters floors the half with a leg still open, and
+		// unlike every other floor here it may act on what it finds (it dissolves).
 		population: PopCompoundParent,
 		owner:      OwnerCore,
 		redriver:   "Dispatcher.AdvanceCompoundOrder",
@@ -257,20 +186,11 @@ var waitPopulations = []populationReleaser{
 		floor:      "Dispatcher.SweepLaneWaiters (60s)",
 	},
 	{
-		// THE FOURTH POPULATION, AND THE ONE THAT MUST NOT BE FLOORED.
-		//
-		// It was invisible until W1: an order `staged` at a WaitKindStation wait
-		// belongs to no machine-owned set — IsGateStaged is false (not a lane
-		// wait), it is not a pending leg, and it is not acquiring — so no floor
-		// swept it and no inventory row described it. Three robots sat in exactly
-		// this gap for a whole soak while everyone looked for the fence that was
-		// refusing them (§12.49). Nothing was refusing them; nothing could see
-		// them.
-		//
-		// Naming it does NOT mean giving it a floor. The events are real — the
-		// station releases, and Core's fence lets it — but the periodic pass that
-		// backstops every other population is refused here, because "nobody has
-		// pressed Release" is not a condition Core may resolve by pressing it.
+		// The station's own population: an order `staged` at a WaitKindStation wait
+		// is in no machine-owned set (IsGateStaged is false, it is no pending leg and
+		// not acquiring), so it is named here to be classified, and it is not floored:
+		// "nobody has pressed Release" is not a condition Core may resolve by pressing
+		// it. PIN: TestEveryNonTerminalStatusIsClassifiedOnce
 		population: PopStationWait,
 		owner:      OwnerStation,
 		redriver:   "Dispatcher.HandleOrderRelease (station-initiated)",
@@ -298,12 +218,9 @@ type causeReleaser struct {
 	populations []WaitPopulation
 	// what the floor's recovery record prints — what SHOULD have ended this wait.
 	what string
-	// bridgeNote, when non-empty, means THE A BATCH MUST READ THIS ROW: the
-	// releaser chain or the frequency of this cause involves the expose-bridge
-	// machinery (pending_lane_extensions, HandleBinTransitForLaneLock, the
-	// transferred lock outliving its compound). The marked subset is exactly what
-	// the deletion has to re-cover, which turns "nothing depends on the bridge"
-	// from a hope into a checked list.
+	// bridgeNote, when non-empty, says the row's releaser chain needs a lane lock
+	// to outlive its compound (the deleted expose bridge). No row carries one.
+	// PIN: TestNoCauseDependsOnTheExposeBridge
 	bridgeNote string
 	// finding, when non-empty, is why this row could not be written honestly. It
 	// is data, not a TODO: the entry still exists so totality holds, and the text
@@ -328,32 +245,14 @@ var causeReleasers = []causeReleaser{
 	{
 		cause:       CauseLaneDigActive,
 		populations: []WaitPopulation{PopAcquiring, PopGateStaged, PopCompoundLeg},
-		// TWO RELEASE MOMENTS, ONE RELEASER. An expose dig's lock used to be
-		// TRANSFERRED to the complex parent and dropped later, on the parent's
-		// pickup — so this cause had two release CHAINS and the second one lived in
-		// machinery outside the compound. That transfer is gone with the hand-back it
-		// existed for. What replaced it is not a second chain but an earlier moment
-		// on the same one: flip 2 drops the claim when the dig's last blocker leaves
-		// the lane (maybeReleaseDigOnLastBlockerOut), and the compound's teardown
-		// still covers every case it does not (unlockLaneForCompound). Both wake the
-		// lane they free, which is what makes this cause's releaser real rather than
-		// eventual.
-		//
-		// AMENDED BY ARM 2, and the amendment lengthens this wait for one shape.
-		// A SERVICE dig — one raised to clear a lane for somebody else — now holds
-		// past its last blocker until the bin it uncovered is collected, because
-		// dropping the claim there left that bin exposed to the next order's
-		// shuffle slot with only its claim protecting it. So a waiter under this
-		// cause behind a service dig waits for a retrieval as well as an
-		// excavation. The releaser is the same call; what it asks is one question
-		// longer.
-		//
-		// IT MATTERS MORE SINCE THE OUTBOUND DWELL, because the population carrying
-		// this cause now includes a robot standing in a lane holding a bin: its
-		// release-time resolver was refused by a foreign dig's claim, and it walks
-		// its remaining candidates before it settles here. A dweller under this cause
-		// has been told there is nowhere it may legally put the blocker down — not
-		// that the group is full, which is CauseNoShuffleSlot and clears differently.
+		// One releaser, two moments: the dig's lock drops when its last blocker leaves
+		// the lane (maybeReleaseDigOnLastBlockerOut), or at the compound's teardown
+		// for every case that does not cover (unlockLaneForCompound); both wake the
+		// lane they free. A service dig (one clearing a lane for somebody else) holds
+		// past its last blocker until the bin it uncovered is collected, so its
+		// waiters wait for a retrieval too. A dweller here, a robot in the lane holding
+		// a blocker whose resolver a foreign dig's claim refused, has nowhere it may
+		// legally set the blocker down; a full group is CauseNoShuffleSlot instead.
 		what: "the dig holding this lane releases it — at its last blocker's exit (flip 2, or for a " +
 			"service dig when the bin it uncovered is collected) or at " +
 			"its teardown; both re-evaluate the lane they free",
@@ -371,20 +270,12 @@ var causeReleasers = []causeReleaser{
 	{
 		cause:       CauseLaneHeldSource,
 		populations: []WaitPopulation{PopAcquiring, PopGateStaged, PopCompoundLeg},
-		// SHORTER THAN A DIG'S WAIT, AND THAT IS THE POINT OF THE SPLIT. The
-		// holder is one ordinary demand that resolved onto a bin in this lane
-		// (§R.101), so what ends the wait is a single robot carrying a single bin
-		// out — not a reshuffle finishing. The order is already dispatched by the
-		// time the lock exists, so there is nothing to raise and nobody to fetch.
-		//
-		// The release is the same event the outbound holds have always used: the
-		// pickup moves the bin to _TRANSIT and HandleTransitForLaneGate drops both
-		// of the owner's rows on the lane it left; a holder going terminal releases
-		// through TerminalizeOrder. Both fire bin/order events the waiters are
-		// subscribed to, and both wake the lane they free.
-		//
-		// A row standing under this cause for a long time is a stalled DEMAND, not
-		// a stalled dig — go and look at the robot carrying its bin.
+		// Shorter than a dig's wait: the holder is one ordinary demand that resolved
+		// onto a bin in this lane, so one robot carrying one bin out ends it (its
+		// pickup moves the bin to _TRANSIT and HandleTransitForLaneGate drops the
+		// owner's rows; a holder going terminal releases through TerminalizeOrder).
+		// A row long under this cause is a stalled demand, not a stalled dig: look at
+		// the robot carrying its bin.
 		what: "the holding demand's robot carries its bin out of the lane, or that demand ends; " +
 			"either way its hold is dropped and the lane it frees is re-evaluated",
 	},
@@ -419,18 +310,9 @@ var causeReleasers = []causeReleaser{
 			"look at — or is zero, which is itself the tell that no excavation is involved.",
 	},
 	{
-		// ONE ROW, ONE CONSTANT — and it took a deletion to get here. This row used
-		// to be declared against CauseLaneLockRace, which shared the value
-		// "lock-race" with CauseBinLockRace. The table is keyed by the VALUE an
-		// order actually carries and TOTALITY refuses a second row for the same
-		// key, so one row had to cover both constants and the row's own text was
-		// wrong about which of them produced the data.
-		//
-		// The census settled it: CauseLaneLockRace had NO production writer, so
-		// every "lock-race" row in every plant came from the bin race and always
-		// had. Deleting the writerless constant reinterprets nothing and leaves
-		// the value meaning exactly one fact. See the queue_cause.go type doc for
-		// why deletion was available where re-spelling was not.
+		// One row, one constant: "lock-race" is CauseBinLockRace's value alone (the
+		// table is keyed by the value a row carries, and totality refuses a second
+		// row for one key). See the queue_cause.go type doc.
 		cause:       CauseBinLockRace,
 		populations: []WaitPopulation{PopAcquiring},
 		what:        "immediate — the winner of the bin race proceeds and this order re-plans on the next scan",
@@ -452,70 +334,32 @@ var causeReleasers = []causeReleaser{
 	},
 	{
 		cause: CauseNoShuffleSlot,
-		// TWO POPULATIONS SINCE THE OUTBOUND DWELL, and the second one is a ROBOT.
-		//
-		// PopAcquiring is the old one: a dig that cannot be PLANNED because the
-		// group has no room, parked as a row with nothing committed. PopGateStaged
-		// is new and is the expensive one — a dig leg that has already lifted a
-		// blocker and is standing in the lane it is digging while Core looks for
-		// somewhere to put it. Same physical fact, same releaser, and that is
-		// exactly why it is one cause and not two: the table's own rule is that a
-		// refusal reads the same whether the order is parked pre-dispatch or
-		// dwelling at a mark.
-		//
-		// BOTH OF LAW 8'S PATHS ALREADY HOLD FOR THE NEW POPULATION, which is what
-		// made the dwell safe to build on the existing identity rather than a new
-		// one: the dweller's WaitLane is the DUG lane — a real lane — so
-		// gateStagedForLane sees it, SweepLaneWaiters (60s) sweeps it, and the
-		// floor's loud arm reports it as a committed robot standing still. The
-		// EVENTS are the half that had to be widened: a dweller is woken by a slot
-		// freeing anywhere in its GROUP, not by its own lane clearing (which it is
-		// itself blocking) — DwellerLanesSharingGroupWith, wired onto the same
-		// pickout, bin-moved and terminal events this population already listens to.
+		// Two populations, one releaser. PopAcquiring is a dig that cannot be planned
+		// because the group has no room, parked with nothing committed; PopGateStaged
+		// is a dig leg that has lifted a blocker and stands in the lane it is digging
+		// while Core looks for somewhere to put it. The dweller's WaitLane is the dug
+		// lane, so gateStagedForLane sees it and SweepLaneWaiters floors it, and it is
+		// woken by a slot freeing anywhere in its group (DwellerLanesSharingGroupWith),
+		// not by its own lane clearing, which it is itself blocking.
 		populations: []WaitPopulation{PopAcquiring, PopGateStaged},
-		// FREQUENCY NOTE, kept because a soak reads this row's count. The shuffle
-		// pool is narrowed by the burial exclusion, which used to read the expose
-		// bridge's table and now reads CLAIMS (SlotsBlockedByHardClaims). The
-		// releaser is unchanged either way; what changed is which bins are
-		// protected, so a shifted count here is expected rather than alarming.
-		//
-		// C2A WIDENED PopAcquiring, NOT THE RELEASER. The plan-time verdict
-		// (plan.DigFits) parks two more shapes here: a dig short because running
-		// digs still owe their blockers slots, and a dig short because the room is
-		// in a lane a robot is inside. The first clears when a slot frees (a dug
-		// lane emptying as its dig finishes) or a running dig's legs end; the
-		// second when the robot leaves the lane. Each is an order releasing a slot
-		// or a terminal or block event, all scan triggers, and PopAcquiring is
-		// re-asked on every pass.
+		// The shuffle pool's burial exclusion reads claims (SlotsBlockedByHardClaims),
+		// so a soak's count here moves with which bins are protected. The plan-time
+		// verdict (plan.DigFits) also parks here a dig short because running digs owe
+		// their blockers slots, or because the room is in a lane a robot is inside:
+		// a slot freeing, a running dig's legs ending or the robot leaving each fires
+		// a scan trigger, and PopAcquiring is re-asked on every pass.
 		what: "any order anywhere in the group releases a slot",
 	},
 	{
 		cause:       CauseDigBlockerClaimed,
 		populations: []WaitPopulation{PopAcquiring, PopGateStaged},
-		// THIS ROW IS NOW THE LIVE-HOLDER HALF ONLY, and that is what makes the
-		// sentence true. It used to cover every claimed blocker, including one held
-		// by an order that had stopped — for which "finishes carrying it out" names
-		// a releaser that is not coming (§R.115). The stopped half moved to
-		// CauseDigBlockerStopped below; what is left here is the case the sentence
-		// was always written for: a dispatched retrieve whose robot is at that
-		// moment driving that very bin out of this lane.
-		//
-		// PopGateStaged joins PopAcquiring because the acceptance arm can park a
-		// DWELLER here — a robot standing at the mark whose own dig was refused by
-		// a live claim. Same physical refusal, same releaser, read the same on the
-		// board whether the order is pre-dispatch or at a mark, which is the
-		// table's own rule for sharing a cause across populations.
-		//
-		// AND THE SENTENCE GAINED ITS SECOND CLAUSE, because the row covers a
-		// second machine releaser it never named. Old text, in full: "the order
-		// holding the blocker finishes carrying it out of the lane". True for a
-		// robot in motion and false for a holder that has already ENDED —
-		// TerminalizeOrder releases claims in its own transaction, but a claim that
-		// leaked past it (a crash mid-transaction is the documented case) is
-		// cleared by ReleaseOrphanedClaims on the background sweep, not by anybody
-		// finishing a drive. Both are machine releasers and both belong here; what
-		// does NOT is a holder that has stopped and not terminated, which no sweep
-		// reaches and which is the row below.
+		// The live-holder half: a dispatched retrieve whose robot is driving that bin
+		// out of this lane; a holder that stopped without ending is
+		// CauseDigBlockerStopped, below. PopGateStaged joins because the acceptance
+		// arm parks a dweller here too. A holder that has already ended releases its
+		// claims in TerminalizeOrder's transaction, and one leaked past it (a crash
+		// mid-transaction) is cleared by ReleaseOrphanedClaims on the background
+		// sweep: both are machine releasers, so `what` names both.
 		what: "the order holding the blocker finishes carrying it out of the lane — or, if that order " +
 			"has already ended, the reconciliation sweep releases the claim it left behind",
 	},
@@ -527,22 +371,12 @@ var causeReleasers = []causeReleaser{
 		// DWELLER, and the acceptance arm parks it under this cause too. The
 		// lane-gate evaluator releases the second, the scanner the first.
 		populations: []WaitPopulation{PopAcquiring, PopGateStaged},
-		// THE HOLDER HAS NO ROBOT, which is why this is not dig-blocker-claimed:
-		// it holds a promise, not ink, so the wait ends when that demand acts on
-		// its promise or ends.
-		//
-		// Both arms are already wired: the pickup moves the bin to _TRANSIT and
-		// its arrival clears the hold (bin events the scanner listens on), and a
-		// terminal releases through TerminalizeOrder and emits too.
-		//
-		// THE GAP, NAMED: a holder that re-sources AWAY from the bin emits nothing
-		// anyone keys on, so the 60s floor covers that case and the dig waits up to
-		// a pass longer than it needs to. Recorded because the floor's histogram
-		// will show it, and the count there is a missing event, not a missing
-		// releaser.
-		//
-		// The wait's own sentence NAMES that holder (QueueParams.HolderOrderID), so
-		// a reader who wants to know when this ends has the order to go and look at.
+		// The holder has no robot, which is why this is not dig-blocker-claimed: it
+		// holds a promise, so the wait ends when that demand takes its bin (pickup to
+		// _TRANSIT, arrival clears the hold) or ends (TerminalizeOrder). A holder that
+		// re-sources away from the bin emits nothing anyone keys on, so the 60s floor
+		// covers it: a count of those in the floor's record is a missing event. The
+		// sentence names the holder (QueueParams.HolderOrderID).
 		what: "the demand holding the promise takes its bin (pickup → _TRANSIT, arrival clears the " +
 			"hold) or ends — and, when it instead re-sources away from the bin, the periodic floor, " +
 			"because a holder abandoning a promise emits nothing anyone listens for",
@@ -560,10 +394,10 @@ var causeReleasers = []causeReleaser{
 	{
 		cause:       CauseSlotTaken,
 		populations: []WaitPopulation{PopAcquiring},
-		// The take tells the holder it changed (NotifyWaitChanged), and the
-		// holder's next scanner pass re-resolves its destination: its own row
-		// on the slot is gone, so the reconcile reserves another child or waits
-		// under the group's own capacity cause.
+		// The take writes the holder's wait and tells its station (store.HolderNote),
+		// and the holder's next scanner pass re-resolves its destination: its own row
+		// on the slot is gone, so the reconcile reserves another child or waits under
+		// the group's own capacity cause.
 		what: "the holder's next scanner pass, on which it re-resolves its destination elsewhere in the " +
 			"group; the periodic floor if that pass is missed",
 	},
@@ -584,19 +418,11 @@ var causeReleasers = []causeReleaser{
 		// The two complex doors and the plain path do not ask, so they cannot write
 		// this cause and their waits stay under the congestion tag above.
 		populations: []WaitPopulation{PopGateStaged},
-		// THE RELEASER IS A NAMED HUMAN, and law 1's structure is owner / cause /
-		// releaser — not owner / cause / automation. §R.45 is the standing
-		// precedent: a slot attached to no lane keeps failing loudly with the slot
-		// named PRECISELY BECAUSE a person has to fix it. §R.115 rules this the
-		// same shape, and the cost is accepted on the record rather than hidden: a
-		// dweller can wait on a human.
-		//
-		// The floor still re-asks every 60s, which is what makes the human's fix
-		// land without anybody pressing anything: the moment that order moves,
-		// terminates or has its claim released, the next pass plans the dig and the
-		// robot goes. So the row below is not "nothing will ever end this" — it is
-		// "the event that ends this is somebody's action, and here is who and
-		// what".
+		// The releaser is a named person: an order that stopped without ending is a
+		// fault a person has to resolve, and the cost (a dweller can wait on a human)
+		// is accepted. The floor still re-asks every 60s, so a fix lands without
+		// anybody pressing anything: once that order moves, ends or has its claim
+		// released, the next pass plans the dig and the robot goes.
 		what: "an engineer resolves the stopped order named in the wait — it moves, it is cancelled, " +
 			"or its claim is released — and the next lane pass plans the dig it was blocking. Core " +
 			"does NOT resolve it automatically: an order stopped without terminating is a config " +
@@ -610,22 +436,13 @@ var causeReleasers = []causeReleaser{
 		// before it summons, so it is the only one that can tell this shape from a
 		// genuinely stalled holder.
 		populations: []WaitPopulation{PopGateStaged},
-		// A PERSON AGAIN, BUT A DIFFERENT INSTRUCTION, which is the whole reason
-		// this is not filed under dig-blocker-order-stopped. That cause tells an
-		// engineer to go and resolve the holder. Here the holder is working
-		// correctly and the deadlock is the dig's; telling somebody to fix the
-		// holder sends them to a row with nothing wrong in it, and §R.115a called
-		// exactly that out as the false-alarm class worth splitting.
-		//
-		// It is NOT resolved automatically, and that is a scope statement rather
-		// than a claim that it could not be. Releasing the dig's lane so the holder
-		// can take its bin is the obvious repair and the machinery exists
-		// (dissolveCompound already drops the lock and keeps the demand alive), but
-		// §R.115 refused automatic dissolve for this family by name and the owner
-		// has not re-ruled it. So the wait says who has to act and what the act is.
-		//
-		// The floor re-asks every 60s, so the moment the lane frees — by hand, or
-		// because the holder's claim goes away — the next pass plans the dig.
+		// A person again, with a different instruction, which is why this is not
+		// dig-blocker-order-stopped: the holder is working correctly and the deadlock
+		// is the dig's, so telling someone to fix the holder sends them to a row with
+		// nothing wrong in it. It is not resolved automatically: releasing the dig's
+		// lane (dissolveCompound drops the lock and keeps the demand) is refused for
+		// this family. The floor re-asks every 60s, so the moment the lane frees, by
+		// hand or because the holder's claim goes away, the next pass plans the dig.
 		what: "the deadlock is broken by hand: this dig's lane is released so the order holding the " +
 			"blocker can reach it, after which the blocker leaves and the dig re-plans. Do NOT go " +
 			"looking for a fault in the holding order — it is refused on THIS dig's own lane lock " +
@@ -633,17 +450,11 @@ var causeReleasers = []causeReleaser{
 			"dissolve is refused for this family",
 	},
 	{
-		// THE ROBOT IS AT THE MARK AND THE DIGGING IS ITS OWN (§R.104).
-		//
-		// PopGateStaged, and only that: the waiter is a dweller, and it stays one
-		// for the whole excavation — no status moves, so no other population can
-		// hold this cause.
-		//
-		// The releaser is its OWN chapter closing, which makes this the second row
-		// in the table whose releaser belongs to the waiting order itself
-		// (CauseEpisodeAlreadyDigging is the first). That is not a circularity: the
-		// dig children are separate orders with robots of their own, and what ends
-		// the wait is their work finishing, not the waiter doing anything.
+		// The robot is at the mark and the digging is its own. PopGateStaged only: the
+		// waiter is a dweller for the whole excavation and no status moves. Its
+		// releaser is its own chapter closing, as for CauseEpisodeAlreadyDigging; the
+		// dig children are separate orders with robots of their own, so what ends the
+		// wait is their work, not the waiter's.
 		cause:       CauseStagedOwnDig,
 		populations: []WaitPopulation{PopGateStaged},
 		what: "the order's OWN dig children finish — the chapter closes and Core appends the tail to " +
@@ -651,24 +462,13 @@ var causeReleasers = []causeReleaser{
 			"plan was never re-planned, only preceded)",
 	},
 	{
-		// THE SAME ROBOT, ONE CHAPTER LATER. CauseStagedOwnDig describes the wait
-		// while the excavation runs; this describes the wait after its chapter
-		// stopped short — a leg failed, or the plan went stale and was dissolved —
-		// and the demand, which owns its own digs (§R.104), has to wait for Core to
-		// re-ask the lane before anything can happen next.
-		//
-		// NO TRANSITION IS THE DISPOSITION, and that is not a shrug: the parent's
-		// successors from `staged` do not include `queued` (protocol/types.go), so
-		// the old arm's Queue was illegal; Cancel was worse — the demand's own
-		// work is not what failed (§R.91). The robot stays at the mark, the plan
-		// stays valid, and the releaser is the machinery that re-asks.
-		//
-		// THE RELEASER IS LIVE ON BOTH HALVES. The lane floor lists PopGateStaged
-		// (SweepLaneWaiters, 60s) and the evaluator re-asks on every lane event;
-		// the all-terminal half is additionally covered by the widened chapter
-		// watchdog (SweepStalledChapters), which admits staged parents now. A
-		// quiesced plant wakes this wait within a floor tick, which is the amended
-		// bar (§R.93: zero waits without a LIVE releaser).
+		// The same robot one chapter later: the excavation stopped short (a leg
+		// failed, or the plan went stale and was dissolved) and the demand, which owns
+		// its own digs, waits for Core to re-ask the lane. No transition is the
+		// disposition: a parent's successors from `staged` do not include `queued`
+		// (protocol/types.go), and its own work is not what failed. The lane floor
+		// (SweepLaneWaiters) and every lane event re-ask it; the chapter floor
+		// (SweepStalledChapters) admits staged parents too.
 		cause:       CauseStagedDigFailed,
 		populations: []WaitPopulation{PopGateStaged},
 		what: "Core re-asks the lane — on the next lane event or the 60s lane floor — and either " +
@@ -676,23 +476,15 @@ var causeReleasers = []causeReleaser{
 			"where the robot stands (the lane is clear and the resume is the splice-append)",
 	},
 	{
-		// THE ONLY CAUSE IN THIS TABLE WHOSE WAITER IS A PARENT. Every other row
-		// describes an order refused at a door; this one describes a demand whose
-		// own excavation has gone quiet with a robot still out on it.
-		//
-		// The releaser is a MISSION ENDING, and that is why the watchdog is allowed
-		// to write this and not to act on it: a mission the fleet holds ends when
-		// the fleet says so, at whatever pace the plant runs at, and R.30 measured
-		// that pace at up to 959 seconds for a single mid-order wait. The chapter's
+		// The one cause whose waiter is a parent: a demand whose own excavation has
+		// gone quiet with a robot still out on it. The releaser is a mission ending,
+		// so the chapter floor writes this and does not act on it: the fleet ends a
+		// mission at its own pace (mid-order waits run to minutes), and the chapter's
 		// terminal arm then returns the demand on the ordinary path.
 		cause: CauseChapterLegInFlight,
-		// TWO POPULATIONS SINCE THE WIDENED WATCHDOG, and the second is the
-		// §R.104 shape: a staged dweller whose dig legs are missions the fleet
-		// still holds. markChapterWaiting stamps the parent whichever status it
-		// wears, so the row has to cover the population the waiter actually sits
-		// in — PopGateStaged, floored by the lane floor exactly as the other
-		// staged causes are. Same fact, same releaser (the mission ending), and
-		// the waiter's status is not a different wait.
+		// Two populations: markChapterWaiting stamps the parent whichever status it
+		// wears, so a staged dweller whose dig legs are missions the fleet holds sits
+		// in PopGateStaged, floored by the lane floor as the other staged causes are.
 		populations: []WaitPopulation{PopCompoundParent, PopGateStaged},
 		what: "the open leg's mission terminates — the fleet reports it delivered, failed or " +
 			"cancelled — and the chapter's terminal arm returns the demand",
@@ -703,42 +495,26 @@ var causeReleasers = []causeReleaser{
 		// asked before the plan and before the parent order, so the demand is a
 		// parked row and no lane, leg or bin is held on its behalf.
 		populations: []WaitPopulation{PopAcquiring},
-		// THE RELEASER IS OUR OWN DIG, WHICH IS THE POINT. This is the only cause
-		// in the table whose releaser belongs to the same demand that is waiting,
-		// and it is worth reading twice: the wait exists because the plant was
-		// ALREADY working on this, and the alternative to waiting was a second
-		// excavation racing the first for the same parking (digs 2 and 8 on the
-		// lane-stress rig 2026-08-13, mutual hold, neither able to finish).
-		//
-		// The dig's terminal event re-drives every waiter through the ordinary
-		// path, and if the demand's bin is reachable by then no second dig is
-		// raised at all — which is the saving, not just the safety.
+		// The releaser is this demand's own dig: the wait exists because the plant
+		// is already digging for it, and the alternative was a second excavation
+		// racing the first for the same parking. The dig's terminal event re-drives
+		// every waiter, and if the bin is reachable by then no second dig is raised.
+		// PIN: TestServiceDig_OneEpisodeGetsOneExcavationAtATime
 		what: "the excavation already running for this demand finishes — its terminal " +
 			"event re-drives the scanner, which re-resolves this demand against a lane " +
 			"that is now open, or raises the next dig if one is still needed",
 	},
 	{
 		cause: CauseDigHoldsParking,
-		// TWO POPULATIONS, AND THEY SIT ON OPPOSITE SIDES OF THE COMMIT.
-		//
-		// PopAcquiring is right of way doing its job: a dig that could not count a
-		// dig-free pool and therefore DID NOT START — no lane taken, no leg
-		// dispatched, no bin claimed, a row parked with nothing committed. That is
-		// the population the construction exists to create, and it is the cheap one.
-		//
-		// PopGateStaged is the residual the outbound dwell leaves: a leg already
-		// holding a blocker, re-asking for a destination against a pool that has
-		// narrowed since its dig planned. Expensive — a robot is standing still —
-		// and deliberately not hidden under the cheap one, because the two answer
-		// different questions in a soak. A rising PopAcquiring count is right of way
-		// working; a rising PopGateStaged count is the residual firing, which is the
-		// measurement that takes C3 out of the drawer.
+		// Two populations, on opposite sides of the commit. PopAcquiring is right of
+		// way: a dig that could not count a dig-free pool did not start, a row parked
+		// with nothing committed. PopGateStaged is a leg already holding a blocker,
+		// re-asking for a destination against a pool that narrowed since its dig
+		// planned: a robot standing still, kept apart so a soak can tell the two.
 		populations: []WaitPopulation{PopAcquiring, PopGateStaged},
-		// FLOOR COVERAGE, both arms, checked rather than assumed (law 8). The parked
-		// proposer is re-asked by the planning scan that raised it, on the same clock
-		// as every other CauseNoShuffleSlot waiter. The dweller's WaitLane is the DUG
-		// lane — a real lane — so gateStagedForLane sees it and SweepLaneWaiters (60s)
-		// floors it, exactly as it does for that cause's dwelling population.
+		// The parked proposer is re-asked by the planning scan that raised it; the
+		// dweller's WaitLane is the dug lane, so gateStagedForLane sees it and
+		// SweepLaneWaiters (60s) floors it.
 		what: "the dig holding the parking lane releases it — at its last blocker's exit (flip 2, or " +
 			"for a service dig when the bin it uncovered is collected) or at " +
 			"its teardown; both re-evaluate the lane they free, and dwellers whose parking pool that " +
@@ -1041,13 +817,10 @@ var causeReleasers = []causeReleaser{
 	{
 		cause:       CauseSwapHold,
 		populations: []WaitPopulation{PopAcquiring},
-		// ONE PRODUCER: the pair rule's partner wait (complex_pair.go
-		// parkPairAwaitingPartner) — a partner Core has not received, or one
-		// digging its own bin out. A blocked PAIR does not land here: it parks
-		// under the cause of the slot, bin or lane it is short of, on both rows.
-		// The swap-hold gate and its filler arm, which this row used to describe,
-		// are deleted, and a releaser naming a dead mechanism sends the reader
-		// looking for a gate that is not there.
+		// One producer: the pair rule's partner wait (parkPairAwaitingPartner), a
+		// partner Core has not received or one digging its own bin out. A blocked
+		// pair does not land here: it parks under the cause of the slot, bin or lane
+		// it is short of, on both rows.
 		what: "the partner's order reaches Core — its intake's acquire asks this pair's leader and the two " +
 			"legs go together — or a partner digging its own bin out finishes and resumes through pending. If Core " +
 			"refuses the partner at intake instead, nothing can arrive and the wait ends in failure: this " +
@@ -1056,17 +829,8 @@ var causeReleasers = []causeReleaser{
 
 	// ── The finder's tiers ────────────────────────────────────────────────
 	//
-	// THESE TWELVE WERE FOUND BY THE SOAK, NOT BY THE CODE AUDIT, and that is
-	// worth recording where the next person will read it. They reach the row
-	// through SourceResult.QueueCause and CapacityBlock.Cause, both of which
-	// were bare `string` fields — so no site ever wrote QueueCause("…"), the type
-	// never demanded a name, and the literal-conversion guard was structurally
-	// unable to see them. The audit found 12 of 24. The observed-vs-declared
-	// check found the rest on its first run against a live rig, which is the
-	// argument for having an instrument that reads the PLANT rather than the
-	// source.
-	//
-	// They share a releaser and differ only in the SCOPE that came up empty,
+	// They reach the row through SourceResult.QueueCause and CapacityBlock.Cause.
+	// They share a releaser and differ only in the scope that came up empty,
 	// which is why they are separate tags and one sentence.
 	{
 		cause:       CauseFinderNodeEmpty,

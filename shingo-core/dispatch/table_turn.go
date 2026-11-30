@@ -17,23 +17,16 @@ import (
 	"shingocore/store/nodes"
 )
 
-// table_turn.go — CORE TURNS A ROBOT'S JACK TABLE AT A CONFIGURED NODE.
-//
-// At a node with a table angle, Core turns the robot's jack table to that
-// angle while the robot is parked at a wait there, and only then sends the lift
-// (or, on a set-down node, the set-down). The turn is one #3057 through the
-// fleet's relay (fleet.TableTurner); Core knows it is done from the table angle
-// on the robot status it already polls (fleet.TableOnAngle).
-//
-// Design: turntable-bintask-2026-11-10/PLAN-turn-before-lift-2026-11-10.md
-// (§1 to §4), after three review rounds (SYNTH-round3.md §3 to §6). The robot
-// evidence is BRIEF-turn-before-lift-2026-11-10.md §2: a binTask cannot turn
-// the table, the relay call can, and the table holds its angle through the
-// lift that follows.
-//
-// This file is the configuration: the two node properties, the door that
-// refuses a configuration that cannot work, and the in-memory set of turn nodes
-// every reader asks, so that a node with no angle costs no query.
+// Core turns a robot's jack table at a configured node: at a node with a table
+// angle, Core turns the table to that angle while the robot is parked at a
+// wait there, and only then sends the lift (or, on a set-down node, the
+// set-down). The turn is one #3057 through the fleet's relay
+// (fleet.TableTurner); Core knows it is done from the table angle on the robot
+// status it polls (fleet.TableOnAngle). A binTask cannot turn the table; the
+// relay call can, and the table holds its angle through the lift. This file is
+// the configuration: the two node properties, the door that refuses a
+// configuration that cannot work, and the in-memory set of turn nodes every
+// reader asks, so a node with no angle costs no query.
 
 // The node properties.
 const (
@@ -214,7 +207,7 @@ func IsTableTurnProperty(key string) bool {
 // a delete of the key. A refusal wraps ErrTableTurnRefused and says what to
 // change.
 //
-// What it refuses (PLAN §3):
+// What it refuses:
 //   - an angle that is not finite or not in 0 < |a| < π;
 //   - a side that is neither lift nor set-down;
 //   - a lane slot, a group or a synthetic node;
@@ -295,34 +288,13 @@ func (d *Dispatcher) turnNodeShapeRefusal(node *nodes.Node) error {
 // turnWaitKeysRefusal is the one check of the wait keys at turn nodes: the
 // property door's for one node (CheckTableTurnProperty) and the family save's
 // for every turn node (turnsAdmitWaitKey). turns is each node's side by name;
-// families is the keyed families the check reads.
-//
-// A wait at a node should go out as the default Wait or, directly in front of
-// a lift there, as the cart's family's wait key where Core's scene copy lists
-// it at the location (the block builder's rule), so the check covers Wait and
-// every keyed family's wait key the location lists:
-//   - the lift side: each must recognize the cart, so the robot is already
-//     under it when it waits there and the table turns with the cart on it;
-//   - the set-down side: none may recognize: a loaded robot pausing on a
-//     recognizing wait has nothing under it to find;
-//   - a location that does not list Wait is refused on either side, whatever
-//     family keys it lists: a cart whose family names no wait key, or one the
-//     location does not list, should still send Wait on the turn wait there
-//     (a set-down's turn wait, a carrying wait, always should), and RDS
-//     should refuse it.
-//
-// A family's key the location does not list is not checked: RDS should refuse
-// a block that names it there, so no robot runs it at the node.
-//
-// It reads the live fleet (/binCheck, one call for every node in turns), not
-// Core's scene copy (scene_points), which the block builder reads to choose a
-// key. It is the last check before robots are sent onto the node (no order
-// re-reads a key's recognize), so it asks the fleet that runs the keys, not a
-// copy that can be a sync behind it. A fleet that cannot report the keys, a
-// read that fails and a location the fleet does not have all refuse: what
-// cannot be checked is not admitted. The first refusal in node-name order is
-// returned, wrapping ErrTableTurnRefused and naming the node, the key and what
-// to change.
+// families is the keyed families the check reads. On the lift side every wait
+// key the location lists (Wait and each keyed family's) must recognize the
+// cart, so the table turns with the cart on it; on the set-down side none may
+// recognize; a location that lists no Wait is refused on either side. It reads
+// the live fleet (/binCheck, one call), not Core's scene copy: it is the last
+// check before robots are sent onto the node, and what cannot be checked is
+// not admitted. The first refusal in node-name order is returned.
 // PIN: TestTableTurnDoor_ChecksEveryWaitKeyTheLocationLists,
 // PIN: TestTableTurnDoor_RefusesATurnThatCannotWork
 func (d *Dispatcher) turnWaitKeysRefusal(turns map[string]string, families map[int64]familyKeys) error {
@@ -393,9 +365,9 @@ func (d *Dispatcher) turnWaitKeysRefusal(turns map[string]string, families map[i
 }
 
 // waitArgsRecognize reads a wait key's recognize from its parameters; a key
+// waitArgsRecognize reads a wait key's recognize from its parameters; a key
 // that does not say does not recognize. The spelling is the scene's
-// (Hopkinsville scene, 2026-11-10: {"operation":"Wait","recfile":…,
-// "recognize":true}).
+// ({"operation":"Wait","recfile":…,"recognize":true}).
 func waitArgsRecognize(key string, raw json.RawMessage) (bool, error) {
 	var args struct {
 		Recognize *bool `json:"recognize"`
@@ -463,22 +435,15 @@ func (d *Dispatcher) turnsAdmitWaitKey(familyID int64, wait string) error {
 	return nil
 }
 
-// ── THE TURN RULE (spliceCoreWaits' second rule) ────────────────────────────
-//
-// A lift at a node set to turn before the lift needs the robot parked there
-// with a wait in front of it, so the turn has a moment to happen in: recognize,
-// drive-under and lift are one robot task with no gap. The Edge's curtain rule,
-// moved to where every order passes (E/engine/release_creation.go): for each
-// pickup(X) at such a node, a wait at X, kind turn, unless the step directly
-// before it is already a wait at X. A swap's lift has its station wait there
-// already, so a swap gets nothing. A node with no angle answers from memory.
-//
-// The set-down side is the same rule in front of the drop: for each dropoff(X)
-// at a node set to turn before the set-down, a wait at X, kind turn, unless a
-// wait at X already stands in front. The robot drives onto X loaded, the table
-// turns with the cart on it, and the set-down is appended. That segment holds
-// no drop, so the rules that keep a bin off an occupied node read it with the
-// set-down after it (withSetDown).
+// The turn rule (spliceCoreWaits' second rule): a lift at a node set to turn
+// before the lift needs the robot parked there with a wait in front of it,
+// since recognize, drive-under and lift are one robot task with no gap. For
+// each pickup(X) at such a node, a wait at X, kind turn, unless the step
+// before is already a wait at X (a swap's station wait). The set-down side is
+// the same rule in front of a dropoff(X): the robot drives onto X loaded, the
+// table turns with the cart on it, and the set-down is appended; the rules
+// that keep a bin off an occupied node read that segment with its set-down
+// (withSetDown). A node with no angle answers from memory.
 
 // turnWaits is the turn rule's inserts for steps[from:], in plan order. A step
 // before from is read only as the one a wait may already stand in front of.

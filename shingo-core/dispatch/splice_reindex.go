@@ -11,49 +11,22 @@ import (
 	"shingocore/store/orders"
 )
 
-// ── THE SPLICE MOVES THE PLAN OUT FROM UNDER order_bins ───────────────────
-//
-// An order_bins row's pick_step and drop_step are POSITIONS IN THE ORDER'S
-// PLAN. The complex hand writes them (handFromComplexPlan, recordClaimedBins),
-// against the plan as it exists at claim time. spliceCoreWaits then INSERTS a wait step ahead of
-// every gated lane entry, so every recorded position at or after an insertion
-// is off by the number of waits inserted ahead of it — and the plan that gets
-// persisted is the spliced one.
-//
-// Nothing detected the divergence because both halves stayed internally
-// consistent: the junction described a plan that was correct when written, and
-// steps_json described the plan that actually ran. Only a reader crossing
-// between them saw it, and the first such reader was the lane gate.
-//
-// WHAT IT COST. binForStep looked up the entry step's index, found no row (the
-// row was filed under the pre-splice index), fell through to order.BinID — "the
-// bin claimed at the process node" — and reported a bin sitting at the MACHINE.
-// The gate correctly observed that bin was not in the lane and refused entry
-// with gate-pickup-elsewhere. The answer never changes, so the order waited at
-// the mark holding a robot until someone killed it: 44 minutes on the rig for
-// orders 7 and 10, which were the only two multi-bin complex orders in the run
-// and therefore the only two with junction rows at all.
-//
-// The reader was right, the writer was right, and the transform between them
-// silently invalidated the reference. So the transform repairs it: a mutation
-// that shifts positions owns every stored position it shifts. Reconciling at
-// read time was the alternative and it is the wrong one — it would leave the
-// junction permanently describing a plan that no longer exists, and every future
-// reader would have to know to compensate.
+// An order_bins row's pick_step and drop_step are positions in the order's
+// plan, written by the complex hand (handFromComplexPlan, recordClaimedBins)
+// against the plan at claim time; spliceCoreWaits then inserts a wait ahead of
+// every gated lane entry, so every position at or after an insertion moves.
+// A mutation that shifts positions owns every stored position it shifts, so
+// the splice repairs the rows here rather than each reader compensating: a
+// row left on its pre-splice index makes binForStep find no row, fall back to
+// the bin at the machine, and the lane gate refuse entry for good.
+// PIN: TestReindexCarts_LandsTheRowsOnTheSplicedPlan
 
-// spliceStepShift maps each PRE-splice step index to its POST-splice index.
-//
-// It reads the answer off the spliced plan itself rather than taking it from the
-// splice as a side-channel: the steps the splice inserted are exactly the
-// WaitKindLane and WaitKindTurn waits (spliceCoreWaits; the plan it is given
+// spliceStepShift maps each pre-splice step index to its post-splice index. It
+// reads the answer off the spliced plan itself: the steps the splice inserted
+// are exactly the WaitKindLane and WaitKindTurn waits (the plan it is given
 // carries neither, withoutInsertedWaits), and every other step is the next
-// original step in order.
-// Same list, same walk, so the map cannot describe a different plan than the one
-// being persisted.
-//
-// Only entries that actually MOVE are returned — an unshifted prefix needs no
-// write, and an empty map means the splice inserted nothing before any recorded
-// step.
+// original step in order, so the map describes the plan being persisted. Only
+// entries that move are returned; an empty map means nothing shifted.
 func spliceStepShift(spliced []resolvedStep) map[int]int {
 	shift := make(map[int]int)
 	pre := 0
@@ -70,11 +43,9 @@ func spliceStepShift(spliced []resolvedStep) map[int]int {
 }
 
 // reindexCartsForSplice moves an order's rows onto the spliced plan's
-// positions (moveCarts), then checks them against it.
-//
-// A FAILURE HERE IS NOT ADVISORY. Leaving the rows on stale positions is what
-// produced the 44-minute wedge, and it is invisible from every other vantage
-// point, so the error is returned rather than logged past.
+// positions (moveCarts), then checks them against it. A failure is returned,
+// not logged past: rows left on stale positions wedge the order at the gate
+// and show nowhere else. PIN: TestReindexFailure_ParksTheDemandInsteadOfKillingIt
 func (d *Dispatcher) reindexCartsForSplice(order *orders.Order, spliced []resolvedStep) error {
 	n, err := moveCarts(d.db, order, spliceStepShift(spliced))
 	if err != nil {
@@ -85,21 +56,11 @@ func (d *Dispatcher) reindexCartsForSplice(order *orders.Order, spliced []resolv
 	}
 	d.dbg("splice: order %d's carts re-indexed onto the spliced plan (%d position(s) moved)", order.ID, n)
 
-	// ── AND THEN IT CHECKS ITSELF, LIVE ──────────────────────────────────
-	//
-	// cartsPlanMismatch is the invariant that would have caught the drift on the
-	// day it landed; its analog assertEachWaitGatesItsEntry runs inside the
-	// splice, and this runs beside it.
-	//
-	// LOUD RATHER THAN FATAL, and that is a deliberate difference from the analog.
-	// assertEachWaitGatesItsEntry REFUSES the splice, because a wait that gates
-	// nothing sends a robot into a gated lane unannounced — an unsafe plan, where
-	// not shipping is the safe direction. A drifted row is not unsafe in that way:
-	// it makes the lane gate resolve a cart the entry is not for, which lands as
-	// a REFUSAL carrying a cause, not a wedge. Failing the order here would kill
-	// demand over a defect in Core's own bookkeeping, and a retry cannot help: a
-	// mismatch is a code fault, not a plant condition. What it needs is a human,
-	// and what a human needs is to be told.
+	// Then it checks itself, live (cartsPlanMismatch), loudly rather than
+	// fatally: a drifted row makes the lane gate refuse with a cause rather than
+	// send a robot somewhere unsafe, so failing the order would kill demand over
+	// Core's own bookkeeping, and a retry cannot fix a code fault.
+	// PIN: TestCartsInvariant_RunsOnTheDispatchPath
 	if vErr := cartsPlanMismatch(spliced, order.Carts); vErr != nil {
 		log.Printf("INVARIANT: order %d's carts do not describe the plan it will run: %v "+
 			"— the re-index ran and did not land the rows where they belong. The lane gate resolves "+

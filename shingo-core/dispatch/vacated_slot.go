@@ -12,17 +12,14 @@ import (
 	"shingocore/store/orders"
 )
 
-// vacated_slot.go — the dispatcher's half of the vacated-slot rule.
-//
-// THE RULE IS THE PLANNER'S (dispatch/plan/vacated.go, ClearAtStep): whether a
-// set-down's node will be clear when it gets there, because a lift empties it
-// first, read through the slot book (plan.BinsAtStep) and decided once. This
-// file keeps what is not a decision: the pair's pass (pairPass) and the one
-// reader of a leg's sibling (siblingLeg), the stage-1 order, the in-flight half
-// each asker asks of its own predicate, the stamp written onto the persisted
-// plan with the time it was written, and the INFO line each grant logs. The
-// release fence (U5, arms Z and Y) is gone: Core holds a release on the stamp
-// until the bin lifts (vacate_hold.go).
+// The dispatcher's half of the vacated-slot rule. The rule is the planner's
+// (plan.Planner.ClearAtStep): whether a set-down's node will be clear when it
+// gets there because a lift empties it first, read through the slot book
+// (plan.BinsAtStep). This file keeps what is not a decision: the pair's pass
+// (pairPass), the one reader of a leg's sibling (siblingLeg), the stage-1
+// order, each asker's in-flight half, the stamp written onto the persisted
+// plan, and each grant's INFO line. Core holds a release on the stamp until
+// the bin lifts (vacate_hold.go).
 
 // vacateStamp is the planner's grant record (plan.Vacate).
 type vacateStamp = plan.Vacate
@@ -30,8 +27,8 @@ type vacateStamp = plan.Vacate
 func partnerStamp(s resolvedStep) *vacateStamp { return plan.PartnerStamp(s) }
 
 // pairPass is what the leg that ran first in stage 1 hands the leg after it:
-// its THIS-PASS resolved steps and the bins it claimed. Never re-read from the
-// database, and never built for a one-leg slice — a partner already committed or
+// its this-pass resolved steps and the bins it claimed. It is not re-read from
+// the database nor built for a one-leg slice: a partner already committed or
 // faulted is not in this pass. Only a lift the pass hands over is stamped
 // (plan.StampOf); a sibling read from the store is credited unstamped by the
 // park's spot alone (siblingLeg).
@@ -45,13 +42,11 @@ type pairPass struct {
 // the sibling's lift (plan.Need.Sibling) or plans around it (returnLiftFrom):
 // the pass's partner when that partner is this leg's sibling, else the
 // sibling's stored row and plan, read on the first ask and kept.
-//
-// In a pair pass the leg placed second is handed the first (pairPass), and when
-// that leg is this one's sibling its row and plan are what two reads would
-// return: its phases persisted the plan they resolved (persistWidenedPlan and
-// repoint), and a leg that went terminal in them ended the pass before this one
-// ran. So the pass answers, and the reads are taken only outside a pass, or
-// when the pass holds some other leg.
+// In a pair pass the leg placed second is handed the first (pairPass); when
+// that leg is this one's sibling, its row and plan are what two reads would
+// return (its phases persisted their plan, and a leg that went terminal ended
+// the pass), so the pass answers; the reads are taken outside a pass, or when
+// the pass holds another leg.
 type siblingLeg struct {
 	d     *Dispatcher
 	order *orders.Order
@@ -121,21 +116,15 @@ func (s *siblingLeg) planned() *plan.Sibling {
 }
 
 // stageOneOrder is the order the pair's legs acquire in, and so the order the
-// pair's one hand takes them (acquireHands): lifters first; then, between two
-// legs that tie, the leg whose lift clears a gated node its sibling sets down
-// on; ties in id order. The leader election is not this — it stays "lowest
-// acquiring id".
-//
-// THE CLEARING LEG FIRST (the b2 credit). A return dropping on a storage node
-// its sibling waits standing on is credited the sibling's bin by its slot claim
-// (ClaimSlotTx's partner arm), and that arm credits only a bin the sibling has
-// claimed in the same transaction, before it. With the return created first
-// (the lower id) the slot claim came first and was refused every pass (lane
-// m-partner7, probe-npass-reverse-*.log; TestLoaderPark_AGroupedHomeTradeLeaves).
-// A gated node is a storage dropoff (isStorage, the gates' own question) or a
-// set-down declared exclusive; a line node is neither, so the two robots of a
-// 2-Robot swap at a line keep their order. isStorage is asked only when the
-// second leg's lift could clear a node the first sets down on.
+// pair's one hand takes them (acquireHands): lifters first; between two legs
+// that tie, the leg whose lift clears a gated node its sibling sets down on;
+// ties in id order. It is not the leader election ("lowest acquiring id"). The
+// clearing leg goes first because the slot claim's partner arm (ClaimSlotTx)
+// credits only a bin the sibling claimed earlier in the same transaction. A
+// gated node is a storage dropoff (isStorage, asked only when the second leg's
+// lift could clear a node the first sets down on) or an exclusive set-down; a
+// 2-Robot swap's two robots at a line keep their order.
+// PIN: TestLoaderPark_AGroupedHomeTradeLeaves
 func stageOneOrder(legs []*orders.Order, isStorage func(string) bool) []*orders.Order {
 	out := append([]*orders.Order(nil), legs...)
 	lifts := make(map[int64]bool, len(out))
@@ -181,8 +170,9 @@ func clearsGatedFor(x, y []resolvedStep, isStorage func(string) bool) bool {
 	return false
 }
 
-// standingCredit reports whether a step's in-memory credit is the b2 credit:
-// the swap sibling waits standing on the node and lifts its bin.
+// standingCredit reports whether a step's in-memory credit is the standing
+// credit (plan.CreditStanding): the swap sibling waits standing on the node and
+// lifts its bin.
 func standingCredit(c *plan.Credit) bool { return c != nil && c.By == plan.CreditStanding }
 
 // creditNeed is the planner's need for a credit asked of this leg: the order,
@@ -245,9 +235,9 @@ func lastDropIndex(steps []resolvedStep) int {
 
 // stampTime gives a partner stamp its StampedAt: the time the same grant was
 // first written (prev, when it records the same grant), else now on Core's
-// clock — the clock the lift stamps bins.last_lift_at with. The vacate fact is
+// clock, the clock the lift stamps bins.last_lift_at with. The vacate fact is
 // a lift after it, so a re-ask on a later pass must not move it forward. An
-// own-lift (a) grant is never held and carries none.
+// own-lift grant is not held and carries none.
 func stampTime(st, prev *vacateStamp) {
 	if st == nil || st.Partner == 0 || st.StampedAt != nil {
 		return
@@ -295,11 +285,9 @@ func (d *Dispatcher) persistStepStamp(order *orders.Order, i int, node string, s
 	order.StepsJSON = string(j)
 }
 
-// admitVacated records a grant on the in-memory plan and the persisted one, and
-// says so at INFO. Its reader is a person, not code: no script, query or page
-// in the tree reads it. The loader model's journal pulls (2026-11-29) counted
-// these lines per asker at both plants (HOP 29, SPR 1 "(loader park)" grants);
-// the "first-shift deploy check" this once named was never found (B6 row 11).
+// admitVacated records a grant on the in-memory plan and the persisted one,
+// and logs it at INFO (logVacated). The line's reader is a person reading the
+// journal; no code reads it.
 func (d *Dispatcher) admitVacated(order *orders.Order, steps []resolvedStep, i int, st *vacateStamp, asker string) {
 	steps[i].Vacate = st
 	d.persistStepStamp(order, i, st.Node, st, "")

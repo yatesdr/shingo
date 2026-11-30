@@ -11,19 +11,15 @@ import (
 // window_push.go — dispatch's face on the one chooser (plan.Planner.ChoosePush): which
 // orders are asked of it, and the cart it is asked with.
 
-// WindowPushShaped reports whether an order could be a push of a kanban's loop by what it says
-// of itself, with no read: a station's move for one empty cart, named from its source. The
-// chooser's one statement then asks whether that source is of the group's loop; a shaped order
-// that is not comes back to the cap's path.
-//
-// A PERSON'S NAMED DROP IS NOT SHAPED, and stays named. Core's own bin move (a person
-// at a page, station-unaware) names its drop as a person chose it, and a station's
-// move naming no bin (an operator's typed move) names a drop and no cart. A slot named
-// directly is no group, and no door asks. Pin:
-// TestKanbanDoor_APersonsNamedDropStaysNamed.
-//
-// IT DOES NOT ASK aPersonNamedTheDrop. An unloader's empty-out is no-demand too (the
-// system's consequence of a clear), so the origin class cannot tell them apart.
+// WindowPushShaped reports whether an order could be a push of a kanban's loop
+// by what it says of itself, with no read: a station's move for one empty cart,
+// named from its source. The chooser then asks whether that source is of the
+// group's loop; a shaped order that is not goes the cap's path. A person's
+// named drop is not shaped and stays named: Core's own bin move is
+// station-unaware, and a station's move naming no bin names no cart. It does
+// not ask aPersonNamedTheDrop: an unloader's empty-out is no-demand too, so
+// the origin class cannot tell the two apart.
+// PIN: TestKanbanDoor_APersonsNamedDropStaysNamed
 func WindowPushShaped(order *orders.Order) bool {
 	return order != nil && order.ParentOrderID == nil && !order.Coordinated && !order.StationUnaware &&
 		order.RecoversOrderID == nil && order.SourceIntent == SourceIntentLocal &&

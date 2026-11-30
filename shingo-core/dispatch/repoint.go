@@ -9,14 +9,10 @@ import (
 	"shingocore/store/orders"
 )
 
-// repoint.go — THE ONE WRITER OF A STEP'S NODE once an order has a plan.
-//
-// Core moves a step for a handful of reasons: a carrier goes by what it holds
-// (place_by_contents.go), a contained part goes to containment, a loader's
-// return parks at its home or a buffer (loader_place.go), the lane gate picks
-// the slot of its group the robot can reach (lane_gate_choose.go), a dug bin's
-// pickup follows it. They decide; repoint writes. One writer is what lets the
-// plan and everything that hangs off it move together:
+// repoint is the one door that moves a step of a stored plan to another node:
+// its callers decide (a carrier by what it holds, containment, a loader's
+// return, the lane gate's reachable slot, a dug bin's pickup) and it writes,
+// so the plan and what hangs off it move together:
 //
 //	the plan itself     steps_json, and before the splice the very slice the
 //	                    pass goes on to send, so the create carries the choice
@@ -31,15 +27,9 @@ import (
 //	                    source_node when it named the pickup moved
 //	the carts           order_bins' step positions, moved with the plan
 //
-// A drop moved after the splice without its waits is the shape the lane gate
-// refuses on every pass ("mis-spliced plan"): a wait for the market's lane in
-// front of a drop that is now in a kanban. Moved into a lane it was never
-// spliced for, it is worse: no wait at all, and the robot enters a marked
-// lane ungated. The splice's own checks run over what it plans here, so a
-// plan this writes is one the splice would have written.
-//
-// If the splice refuses the new route, nothing is written and the step stays
-// where it was: the old route is the one its waits were planned for.
+// A drop moved after the splice without its waits is refused by the lane gate
+// on every pass ("mis-spliced plan"), or enters a marked lane ungated. A route
+// the splice refuses writes nothing. PIN: TestCensus_RepointIsTheOneStepNodeWriter
 
 // stepMove is one step's new place: step at goes to node and carries group
 // as its group stamp ("" when Core chose the place for the carrier, not from
@@ -56,19 +46,13 @@ type stepMove struct {
 // repoint moves one step of the order's plan and stores the plan.
 //
 // after nil: the plan has not been spliced (the order is acquiring). steps is
-// the plan the pass holds and is edited in place, so the create sends the
-// moved step, and the stored plan's step at the same index is moved with it
-// (the pass's plan and the stored one share their indexes before the splice;
-// the stored one may hold the pass's other choices in another form, a group
-// re-made as its intent, so only the one step is written, with the station
-// wait under it when it is a pickup); the create splices it as it splices every
-// plan.
-//
-// after set: the plan is spliced and the fleet has every step before after.at.
-// Core's waits from after.at on are stripped (withoutInsertedWaits), the step
-// moved, and spliceCoreWaitsFrom plans the waits of the rest of the route, the
-// robot in lane after.inside when it reaches after.at. steps is not changed;
-// the stored plan is returned.
+// edited in place so the create sends the moved step, and the stored plan's
+// step at the same index moves with it (with the station wait under it for a
+// pickup); only that step is written, since the stored plan may hold the
+// pass's other choices in another form. after set: the fleet has every step
+// before after.at; Core's waits from there are stripped, the step moved, and
+// spliceCoreWaitsFrom plans the rest of the route with the robot in lane
+// after.inside. steps is unchanged and the stored plan is returned.
 func (d *Dispatcher) repoint(order *orders.Order, steps []resolvedStep, mv stepMove, after *spliceFrom) ([]resolvedStep, error) {
 	if mv.at < 0 || mv.at >= len(steps) || steps[mv.at].Action != mv.action {
 		return nil, fmt.Errorf("repoint order %d: step %d is not the %s the caller names (%d steps)",
@@ -130,16 +114,13 @@ func moveStep(s *resolvedStep, mv stepMove) {
 	s.Node, s.Group, s.Vacate = mv.node, mv.group, nil
 }
 
-// moveStepAndItsWait moves steps[k] and, when it is a pickup with a station wait
-// under it (waitsUnderItsLift: a 2-Robot Swap with No staging holds the robot
-// under the bin it lifts), that wait too, so the robot is sent to stand where
-// the bin now is. A wait before from is one the fleet already has: the robot
-// is standing there, and it is not moved.
-//
-// The one pickup re-point is the lane gate's re-bind of a bin a dig moved while
-// the robot stood at the waiting spot (rebindGatedPickup). Without the wait it
-// sent the robot to wait where the bin had been and then to lift where it is
-// (TestDispatcher_ComplexOrder_AWaitInALaneMovesWithItsPickup).
+// moveStepAndItsWait moves steps[k] and, when it is a pickup with a station
+// wait under it (waitsUnderItsLift: a 2-Robot Swap with No staging holds the
+// robot under the bin it lifts), that wait too, so the robot is sent to stand
+// where the bin now is. A wait before from is one the fleet already has, and
+// it is not moved. The pickup re-point that needs it is the lane gate's
+// re-bind of a bin a dig moved (rebindGatedPickup).
+// PIN: TestDispatcher_ComplexOrder_AWaitInALaneMovesWithItsPickup
 func moveStepAndItsWait(steps []resolvedStep, k, from int, mv stepMove) {
 	if mv.action == protocol.ActionPickup && k-1 >= from && waitsUnderItsLift(steps, k-1) {
 		steps[k-1].Node, steps[k-1].Group = mv.node, mv.group
@@ -150,7 +131,7 @@ func moveStepAndItsWait(steps []resolvedStep, k, from int, mv stepMove) {
 // storePlan writes the plan (writePlan), then the columns that follow the
 // moved step, then the carts (shift: their positions old to new; nil when none
 // moved). The plan first: every append is cut from steps_json, so a crash after
-// it leaves a column a later pass can read the plan to correct, never a column
+// it leaves a column a later pass can read the plan to correct, not a column
 // the plan does not mention.
 func (d *Dispatcher) storePlan(order *orders.Order, steps []resolvedStep, mv stepMove, was string, shift map[int]int, writePlan bool) error {
 	if writePlan {
@@ -165,8 +146,8 @@ func (d *Dispatcher) storePlan(order *orders.Order, steps []resolvedStep, mv ste
 	}
 	switch {
 	case mv.action == protocol.ActionDropoff && lastDropIndex(steps) == indexOfMoved(steps, mv, shift):
-		// delivery_node is the trip's end (C2a A.5): an interior drop moves in
-		// the plan alone.
+		// delivery_node is the trip's end: an interior drop moves in the plan
+		// alone.
 		if err := d.db.UpdateOrderDeliveryNode(order.ID, mv.node); err != nil {
 			return fmt.Errorf("repoint order %d: delivery node %s: %w", order.ID, mv.node, err)
 		}

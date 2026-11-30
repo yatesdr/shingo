@@ -2,21 +2,14 @@ package dispatch
 
 import "log"
 
-// finder_outcome.go — the ONE place a SourceResult's outcome is admitted into a
-// consumer's switch.
-//
-// Three consumers switch on finder outcomes: intake planning (resolveSource),
-// the fulfillment scanner's replay, and the complex supply widening
-// (widenSupplyPickups). Before this existed, each carried its own switch with
-// its own default arm — and a default arm is where a NEWLY ADDED Outcome goes
-// to die silently: planning's default treated anything unknown as Wait, which
-// would park an order forever under an outcome nobody wrote handling for.
-//
-// MapFinderOutcome validates membership and fails LOUDLY on an unknown value —
-// it logs the bug and degrades to OutcomeStructural, which terminal-fails the
-// order with a visible code instead of silently mis-filing it. Consumers
-// switch on the sanitized value with all four arms explicit and no
-// behavior-bearing default.
+// MapFinderOutcome returns res.Outcome when it is one of the four Outcome
+// values, and OutcomeStructural, with a BUG log line, for any other: an
+// Outcome added without teaching the consumers then terminal-fails the order
+// with a visible code instead of falling into a default arm nobody wrote for
+// it. Every switch on a finder outcome should switch on this result
+// (PlanningService.disposeSource, Dispatcher.widenSupplyPickups,
+// Dispatcher.recalcBuriedNeed, Dispatcher.prepareComplexSteps, the
+// fulfillment scanner's fulfill). PIN: TestMapFinderOutcome_UnknownDegradesStructural
 func MapFinderOutcome(res SourceResult) Outcome {
 	switch res.Outcome {
 	case OutcomeFound, OutcomeWait, OutcomeReshuffle, OutcomeStructural:

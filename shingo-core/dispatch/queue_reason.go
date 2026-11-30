@@ -9,28 +9,14 @@ import (
 	"shingocore/store"
 )
 
-// QueueParams carries the values the operator-visible sentence is generated from.
-// They are NOT persisted — the formatter consumes them at set-time to build the
-// sentence (queue_reason) and then they are discarded. Nothing rebuilds the
-// sentence later; the structured queue_code + queue_cause columns carry the
-// analytic signal, and the sentence carries the human one.
-//
-// Every field here is READ by the formatter for at least one code. That is a
-// standing rule, not an accident: the 2026-07-20 Springfield study found Lane
-// and Sibling documented, populated by callers, and never read, so the operator
-// was shown "Rearranging storage to reach this material" with no lane and
-// "Waiting for partner robot" with no partner. If a field stops being read,
-// delete it or render it — do not leave it populated and ignored.
-//
-// Field use is per code:
-//   - QueueWaitingForMaterial: Payload + Kind + Partial + Group + Reserved +
-//     SourceMissing + CarrierRefused + NoToteCarrier (+ Step)
-//   - QueueWaitingForSlot:     Destination + BlockingBins/InboundOrders/EmptyOneOf +
-//     DestUnresolved (+ Step)
-//   - QueueStorageRearranging: Lane + Payload + DigOrderID + HolderOrderID + StoppedOrderID (+ Step)
-//   - QueueWaitingForPartner:  Sibling (+ SiblingStatus), or Destination for a
-//     leg parked at a station wait (no sibling)
-//   - QueueFleetUnavailable:   FleetReason (when the fleet answered)
+// QueueParams carries the values the operator-visible sentence is generated
+// from. They are not persisted: the formatter builds the sentence
+// (queue_reason) at set-time and drops them, and the queue_code and
+// queue_cause columns carry the analytic signal. Every field is read by the
+// formatter for at least one code (materialSentence, slotSentence,
+// rearrangingSentence, partnerSentence, fleetSentence, outsideSentence); a
+// field that stops being read should be deleted or rendered, not left
+// populated and ignored. PIN: TestQueueParams_EveryFieldIsRead
 type QueueParams struct {
 	// Payload is the part code the order is waiting on material for. Empty for
 	// an empty-carrier wait, and empty when the capacity shape could not be
@@ -48,54 +34,30 @@ type QueueParams struct {
 	Destination string
 	// Lane is the storage lane being rearranged (burial / reshuffle).
 	Lane string
-	// DigOrderID names the EXCAVATION this order is waiting on.
-	//
-	// ── WHY A WAIT NAMES THE DIG AND NOT JUST THE LANE ────────────────────
-	//
-	// "Rearranging lane LSD_01 to reach PANEL-B" is true and it is one word plus
-	// a lookup. An operator watching a demand sit there has to go and find which
-	// dig is running and whether it is the one that will release them — questions
-	// on a different page, against a lane that may have had several digs on it
-	// during the wait. The dig id is the join key for all of them.
-	//
-	// IT DOES NOT NAME THE SLOT BEING UNCOVERED, and that needs a decision to
-	// change rather than a cleverer read: nothing persists what a dig is digging
-	// toward. The plan's target slot is in-memory only, and an unbury step names
-	// the BLOCKER's slot — so reading one would print the bin in the way.
-	//
-	// Optional. A wait with no identifiable dig — a lane held by
-	// an ordinary order, a plan refused before any dig was proposed — renders
-	// exactly as it did before, because a dig id we could not resolve must not be
-	// invented. Zero is "not known", not "none".
+	// DigOrderID names the excavation this order is waiting on: the join key an
+	// operator needs to find which dig will release them. It does not name the
+	// slot being uncovered: nothing persists what a dig digs toward, and an
+	// unbury step names the blocker's slot. Zero is "not known", not "none": a
+	// wait with no identifiable dig renders without the clause rather than
+	// inventing one.
 	DigOrderID int64
-	// StoppedOrderID names an order that has STOPPED and has to be resolved by a
-	// person before this wait can end (§R.115). Set only with
-	// CauseDigBlockerStopped.
-	//
-	// ── WHY THE ID IS IN THE SENTENCE ─────────────────────────────────────
-	//
-	// Every other wait here names a thing that is going to happen: a robot
-	// arrives, a slot frees, a dig finishes. This one names a thing that will not
-	// happen until somebody does it, so the sentence has to carry the one fact
-	// that makes doing it possible — WHICH ORDER. "A bin in front of you is held
-	// by an order that stopped" sends an operator hunting through a board; naming
-	// the id makes it one row to open.
-	//
-	// Zero means not known, and then the sentence says less rather than inventing
-	// a number — the same rule DigOrderID follows.
+	// StoppedOrderID names an order that has stopped and must be resolved by a
+	// person before this wait can end; set only with CauseDigBlockerStopped. The
+	// sentence names it because nothing will happen until somebody acts, and the
+	// id makes that one row to open. Zero is "not known", as for DigOrderID.
 	StoppedOrderID int64
-	// HolderOrderID names the demand that is AHEAD of this one on a bin — the
-	// ranked take's winner (§7). Set only on a dig-blocker-promised park, where
-	// the wait is on another order's turn rather than on any machine, so the
-	// operator can look up who it is waiting behind.
+	// HolderOrderID names the demand ahead of this one on a bin, the ranked
+	// take's winner. Set only on a dig-blocker-promised park, where the wait is on
+	// another order's turn rather than on any machine, so the operator can look up
+	// who it is waiting behind.
 	HolderOrderID int64
 	// StationHolderOrderID names the order hard-claiming the bin in front for a
 	// pickup after a station wait it has not been released from. Set only with
 	// CauseDigBlockerHeldAtStation.
 	StationHolderOrderID int64
-	// BehindOrderID is the order a lane refusal waits behind (C2b F5): the deeper
-	// store or the active group whose own event releases this one. Zero when the
-	// refusal names no order.
+	// BehindOrderID is the order a lane refusal waits behind: the deeper store or
+	// the active group whose own event releases this one. Zero when the refusal
+	// names no order.
 	BehindOrderID int64
 	// TakenByOrderID names the order that took this order's promised bin (a
 	// person's move, CauseBinTaken) or slot (a dig that outranks it,
@@ -114,10 +76,9 @@ type QueueParams struct {
 	// CauseContainmentMember.
 	MemberOf string
 
-	// Group is the node group whose contents (not whose slots) the order is
-	// short of — the supermarket that has no bin of the payload, NOT the
-	// lineside delivery node. Naming the delivery node here is the F1 defect:
-	// it sent operators to the wrong place.
+	// Group is the node group whose contents (not whose slots) the order is short
+	// of: the supermarket that has no bin of the payload, not the lineside
+	// delivery node. PIN: TestFormatQueueSentence_NeverNamesLinesideForGroupShortage
 	Group string
 	// EmptyOneOf names the spots, comma-separated, that would take a return's
 	// carrier at a dedicated loader whose home and buffers are full: emptying any
@@ -127,11 +88,9 @@ type QueueParams struct {
 	// when that is what blocks the dropoff.
 	BlockingBins int
 	// InboundOrders is how many in-flight orders are already headed to the
-	// destination. Set only when that is what blocks the dropoff.
-	//
-	// BlockingBins and InboundOrders are the F2 discriminator: "a bin is sitting
-	// there" and "another order is on its way" need different operator responses
-	// and used to render as the same sentence.
+	// destination. Set only when that is what blocks the dropoff. With
+	// BlockingBins it tells "a bin is sitting there" from "another order is on
+	// its way": different responses, so different sentences.
 	InboundOrders int
 	// Step is the zero-based step index of a multi-step (complex) order, and
 	// HasStep says whether it is meaningful — step 0 is a real step, so the zero
@@ -142,16 +101,12 @@ type QueueParams struct {
 	// lookup failure), rather than resolvable-but-full. Different problem,
 	// different fix, so it gets its own sentence.
 	DestUnresolved bool
-	// Reserved marks a material wait where the group DOES hold what is wanted
-	// and this asker may not have it — a strict kanban the need is not
-	// supported at.
-	//
-	// It exists because "waiting for an empty bin in PRESS-BUFFER" is a lie by
-	// omission here. The empties are standing in that group, visible from where
-	// the operator is reading the board, and the sentence sends them to look for
-	// material that is already in front of them. The fix is not more material;
-	// it is adding this process to the group's supported list, or sourcing from
-	// somewhere else. Those are different actions, so it is a different sentence.
+	// Reserved marks a material wait where the group does hold what is wanted and
+	// this asker may not have it: a strict kanban the need is not supported at.
+	// "Waiting for an empty bin in PRESS-BUFFER" would send the operator to look
+	// for material standing in front of them; what ends it is adding this process
+	// to the group's supported list or sourcing elsewhere, so it is its own
+	// sentence.
 	Reserved bool
 	// SourceMissing marks a material wait whose named source node does not
 	// exist — deleted, renamed, or never there (a typo). Group carries the name.
@@ -228,21 +183,14 @@ func (p QueueParams) withStationHolder(orderID int64) QueueParams {
 	return p
 }
 
-// FormatQueueSentence renders the operator-visible sentence for a queue code +
-// parameters. This is the ONE place the wording lives: every producer passes a
-// code + params, the sentence is generated here, and the caller writes
-// sentence+code+cause together. Adding a code means handling it here (the
-// exhaustiveness test walks AllQueueCodes through this function so an unhandled
-// code fails the build, not silently renders empty).
-//
-// The sentence must never claim more than the params support. Where a value is
-// absent the wording gets less specific rather than inventing a default — an
-// unclassified capacity error reads "Waiting for material", not
-// "Waiting for an empty bin", which is what it used to say.
-//
-// The wording is fixed, and a snapshot test pins the exact strings: these
-// sentences are read on the floor, so changing one is a change to what an
-// operator is told, not a copy edit.
+// FormatQueueSentence renders the operator-visible sentence for a queue code
+// and its params. It is the one place the wording lives: every producer passes
+// a code and params, and the caller writes sentence, code and cause together.
+// A code it does not handle renders "" and fails
+// TestFormatQueueSentence_Exhaustive. The sentence claims no more than the
+// params support: an absent value makes the wording less specific, not a
+// default. The wording is what an operator is told, so changing it is not a
+// copy edit. PIN: TestFormatQueueSentence_Snapshot
 func FormatQueueSentence(code protocol.QueueCode, p QueueParams) string {
 	var s string
 	switch code {
@@ -274,11 +222,9 @@ func outsideSentence(p QueueParams) string {
 	return "Waiting for outside material"
 }
 
-// materialSentence covers the three material shapes: an empty carrier, a named
-// payload, and an unclassified shortage. The last one used to fall through to
-// "Waiting for an empty bin" because the branch tested Payload == "" alongside
-// the empty kind — a full-bin wait with an unknown payload told the operator to
-// go find an empty. It now says only what it knows.
+// materialSentence covers the material shapes: an empty carrier, tops &
+// bottoms, a named payload, and an unclassified shortage, which says only
+// "Waiting for material" rather than sending anyone to find an empty.
 func materialSentence(p QueueParams) string {
 	var s string
 	switch {
@@ -472,16 +418,10 @@ func stationHolderClause(p QueueParams) string {
 		"when its station releases it", p.StationHolderOrderID)
 }
 
-// holderClause names the demand that is ahead on the bin.
-//
-// The promised wait's whole distinction from the claimed one is that nothing is
-// MOVING — the holder has a promise, not a robot — so "waiting for a lane to be
-// rearranged" is true and useless on its own. The id is what makes it
-// actionable: an operator can look up that order and see what it is waiting for
-// in turn.
-//
-// Empty when no holder is named, so every other rearranging sentence is
-// byte-identical to what it was.
+// holderClause names the demand ahead on the bin. The promised wait differs
+// from the claimed one in that nothing is moving (the holder has a promise,
+// not a robot), so the id is what makes the sentence actionable. Empty when
+// no holder is named.
 func holderClause(p QueueParams) string {
 	if p.HolderOrderID == 0 {
 		return ""
@@ -489,16 +429,10 @@ func holderClause(p QueueParams) string {
 	return fmt.Sprintf(" — order %d is ahead of it on that bin", p.HolderOrderID)
 }
 
-// stoppedOrderClause is the one wait sentence that names a PERSON'S job.
-//
-// It is deliberately not phrased as a releaser the plant will supply, because it
-// is not one: the bin in front cannot move until somebody resolves the order
-// holding it (§R.115). The words are the floor's, not the code's — "has stopped"
-// rather than "is non-terminal and outside the stall window", and "needs someone
-// to sort it out" rather than a function name.
-//
-// Empty when no order is named, so every other rearranging sentence is
-// byte-identical to what it was.
+// stoppedOrderClause is the one wait sentence that names a person's job: the
+// bin in front cannot move until somebody resolves the order holding it. The
+// words are the floor's ("has stopped", "needs someone to sort it out"), not
+// the code's. Empty when no order is named.
 func stoppedOrderClause(p QueueParams) string {
 	if p.StoppedOrderID == 0 {
 		return ""
@@ -507,10 +441,8 @@ func stoppedOrderClause(p QueueParams) string {
 		"to sort it out", p.StoppedOrderID)
 }
 
-// digClause appends the excavation's identity to a rearranging sentence.
-//
-// Empty when no dig is known, so an ordinary lane-locked wait reads exactly as it
-// did before any of this existed.
+// digClause appends the excavation's identity to a rearranging sentence;
+// empty when no dig is known.
 func digClause(p QueueParams) string {
 	if p.DigOrderID == 0 {
 		return ""
@@ -518,19 +450,11 @@ func digClause(p QueueParams) string {
 	return fmt.Sprintf(" — dig %d is working this lane", p.DigOrderID)
 }
 
-// partnerSentence names the partner order a coordinated leg is waiting on, and
-// what the partner has to do before the two can go. The pre-code free text
-// explained WHICH leg this is and what it was waiting for; Sibling was passed
-// all along and never read.
-//
-// TWO WAITS, TWO SENTENCES, and neither is the old one. "Holding this leg until
-// partner order X secures a bin" was the swap gate's wait — a leg held until its
-// partner committed — and that gate is deleted. The pair rule sends both legs in
-// one pass, so what a leg waits on now is a partner that cannot be evaluated yet:
-// one Core has not received, or one digging its own bin out. "Secures a bin" was
-// false for both, and for the first it described an order with no row. Each wait
-// ends at a different event, so each gets a sentence that REPLACES rather than
-// extends (the call slotSentence makes for DestUnresolved and AtLevel).
+// partnerSentence names the partner order a coordinated leg waits on and what
+// the partner must do before the two go together: be received (Core has no
+// row) or dig out its bin. Each wait ends at a different event, so each
+// sentence replaces rather than extends. A leg with no sibling and a
+// Destination is parked at a station wait (MarkStationWaitIfOwned).
 func partnerSentence(p QueueParams) string {
 	ref := shortRef(p.Sibling)
 	switch {
@@ -550,11 +474,10 @@ func partnerSentence(p QueueParams) string {
 	}
 }
 
-// fleetSentence is the fleet-unavailable wait. "Not responding" only when the
-// fleet did not answer: a refusal it answered with names its own code, which is
-// what a person searches RDS for (HK, 2026-11-04 — every refusal read "not
-// responding" while RDS's reason sat in Core's log alone). Short, because the
-// station shows it on the order: the verdict and the code, nothing else.
+// fleetSentence is the fleet-unavailable wait. It says "not responding" only
+// when the fleet did not answer: a refusal it answered names its own code,
+// which is what a person searches RDS for. Short, because the station shows it
+// on the order. PIN: TestFleetRefusalCause_CarriesTheFleetsAnswer
 func fleetSentence(p QueueParams) string {
 	if p.FleetReason != "" {
 		return "Fleet refused: " + p.FleetReason + " — retrying"
@@ -562,10 +485,8 @@ func fleetSentence(p QueueParams) string {
 	return "Robot system not responding — retrying"
 }
 
-// withStep prefixes the failing step of a multi-step order. A five-step complex
-// order that is blocked used to say only that it was blocked; the pre-code free
-// text led with "step 0:" and named the leg. Fleet-unavailable is a whole-order
-// condition, so it takes no step prefix.
+// withStep prefixes the failing step of a multi-step order. Fleet-unavailable
+// is a whole-order condition, so it takes no step prefix.
 func withStep(code protocol.QueueCode, p QueueParams, s string) string {
 	if !p.HasStep || s == "" || code == protocol.QueueFleetUnavailable {
 		return s
@@ -592,46 +513,14 @@ func plural(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
-// digWaitFor resolves the excavation an order is waiting behind, for the
-// sentence. Returns the dig's order id; zero when there is no dig on that lane or
-// the read fails.
-//
-// It used to return the target slot as well, resolved through digTargetOf. That
-// second value has been "" everywhere since the folder died — see
-// QueueParams.DigOrderID for the whole of why it is gone rather than repaired.
-//
-// ── IT ASKS THE LOCK, WHICH IS THE ONE PLACE THAT KNOWS ───────────────────
-//
-// The lane lock's rows ARE the record of which dig holds which lane. Deriving it
-// any other way — a child walk, a status scan — is the archaeology
-// unlockLaneForCompound had to unlearn, and it was wrong three separate ways
-// there.
-//
-// ── AND IT ASKS FOR THE EXCAVATION, NOT THE HOLDER (§R.101) ───────────────
-//
-// This paragraph used to end "and DigOwner is its one spelling of that
-// question". DigOwner answers who holds the lane EXCLUSIVELY, and since §R.101
-// gave every demand's source hold mode='dig' that is no longer the same set as
-// "who is excavating it". The clause this feeds renders the words "dig %d is
-// working this lane", so a plain retrieve sourcing from the lane was being
-// announced to the floor as an excavation with an id attached — a false sentence
-// that is worse than the missing clause it replaced, because it can be acted on.
-//
-// ExcavationOwner is the read that matches the words. When the lane is held by a
-// source lock this now answers 0 and the caller renders the sentence without the
-// clause — the same disposition as an unreadable row, and for the same reason:
-// an operator is better served by the lane alone than by an id that names the
-// wrong thing.
-//
-// A READ FAILURE ANSWERS "NOT KNOWN", not "no dig". The caller renders the
-// sentence without the clause, which is exactly what it rendered before this
-// existed. A wait sentence is the wrong place to fail: the order is parked
-// either way, and an operator is better served by the lane alone than by a dig
-// id that might name the wrong excavation.
-// It is a FREE FUNCTION, not a method, because two types ask it: the Dispatcher
-// (the complex-reshuffle park arms) and the PlanningService (the plain path's
-// right-of-way refusal). Both hold the same two fields; a method on either would
-// have produced a second spelling on the other.
+// digWaitFor resolves the excavation an order waits behind, for the sentence:
+// the dig's order id, zero when no dig holds the lane or the read fails ("not
+// known" renders the sentence without the clause). It asks the lane lock,
+// whose rows are the record of which dig holds which lane, and asks
+// ExcavationOwner, not DigOwner: a demand's source hold is mode='dig' too, and
+// "dig N is working this lane" would announce a plain retrieve as an
+// excavation. A free function, because the Dispatcher and the PlanningService
+// both ask it. PIN: TestDigWait_SentenceNamesADigOnlyWhenOneIsDigging
 func digWaitFor(laneLock *LaneLock, laneID int64) int64 {
 	if laneLock == nil || laneID == 0 {
 		return 0

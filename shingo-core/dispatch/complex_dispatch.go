@@ -34,51 +34,28 @@ type dispatchStep struct {
 	exchanged bool
 }
 
-// DispatchPreparedComplex performs the side-effecting tail of complex-
-// order dispatch: claim bins per pickup step, send blocks to the fleet,
-// transition → dispatched. A complex order is born `pending` like every order;
-// a pass that cannot take its whole hand writes the cause and the scanner parks
-// it in `queued`.
-//
-// Idempotent prerequisites: the order must have StepsJSON populated
-// (intake side stores it on creation) and be acquiring (pending or
-// queued). Caller is responsible for the capacity gate — this method
-// assumes green-light and proceeds with the atomic claim + dispatch.
-//
-// Called from:
-//   - fulfillment.Scanner's one acquire for a door (complex intake, under
-//     the door's scan lock)
-//   - fulfillment.Scanner.tryFulfill on EventBinUpdated /
-//     EventBinEnteredTransit / EventOrderCompleted etc. (slot vacancy
-//     unblocks a previously-blocked order)
-//
-// A refusal it can wait out — no bin, no slot, a lane, a partner not yet
-// received — parks the order acquiring with a queue reason and returns an
-// error the scanner logs. What it cannot wait out — unparseable steps, a
-// fleet rejection, a partner Core refused at intake — fails it through
-// lifecycle.Fail.
+// DispatchPreparedComplex performs the side-effecting tail of complex-order
+// dispatch: the hand (bins, slots, lanes) and the fleet create; the fleet's
+// yes writes `dispatched`. The order must carry StepsJSON and be acquiring
+// (pending or queued). It is called from the fulfillment scanner (its one
+// acquire for a door, and tryFulfill on the bin and order events that free a
+// slot). A refusal it can wait out (no bin, no slot, a lane, a partner not
+// yet received) parks the order with a queue reason and returns an error the
+// scanner logs; what it cannot (unparseable steps, a fleet rejection, a
+// partner refused at intake) fails it through lifecycle.Fail.
 func (d *Dispatcher) DispatchPreparedComplex(order *orders.Order) error {
-	// Defense-in-depth: the fulfillment scanner already gates on Acquiring
-	// (pending or queued, no ask open) before calling here, so a parent in Reshuffling (with a
-	// compound in flight), or one already dispatched or terminal, won't reach us
-	// through the scanner. Anything calling this directly must still respect the
-	// invariant — proceeding on a non-acquiring order would re-dispatch a parent
-	// mid-reshuffle or race a post-resume. Return nil so the caller treats a
-	// non-acquiring order as a no-op, not an error.
+	// Defense in depth: the scanner gates on acquiring before calling, and a
+	// direct caller must too; proceeding on a non-acquiring order would
+	// re-dispatch a parent mid-reshuffle. A non-acquiring order is a no-op (nil).
 	if !order.Acquiring() {
 		d.dbg("complex: DispatchPreparedComplex called with status=%s, ask %q (want pending/queued, no ask); skipping",
 			order.Status, order.AskedVendorOrderID)
 		return nil
 	}
 
-	// ── THE PAIR IS THE UNIT OF WORK, WHEN THERE IS ONE (§ the pair rule) ──
-	//
-	// A coordinated multi-leg order dispatches both legs in this pass or neither.
-	// The fork is on PAIR STRUCTURE — does this order name a sibling — and never
-	// on SwapMode; see complex_pair.go for the rule and for why it is expressible
-	// here, at dispatch, without touching a single line of release.
-	//
-	// A solo order falls straight through to the phases below, unchanged.
+	// The pair is the unit of work when there is one: a coordinated order
+	// dispatches both legs in this pass or neither, forked on pair structure,
+	// never SwapMode (complex_pair.go). A solo order falls through.
 	legs, wait := d.coordinatedPairLegs(order)
 	if wait != nil {
 		if wait.refused != nil {
@@ -106,45 +83,16 @@ func (d *Dispatcher) DispatchPreparedComplex(order *orders.Order) error {
 	return d.dispatchComplexToFleet(order, resolvedSteps, hand)
 }
 
-// prepareComplexHand is a complex order's acquisition, up to — and not including —
-// anything hard: prepare, the swap gates, the destination's soft reserve, the
-// sources' soft reserve, and the lane admission verdict. It returns the order's
-// HAND — the slots and bins to confirm and the lane mouths to take — and the
-// pickups it soft-reserved. A solo order's hand is committed by
-// dispatchComplexToFleet, a pair's legs' together by commitPairToFleet, in one
-// transaction with the occupancy and the status, and only then is the fleet
-// asked. pc is the pair's pass (the leg prepared before this one), nil for a
-// solo order.
-//
-// ── WHY NOTHING IS CONFIRMED HERE ─────────────────────────────────────────
-//
-// It used to be (acquireComplexPhases, the pair's stage 1 until C2b): the
-// sources were reserved AND hard-confirmed, and the lanes were asked last, so a
-// lane refusal was a wait taken holding every bin hard. The note that stood above the lane
-// admit defended that on purpose — an order that dropped its claims to wait
-// "would re-race for them every pass and could starve behind an order that
-// arrived later." The owner has since ruled that a wait keeps SOFT reservations
-// only (v4 §2.6), and the starvation argument is answered by the reservation
-// itself: the soft holds survive the wait, and the hand's confirm is guarded by
-// them — a hard claim may only land where this order already holds a live
-// reservation — so a later order cannot take what this one is waiting to confirm.
-//
-// ── THE PASS THAT REACHES THE HAND RE-MAKES THE GROUP CHOICES ─────────────
-//
-// A queued order's saved group choices are re-made at acquiring (asIntent; the
-// owner's direction), spelled as the pass that reaches the hand: the phases run
-// first on the choices the order holds. A run that reaches the hand, or that a
-// choice itself stopped (remakeAfter: a group with no room for it, an occupied
-// group drop, a group pickup's bin gone), runs once more with the choices
-// re-made, and that run's holds are what the hand takes: the allocator
-// reconciles the order's soft holds against the plan it is handed
-// (reserveComplexPlan), so a choice that moved moves its hold. A run stopped by
-// anything else (material at a named node, a lane, the swap gates, a loader
-// home) re-makes nothing and pays nothing for it. Re-making every pass under an
-// unrelated cause cost 23 reads per queued order per pass (10 → 33, C2b item 7);
-// this is +0 per queued order per pass, and about +27 once on the pass that
-// dispatches a plan with group choices (the planner golden's
-// complex-empty-pickup-press case, 95 → 122).
+// prepareComplexHand is a complex order's acquisition up to, and not
+// including, anything hard: prepare, the swap gates, the destination's and the
+// sources' soft reserves, and the lane verdict. It returns the hand (the
+// slots and bins to confirm, the lane mouths to take) and the pickups it
+// soft-reserved; dispatchComplexToFleet, or commitPairToFleet for a pair,
+// commits it in one transaction with the occupancy and the ask. A wait keeps
+// soft reservations only, which the hand's confirm is guarded by. The
+// order's saved group choices are re-made on the pass that reaches the hand,
+// or after a stop a choice caused (remakeAfter), and the allocator moves the
+// holds with them; a stop for anything else re-makes nothing.
 func (d *Dispatcher) prepareComplexHand(order *orders.Order, pc *pairPass) ([]resolvedStep, Hand, []reservedPickup, dispatchStep) {
 	steps, hand, assigned, st, at := d.prepareComplexHandWith(order, pc, false)
 	if !d.remakeAfter(order, at) {
@@ -272,21 +220,13 @@ func (d *Dispatcher) prepareComplexHandWith(order *orders.Order, pc *pairPass, r
 	return resolvedSteps, hand, assigned, dispatchStep{}, phaseReached
 }
 
-// handFromComplexPlan turns a complete soft reserve into the hand that confirms
-// it: every slot the plan drops into exclusively (with the bins its own earlier
-// pickups take first), and every reserved pickup bin. It replaced the
-// allocator's confirmComplexPlan, which confirmed the same walk one statement at
-// a time and was deleted with no production caller (2026-11-29). It has none of
-// that function's "already ours, confirm in place" branches: they existed for a
-// crash between the old per-leg transactions, which one transaction removes, and
-// the claim SQL is owner-idempotent besides
-// (TestConfirmHealsClaimedButPendingBin takes a hand over that half-state).
-//
-// The order's bin pointer and its order_bins rows are written here, before the
-// hand, before the lanes are asked. They are
-// the plan, not holds: a refused hand leaves them naming soft-held bins, which is
-// the shape a lane-refused complex order already had, and the next pass rewrites
-// them.
+// handFromComplexPlan turns a complete soft reserve into the hand that
+// confirms it: every slot the plan drops into exclusively (with the bins its
+// own earlier pickups take first), and every reserved pickup bin. The claim
+// SQL is owner-idempotent (TestConfirmHealsClaimedButPendingBin). The order's
+// bin pointer and order_bins rows are written here, before the hand and the
+// lanes: they are the plan, not holds, and a refused hand leaves them naming
+// soft-held bins for the next pass to rewrite.
 func (d *Dispatcher) handFromComplexPlan(order *orders.Order, plan *ComplexPlan, assigned []reservedPickup, reads nodeReads) (Hand, dispatchStep) {
 	a := d.allocator
 	steps := plan.ResolvedSteps
@@ -303,13 +243,10 @@ func (d *Dispatcher) handFromComplexPlan(order *orders.Order, plan *ComplexPlan,
 		if gerr != nil || node == nil {
 			return claimFailed(fmt.Sprintf("confirm slot %s for order %d: node unresolved", sn.nodeName, order.ID))
 		}
-		// A GATED GROUP DROP STAYS PAPER UNTIL RELEASE (C2c rulings 2 and 3; D13,
-		// P0's premise correction 1). Its slot is chosen across the group again
-		// when the robot stands at the group's spot, and the release hand takes
-		// the chosen slot as armor then (DB.ConfirmReleaseDrop). Confirming the
-		// pencil here is what made the plan's lane a commitment before anybody
-		// asked whether it was the right one. A relay, a person-named slot and a
-		// group without lanes keep today's moment (rulings 5, 6; Q-NAMED).
+		// A gated group drop stays paper until release: its slot is chosen across
+		// the group again when the robot stands at the group's spot, and the release
+		// hand takes it then (DB.ConfirmReleaseDrop). A relay, a person-named slot and
+		// a group without lanes are confirmed here.
 		if gatedGroupDrop(order, steps, sn.stepIndex, node) {
 			continue
 		}
@@ -389,20 +326,10 @@ func (d *Dispatcher) admitComplexLanesVerdict(order *orders.Order, resolvedSteps
 	}
 
 	hErr := d.refuseLaneRevisit(resolvedSteps, reads)
-	// ── ONE OF THESE ERRORS IS NOT A WAIT ─────────────────────────────────
-	//
-	// Everything else here fails closed into a hold, because an unreadable lane is
-	// a busy lane and retrying is the right response. A LaneRevisitError is the
-	// opposite kind of thing: the PLAN is malformed — it picks from a lane, leaves,
-	// and comes back — and no amount of retrying changes a step list. Parking it
-	// would hide a producer nobody knew existed behind a queue reason that says
-	// "waiting for a slot", which is how a shape like this stays invisible.
-	//
-	// So it terminates, with `structural` (the code whose own doc is "malformed in
-	// a way retrying cannot fix") and the tripwire's sentence as the detail, which
-	// names the lane and both steps. It is deliberately loud: the shape has no
-	// producer today, and the first one to appear should arrive as a failed order
-	// somebody reads, not as a corridor quietly held for the life of an order.
+	// One of these errors is not a wait: a LaneRevisitError is a malformed plan
+	// (it picks from a lane, leaves and comes back) that no retry changes, so it
+	// terminates as `structural` with the tripwire's sentence, loudly, since the
+	// shape has no producer and the first should be read.
 	var revisit *LaneRevisitError
 	if errors.As(hErr, &revisit) {
 		log.Printf("dispatch: REFUSING complex order %d — %v", order.ID, revisit)
@@ -443,18 +370,10 @@ func (d *Dispatcher) prepareComplexSteps(order *orders.Order, pc *pairPass, rema
 		resolvedSteps = asIntentKeeping(resolvedSteps, d.heldBinNodes(order))
 	}
 
-	// Round-3 follow-up: re-resolve any step that still references an
-	// NGRP. This happens on the deferred path — intake queued the order
-	// because the NGRP was saturated; the scanner replays after slot
-	// vacancy events, and we attempt resolution again here. On capacity
-	// failure, set queue_reason to the current resolver message and
-	// stay queued (don't fail). On other resolver errors, fail with
-	// invalid_steps. On success, persist the locked-in concrete-child
-	// names so subsequent ticks don't redo the work.
-	// THE RESUMING PARENT IS THE CASE THE ASKER EXISTS FOR. After an expose dig
-	// the lane lock is held BY THIS ORDER to protect the bin it uncovered; an
-	// owner-blind re-resolve drops that lane and sends the parent back to a
-	// buried bin it will dig for again. See store/reservations/dig_exclusion.go.
+	// Re-resolve any step still naming an NGRP (intake queued it saturated):
+	// capacity failure stays queued with the resolver's reason, other errors fail
+	// invalid_steps, success persists the chosen children. A resuming parent asks
+	// as itself, since after an expose dig it holds the lane it uncovered.
 	newSteps, _, rerr := d.reResolveComplexStepsFor(order, resolvedSteps, digAskerFor(order), pc)
 	if rerr != nil {
 		class, payload := classifyResolutionError(rerr)
@@ -480,14 +399,9 @@ func (d *Dispatcher) prepareComplexSteps(order *orders.Order, pc *pairPass, rema
 		}
 	}
 
-	// C(ii): supply-pickup widening. Every full-material pickup — never an
-	// evac/removal leg (isRemovalPickup splits those off; they keep today's
-	// reserve/moot path byte-unchanged) — is re-anchored through the
-	// node-local finder each tick: material sitting on a sibling position in
-	// the anchor's pool rewrites the step there; a dry anchor PARKS the order
-	// as waiting_for_material instead of letting it fail terminal downstream.
-	// The park is the disposition change: a dry supply need is escapable
-	// (operator abandon) rather than a cancel→autoreorder loop.
+	// Supply-pickup widening: every full-material pickup that is not a removal is
+	// re-anchored through the node-local finder each pass; a dry anchor parks the
+	// order waiting_for_material rather than failing it downstream.
 	widened, _, hold := d.widenSupplyPickups(order, newSteps)
 	newSteps = widened
 	// PERSISTED WHEN THE PLAN DIFFERS FROM THE ONE STORED, not when a stage says
@@ -535,19 +449,10 @@ func (d *Dispatcher) prepareComplexSteps(order *orders.Order, pc *pairPass, rema
 		}
 	}
 
-	// Dedicated home loader PARK (placeForDedicatedLoader), asked of every complex
-	// order: one walk over its set-downs in plan order (brief J J3). A set-down at
-	// a dedicated-loader member stays on its spot when the spot is clear at its
-	// step (the trip's own earlier lift and its live sibling's plan credited) and
-	// nothing else is bound there; else it goes to another free home of its cart's
-	// part, a free buffer, or (the last drop) a member a partner empties. A
-	// set-down at no loader member is never touched, so a leg that fills its line
-	// is left to go there. The park moves a drop in the plan this pass sends and in
-	// the stored one (repoint), so the create carries it.
-	//
-	// When a set-down has nowhere to go, the order WAITS here rather than being
-	// dispatched onto the member found unavailable. Only a leg that sets down at a
-	// loader member can reach that answer.
+	// The dedicated loader park (placeForDedicatedLoader), asked of every complex
+	// order; a set-down with nowhere to go makes the order wait here rather than
+	// be dispatched onto the member found unavailable
+	// (docs/bin-loader-unloader-architecture.md, "Parking at a dedicated loader").
 	if waitHome := d.placeForDedicatedLoader(order, resolvedSteps, pc); waitHome != "" {
 		if d.setQueueReason(order, protocol.QueueWaitingForSlot, CauseLoaderParkNoSlot,
 			d.parkNoSlotParams(order, resolvedSteps, waitHome)) {
@@ -574,24 +479,16 @@ func (d *Dispatcher) prepareComplexSteps(order *orders.Order, pc *pairPass, rema
 // pickup bin. Nothing is confirmed here: a solo order confirms in its hand, a
 // pair's legs in their one hand.
 func (d *Dispatcher) reserveComplexSources(order *orders.Order, resolvedSteps []resolvedStep, reads nodeReads) (*ComplexPlan, []reservedPickup, dispatchStep) {
-	// THE GUARD AGAINST A CANCELLED ORDER is in the reservation statements: every
-	// insert takes the owner's row and refuses a terminal one
-	// (reservations.OwnerLiveSQL), and the refusal stops this pass (ownerEnded).
-	// The hand's status CAS (acquireHand) is the last one before a robot moves.
-	// Acquiring writes no status of its own (C1: acquiring is an act, not a rung).
-	// Plan = the resolved steps. The reserve selects against live state from the
-	// steps alone and reads the carrier rule itself (reserveComplexPlan).
+	// The guard against a cancelled order is in the reservation statements: each
+	// insert takes the owner's row and refuses a terminal one (OwnerLiveSQL), and
+	// the hand's ask CAS is the last before a robot moves. Acquiring writes no
+	// status of its own. The reserve reads the carrier rule itself.
 	plan := BuildComplexPlan(resolvedSteps)
 
-	// Reserve = reconcile held reservations against the distinct source needs and
-	// soft-hold the gaps (reserveComplexPlan). Runs AFTER the slot-claim loop above,
-	// never interleaved with it (slots-before-bins) — one claim class fully ordered
-	// before the next is what prevents a slot↔bin cross-type deadlock cycle. Dispatch
-	// is gated on a COMPLETE distinct-bin set (the relay rule): an incomplete order
-	// holds its partials and parks for the scanner to retry — a robot never starts a
-	// job it can't finish, and give-up is operator-driven, never a timer. A crash
-	// leaves a pre-dispatch order whose pending holds the owner-liveness reaper
-	// reclaims, never one with claimed bins: the hard claims are the hand's.
+	// The reserve reconciles held reservations against the distinct source needs
+	// and soft-holds the gaps, after the slot reserve (slots before bins). The
+	// relay rule gates dispatch on a complete set: an incomplete order holds its
+	// partials and parks, and give-up is a person's, not a timer's.
 	assigned, outcome, rerr := d.allocator.reserveComplexPlan(order, plan, reads)
 	if rerr == nil && outcome == reserveComplete {
 		d.placeByContentsAtReserve(order, plan, assigned)
@@ -604,12 +501,8 @@ func (d *Dispatcher) reserveComplexSources(order *orders.Order, resolvedSteps []
 		return nil, nil, dispatchStep{done: true, err: rerr}
 	}
 	if rerr != nil {
-		// A DATABASE ERROR, AND THE ROW SAYS SO. This arm parked the order and
-		// wrote nothing, so an order stuck behind a database that
-		// was not answering looked exactly like one nobody had reached yet — the
-		// blank-cause residue the liveness floor kept reporting as "(none)".
-		// reserveComplexPlan's errors are all reads and reservation writes; they
-		// clear on their own, and the scanner replays.
+		// A database error parks with a cause on the row, so it does not read as an
+		// order nobody reached; reserveComplexPlan's errors clear on their own.
 		log.Printf("dispatch: complex order %d reserve error: %v", order.ID, rerr)
 		d.setQueueReason(order, protocol.QueueWaitingForMaterial, CauseReadFailed,
 			QueueParams{Payload: order.PayloadCode})
@@ -682,37 +575,11 @@ func (d *Dispatcher) dispatchComplexToFleet(order *orders.Order, resolvedSteps [
 	if err != nil {
 		return err
 	}
-	// RECORD THE PRESENCE, then claim, commit and name it — commitToFleet
-	// (fleet_handover.go) is the seam every arm goes through.
-	//
-	// THE ROW USED TO BE MISSING HERE, and this was the one arm it was missing
-	// from. A complex order asked admission "is anyone inside this lane" and
-	// waited when the answer was yes — it respects the gate as an ENTRANT — and
-	// then dispatched without ever appearing in anyone else's answer. It skipped
-	// the reciprocal duty: making its own presence visible so the gate can protect
-	// everyone else FROM it.
-	//
-	// The collision that allowed has no illegal step in it. A plain store or a dig
-	// leg asks the question, the ledger says the lane is empty because nobody
-	// wrote the page, and the admission that follows is LAWFUL. Two robots, one
-	// single-file lane, clean paperwork throughout — which is why no checker saw
-	// it: every runtime and soak assertion about "who is inside" reads the same
-	// rows this arm was not writing.
-	//
-	// It was the arm that mattered most when this was written: complex is the
-	// bulk of both plants' lane traffic, and no lane then carried a mark, so
-	// every complex create ran ungated. Every lane carries a mark now (a lane is
-	// never without a waiting spot: store/nodes/marks.go, and Core will not boot
-	// on one that is), so a complex plan that enters a lane is spliced and its
-	// create stops at the lane's mark (buildComplexCommit). The row is still
-	// taken for every node of the segment the create sends.
-	//
-	// THE NODES ARE THE PRE-WAIT SEGMENT'S, not the whole plan's, and the
-	// distinction is the same one the create makes: only `preWait` is being
-	// dispatched now. Steps after the wait are a segment this robot has not been
-	// sent on yet, and taking a row for a lane it may reach in ten minutes would
-	// wall that lane for the whole dwell — the mistake the gated arm exists to
-	// avoid, arrived at from the other direction.
+	// Record the presence, then claim, commit and name it (commitToFleet, the
+	// seam every arm goes through): the occupancy rows of every node the create
+	// sends, the pre-wait segment's and not the whole plan's, so the next
+	// entrant's admission sees this robot. Steps after a lane's wait are not sent
+	// yet, and a row for them would wall that lane for the whole dwell.
 	if err := d.commitToFleet(order, c.req, c.actor, hand, c.entering...); err != nil {
 		d.refuseComplexHandover(order, err)
 		return err
@@ -729,55 +596,24 @@ func (d *Dispatcher) dispatchComplexToFleet(order *orders.Order, resolvedSteps [
 // own refusals, through refuseComplexHandover — and the caller only returns it.
 // told is the wait the station was last told, carried for the refusal door.
 func (d *Dispatcher) buildComplexCommit(order *orders.Order, resolvedSteps []resolvedStep, hand Hand) (*complexCommit, error) {
-	// THE SPLICE, AND THIS IS WHERE IT LIVES FOR COORDINATED ORDERS.
-	//
-	// A coordinated order never reaches dispatchToFleetCore — the scanner branches
-	// on IsCoordinated to DispatchPreparedComplex, and this is its fleet create. So
-	// the two dispatcher conditions that used to exclude coordinated orders from
-	// the valve were inert, and deleting them was tidying: the transform had to be
-	// installed HERE to reach this population at all.
-	//
-	// BEFORE splitAtWait, so the inserted wait is part of the split the create is
-	// built from — everything up to the lane goes out now, and the rest becomes the
-	// tail. An order does all the work it can before it dwells.
-	//
-	// RUNS ONCE PER CREATE. A successful dispatch leaves the order `dispatched`,
-	// so this phase cannot re-enter for it. A create the fleet refused re-queues
-	// the order with the spliced plan persisted (Q6); its next pass strips the
-	// waits at load (withoutInsertedWaits), so this splices once again.
-	// The plan's nodes are read through the attempt's read the hand carries.
+	// The splice lives here for a coordinated order, which never reaches
+	// dispatchToFleetCore: before splitAtWait, so everything up to the lane goes
+	// out now and the rest is the tail. A create the fleet refused re-queues with
+	// the spliced plan persisted; the next pass strips the waits at load
+	// (withoutInsertedWaits) and splices once again.
 	reads := hand.nodeReads(d.db)
 	spliced, target, gated, err := d.spliceCoreWaits(reads, resolvedSteps, order.ID)
 	if err != nil {
-		// A refusal here is structural: a lane entry that is not concrete yet, or a
-		// wait that would gate nothing. Both are plans Core cannot gate safely, and
-		// shipping them ungated is the failure the gate exists to prevent.
-		//
-		// TWO GATED LANES USED TO LAND HERE AND NO LONGER DOES. A swap picking in
-		// one marked lane and dropping in another is a legitimately shaped request,
-		// and failing it terminated the demand for a shape the plant is allowed to
-		// have — the wait-not-fail law, broken by the one arm that was supposed to
-		// enforce it. It now gets a wait at each lane's mark, released
-		// independently by each lane's own admission.
+		// A refusal here is structural: a lane entry not yet concrete, or a wait that
+		// would gate nothing, plans Core cannot gate safely. Two gated lanes each get
+		// a wait at their mark, released by each lane's own admission.
 		d.failOrderInternal(order, "invalid_steps", err.Error())
 		return nil, err
 	}
 	// The splice moved the plan; the order's rows still point at the old
-	// positions. Repair before anything reads them against the spliced plan — the
-	// lane gate is the first such reader and it is one dispatch away.
-	//
-	// A FAILURE HERE IS A DATABASE ERROR, SO IT WAITS. Every error this can
-	// return is one: a failed UPDATE inside the shift transaction. It used to
-	// call failOrderInternal(order, "invalid_steps"), which is wrong twice: it
-	// TERMINATES demand for congestion, which is the one thing wait-not-fail
-	// forbids (F-04's shape, one commit old), and it terminates it under a
-	// label that sends the next reader to the planner to debug a plan that is
-	// perfectly well-formed.
-	//
-	// The order stays in its entry status and the scanner replays it — the same
-	// releaser every acquiring wait rides, and the same cause the class already
-	// uses for "the database did not answer" (compound.go's two node reads,
-	// complex_reshuffle.go's).
+	// positions, so repair them before the lane gate reads them. A failure here is
+	// a database error, so the order waits in its entry status under the read
+	// cause and the scanner replays. PIN: TestReindexFailure_ParksTheDemandInsteadOfKillingIt
 	if rErr := d.reindexCartsForSplice(order, spliced); rErr != nil {
 		log.Printf("dispatch: complex order %d — could not re-index its carts onto the spliced "+
 			"plan: %v (holding; the scanner replays it)", order.ID, rErr)
@@ -860,18 +696,10 @@ func (d *Dispatcher) afterComplexCreate(c *complexCommit) {
 		return
 	}
 	if !c.hasWait {
-		// No wait — fleet can complete the order immediately.
-		//
-		// This now runs AFTER the id write rather than between the create and it.
-		// The gap it moves across is two database statements, and nothing reads
-		// the vendor's completion flag in between; the create is Complete:false
-		// either way, so the fleet cannot finish the order early in that window.
-		//
-		// ONE RETRY, THEN IT GOES ON THE ORDER. This call is the "no more steps"
-		// half of a two-call create; if the fleet never takes it, the fleet holds
-		// the order open after its last block — the robot waits there for steps
-		// that never come, which shingo reads as staged. It used to be a log line
-		// alone (2026-11-05).
+		// No wait: the fleet can complete the order now, after the id write (the
+		// create is Complete:false either way). One retry, then it goes on the order:
+		// a fleet that never takes this half holds the order open after its last
+		// block, and the robot waits for steps that never come.
 		if err := d.backend.ReleaseOrder(c.req.OrderID, nil, true); err != nil {
 			log.Printf("dispatch: fleet mark complete failed for order %d: %v (retrying once)", order.ID, err)
 			if err2 := d.backend.ReleaseOrder(c.req.OrderID, nil, true); err2 != nil {
@@ -889,32 +717,15 @@ func (d *Dispatcher) afterComplexCreate(c *complexCommit) {
 	d.emitter.EmitOrderDispatched(order.ID, c.req.OrderID, order.SourceNode, order.DeliveryNode)
 }
 
-// applySwapGates runs the one coordinated-swap guard left at dispatch: the swap
-// peer-terminal race unwind (SPR 2424/2425) that resolves a leg whose sibling
-// already went terminal. The name is older than that; the note at the end of
-// the function lists the three gates that stood here and why each went.
-//
-// THE REMOVAL-LEG HOLD IS NOT HERE ANY MORE. This used to run Face 1 — park the
-// evac until its supply secured a claim, "to prevent stranding" (ALN_003,
-// 2026-06-03) — and that arm is deleted. Dispatch sends an evac to PARK, so the
-// hold guarded a step that moves nothing, and the anti-strand is now structural:
-// complex_pair.go dispatches both legs of a pair in one pass or neither. The
-// index anti-collision hold (HOP 07) went the same way.
-//
-// done=true means the order was resolved by the unwind; the orchestrator
-// returns st.err verbatim. It takes the resolved steps for the phase signature
-// and reads none of them.
+// applySwapGates runs the one coordinated-swap guard left at dispatch: the
+// peer-terminal unwind from the surviving side, for a leg whose sibling had
+// already gone terminal. done=true means the unwind resolved the order; the
+// orchestrator returns st.err verbatim. It reads none of the resolved steps.
 func (d *Dispatcher) applySwapGates(order *orders.Order, resolvedSteps []resolvedStep) dispatchStep {
-	// Close the swap peer-terminal RACE (SPR 2424/2425, 2026-07). HandleSwapPeerTerminal
-	// unwinds a swap when one leg reaches a terminal state, but it fires from the
-	// DEAD leg's side — so if this leg did not exist yet when its sibling died (a
-	// supply created + skipped moot in the same tick, before its evac was created),
-	// that unwind found no peer and no-op'd, leaving this leg to hold forever on a
-	// dead sibling. Re-run the
-	// unwind now, from the surviving side, so a leg linked to an already-terminal
-	// sibling is resolved instead of wedged. Reuses the same handler and its
-	// per-role resolution: a moot-evac sibling that legitimately lets this supply
-	// proceed is a no-op there, so this leg falls through and dispatches.
+	// HandleSwapPeerTerminal fires from the dead leg's side, so a leg created
+	// after its sibling died (a supply skipped moot before its evac existed) would
+	// hold forever. Re-run the unwind from this side; a moot-evac sibling that
+	// lets this supply proceed is a no-op there. PIN: TestSwapPeerTerminalRace_LiveLegResolvesDeadSibling
 	if sibUUID, serr := d.db.OrderSiblingUUID(order.ID); serr == nil && sibUUID != "" {
 		if sib, gerr := d.db.GetOrderByUUID(sibUUID); gerr == nil && sib != nil && protocol.IsTerminal(sib.Status) {
 			if kind := swapTerminalKind(sib.Status); kind != "" {
@@ -928,19 +739,8 @@ func (d *Dispatcher) applySwapGates(order *orders.Order, resolvedSteps []resolve
 					}
 				}
 				d.HandleSwapPeerTerminal(sib.ID, kind)
-				// RE-READ, BECAUSE THE UNWIND MAY HAVE JUST CANCELLED THIS ROW.
-				// HandleSwapPeerTerminal writes to the very order we are
-				// dispatching, so the in-memory copy the scanner handed us is
-				// stale from here on and proceeding on it would dispatch a robot
-				// for an order that no longer exists.
-				//
-				// IT USED TO CARRY THE FRESH ROW FORWARD (`order = self`) as well,
-				// because the swap-hold verdict below judged it and a leg spared on
-				// THIS pass still looked unspared. Both the spare and that verdict
-				// are deleted, so nothing downstream reads the row again inside
-				// this function — the assignment became dead and staticcheck said
-				// so. The TERMINALITY TEST is the part that was always load-bearing
-				// and it stays.
+				// Re-read: the unwind writes this very order, so the scanner's copy is stale
+				// and proceeding on it could dispatch a robot for a cancelled order.
 				if self, rerr := d.db.GetOrder(order.ID); rerr == nil && self != nil &&
 					protocol.IsTerminal(self.Status) {
 					return dispatchStep{done: true, err: fmt.Errorf("complex order %d resolved by swap peer-terminal unwind: sibling %d already %s", order.ID, sib.ID, sib.Status)}
@@ -949,121 +749,39 @@ func (d *Dispatcher) applySwapGates(order *orders.Order, resolvedSteps []resolve
 		}
 	}
 
-	// ── AND NOTHING ELSE. THERE IS NO SWAP HOLD AT DISPATCH ANY MORE ──────
-	//
-	// Three gates stood here across this batch's life and all three are gone,
-	// for one reason: DISPATCH DOES NOT MOVE MATERIAL FOR A SWAP LEG. Every leg
-	// of a coordinated swap opens with a WAIT, so what dispatch sends a robot is
-	// "drive to your node and hold" — splitAtWait returns the plan up to that
-	// wait and the rest is appended at RELEASE.
-	//
-	//	Face 1  held an evac until its supply had claimed, "to prevent
-	//	        stranding". It was guarding a parked robot.
-	//	Face 3  held a supply while its evac was blocked on capacity. Buried
-	//	        2026-08-31; its same-resource exemption emptied it.
-	//	Face 2  held a filler until its clearer had committed, so no bin would be
-	//	        placed on an un-cleared position. Also guarding a parked robot:
-	//	        which robot parks first is not a fact about anything, because
-	//	        neither touches a carrier until the operator releases.
-	//
-	// WHAT REPLACES THEM IS NOT ANOTHER GATE. Both legs are admitted in one
-	// scanner pass or neither is (complex_pair.go), so a parked evac implies a
-	// dispatched supply by construction; a leg going terminal takes its sibling
-	// (swap_peer.go); and the collision hazard is answered at RELEASE, where the
-	// bins actually move and the Edge's press-index lift rule (release.PlanAct's G7) already orders
-	// the legs. That guard is not this layer's to help.
-	//
-	// The peer-terminal unwind above stays. It resolves a leg whose sibling was
-	// ALREADY dead when this pass began, which is a question about the pair's
-	// existence rather than about sequencing two live robots.
+	// Nothing else holds a swap at dispatch: every leg of a coordinated swap opens
+	// with a wait, so dispatch moves no material. Both legs go in one pass or
+	// neither (complex_pair.go), a leg going terminal takes its sibling
+	// (swap_peer.go), and the collision hazard is answered at release, where the
+	// bins move.
 	return dispatchStep{}
 }
 
-// reserveComplexDestination runs the destination-side gates (Phase C): the
-// dropoff-capacity gate for concrete STORAGE slots and DECLARED-exclusive
-// dropoffs (regression 2b05dce) followed by the reservation-native slot reserve
-// (the split-brain fix). done=true means the order parked waiting_for_slot
-// (capacity-blocked or incomplete reserve) or hit a reserve error; the
-// orchestrator returns st.err verbatim. Runs before the bin reserve
-// (slots-before-bins). Reads the resolved steps read-only.
+// reserveComplexDestination runs the destination-side gates: the
+// dropoff-capacity gate for concrete storage slots and declared-exclusive
+// dropoffs, then the reservation-native slot reserve. done=true means the
+// order parked waiting_for_slot (capacity-blocked or incomplete reserve) or
+// hit a reserve error; the orchestrator returns st.err verbatim. Runs before
+// the bin reserve (slots before bins). Reads the resolved steps read-only.
 func (d *Dispatcher) reserveComplexDestination(order *orders.Order, resolvedSteps []resolvedStep, pc *pairPass, reads nodeReads) dispatchStep {
-	// #1 (regression 2b05dce): restore the dropoff-capacity gate for complex
-	// orders, but ONLY for concrete STORAGE dropoffs. The scanner dropped the
-	// gate for every complex order to unstick two-robot SUPPLY legs — which
-	// deliver to a LINE node a sibling EVAC clears — but that also let a
-	// changeover drop/evac to a FULL concrete storage slot dispatch into the
-	// occupied slot. Gate by node role (a storage dropoff, storageDropoffOf: a
-	// STOR node or a child of a LANE or an NGRP, one rule with the plain path's
-	// since 2026-10-25), NOT by same-order pickup: gating the line case would
-	// re-create the deadlock 2b05dce fixed. NGRP dropoffs are already covered above by
-	// reResolveComplexStepsFor / ResolutionCapacity. Stay queued by returning an
-	// error — the scanner keeps the order queued and replays it on the next
-	// slot-vacancy tick (same contract as the claim_failed branch below).
-	//
-	// THIS USED TO SAY "STORAGE/STAGING", AND IT NEVER COVERED STAGING — see
-	// storageDropoffOf's own note. Staging is handled by the declared
-	// loop further down instead.
-	//
-	// THE PROHIBITION STANDS; ITS OLD REASON DOES NOT. The justification used to
-	// end "and Core has no SiblingOrderID to model that". Core has it:
-	// orders.sibling_order_uuid is stamped at intake (complex_intake.go), linked
-	// durably by LinkOrderSiblingsByEdgeUUID, and read by the pair rule
-	// (complex_pair.go coordinatedPairLegs) and the death rule (swap_peer.go).
-	// (It also named `sibling_order_id`, which is EDGE's column — an
-	// INTEGER FK in SQLite. Core's is sibling_order_uuid, TEXT, holding the peer's
-	// edge UUID. The two services genuinely differ here and the error travelled as
-	// far as a round prompt.) That obstacle was removed some time ago; the history
-	// is kept because somebody will re-derive it otherwise.
-	//
-	// WHAT ACTUALLY KEEPS THIS A BLUNT ROLE TEST IS THE PHASE IT RUNS IN, and
-	// modelling the sibling does not move that. This gate runs BEFORE the sources
-	// are acquired, so a refusal here holds CLAIMING, not fleet-create. Hold a
-	// supply on the line node its evac is on the way to clear and you have not
-	// sequenced the pair — you have two legs each waiting for the other to acquire,
-	// which is a mutual wait no event ends. That is the 2b05dce deadlock, and it
-	// is a property of WHERE the check sits rather than of how well the dependency
-	// is expressed: a perfectly modelled dependency evaluated at this phase
-	// deadlocks exactly the same way.
-	//
-	// So the rule is unchanged and the reason is now the one that holds. Moving
-	// the check to a later phase is the design change that would reopen it, and
-	// that is a different conversation from adding a sibling link.
-	// finalChecked records whether the DeliveryNode arm below actually ran, so the
-	// declared-dropoff loop knows whether that node still needs asking about.
-	//
-	// IT IS NOT `s.Node == order.DeliveryNode`, and the difference is a hole. An
-	// order whose FINAL dropoff is itself a staging node — the Edge's
-	// hand-walked stage order (BuildStageSteps, gone from the Edge with brief J
-	// J2; an older Edge still sends it) is exactly that shape, pickup source
-	// then dropoff staging, nothing after —
-	// is no storage dropoff, so this arm skips it; and a loop that then
-	// skipped it again for equalling DeliveryNode would leave it checked by
-	// nobody. The two arms have to compose on what was ASKED, not on which node
-	// it was.
+	// The capacity gate covers concrete storage dropoffs only (storageDropoffOf),
+	// not a line node a sibling evac clears: this runs before the sources are
+	// claimed, so holding a supply there is a mutual wait no event ends.
+	// finalChecked composes the arms on what was asked: a final dropoff that is
+	// staging is no storage dropoff, so the declared-dropoff loop asks it.
 	finalChecked := isStorageDropoff(reads, order.DeliveryNode)
 	if finalChecked {
 		blocked, cap := CheckDropoffCapacityOver(d.db, reads, order.DeliveryNode, order.ID)
-		// ── THE VACATED-SLOT RULE, IN TODAY'S WAIT BRANCH ONLY ────────────────
+		// The vacated-slot rule, when the final drop is blocked, in this order:
 		//
-		// Three cases, in this order, when the final drop is blocked:
+		//   1. a drop already stamped by the arm that chose it is re-asked, and passes
+		//      while the rule holds (else the revert below would loop the market case);
+		//   2. an unstamped non-fungible drop asks the rule, and is stamped if admitted;
+		//   3. any drop whose swap sibling waits standing on the node and then lifts
+		//      its bin passes unstamped (the standing credit), asked before a revert;
+		//   4. anything else fungible reverts to its group, so a free child still wins.
 		//
-		//   1. A drop already stamped by the arm that chose it (the NGRP or loader
-		//      vacated arm, or this arm on an earlier pass) is re-asked, and passes
-		//      while the rule still holds. Without this the revert below would send
-		//      it back to its group every pass and the market case would loop.
-		//   2. An UNSTAMPED NON-FUNGIBLE drop asks the rule where it would have
-		//      waited, and is stamped if admitted — the NGRP-child home case.
-		//   3. Any drop, fungible or not, whose swap sibling waits standing on the
-		//      node and then lifts its bin passes UNSTAMPED (the b2 credit): the
-		//      fleet sequences the two robots. The credit rides the step to the
-		//      hand, whose slot claim credits the sibling's bin. The rule is asked
-		//      before a fungible drop reverts, so this one is not sent back to a
-		//      group whose free child it never needed.
-		//   4. Anything else that is FUNGIBLE reverts to its group exactly as
-		//      before, so a free child still wins.
-		//
-		// Only an occupied node is the rule's question. A node an order is already
-		// inbound to has nothing on it to vacate.
+		// Only an occupied node is the rule's question.
 		if blocked && cap.Cause == CauseDropoffOccupied {
 			if f := lastDropIndex(resolvedSteps); f >= 0 && resolvedSteps[f].Node == order.DeliveryNode {
 				fungible := resolvedSteps[f].Group != "" && resolvedSteps[f].Group != resolvedSteps[f].Node
@@ -1088,30 +806,10 @@ func (d *Dispatcher) reserveComplexDestination(order *orders.Order, resolvedStep
 			}
 		}
 		if blocked {
-			// ── A FUNGIBLE DROPOFF RE-ASKS RATHER THAN WAITING ON ONE SLOT ────
-			//
-			// The step remembers the group it was resolved from, and resolvedStep.Group
-			// says why in as many words: "Retained so a store drop-off that loses the
-			// dispatch-time slot claim can revert Node->Group and be re-resolved to a
-			// free slot on the next scanner tick." The allocator already does exactly
-			// that when a slot RESERVATION conflicts (allocator.go, the escape valve).
-			// This arm — the CAPACITY block — did not, and the difference is the whole
-			// defect: an occupied slot parked the order on that one slot forever while
-			// its siblings stood empty.
-			//
-			// GATED SIM 2026-08-31, order 227. A CLIP evac out of ALN_006 was bound to
-			// SMN_015, which held an unrelated STUD bin. SMN_013 and SMN_014, the same
-			// lane, were EMPTY the whole time. The order re-queued 4,520 times — 96% of
-			// every dropoff-occupied event in the run — and never re-asked. Worse than
-			// the spin: it was the evac for ALN_006, so the cell kept the bin nobody was
-			// coming for, and the supply leg (order 225) stood HOLDING at that cell
-			// unable to place. One un-re-asked slot pinned two orders and a machine.
-			//
-			// Reverting the node to its group is not a new destination-picking path; it
-			// is handing the question back to the one that already exists. If the whole
-			// group is genuinely full, reResolveComplexStepsFor parks the order on
-			// ngrp-resolve next tick — a wait whose releaser is "any slot in the group
-			// frees", which is true, instead of "this one slot frees", which was not.
+			// A fungible dropoff re-asks rather than waiting on one slot: the step keeps
+			// the group it was resolved from (resolvedStep.Group), and a capacity block
+			// hands the question back to the group's resolve rather than parking on one
+			// occupied slot while its siblings stand empty.
 			if reverted := d.revertFungibleDropoffToGroup(order, resolvedSteps); reverted {
 				d.setQueueReason(order, protocol.QueueWaitingForSlot, cap.Cause, cap.Params)
 				d.dbg("complex: order %d dropoff %s blocked (%s) — reverted to its group so the next "+
@@ -1125,23 +823,10 @@ func (d *Dispatcher) reserveComplexDestination(order *orders.Order, resolvedStep
 		}
 	}
 
-	// ── AND THE DECLARED-EXCLUSIVE DROPOFFS, WHICH THE ARM ABOVE CANNOT SEE ───
-	//
-	// That arm asks about the FINAL destination only. A stage-and-accept plan puts
-	// a bin down twice — `dropoff SLN_003 / wait / pickup SLN_003 / dropoff
-	// ALN_004` — and the staging stop is not order.DeliveryNode, so no capacity
-	// question was ever asked about it. That is how a robot reached a full
-	// SLN_003 and stood there for 48 minutes (Springfield, 2026-08-12).
-	//
-	// WHY BOTH THIS AND THE SLOT RESERVE. The reservation arbitrates between
-	// ORDERS — it stops two plans claiming one staging node. It says nothing
-	// about a bin physically present with no order behind it: an operator's
-	// manual move, a dig parking a blocker. This check is the only one that reads
-	// the floor. Neither substitutes for the other, and dropping either leaves a
-	// way to arrive at an occupied node.
-	//
-	// Queue rather than fail, matching the arm above and the house contract: the
-	// scanner replays on the next slot-vacancy tick.
+	// The declared-exclusive dropoffs, which the final-destination arm cannot
+	// see: a stage-and-accept plan puts a bin down at staging too. The slot
+	// reserve arbitrates between orders; this check is the one that reads the
+	// floor (a bin with no order behind it). Queue rather than fail.
 	for i, s := range resolvedSteps {
 		if s.Action != protocol.ActionDropoff || s.Node == "" || !s.ExclusiveSlot {
 			continue
@@ -1149,32 +834,10 @@ func (d *Dispatcher) reserveComplexDestination(order *orders.Order, resolvedStep
 		if finalChecked && s.Node == order.DeliveryNode {
 			continue // already asked, immediately above
 		}
-		// THE ORDER CLEARS THIS NODE ITSELF, EARLIER IN ITS OWN PLAN.
-		//
-		// A choreography can legitimately place onto a node that is occupied RIGHT
-		// NOW, because an earlier leg of the same order carries that bin away
-		// first. Keep-staged combined is exactly this: step 1 picks the
-		// keep-staged bin off the staging node, step 4 puts the new one back. At
-		// dispatch — before any robot has moved — the node is occupied by a bin
-		// this very order is about to remove.
-		//
-		// Gating on that is not caution, it is a self-wedge: the order parks
-		// waiting for a node that only the parked order would have cleared, and
-		// nothing else ever will. It is the same shape as the 2b05dce deadlock one
-		// rung in, with the clearing leg belonging to this order instead of a
-		// sibling — and unlike the sibling case, Core CAN see it, because the plan
-		// is right here.
-		//
-		// STRICTLY EARLIER. A later pickup does not help: the bin still has to go
-		// down before it can be picked up again, so the node must genuinely be
-		// free when we arrive.
-		//
-		// ASKED OF THE NODE AT STEP i, the way the relay rule and the slot claim
-		// ask it (the one credit, plan.Planner.ClearAtStep, over the slot book) —
-		// and it used to be asked of the plan's steps alone, which cleared a node
-		// whose bin some other order holds. Skipped only when this plan takes every
-		// bin on the node before it gets there; an empty node, or one still holding
-		// a bin this plan will not take, goes to the capacity check as before.
+		// The order clears this node itself, strictly earlier in its own plan (the
+		// keep-staged combined shape): gating on that would wedge the order on a node
+		// only it clears. Asked of the node at step i (plan.Planner.ClearAtStep);
+		// skipped only when the plan takes every bin on the node before it arrives.
 		credit := d.clearAtStepOver(reads, order, resolvedSteps, i, s.Node, pc)
 		if credit.By == plan.CreditOwn {
 			continue
@@ -1202,28 +865,14 @@ func (d *Dispatcher) reserveComplexDestination(order *orders.Order, resolvedStep
 		}
 	}
 
-	// Reserve each concrete storage drop-off SLOT (the destination dual of the bin
-	// reserve) — the reservation-native replacement for the retired hard-claim slot
-	// loop (the split-brain fix). An incomplete order now holds its slots as
-	// revocable RESERVATIONS across ticks, NOT hard nodes.claimed_by. Runs BEFORE the
-	// bin reserve (slots-before-bins + the relay rule: a slot must be held before
-	// the bin leg reads its emptiness). A fungible NGRP slot conflict
-	// reverts-and-re-resolves (the escape valve, preserved); a fixed-concrete
-	// conflict holds (Wait) — both write the cause and the scanner parks the order
-	// in `queued`.
-	//
-	// The canonical node-ID sort is gone WITH the loop: the ABBA class dissolves at
-	// the soft-acquire layer, where a loser backs off holding only revocable slot
-	// reservations, not a hard claim. Removing the loop and its insurance together
-	// honors the rule that the slot-ordering must not be reverted without restoring
-	// a sweep for slot-wedged orders.
+	// Reserve each concrete storage drop-off slot, the destination dual of the
+	// bin reserve: an incomplete order holds its slots as revocable reservations,
+	// not nodes.claimed_by, before the bin reserve (slots before bins). A fungible
+	// NGRP slot conflict reverts and re-resolves; a fixed one holds. A loser backs
+	// off holding only revocable reservations, so no node-id sort is needed.
 	if slotOutcome, serr := d.allocator.reserveComplexSlots(order, resolvedSteps, reads); serr != nil {
-		// The same blank-cause gap as the bin reserve below it, one phase earlier
-		// and on an order that has not dispatched. The sibling arm (an incomplete
-		// but error-free reserve) has always written CauseComplexSlotReserve; this
-		// one wrote nothing, so two branches of one if/else disagreed about whether
-		// a wait gets a sentence. A reserve error is a database error: it resolves
-		// on its own and the scanner replays.
+		// A reserve error is a database error: it writes its cause, as the
+		// incomplete-reserve arm does, and the scanner replays.
 		if ownerEnded(serr) {
 			d.dbg("complex: order %d ended before its slot reserve: nothing held", order.ID)
 			return dispatchStep{done: true, err: serr}
@@ -1253,17 +902,11 @@ func (d *Dispatcher) setQueueReason(order *orders.Order, code protocol.QueueCode
 	return WriteQueueDetail(d.db, log.Printf, "dispatch", order, code, cause, params)
 }
 
-// SetQueueReason is the exported form, for a door OUTSIDE this package that
-// parks an order and then transitions it.
-//
-// Only the engine's bin-move door needs it, and it needs it for a reason worth
-// stating: it wrote the queue detail STRAIGHT TO THE STORE and then called
-// Queue(). The transition's history row takes its code from the IN-MEMORY order
-// (historyReason), which a direct store write never touches — so the fresh
-// `queued` row was born blank, and the only durable record of what a person's
-// move was waiting for did not exist. WriteQueueDetail writes both halves; this
-// makes that shape reachable from outside rather than growing another spelling
-// of it.
+// SetQueueReason is the exported form, for a door outside this package that
+// parks an order and then transitions it (the engine's bin-move door): the
+// transition's history row takes its code from the in-memory order
+// (historyReason), so the queue detail goes through WriteQueueDetail, which
+// writes the row and the struct, not straight to the store.
 func (d *Dispatcher) SetQueueReason(order *orders.Order, code protocol.QueueCode, cause QueueCause, params QueueParams) bool {
 	return d.setQueueReason(order, code, cause, params)
 }
@@ -1275,12 +918,9 @@ func (d *Dispatcher) SetQueueReason(order *orders.Order, code protocol.QueueCode
 func (d *Dispatcher) failOrderInternal(order *orders.Order, code, detail string) {
 	if err := d.lifecycle.Fail(order, order.Requester(), code, detail); err != nil {
 		log.Printf("dispatch: fail order %d: %v", order.ID, err)
-		// A refused transition (the order already finished, or another writer
-		// moved it first) emits nothing: that order's own transition told the
-		// Edge, and "failed" here would contradict a confirm or a cancel. A
-		// write error left the order live and unannounced, so the failure is
-		// sent explicitly. On the success path fireFailed is the single
-		// authoritative emit.
+		// A refused transition (finished, or moved by another writer) emits nothing:
+		// that transition told the Edge. A write error left the order live and
+		// unannounced, so the failure is sent explicitly.
 		if !transitionRefused(err) {
 			d.emitter.EmitOrderFailed(order.ID, order.EdgeUUID, order.Requester(), code, detail, order.RecoversOrderID)
 		}
@@ -1321,27 +961,11 @@ func (d *Dispatcher) SkipOrder(order *orders.Order, code, detail string) {
 }
 
 // persistWidenedPlan writes a rewritten step plan back to the order and
-// re-extracts its endpoints, which may have shifted when an NGRP step resolved
-// to a concrete child. Handler-side lookups (process_node resolution,
-// source/delivery rendering) read those columns, so they have to follow the
-// steps.
-//
-// Every write logs and continues rather than failing the dispatch: the plan is
-// re-derived from the persisted Group stamp next tick, so a failed write costs a
-// re-widen, not the order.
-//
-// The marshal failure is logged, which it was not before. Discarding the
-// widening silently means re-deriving it forever if the plan ever contains
-// something unmarshalable, with no cause on the row and no line in the log --
-// and every neighbouring write in this block already logs its failure.
-//
-// A SPLICED PLAN GOES WITH ITS ROWS. A create the fleet refused leaves the
-// spliced plan stored and the order's rows on its positions (Q6); a pass works
-// the plan without the waits (withoutInsertedWaits), so writing its result
-// drops them, and every row at or after a wait is then one or more steps past
-// where its lift now is, the last ones past the end of the plan. The rows move
-// back first (unspliceCarts), and a plan whose rows could not be moved is not
-// written: the stored pair stays as it was and the next pass re-widens.
+// re-extracts its endpoints, which may shift when an NGRP step resolves to a
+// concrete child; the handler-side lookups read those columns. Every write,
+// the marshal included, logs and continues: the plan is re-derived from the
+// Group stamp next pass. A spliced plan goes with its rows: the rows move back
+// first (unspliceCarts), and a plan whose rows could not move is not written.
 func (d *Dispatcher) persistWidenedPlan(order *orders.Order, newSteps []resolvedStep) {
 	if err := unspliceCarts(d.db, d.dbg, order, newSteps); err != nil {
 		log.Printf("dispatch: complex order %d: its rows could not leave the spliced plan: %v "+
@@ -1374,22 +998,13 @@ func (d *Dispatcher) persistWidenedPlan(order *orders.Order, newSteps []resolved
 	}
 }
 
-// revertFungibleDropoffToGroup puts a blocked dropoff step back to the node
-// group it was resolved from, so the next tick re-resolves it against a lane
-// that can actually take the bin. Reports whether it changed anything.
-//
-// It is the CAPACITY-block twin of the allocator's reservation-conflict escape
-// valve, and it uses the same field for the same reason (resolvedStep.Group).
-// The two are deliberately separate call sites rather than one shared helper:
-// they fire on different facts — "somebody else reserved the slot" and "there is
-// a bin standing on it" — and the allocator's arm has a partial-reserve rollback
-// around it that this one must not inherit.
-//
-// ONLY THE FINAL DROPOFF, and only when it is fungible. A step with no Group was
-// named concretely by whoever authored the plan (a loader home, a staging node, a
-// line position) and re-picking it would be Core overruling the author — the same
-// rule redirectStoreOffDugLane states for an operator's choice. Those keep the
-// old behaviour: hold, and retry the one slot.
+// revertFungibleDropoffToGroup puts a blocked final dropoff back to the node
+// group it was resolved from (resolvedStep.Group), so the next pass
+// re-resolves it to a slot that can take the bin. Reports whether it changed
+// anything. It is the capacity-block twin of the allocator's
+// reservation-conflict revert, kept apart because that arm rolls back a
+// partial reserve this one must not inherit. A step with no Group was named by
+// its author and holds, retrying the one slot.
 func (d *Dispatcher) revertFungibleDropoffToGroup(order *orders.Order, steps []resolvedStep) bool {
 	idx := -1
 	for i, s := range steps {
@@ -1413,31 +1028,19 @@ func (d *Dispatcher) revertFungibleDropoffToGroup(order *orders.Order, steps []r
 	return true
 }
 
-// parkRefusedHand parks a complex order whose hand refused, under the cause the
-// refusing leg carries — the same code and cause the split confirm and the lane
-// admit wrote for the same refusal — and reports whether err was one. A refused
-// hand held nothing and the order is still acquiring: it waits, it does not fail.
 // refuseComplexHandover is a complex order's answer to a handover that did not
-// send it, and it is the plain path's answer (fulfillment's fresh-bin and
-// held-bin arms), clause for clause (C2b Q6):
+// send it, clause for clause the plain path's:
 //
 //   - the order ended: nothing was held and nothing is written;
-//   - a lost status CAS: another caller owns the order and is dispatching it, so
-//     nothing is touched — writing anything here describes the loser's failure
-//     on the winner's live row;
+//   - a lost ask CAS: another caller owns the order and is dispatching it, so
+//     nothing is touched;
 //   - the bin it names has gone: skipped, as a plain move is;
 //   - a refused hand: nothing was taken; it parks under the refusing leg's cause;
-//   - the `dispatched` write failed: nothing was taken; it waits under
+//   - the ask could not be opened (StatusWriteFailed): it waits under
 //     read-failed;
-//   - anything else is a fleet refusal, through the one door
-//     (DemoteAfterFleetRefusal) under FleetRefusalCause: `fleet_unavailable`, or
-//     `ngrp-resolve` for a synthetic location the fleet was never asked about.
-//
-// It used to send every error past the first two to failOrderInternal as
-// `fleet_failed`, whose engine handler cancels a swap's partner. That ended the
-// demand on a robot-system blip (C1 ruling 6) and wrote `failed` over a
-// winner's `dispatched` row on a lost CAS. `fleet_failed` is now written for
-// nothing.
+//   - anything else is a fleet refusal, through DemoteAfterFleetRefusal under
+//     FleetRefusalCause: `fleet_unavailable`, or `ngrp-resolve` for a synthetic
+//     location the fleet was never asked about.
 func (d *Dispatcher) refuseComplexHandover(order *orders.Order, err error) {
 	switch {
 	case ownerEnded(err):
@@ -1466,6 +1069,9 @@ func isStatusWriteFailed(err error) bool {
 	return errors.As(err, &swf)
 }
 
+// parkRefusedHand parks a complex order whose hand refused, under the cause
+// the refusing leg carries, and reports whether err was one. A refused hand
+// held nothing and the order is still acquiring: it waits, it does not fail.
 func (d *Dispatcher) parkRefusedHand(order *orders.Order, err error) bool {
 	r, ok := AsHandRefusal(err)
 	if !ok {

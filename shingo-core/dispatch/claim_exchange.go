@@ -13,30 +13,16 @@ import (
 	"shingocore/store/orders"
 )
 
-// claim_exchange.go — the same-part claim exchange at a dig (the A/B strand,
-// FINDINGS-ab-strand-press10-2026-10-20).
-//
-// A dispatched complex order claims every pickup bin at dispatch, so a leg
-// parked at a station wait BEFORE a later pickup holds a hard claim with no
-// robot moving toward that bin. When that bin is the mouth bin of a lane, and
-// another order's bin of the same part sits behind it, the other order's dig
-// was refused as "a robot is carrying the blocker out" while nothing was
-// moving: the wait's releaser was a station act. On a sequential pair the
-// Edge would not make that act until the other order delivered, and neither
-// moved.
-//
-// The exchange: the digger takes the mouth bin with no dig, and the holder's
-// later pickup is re-pointed to the bin behind it, which is the mouth by the
-// time the holder's robot gets there. It runs only on the complex-burial side
-// (handleComplexBurial), where the digger is by construction not yet sent, so
-// a bin moves one way only, toward the order that has not been dispatched. The
-// gate's acceptance dig, whose requester is a robot at the mark, never
-// exchanges: a re-pointed holder refused at the same lane would swap back.
-//
-// Each refusal keeps the claims as they were. The digger then waits under the
-// cause the proposer read, except when the holder's next unreleased wait
-// before its pickup is a station wait: then under dig-blocker-held-at-station,
-// whose sentence names the holder and its station release.
+// The claim exchange at a dig. A dispatched complex order hard-claims every
+// pickup bin at dispatch, so a holder parked at a station wait before a later
+// pickup claims a lane's mouth bin with no robot moving toward it, and a
+// digger after the same part's bin behind it would wait on a station act. The
+// exchange gives the digger the mouth bin with no dig and re-points the
+// holder's unsent pickup to the bin behind it, the mouth by the time the
+// holder's robot arrives. Its caller is handleComplexBurial, where the digger
+// is not yet sent, so a bin moves one way; the gate's acceptance dig (a robot
+// at the mark) does not exchange, or a re-pointed holder refused at the same
+// lane would swap back. PIN: TestABStrand_ADiggerWithNoStationWaitTakesTheMouth
 
 // claimExchangeRefusal names why an exchange was not made, for the log line.
 type claimExchangeRefusal string
@@ -139,9 +125,9 @@ type exchangeCase struct {
 }
 
 // readExchange reads the case for a digger and the holder of the mouth bin.
-// ok=false when a bin, a slot or the digger's plan cannot be read. Six
-// statements: the two bins, their slots, the group, and the holder's junction
-// rows (readHolder); the holder is read by the caller.
+// ok=false when a bin, a slot or the digger's plan cannot be read. At most five
+// statements: the two bins, their slots and the group; the holder and its
+// rows are the caller's read (readHolder reads nothing).
 func (d *Dispatcher) readExchange(digger, holder *orders.Order, lane *nodes.Node, mouthBin, deepBin int64) (exchangeCase, bool) {
 	c := exchangeCase{digger: digger, holder: holder, lane: lane, j: -1, hr: exchangeRead{k: -1}}
 	m, err1 := d.db.GetBin(mouthBin)
@@ -209,21 +195,16 @@ func (c exchangeCase) exchange() (store.HeldPickupExchange, bool) {
 	}, true
 }
 
-// refusal is the policy: "" when the exchange may run. Asked cheapest first;
-// only the last question reads (onlyBinInFront, three statements).
-//
-//	(a) the holder's pickup is unsent;
-//	(b) the holder is not parked at the dug lane's mark (it is the nearer
-//	    robot, about to lift the mouth bin);
-//	the digger has no station wait before its pickup (with one,
-//	    the exchange can build the mirror deadlock, and Core cannot see which
-//	    side the Edge's gate holds);
-//	(d) one part: both bins, the digger's need and the holder's step; neither
-//	    step names a bin nor fetches an empty;
-//	(c) the mouth bin is the only bin between the mouth and the deep bin.
-//
-// (e), no other order's hold on either bin, and (f), both orders live, are the
-// store transaction's: it reads them under the bins' locks.
+// refusal is the policy: "" when the exchange may run, else why not. Asked
+// cheapest first: the holder's pickup is unsent; the holder is not parked at
+// the dug lane's mark (it is the nearer robot); the digger has no station wait
+// before its pickup (with one, the exchange can build the mirror deadlock, and
+// Core cannot see which side the Edge's gate holds); one part across both
+// bins, the digger's need and the holder's step, neither step naming a bin or
+// fetching an empty; last, the one read (onlyBinInFront, three statements),
+// no other bin in front of the deep bin. No other order's hold on either bin,
+// and both orders live, are the store transaction's re-checks
+// (store.DB.ExchangeHeldPickup).
 func (d *Dispatcher) refusal(c exchangeCase) claimExchangeRefusal {
 	hr := c.hr
 	switch {
@@ -286,7 +267,7 @@ func (d *Dispatcher) onlyBinInFront(lane *nodes.Node, deepNodeID, mouthBin int64
 // (DispatchPreparedComplex re-runs it once). Otherwise cause and params are
 // the digger's wait: dig-blocker-held-at-station naming the holder when the
 // holder's next wait before its pickup is a station wait, else the proposer's
-// cause, unchanged. Reads: the holder, then readExchange's six, then the
+// cause, unchanged. Reads: the holder, then readExchange's five, then the
 // refusal's three when it gets that far.
 func (d *Dispatcher) tryClaimExchange(digger *orders.Order, lane *nodes.Node, buried *BuriedError, res laneClearResult, params QueueParams) (exchanged bool, cause QueueCause, out QueueParams) {
 	cause, out = res.blockerCause, params

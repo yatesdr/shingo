@@ -71,36 +71,14 @@ func nextDropoffResolved(steps []resolvedStep, from int) string {
 }
 
 // extractEndpoints returns the pickup (first actionable) and delivery (last
-// actionable) nodes. "Actionable" means pickup or dropoff — a wait is skipped.
-//
-// This is where Core's order.DeliveryNode comes from. Edge does NOT send one:
-// ComplexOrderRequest has no delivery-node field, so Core derives it here at
-// intake and again on re-resolve. Core's delivery_node and the Edge's column of
-// the same name are independent values; do not reason from one about the other.
-//
-// It is load-bearing for ROBOT ROUTING, not just display: patchRedirectSegments
-// (complex_release.go) rewrites the final segment's last dropoff to
-// order.DeliveryNode so a redirect issued while the order was staged actually
-// reaches the robot. Redefining what this returns re-aims a robot.
-//
-// It is NOT a leg's role, and two dispatch predicates used to think it was —
-// the swap hold and deadIsEvac, both of which deadlocked or mis-read
-// press-index because a leg can end somewhere other than where its bin ends.
-// Role comes from the steps: see legTakesLineBin (swap_leg_role.go).
-//
-// The INVARIANT it silently relies on: every leg the Edge builds ends on a
-// DROPOFF, so "last actionable" and "last dropoff" coincide and the routing patch
-// above rewrites a dropoff to itself on the happy path. A builder that ended a leg
-// on a pickup would make this return a pickup node and the patch would re-aim the
-// robot's final drop at it. Edge pins that invariant directly —
-// TestSwapBuilders_EveryLegEndsOnADropoff (material_orders_invariant_test.go).
-//
-// AND THE GATE RE-BIND IS THE ONE WRITER THAT BREAKS IT. It sets delivery_node to
-// the LANE ENTRY, which on a swap is not the last dropoff — so for a rebound order
-// the patch would rewrite the final leg to somewhere it does not belong, and did,
-// for a week (PLAN §R.5, D1). That is why appendGateTail no longer applies the
-// patch at all; the plan is already correct there, patched by carried index. The
-// happy-path-self-rewrite argument above holds for the plain path only.
+// actionable) nodes; a wait is skipped. It is where Core's order.DeliveryNode
+// comes from (the Edge sends none), and it routes robots, not just display:
+// patchRedirectSegments rewrites the final segment's last dropoff to it, which
+// holds because every Edge leg ends on a dropoff
+// (docs/data-model.md, "delivery_node"). It is not a leg's role
+// (legTakesLineBin). The gate re-bind sets delivery_node to the lane entry,
+// which on a swap is not the last dropoff, so appendGateTail does not apply
+// the patch: its plan is already patched by carried index.
 func extractEndpoints(steps []resolvedStep) (pickup, delivery string) {
 	for _, s := range steps {
 		if s.Action == protocol.ActionPickup || s.Action == protocol.ActionDropoff {
@@ -123,11 +101,9 @@ func splitAtWait(steps []resolvedStep) (preWait []resolvedStep, hasWait bool) {
 }
 
 // splitSegment extracts the next segment of steps to release for a given
-// waitIndex. It skips past the first (waitIndex+1) wait actions, then returns
-// steps up to the next wait (or end of list). Returns the segment, whether
-// more waits remain after it, and the block offset (total steps that produce
-// RDS blocks before this segment) for correct block ID numbering.
-//
+// waitIndex: it skips past the first (waitIndex+1) waits and returns steps up
+// to the next wait (or the end), whether more waits remain, and the block
+// offset (the steps before the segment that produce RDS blocks).
 // Wait-with-node steps produce RDS blocks (BinTask=Wait) and count toward the
 // offset. Bare waits (no node) are pure split markers and do not produce blocks.
 //
@@ -205,26 +181,13 @@ func waitsUnderItsLift(steps []resolvedStep, i int) bool {
 	return i+1 < len(steps) && plan.WaitsUnderItsLift(steps[i], steps[i+1])
 }
 
-// waitAt returns the wait step an order with this wait_index is PARKED AT, and
-// whether there is one.
-//
-// ── IT MUST COUNT WAITS EXACTLY AS splitSegment DOES ──────────────────────
-//
-// That is why it lives here rather than beside its caller. splitSegment skips
-// past (waitIndex+1) waits to find what to release NEXT; this returns the wait
-// it stopped at — the one whose tail has not gone out. Same enumeration, one
-// step apart, so the two must agree on what counts as a wait or the predicate
-// built on this would name a different wait than the release built on that.
-//
-// BOTH SPELLINGS COUNT. A bare wait (no node) emits no RDS block, but it is
-// still a split point and splitSegment still counts it, so a plan whose
-// operator wait is bare must not shift the numbering here. Block-EMISSION and
-// wait-COUNTING are different questions and only the first cares about Node.
-//
-// ok=false when waitIndex is past the last wait, which is the released state:
-// the shared append helper advances wait_index only after the fleet accepted
-// the segment, so an order that has consumed its final wait indexes past the
-// end. That is the same condition splitSegment reports as a nil segment.
+// waitAt returns the wait step an order with this wait_index is parked at, and
+// whether there is one. It counts waits exactly as splitSegment does (a bare
+// wait emits no block but is still a split point), one step apart: splitSegment
+// returns what goes next, this the wait whose tail has not gone out. ok=false
+// when waitIndex is past the last wait, the released state: wait_index
+// advances only after the fleet accepts a segment, and splitSegment reports the
+// same condition as a nil segment.
 func waitAt(steps []resolvedStep, waitIndex int) (resolvedStep, bool) {
 	if i := waitPosition(steps, waitIndex); i >= 0 {
 		return steps[i], true
@@ -251,92 +214,42 @@ func waitPosition(steps []resolvedStep, waitIndex int) int {
 	return -1
 }
 
-// mintVendorOrderID is the ONE place an order-backed fleet order id is made.
-//
-// It exists next to mintBlockID because the two are one mechanism: every block id
-// this system emits is "<vendorOrderID>-b<n>", so whatever makes a vendor id
-// unique makes every block id under it unique too. THE ORDER ID IS WHAT DOES
-// THAT. Two different orders cannot produce the same vendor id, so they cannot
-// produce the same block id, whatever their block numbering does.
-//
-// That property was already true and held by CONVENTION — the same format string
-// written out at four call sites. Nothing was broken; a fifth site written from
-// memory is what this forecloses. Note what is NOT being claimed: a cross-order
-// collision was not reachable before this, and this is not a fix for one.
-//
-// Why it matters that block ids are globally distinct rather than merely distinct
-// within an order: RDS exposes /orderDetailsByBlockId/{id} and
-// /blockDetailsById/{id} (rds/orders.go), which resolve a parent order from a
-// bare block id. Those only make sense over a fleet-wide id space, so a
-// cross-order duplicate would make a global lookup return the WRONG order rather
-// than fail. Neither endpoint has a production caller today; the vendor's
-// behaviour on such a duplicate is unverified and nothing here should be read as
-// a statement about it.
-//
-// The uuid fragment is disambiguation for order REUSE (a retried order id across
-// a database reset), not the uniqueness argument. Uniqueness is order.ID.
-//
-// Two other vendor ids are deliberately NOT minted here: the fleet test command
-// (fleet/seerrds) and the send-to-node handler (www/handlers_robots.go). Neither
-// has an order row, both carry their own prefix, and forcing them through a
-// helper that requires an order id would mean inventing one.
+// mintVendorOrderID is the one place an order-backed fleet order id is made.
+// Every block id is "<vendorOrderID>-b<n>" (mintBlockID), so the order id in
+// it makes every block id unique across orders; RDS resolves a parent order
+// from a bare block id (rds/orders.go), and a cross-order duplicate would
+// return the wrong order rather than fail. The uuid fragment disambiguates an
+// order id reused across a database reset. Vendor ids with no order row are
+// made with their own prefix elsewhere: the fleet test command (fleet/seerrds),
+// the send-to-node handler (www/handlers_robots.go) and the air-knife cleaning
+// order (engine/cleaning.go).
 func mintVendorOrderID(orderID int64) string {
 	return fmt.Sprintf("%s%d-%s", VendorIDPrefix, orderID, uuid.New().String()[:8])
 }
 
-// mintBlockID hand-authors a block ID unique within a vendor order. Uniqueness
-// is SEER's only contract on it (a duplicate is rejected 50001). No consumer
-// parses it — poller, telemetry, block-completion, the differential harness —
-// but Core's record of what each block was (orders.block_actions) is keyed on
-// it, and a finished block is looked up there by it, so the id the fleet reports
-// must be the id Core sent (blockActions). The default order-side shape is
-// "<vendorOrderID>-b<n>"; the advanced-load-sequence expansion suffixes "-<k>" on
-// the same base so the N same-location blocks stay distinct without renumbering
-// the rest of the order.
-//
-// ⚠ THIS FUNCTION MUST STAY DETERMINISTIC GIVEN (vendorOrderID, n). Do not add a
-// uuid, a timestamp or a counter to it. The determinism is load-bearing and it
-// looks like the opposite of what it is:
-//
-// Two paths can append the same tail to one order concurrently — the valve and
-// the lane-gate evaluator. Both are serialized and both reload before appending
-// (lane_gate_dispatch.go), but that guard is Core's own. SEER's rejection of a
-// duplicate blockId within an order is the backstop UNDER it, and it only works
-// because two racing appends of the same tail compute the SAME id. Give them
-// different ids and both are accepted: the robot gets the tail twice, which is a
-// silent double dispatch rather than one success and one logged rejection.
-//
-// So "make collisions impossible" (mintVendorOrderID, across orders) and "keep
-// collisions happening" (here, within an order) are not in tension. They are
-// about different scopes, and this one is a safety net that only catches
-// something because it is dumb.
+// mintBlockID hand-authors a block ID unique within a vendor order:
+// "<vendorOrderID>-b<n>", and the advanced-load-sequence expansion suffixes
+// "-<k>" on the same base. Uniqueness is SEER's only contract on it (a
+// duplicate is rejected 50001), and Core's record of each block
+// (orders.block_actions) is keyed on it, so the id the fleet reports must be
+// the id Core sent. It must stay deterministic given (vendorOrderID, n): two
+// racing appends of one tail (the valve and the lane-gate evaluator) must
+// compute the same ids, so SEER's duplicate rejection catches the second
+// rather than the robot getting the tail twice. No uuid, timestamp or counter.
 func mintBlockID(vendorOrderID string, n int) string {
 	return fmt.Sprintf("%s-b%d", vendorOrderID, n)
 }
 
 // stepsToBlocks converts resolved steps to fleet OrderBlocks. blockOffset shifts
-// the block numbering so that post-wait blocks don't collide with pre-wait block
-// IDs already submitted to RDS.
-//
-// names is the binTask each step's block sends, by step: names[i] is steps[i]'s,
-// and "" (or a nil names) sends the default for the step's action
-// (seerrds.BinTaskForAction). A nil names is today's blocks, byte for byte
-// (TestStepsToBlocks_NamesNilIsToday).
-//
-// loadSeq is the advanced load sequence (F4c): when non-nil, the LOAD leg — the
-// first pickup step (loadLegAt) — is emitted as one same-location block per
-// named binTask in the sequence (in order), replacing the single lift block, and
-// that step's names entry is ignored: the sequence names its own blocks. This is
-// the only place the wire order gains extra blocks. Every other step (the
-// delivery, waits) and every non-configured order (loadSeq nil) is byte-identical
-// to before: the non-expanded path keeps the exact "<vendorOrderID>-b<offset+i+1>"
-// id it always had, so unchanged orders serialize identically.
-//
-// EACH BLOCK CARRIES ITS ACTION, Core's own label for what it does (OrderBlock.
-// Action): the step's action, or for an expanded load leg pickup on the block at
-// the sequence's LiftAt and blank on the others. It is what the create and the
-// append record in orders.block_actions, and what the block subscriber reads
-// when the block finishes; the adapter never sends it. A name never changes it.
+// the block numbering so post-wait blocks do not collide with pre-wait ids
+// already submitted. names[i] is the binTask steps[i]'s block sends, and ""
+// (or a nil names) the action's default (seerrds.BinTaskForAction;
+// TestStepsToBlocks_NamesNilIsToday). loadSeq, when non-nil, emits the load
+// leg (the first pickup, loadLegAt) as one same-location block per named
+// binTask, the one place a wire order gains blocks; every other step keeps its
+// "<vendorOrderID>-b<offset+i+1>" id. Each block carries its action
+// (OrderBlock.Action), recorded in orders.block_actions and read when the
+// block finishes; the adapter does not send it.
 func stepsToBlocks(vendorOrderID string, steps []resolvedStep, names []string, blockOffset int, loadSeq *payloads.LoadSequence) []fleet.OrderBlock {
 	var blocks []fleet.OrderBlock
 	expand := -1
@@ -417,58 +330,23 @@ func blockActions(blocks []fleet.OrderBlock) map[string]string {
 	return out
 }
 
-// widenSupplyPickups is C(ii)'s behavior change: complex SUPPLY pickups see the
-// loader POOL instead of one hard-coded node.
-//
-// The incident shape (Springfield 74379, orders 2429/2431/2433): a supply
-// pickup at an empty pinned home while the ONLY bin of that payload sat one
-// slot over in the same loader's buffer. The allocator's findAvailableForNeed
-// reads exactly one node, so the order terminal-skipped "no bin at any source
-// node", the swap-peer unwound the partner evac, and — because the skip is
-// terminal — autoreorder saw a clear lane and re-fired the pair every ~50s
-// (282 skips in one day at SPR on 2026-07-21). This function is both halves of
-// the fix: the WIDENING (pool hit → rewrite the step to the bin's real node)
-// and, in its caller, the DISPOSITION change (pool dry → hold with a scoped
-// queue reason instead of a terminal skip).
-//
-// Gate, per locked design: pickup ∧ !Empty ∧ !isRemovalPickup.
-//   - Empty pickups keep their existing resolution paths untouched.
-//   - Removal/evac pickups stay NODE-BOUND and payload-agnostic: an evac must
-//     clear whatever sits at the line, never be re-routed to a pool node —
-//     filtering an evac by anything is what wedged SPR ALN_006 (2026-07).
-//     Orders with a blank ProcessNode degrade isRemovalPickup to
-//     "never removal"; the live population with that shape is supply-shaped
-//     (Springfield census 2026-07-21), and for a line-node pickup the finder's
-//     tier 4 resolves the resident bin AT that node — same name, no rewrite —
-//     so the degradation is inert there too. Pinned by the fixture tests.
-//
-// Anchor = step.Group if set, else step.Node — RE-DERIVED per tick from the
-// persisted anchor, so a widened step stays re-derivable after restarts and
-// the pool choice can move as bins move. Synthetic nodes are skipped (NGRP
-// resolution is reResolveComplexStepsFor' job, which runs before this).
-//
-// The Group stamp on a rewrite is what keeps the reservation reconcile sane:
-// matchHeldToNeed keys held reservations by the step's CURRENT node, so the
-// rewrite must persist (the caller's changed-steps machinery) or every tick
-// re-derives from the stale node and thrashes the hold.
-//
-// Returns the (possibly rewritten) steps, whether anything changed — set
-// EXPLICITLY on a Group-only stamp, because the caller's persist trigger keys
-// on the changed flag and a name-equality check alone cannot see a Group write
-// — and the first non-Found SourceResult for a widened need (nil when every
-// widened pickup resolved). The caller owns the disposition of that hold.
+// widenSupplyPickups lets a complex supply pickup see the loader pool, not one
+// node: a pool hit rewrites the step to the bin's real node, and a dry pool is
+// returned for the caller to hold under a scoped cause rather than a terminal
+// skip. It widens a pickup that is not Empty and not a removal (an evac stays
+// node-bound and payload-agnostic: it clears whatever sits at the line). The
+// anchor is the step's Group if set, else its Node, re-derived every pass so a
+// widened step survives restarts; synthetic anchors are skipped. A rewrite
+// stamps Group, and changed is set explicitly for a Group-only stamp, since the
+// caller persists on changed. It returns the first non-Found result of a
+// widened need, nil when all resolved. PIN: TestWidenSupplyPickups_ScopeMatrix
 func (d *Dispatcher) widenSupplyPickups(order *orders.Order, steps []resolvedStep) ([]resolvedStep, bool, *SourceResult) {
 	if d.finder == nil {
 		return steps, false, nil
 	}
-	// Owner-aware guard: a waiting order HOLDS partial reservations across
-	// scanner retries by design (reserveComplexPlan's landmine doc). The
-	// finder is owner-blind — it would reject the order's own held bin as
-	// unavailable and park the order on the exact resource it already holds,
-	// a self-park it could never exit. So needs covered by an own hold are the
-	// reconcile's property and widening must not touch them. If the holds
-	// can't be read, skip widening entirely this tick (the pre-widening
-	// behavior) rather than proceed blind.
+	// A need the order already holds is the reconcile's: the finder is owner-blind
+	// and would park the order on its own bin. If the holds cannot be read, no
+	// widening this pass. PIN: TestWidenSupplyPickups_OwnHoldSkipsFinder
 	rows, rerr := d.db.ListReservationsByOrder(order.ID)
 	if rerr != nil {
 		log.Printf("dispatch: widen order %d: list own reservations: %v (skipping widening this tick)", order.ID, rerr)
@@ -489,35 +367,11 @@ func (d *Dispatcher) widenSupplyPickups(order *orders.Order, steps []resolvedSte
 	for i := range out {
 		step := out[i]
 		if widenStopsAt(step) {
-			// Widening stops at the first OPERATOR wait. Post-wait steps execute
-			// after an Edge release, against a FUTURE world state — the classic
-			// single-order swap's post-wait line pickup removes a bin that
-			// arrives only once THIS order's pre-wait blocks deliver it.
-			// Judging those steps against current pools would park orders
-			// whose conditions resolve mid-flight. The release path owns
-			// them, mirroring the block split the fleet dispatch itself
-			// makes at the wait.
-			//
-			// A LANE WAIT IS NOT SUCH A BOUNDARY, and the distinction is the
-			// whole reason the kind is on the step. What an operator wait
-			// separates is two states of the WORLD: the station reports
-			// something that has not happened yet. A lane wait separates two
-			// states of one LANE, and everything after it works the same pools,
-			// against the same inventory, as everything before it — Core is
-			// merely deciding when the corridor is free.
-			//
-			// Stopping at one would silently un-widen every supply pickup after
-			// the lane, which is the SPR-74379 failure this function exists to
-			// fix (a supply pickup at an empty pinned home while the only bin of
-			// that payload sat one slot over): the order terminal-skips "no bin
-			// at any source node", the swap peer unwinds its partner, and
-			// autoreorder re-fires the pair every ~50s. The splice inserts lane
-			// waits into plans that previously had none, so without this line
-			// the fix would have quietly stopped covering them.
-			//
-			// A VACATE WAIT IS SUCH A BOUNDARY, like a station wait: what comes
-			// after it runs once a named bin has left a named node, a state of the
-			// world that has not happened yet.
+			// Widening stops at the first station or vacate wait (widenStopsAt): what
+			// follows runs against a later state of the world. A lane wait is not such a
+			// boundary, since what follows works the same pools, so a spliced lane wait
+			// does not un-widen the supply pickups behind it.
+			// PIN: TestWidenStopsAtAStationOrVacateWait
 			break
 		}
 		if step.Action != protocol.ActionPickup || step.Empty || isRemovalPickup(step, order.ProcessNode) {
@@ -528,20 +382,10 @@ func (d *Dispatcher) widenSupplyPickups(order *orders.Order, steps []resolvedSte
 			// reservation past the finder.
 			hb.used = true
 
-			// WINDOW 4. This skip is why a complex order could wait forever on a
-			// bin it can no longer reach.
-			//
-			// The skip itself is right and stays: the finder is owner-blind, so
-			// re-resolving a need the order already holds would reject its own bin
-			// and park it on the resource it is holding — a self-park with no exit.
-			// But "I hold it" and "I can still get it" are different questions, and
-			// only the first was being asked. A store buries the held bin: the
-			// burial guard permits it (hard claims only, by ruling — a soft hold is
-			// a plan), nothing on the complex path re-asks reachability, and no dig
-			// is wired to a complex need the way window 2 wired the plain path. The
-			// swap waits on a bin behind a wall.
-			//
-			// So ask the second question, and only when the first says yes.
+			// A held need is skipped, but "I hold it" is not "I can still get it": a store
+			// can bury the held bin, and nothing else on the complex path re-asks. So the
+			// second question is asked here, only when the first says yes.
+			// PIN: TestWindow4_FungibleNeedBuried_SourcesASubstitute
 			buried, err := d.heldNeedUnreachable(hb)
 			if err != nil {
 				d.dbg("widen: order %d could not check reachability of held bin %d (%v) — keeping the hold",
@@ -621,16 +465,11 @@ func anchorFor(step resolvedStep) string {
 }
 
 // heldNeedUnreachable asks whether a bin this order already holds can still be
-// GOT — the second question the own-hold skip never asked.
-//
-// Returns nil when the bin is reachable, or when the hold is not the kind of
-// thing this question applies to (a slot row, a stray whose node could not be
-// resolved, a bin outside any lane). Returns a BuriedError describing the dig
-// that would clear it otherwise.
-//
-// A READ THAT FAILS RETURNS AN ERROR, and the caller keeps the hold. The opposite
-// default would release a live reservation on a database hiccup and send a swap
-// shopping for a bin it already had.
+// got. It returns nil when the bin is reachable, or when the hold is not the
+// kind this applies to (a slot row, a stray whose node could not be resolved,
+// a bin outside any lane), else a BuriedError describing the dig that would
+// clear it. A read that fails returns an error and the caller keeps the hold:
+// the opposite would release a live reservation on a database hiccup.
 func (d *Dispatcher) heldNeedUnreachable(hb *heldReservation) (*BuriedError, error) {
 	if hb.kind == reservations.KindSlot || hb.binID == 0 || hb.nodeID == 0 {
 		return nil, nil
@@ -660,27 +499,15 @@ func (d *Dispatcher) heldNeedUnreachable(hb *heldReservation) (*BuriedError, err
 	return &BuriedError{Bin: bin, Slot: slot, LaneID: lane.ID}, nil
 }
 
-// recalcBuriedNeed is the reserve treated as what it is — a plan.
-//
-// The order holds a bin it can no longer reach. The reservation says otherwise,
-// so the reservation is wrong, and the cheapest correction is usually not a dig:
-// for a fungible need, another bin of the same payload sitting in the open is
-// better than excavating this one. So the hold is RELEASED and the need
-// re-resolved, in that order, because the finder is owner-blind and would
-// otherwise refuse to see anything while this order still holds something.
-//
-// Returns (rewritten, nil) when a substitute was found and the step now points at
-// it. Returns (false, reshuffle result) when there is no substitute — a named
-// bin, or nothing else of the payload — which the caller routes to the same
-// buried-bin planner the plain path uses; the complex parent resumes after the
-// dig and re-resolves, exactly as it does for a burial found at intake.
-// (false, nil) means nothing could be done safely and the hold stands.
-//
-// THE RELEASE IS NOT UNDONE on the dig arm, deliberately. A reservation held
-// across an excavation is a promise about a bin the dig may relocate, which is
-// the stale bookkeeping the steal contract exists to stop. The parent re-resolves
-// when it resumes; if something else takes the bin meanwhile, that is the reserve
-// recalculating, which is what a reserve is for.
+// recalcBuriedNeed treats the reserve as a plan: the order holds a bin it can
+// no longer reach, so the hold is released and the need re-resolved, in that
+// order (the finder is owner-blind), since another reachable bin of the
+// payload beats excavating this one. Returns (true, nil) when a substitute was
+// found and the step points at it; (false, reshuffle result) when there is
+// none, which the caller routes to the buried-bin planner; (false, nil) when
+// nothing could be done safely and the hold stands. The release is not undone
+// on the dig arm: a reservation held across an excavation is a promise about
+// a bin the dig may move. PIN: TestWindow4_NoSubstitute_TriggersTheDig
 func (d *Dispatcher) recalcBuriedNeed(order *orders.Order, hb *heldReservation, buried *BuriedError, anchor string, step *resolvedStep) (rewritten bool, hold *SourceResult) {
 	log.Printf("dispatch: complex order %d holds bin %d at %s, which is now buried — releasing the "+
 		"hold and re-resolving the need (a reserve is a plan, and this one is out of date)",
@@ -694,16 +521,9 @@ func (d *Dispatcher) recalcBuriedNeed(order *orders.Order, hb *heldReservation, 
 		return false, nil
 	}
 
-	// THE ANCHOR MAY BE A GROUP, and here that is the point rather than something
-	// to skip. The widen loop above skips synthetic anchors because NGRP
-	// resolution is reResolveComplexStepsFor' job; this is a different question —
-	// "is there another bin that would do" — and for a need anchored on a
-	// supermarket the answer is the whole group. The finder handles both shapes:
-	// its tier 1 resolves a synthetic NGRP through the group resolver, which
-	// prefers ACCESSIBLE bins and only reports a burial when every candidate is
-	// walled; a concrete anchor takes the node-local tier. NodeLocal keeps the
-	// plant-wide scan unreachable either way — a swap shops its own supermarket,
-	// not the whole plant.
+	// The anchor may be a group: "is there another bin that would do" is answered
+	// by the whole supermarket (the group resolver prefers accessible bins), and
+	// NodeLocal keeps the plant-wide scan unreachable: a swap shops its own pool.
 	if anchor != "" {
 		res := d.finder.FindSourceForNeed(SourceNeed{
 			SourceNode:   anchor,
@@ -715,12 +535,8 @@ func (d *Dispatcher) recalcBuriedNeed(order *orders.Order, hb *heldReservation, 
 		})
 		switch MapFinderOutcome(res) {
 		case OutcomeFound:
-			// A substitute only counts if it is a DIFFERENT bin and actually
-			// reachable — re-resolving to the same buried bin, or to another one
-			// behind the same wall, is the recalculation congratulating itself. The
-			// group resolver already prefers accessible bins; the check also covers
-			// the node-local tier, whose post-find reachability arm is empty-intent
-			// only.
+			// A substitute counts only if it is a different bin and reachable: the
+			// node-local tier's post-find reachability arm is empty-intent only.
 			if res.Bin != nil && res.Node != nil && res.Bin.ID != hb.binID {
 				if reachable, rerr := d.db.IsSlotAccessible(res.Node.ID); rerr == nil && reachable {
 					log.Printf("dispatch: complex order %d re-resolved its buried need to bin %d at %s "+
@@ -748,27 +564,13 @@ func (d *Dispatcher) recalcBuriedNeed(order *orders.Order, hb *heldReservation, 
 
 // asIntent is a not-yet-sent plan with every choice made from a group put back
 // to the group it was made from, so this pass makes it again
-// (reResolveComplexStepsFor's group arm, the one spelling).
-//
-// ACQUIRING IS WHERE A CHOICE IS MADE, not an earlier pass. A queued order holds
-// nothing, but its plan kept the slot an earlier pass chose, and acquiring only
-// re-checked that slot: order 229 (packed after 71effbef) chose LSD_002 from
-// SYN_STAMP, another order's dig leg took the bin there 19 ms later, and 229
-// missed the same slot 3,650 times while the group had other bins. Replay
-// re-resolves only a step still NAMING its group, and the supply widen skips a
-// synthetic anchor, so nothing ever chose again.
-//
-// Kept as chosen:
-//   - a step the Edge named (no Group): the named-bin rule;
-//   - a step the vacated-slot rule stamped (Vacate): its own arm re-asks it, and
-//     reverting it would loop the market case (finalDropGate's case 1);
-//   - a step whose Group is a concrete pool anchor: the supply widen re-derives
-//     it from that anchor every pass already, and the resolver keeps a concrete
-//     node as it is, so putting it back changes nothing;
-//   - a pickup at a node where the order soft-holds a bin (asIntentKeeping's
-//     held set): the hold IS the choice, nobody can have taken that bin, and the
-//     finders exclude reserved bins owner-blind, so re-choosing it cannot see the
-//     order's own bin and either shops a second one or finds none.
+// (reResolveComplexStepsFor's group arm): acquiring is where a choice is made,
+// or a slot an earlier pass chose is re-checked forever after another order
+// takes its bin. Kept as chosen: a step the Edge named (no Group); a step the
+// vacated-slot rule stamped (its own arm re-asks it); a step whose Group is a
+// concrete pool anchor (the supply widen re-derives it); and a pickup at a
+// node where the order soft-holds a bin (asIntentKeeping: the hold is the
+// choice, and the owner-blind finders cannot see it).
 func asIntent(steps []resolvedStep) []resolvedStep {
 	return asIntentKeeping(steps, nil)
 }

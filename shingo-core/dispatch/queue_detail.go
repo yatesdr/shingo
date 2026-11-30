@@ -5,64 +5,15 @@ import (
 	"shingocore/store/orders"
 )
 
-// queue_detail.go — THE ONE BODY THAT WRITES A WAIT.
-//
-// ── WHY THIS IS ONE FUNCTION AND NOT THREE ────────────────────────────────
-//
-// There were three: Dispatcher.setQueueReason, PlanningService.setQueueReason,
-// and fulfillment Scanner.setQueueReason. Byte-for-byte the same decision —
-// format the sentence, short-circuit when nothing changed, write all three
-// columns together, mirror them back onto the in-memory order — differing only
-// in which store handle and which log sink they closed over, and in whether they
-// bothered to return the edge.
-//
-// THE SHORT-CIRCUIT IS THE REASON THIS MATTERS, not tidiness. SetOrderQueueDetail
-// bumps updated_at, and updated_at is what every age instrument on the board
-// reads. A park that rewrites the same sentence every scanner tick keeps its own
-// row looking one tick old forever, so a wait that has lasted an hour reads as
-// fresh. The three copies all had the guard; a fourth spelling written by
-// somebody in a hurry would not, and it would be invisible — the sentence on the
-// board would be right, and only the AGE would be a lie.
-//
-// It is also an event-loop guard: re-touching the row can re-trigger the very
-// scanner tick that just parked the order.
-//
-// ── WHAT MUST SURVIVE ANY EDIT HERE ───────────────────────────────────────
-//
-//   - THE BOOL. It reports whether this call actually wrote a NEW wait, which is
-//     a fact only this function holds. parkOnClaimedBlocker fires the
-//     stopped-blocker alarm on the EDGE of a wait rather than on every pass that
-//     re-asserts it (acceptance_dig.go), and the short-circuit below IS that
-//     edge. A false means either "the row already said this" or "the write
-//     failed"; neither is a new wait, and both are already logged or harmless.
-//   - THE LOG SINK. The scanner writes to the plant log through an injected
-//     logFn (a struct field, not a parameter — see Scanner.setQueueReason), and
-//     the dispatch side writes through the standard logger. Hardcoding either
-//     would silence the other.
-//   - THE POINTER WRITE-BACK. Callers keep using the order struct after parking,
-//     and the transition that queues it takes its history row's code off that
-//     struct (lifecycle.go historyReason). A write that lands in the database but
-//     not on the struct produces a `queued` history row born blank, which is the
-//     only durable record of what a wait was for.
-//
-// ── THE CAUSE IS PART OF THE IDENTITY, NOT A DECORATION ───────────────────
-//
-// The comparison includes the cause. Two causes can share one code and render
-// one sentence — the two blocker refusals do — so comparing without it leaves
-// the stale cause on the row forever: a buried demand moving from "nowhere to
-// put the blocker" to "a robot is in the lane" keeps one code and one sentence,
-// and without the cause in this comparison the second tag never lands. Telling
-// the station is a different question with a different answer (orders.WaitTold): the
-// wire carries no cause.
-//
-// ── ONE SITE STILL WRITES THE COLUMNS DIRECTLY, AND IT IS CORRECT ─────────
-//
-// lifecycle.go's ResumeCompound CLEARS all three columns, and clearing is not a
-// wait — there is no code and no params, so there is no sentence to format. It
-// is not another spelling of this decision; it is a different decision. Complex
-// intake and the pair park used to write directly too, which left the order's
-// struct (complex intake) or the station (the pair park's partner) behind the
-// row; both write through here now.
+// WriteQueueDetail and writeQueueWait are where a wait is written; every park
+// should go through them. The other caller of SetOrderQueueDetail is
+// LifecycleService.ResumeCompound, which clears the three columns: no code, no
+// sentence, so a different decision. A write that repeats the row's wait,
+// cause included (two causes can share a code and a sentence), is skipped:
+// SetOrderQueueDetail bumps updated_at, which every age on the board reads, so
+// a wait re-asserted each pass would read one pass old forever, and the touch
+// can re-trigger the scan that parked it.
+// PIN: TestBuriedReplay_AnIdlePassWritesNothingAndTellsNobody
 
 // QueueDetailStore is the single store method the door needs. Narrow on purpose:
 // the fulfillment Scanner holds an interface, not the concrete *store.DB, and a
@@ -81,26 +32,16 @@ func WaitOf(o *orders.Order) QueueWait {
 	return QueueWait{Code: o.QueueCode, Cause: o.QueueCause, Reason: o.QueueReason}
 }
 
-// WriteQueueDetail formats the operator sentence from code+params and writes
-// sentence+code+cause together, returning whether it wrote a NEW wait.
-//
-// Best-effort by design: a failed write is logged and swallowed. Queue detail is
-// advisory HMI/queue metadata and never a correctness gate, and failing a park
-// because its explanation could not be stored would trade a described wait for
-// an undescribed stall.
-//
-// who names the subsystem in the log line, so a failure is still attributable
-// after the three copies became one.
-//
-// A CHANGED WAIT IS TOLD TO THE STATION, ONCE, BY THE WRITE: the store queues
-// the order.update in the write's own transaction when the write is one
-// orders.WaitTells tells (a changed wait, WaitTold, on a waiting order that is
-// not a leg). A `pending` order's first cause is told by the park that follows
-// it, whose status write carries it. A wait that changed later used to stay in
-// Core: a refill that waited for material and then for its slot went on reading
-// "waiting for material" at the station. Writes that repeat the row write
-// nothing, so a wait re-asserted on every scanner pass costs no statement and
-// no message.
+// WriteQueueDetail formats the operator sentence from code and params and
+// writes sentence, code and cause together, reporting whether it wrote a new
+// wait: parkOnClaimedBlocker files its stopped-blocker alarm on that edge, not
+// on every pass. A failed write is logged under who and returns false: queue
+// detail describes a wait and gates nothing, and failing a park over it would
+// trade a described wait for an undescribed stall. A changed wait is told to
+// the station by the store in the write's own transaction when orders.WaitTells
+// says so (a changed wait on a waiting order that is not a leg); a pending
+// order's first cause is told by the park that follows it.
+// PIN: TestPairRule_APartnerWhoseWaitChangesIsToldOnce
 func WriteQueueDetail(db QueueDetailStore, logf func(string, ...any), who string,
 	order *orders.Order, code protocol.QueueCode, cause QueueCause, params QueueParams) bool {
 	return writeQueueWait(db, logf, who, order,
@@ -109,6 +50,10 @@ func WriteQueueDetail(db QueueDetailStore, logf func(string, ...any), who string
 
 // writeQueueWait is WriteQueueDetail for a sentence that is already formatted:
 // the pair park copies the blocked leg's wait onto its partner as it stands.
+// It writes the wait back onto order: callers keep using the struct, and the
+// transition that queues it takes its history row's code from it
+// (LifecycleService.historyReason). logf is the caller's sink, the scanner's
+// injected log or the standard logger.
 func writeQueueWait(db QueueDetailStore, logf func(string, ...any), who string,
 	order *orders.Order, next QueueWait) bool {
 	prev := WaitOf(order)

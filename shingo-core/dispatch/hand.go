@@ -13,70 +13,26 @@ import (
 	"shingocore/store/reservations"
 )
 
-// hand.go — acquiring is one act, in one transaction.
-//
-// ── WHY ───────────────────────────────────────────────────────────────────
-//
-// An order that is about to go to the fleet takes everything it will hold hard:
-// its destination slot, its bins, its lane mouths, the occupancy of the lanes it
-// enters first, and the `dispatched` status. Until this file those were taken in
-// separate transactions — the slot, then the bin, then (on the complex path) the
-// lanes last — and a refusal in a later step left the earlier ones held. The
-// order then waited, holding hard what it had not been able to use, which is
-// exactly what a wait must not do (v4 §2.6: a wait keeps SOFT reservations only).
-// Two live instances were pinned at the base: a slot kept after its bin's
-// confirm failed, and bins kept after the complex lane admit refused.
-//
-// Now the whole hand commits or none of it does. A refusal anywhere rolls back
-// the hard holds taken before it; the order keeps its soft reservations — they
-// were taken before the hand, outside its transaction — and parks under the
-// failing leg's cause. The fleet call comes after the commit.
-//
-// ── THE ORDER ─────────────────────────────────────────────────────────────
-//
-// The lanes' advisory locks (sorted by id), then the status CAS, then slots,
-// then bins, then the lane mouths, then occupancy. The advisory locks come first
-// so that every transaction that takes a lane's lock and an order's row takes
-// them in that order: HandOffLaneToPicker locks the lane and then, in its INSERT,
-// the picker's row. A hand that took the row first and the lane second could
-// meet a handoff on the same lane and order, and Postgres would abort one side
-// (40P01). The locks are transaction-scoped, so they are held until the hand
-// commits: the lane is decided together with everything else. Slots before bins
-// is the order both old paths used, and keeping it keeps a slot-versus-bin claim
-// cycle from forming between two hands.
-//
-// THE OWNER'S ROW IS THE FIRST ROW LOCK. Advisory locks are not row locks. The
-// status CAS is the hand's first statement that takes a row lock (acquireHand),
-// and it takes this order's row for update, refusing an order that has ended
-// (ConcurrentTransition: the caller yields). A terminalize running at the same
-// moment waits for the hand, or the hand for it: the lock-order rule in
-// reservations.OwnerLiveSQL's comment, with the hand as one more transaction in
-// its list. A terminalize takes no lane lock, so a hand waiting on a lane holds
-// nothing it wants. The owner tests the later statements carry (the slot and bin
-// claims, the mouth and occupancy writers) read a row this transaction already
-// holds.
-//
-// AN ENDED ORDER OR A GONE NAMED BIN IS NOT A WAIT. A leg refused with
-// reservations.ErrOwnerEnded or ErrNotTheNamedBin comes back as that error, not
-// as a HandRefusal: nothing is held, and the caller stops (the order ended) or
-// skips the move (its bin has left), rather than parking an order that will
-// never be served.
-//
-// ── WHAT IS NOT HERE ──────────────────────────────────────────────────────
-//
-// The decisions. Which slot, which bins, which lanes, and whether the lanes
-// admit the order at all (the read-only admission verdict, with the dig it may
-// propose) are all settled before a hand is built. A hand only makes them hard.
+// Acquiring is one act in one transaction: an order about to go to the fleet
+// takes everything it will hold hard (its destination slot, its bins, its lane
+// mouths, the occupancy of the lanes it enters first, and its ask) together, or
+// none of it, so a refusal never leaves an order waiting on hard holds; it
+// keeps its soft reservations, taken before the hand, and parks under the
+// failing leg's cause (PIN: TestConfirmPartialFailureConverges). An ended order
+// or a gone named bin is not a wait: reservations.ErrOwnerEnded or
+// ErrNotTheNamedBin comes back as itself and the caller stops or skips. The
+// decisions (which slot, bins and lanes, and the admission verdict) are
+// settled before a hand is built; a hand only makes them hard.
 
 // Hand is what one order takes hard at dispatch.
 type Hand struct {
 	Slots []HandSlot
 	Bins  []HandBin
 	Lanes []laneHold
-	// DropGroup is a plain group drop's group (plainGroupDrop): its slot is not
-	// in Slots — it stays paper until the release takes it (C2c rulings 2 and 3)
-	// — and the plan's drop is stamped with the group, so the release asks the
-	// group (RULINGS-C2c-run-through §3.2). "" for every other order.
+	// DropGroup is a plain group drop's group (plainGroupDrop): its slot is not in
+	// Slots, it stays paper until the release takes it, and the plan's drop is
+	// stamped with the group so the release asks the group. "" for every other
+	// order.
 	DropGroup string
 	// AfterCommit runs once the hand has committed — audit lines that must not
 	// claim a hold the rollback took back.
@@ -245,19 +201,16 @@ type handTake struct {
 	ask      string
 }
 
-// acquireHands takes several orders' hands in ONE transaction, in the order
+// acquireHands takes several orders' hands in one transaction, in the order
 // given, and returns -1 and nil, or the index of the take that refused and its
-// error (acquireHand's returns, for that order). A pair is one job: its legs are
-// held together or not at all (C2b A.2; the owner's model, "release both or
-// neither"; v4 §2.6). Every lane any take holds is locked first, sorted, before
-// any order row, so the lock order is the solo hand's.
-//
-// TWO ORDER ROWS IN ONE TRANSACTION, and the deadlock rule still holds. Each
-// take's CAS locks its own row; its later statements test only that row
-// (OwnerLiveSQL). Nothing else takes both legs' rows: a terminalize takes one
-// order's row and that order's own rows, and the partner cascade
-// (HandleSwapPeerTerminal) runs after the terminalize commits, in a
-// transaction of its own.
+// error (acquireHand's returns, for that order): a pair's legs are held
+// together or not at all. The lock order: every lane any take holds is
+// advisory-locked first, sorted by id, before any order row, as
+// HandOffLaneToPicker takes a lane before the picker's row; then each take's
+// ask CAS (its first row lock), slots before bins (docs/reservations.md,
+// "Slots before bins"), lane mouths, occupancy. Each take's later statements
+// test only its own row (OwnerLiveSQL), and the partner cascade runs after a
+// terminalize commits. PIN: TestHandMeetsHandOff_NeitherSideAborts
 func (d *Dispatcher) acquireHands(takes []handTake) (int, error) {
 	tx, err := d.db.Begin()
 	if err != nil {
@@ -265,9 +218,8 @@ func (d *Dispatcher) acquireHands(takes []handTake) (int, error) {
 	}
 	defer tx.Rollback() // no-op once committed
 
-	// THE LANES' ADVISORY LOCKS GO BEFORE ANY ORDER ROW (the header's order).
-	// They are the same statements the lane step took; only their place moved,
-	// and the lane step below does not take them again.
+	// The lanes' advisory locks go before any order row (acquireHands' lock
+	// order); the lane step below does not take them again.
 	var laneIDs []int64
 	lockFor := -1
 	for i, t := range takes {
@@ -317,15 +269,11 @@ func (d *Dispatcher) takeHandTx(tx *sql.Tx, t handTake) (func(), error) {
 	if !protocol.IsValidTransition(order.Status, StatusDispatched) {
 		return nil, &StatusWriteFailed{OrderID: order.ID, Err: IllegalTransition{From: order.Status, To: StatusDispatched}}
 	}
-	// THE ASK'S COMPARE-AND-SWAP IS THE FIRST ROW LOCK: the detector (SYNTH
-	// §2.4). Two dispatchers can reach one order: a hand door queues it, and a
-	// scanner pass takes it through the held-bin arm before the door's own hand.
-	// When the CAS came last, the loser was stopped earlier, at the bin leg,
-	// because the winner already held the bin, and a bin refusal reads as "wait
-	// for material": the door released the winner's reservation and the scanner
-	// parked a dispatched order. First, the loser gets ConcurrentTransition and
-	// yields. It writes no status, history, version or tell: the order rests where
-	// it rested until the fleet answers.
+	// The ask's compare-and-swap is the first row lock, so of two dispatchers
+	// reaching one order (a hand door, and a scanner pass's held-bin arm) the
+	// loser gets ConcurrentTransition and yields, writing nothing, rather than
+	// meeting the winner's bin claim and parking a dispatched order.
+	// PIN: TestCreateWindow_StaleMovesAndARivalHandLose
 	asked, err := d.db.TakeOrderAskTx(tx, order.ID, order.Status, t.ask)
 	if err != nil {
 		return nil, &StatusWriteFailed{OrderID: order.ID, Err: fmt.Errorf("open the ask %s: %w", t.ask, err)}
@@ -395,9 +343,10 @@ func (d *Dispatcher) takeHandTx(tx *sql.Tx, t handTake) (func(), error) {
 	return func() { order.AskedVendorOrderID = t.ask }, nil
 }
 
-// StatusWriteFailed is a hand whose `→ dispatched` write failed for a reason
-// that is not a lost CAS (a database error). Nothing was taken and the fleet was
-// never asked: it is not a fleet refusal, and a caller that took anything before
+// StatusWriteFailed is a hand whose ask could not be opened for a reason that
+// is not a lost CAS (no vendor order id, a status that may not go to
+// dispatched, a database error). Nothing was taken and the fleet was never
+// asked: it is not a fleet refusal, and a caller that took anything before
 // the hand (a dig leg's lane occupancy) releases it — the rule is "release on
 // every failure except a lost CAS" (commitToFleet).
 type StatusWriteFailed struct {

@@ -23,13 +23,9 @@ import (
 	"shingocore/store/reservations"
 )
 
-// clear_home.go — A DEDICATED LOADER HOME'S CLEAR, AUTHORED BY CORE.
-//
-// The station declares the carrier on a home H empty (E) and asks for a buffer
-// partial P of the home's part to come home from its spot S. The clear is a
-// COMPOUND PARENT (the job's row: the fence key, the exemption key, the re-run
-// anchor) with PLAIN-MOVE CHILDREN, the dig's shape (compound.go). A child is
-// never a multi-lift order (STOP 1, 2026-10-18): one pickup, one drop.
+// A dedicated loader home's clear, authored by Core: the station declares the
+// carrier E on home H empty and asks for a buffer partial P of the home's part
+// from its spot S; a compound parent with plain-move children, the dig's shape:
 //
 //	the partial's move   P S→H, sequence 2, born at confirm. Its drop carries
 //	                     the vacate stamp (E, H). On the demand and spot arms
@@ -61,15 +57,8 @@ import (
 //	        other's drop is already appended. "" from choose only when the
 //	        trade cannot be born (clearTradeRefusal); the caller ends the job.
 //
-// WHAT FENCES H AND X. No reservation: a child naming its bin counts inbound to
-// its delivery node from birth (orders.InFlightForDropoffSQL's dig-leg arm),
-// which the plain capacity gate and the loader-window gate read
-// (TestClearFence_ChildDropCountsInboundFromBirth).
-//
-// WHAT IS NOT A DIG ABOUT IT. The parent holds no lane, and a lost leg never
-// sends it back to `pending` (the dig's Restart would put the job in the
-// scanner's population): clearChapterEnd and clearLegFailed decide instead.
-// SweepStalledChapters reads a vacate-held child as a wait (chapter_floor.go).
+// A child naming its bin counts inbound to its drop from birth, fencing H and
+// X (TestClearFence_ChildDropCountsInboundFromBirth); the parent holds no lane.
 
 // IsClearParent reports whether an order is a home clear's parent.
 func IsClearParent(o *orders.Order) bool {
@@ -519,19 +508,13 @@ func (d *Dispatcher) ClearTradeRefusal(home, spot *nodes.Node, e, p *bins.Bin) (
 }
 
 // issueClearTrade issues the trade in one transaction under the parent found
-// live (store.OpenCompoundTx): the empty's move E H→S (a leg at sequence 1,
-// plan [pickup H, wait(vacate), drop S] stamped on the partial), holding E from
-// its issue as the station's act, and the partial's move re-planned in place to
-// [pickup S, wait(vacate), drop H] (its stamp on E kept, with the time it was
-// written at confirm), the two naming each other (sibling_order_uuid: the
-// pair, minted by Core, both uuids Core's). The swap's death rule reads that
-// link (HandleSwapPeerTerminal). Neither stamp names a partner order: a
-// partner stamp is what the slot claim and the release fence read, and these
-// drops are declared by the clear, never granted.
-//
-// The partial's move is only re-planned while the fleet does not have it
-// (BindTradeLegTx's guard). Its row is not pushed again: the projection
-// carries neither its plan nor its sibling.
+// live (store.OpenCompoundTx): the empty's move E H→S, plan [pickup H,
+// wait(vacate), drop S] stamped on the partial, holding E from its issue, and
+// the partial's move re-planned in place to [pickup S, wait(vacate), drop H],
+// the two naming each other (sibling_order_uuid), which the swap's death rule
+// reads. Neither stamp names a partner order: these drops are declared by the
+// clear, not granted. The partial's move is re-planned only while the fleet
+// does not have it (BindTradeLegTx's guard).
 func (d *Dispatcher) issueClearTrade(f ClearFacts) error {
 	l1 := f.Partial
 	st := clearStamp(l1)
@@ -675,18 +658,14 @@ func (d *Dispatcher) RerunClears() int {
 	return d.RerunClearsFor(stranded)
 }
 
-// RerunClearsFor is the clear's re-run, keyed on STATE: for each held partial
+// RerunClearsFor is the clear's re-run, keyed on state: for each held partial
 // move (ids from the vacate re-drive's one read) whose clear's empty stands on
-// the home held by no live order — its pull was cancelled, or demoted and its
-// hold reaped; the spot move failed before its lift — it reuses the live
-// partial's move and never re-zeroes: it writes CauseVacateLifterGone on that
-// move, then runs choose again under the scanner's Door — demand, spot, else
-// the job ends with the home keeping the zero. A clear whose empty's move is
-// live holds the empty, so it is not stranded. Must not run on an event-bus
-// goroutine (the Door).
-//
-// Statements: per id one order read and one BinStandsUnheld; the state is asked again inside
-// the Door before anything is written. No id, no statement.
+// the home held by no live order (its pull cancelled, or demoted and reaped;
+// the spot move failed before its lift), it writes CauseVacateLifterGone on
+// that move and runs choose again under the scanner's Door: demand, spot, else
+// the job ends with the home keeping the zero. Must not run on an event-bus
+// goroutine. Statements: per id one order read and one BinStandsUnheld, asked
+// again inside the Door before anything is written.
 func (d *Dispatcher) RerunClearsFor(partials []int64) int {
 	ran := 0
 	for _, id := range partials {

@@ -14,63 +14,17 @@ import (
 	"shingocore/store/orders"
 )
 
-// vacate_hold.go — CORE HOLDS A RELEASE UNTIL A NAMED BIN HAS LEFT A NAMED NODE.
-//
-// ── WHAT IT REPLACES ────────────────────────────────────────────────────────
-//
-// A grant (b) drop (plan/vacated.go) is admitted on a promise: the partner's
-// lift empties the node before this leg drops there. The fleet does not keep
-// that promise — a release appends the segment whatever the partner has done —
-// so a fence used to refuse the station's release while the bin still stood
-// (arm Z), and refuse the partner too while this leg was held (arm Y). The
-// station got invalid_state and a sentence, and someone had to press again
-// once the robot had lifted. Core computed the fact and threw it away.
-//
-// ── WHAT IT DOES NOW ────────────────────────────────────────────────────────
-//
-// The station's release is TAKEN: its manifest sync is written, and the drop's
-// stamp is marked held (Vacate.HeldAt). From then the wait is Core's
-// (coreOwnsWait), the station is told kind "vacate", and Core appends the same
-// segment through appendSegmentAndAdvance — ClaimAppend's CAS, so a second
-// releaser appends nothing — once the bin is lifted off the node:
+// Core holds a station release until a named bin has left a named node. A
+// vacated-slot drop (plan/vacated.go) is admitted on a promise the fleet does
+// not keep, so the release is taken: its manifest sync written, the drop's
+// stamp held (Vacate.HeldAt), the wait Core's (coreOwnsWait, told as kind
+// "vacate"); Core appends the segment (appendSegmentAndAdvance, ClaimAppend's
+// CAS) once the bin is lifted off, read from the lift itself (bins.LeftSince):
 //
 //	bins.last_lift_at > stamp.stamped_at  AND  bins.node_id <> the stamp's node
 //
-// read from the lift itself (bins.LeftSince), never from the bin's recorded
-// node alone. A ghost eviction moves a bin to _TRANSIT without a lift and so
-// never releases; a lift that returns the bin to the node does not either.
-//
-// Y is stamped exactly where it used to refuse (ruled 2026-10-18): this leg's
-// sibling is staged with a grant in its pending segment, and this leg drops on
-// a node holding a bin that sibling has claimed. The sibling stamp has its own
-// kind and is written here, at release — the pair is with the fleet by then —
-// so no slot claim ever credits it (plan.PartnerStamp).
-//
-// A home clear's partial move (clear_home.go) waits on the same fact BEFORE
-// any robot is sent on the demand and spot arms: its drop carries the stamp,
-// the compound advance holds it (clearDropHeld), and RedriveVacateWaits
-// advances its parent on the lift. When the lift will not come — the carrier
-// stands on the home held by nobody — the clear's re-run (RerunClears) chooses
-// again. On the trade both moves wait AFTER their lifts, at a stored vacate
-// wait: each robot lifts and stands under its bin, and the lift of the other
-// bin appends its drop here (redriveVacateOrder; the lifting order's own row
-// is asked too, RedriveVacateOnLift).
-//
-// ── WHAT ENDS A HOLD ────────────────────────────────────────────────────────
-//
-//   - the lift: EventBinEnteredTransit re-drives the holds that name the bin
-//     (RedriveVacateOnLift), and the 60 s floor (SweepLaneWaiters) re-reads all
-//     of them, so a missed event costs a minute, not a robot;
-//   - the lifter's MOOT end (skipped, as the death rule reads moot): it
-//     releases the hold (ruled 2026-10-18).
-//     The order that was to lift the bin found nothing to lift; the hold's own
-//     condition can no longer come true, and the swap's death rule leaves this
-//     leg alive by design (HandleSwapPeerTerminal);
-//   - the lifter's cancel or failure does NOT release: the death rule cancels
-//     this leg (HandleSwapPeerTerminal). Until it does, or for a lifter whose
-//     end the death rule does not cover, the row says CauseVacateLifterGone;
-//   - the Core hard release, and this order's own end.
-// Nothing above is a timer, and nothing else ends a held leg on one.
+// A ghost eviction to _TRANSIT is no lift and a lift back onto the node is no
+// leave. PIN: TestVacate_GhostEvictionDoesNotRelease
 
 // heldDrop is one drop a release must keep: its index in the plan and the
 // stamp as it will be persisted.
@@ -108,10 +62,10 @@ func segmentStart(steps []resolvedStep, waitIndex int) int {
 }
 
 // vacateHoldsAtRelease is what a station release of order must keep: the
-// fence stamps in the segment it would append whose bin has not yet left
-// (arm Z's condition), else the sibling stamps arm Y's condition calls for.
-// The segment is read as it will be sent (after patchRedirectSegments): a
-// stamp on a drop the redirect re-pointed does not count.
+// fence stamps in the segment it would append whose bin has not yet left, else
+// the sibling stamps siblingHolds calls for. The segment is read as it will be
+// sent (after patchRedirectSegments): a stamp on a drop the redirect
+// re-pointed does not count.
 func (d *Dispatcher) vacateHoldsAtRelease(order *orders.Order, steps []resolvedStep) []heldDrop {
 	start := segmentStart(steps, order.WaitIndex)
 	stored, moreWaits, _ := splitSegment(steps, order.WaitIndex)
@@ -154,9 +108,11 @@ func (d *Dispatcher) vacateHoldsAtRelease(order *orders.Order, steps []resolvedS
 	return d.siblingHolds(order, steps, seg, stored, start)
 }
 
-// siblingHolds is arm Y's condition, stamped instead of refused: this leg's
-// sibling is staged with a grant in its pending segment, and this leg drops on
-// a node holding a bin that sibling has claimed. One stamp per such drop.
+// siblingHolds stamps a sibling's hold instead of refusing the release: this
+// leg's sibling is staged with a grant in its pending segment, and this leg
+// drops on a node holding a bin that sibling has claimed. One stamp per such
+// drop, of its own kind and written at release (the pair is with the fleet by
+// then), so no slot claim credits it (plan.PartnerStamp).
 func (d *Dispatcher) siblingHolds(order *orders.Order, steps, seg, stored []resolvedStep, start int) []heldDrop {
 	if order.SiblingOrderUUID == "" {
 		return nil
@@ -185,7 +141,7 @@ func (d *Dispatcher) siblingHolds(order *orders.Order, steps, seg, stored []reso
 			continue
 		}
 		if plan.FenceStamp(steps[start+k]) != nil {
-			continue // already stamped: arm Z's, read above
+			continue // already stamped: a fence stamp, read above
 		}
 		n, err := d.db.GetNodeByDotName(s.Node)
 		if err != nil || n == nil {
@@ -216,12 +172,10 @@ func (d *Dispatcher) holdRelease(env *protocol.Envelope, order *orders.Order, p 
 	if err := d.syncManifestForRelease(env, order, p); err != nil {
 		return
 	}
-	// The count is final now, as on a release that goes at once: the carrier
-	// the segment lifts off the line goes where it goes by what it holds
-	// (place_by_contents.go), and the held segment appends from the re-pointed
-	// plan. A re-point plans the rest of the route again (repoint), which can
-	// add or take away waits after the released one, so the holds are read
-	// again from the new plan rather than carried over by index.
+	// The count is final now: the carrier the segment lifts goes where it goes
+	// by what it holds (place_by_contents.go). A re-point plans the rest of the
+	// route again (repoint), which can add or take away waits after the released
+	// one, so the holds are read again from the new plan, not carried by index.
 	if d.placeByContentsAtRelease(order, steps, order.WaitIndex) {
 		if again, ok := decodeSteps(order.StepsJSON); ok {
 			steps = again
@@ -329,10 +283,13 @@ func vacateStampsAt(steps []resolvedStep, waitIndex int, storedVacate bool) []pl
 }
 
 // RedriveVacateWaits is PopVacateHeld's re-driver: it re-asks every vacate hold
-// and lets go the ones whose fact now holds. binID narrows the pass to the
-// holds that name that bin, and 0 asks all of them: the order-terminal events
-// (a lifter's moot end releases; its cancel or failure is recorded) and the
-// floor. Returns the orders it released.
+// and lets go the ones whose fact now holds; binID narrows the pass to the
+// holds that name that bin, and 0 asks all of them. Returns the orders it
+// released. A hold ends on the lift (RedriveVacateOnLift, and the 60 s floor
+// sweepVacateWaiters), on the lifter's moot end (endedMoot), on the Core hard
+// release, or on this order's own end; the lifter's cancel or failure does not
+// release it (the death rule cancels this leg, HandleSwapPeerTerminal), and no
+// timer does. PIN: TestVacate_CancelledPartnerDoesNotRelease
 func (d *Dispatcher) RedriveVacateWaits(binID int64) []int64 {
 	released, _ := d.redriveVacate(binID, 0)
 	return released

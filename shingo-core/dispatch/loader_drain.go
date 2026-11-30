@@ -9,58 +9,25 @@ import (
 	"shingocore/store/nodes"
 )
 
-// loader_drain.go — an unloader drains the part-less carts its boxes name out
-// of its inbound source (W14; owner, 2026-10-22: "allow the unloader to click if
-// it wants that option to auto drain for the different states").
-//
-// An unloader pulls fulls of the parts it serves (ReplenishLoader, the side
-// cycle's U1) and partials only with Accept partials; it never pulled a carrier
-// with no part. So a press whose outbound is a plain group, not the unloader,
-// stranded SEND BACK's leftover-tote cart there. With a box ticked
-// (loaders.DrainStates), Core moves each cart of that state that lands in the
-// unloader's inbound source into a free window, where the crew strips and
-// re-sorts it: the card walks it as an empty (engine/unloader_lines.go).
-//
-// THE DECISION IS UNDER THE LOADER'S OWN LOCK (loaderLock,
-// lockorder.LoaderBudget), the one ReplenishLoader holds: no second lock, no
-// new rank. So a drain and a full ask at one unloader are decided one at a
-// time, and whichever asks first takes a free window. NO PREFERENCE between a
-// full and a drained cart (owner, round 4 Q1: "why would anything have
-// preference over the other? I don't think it matters either way"), and no read
-// is made to choose one. A full ask that finds every window taken waits for the
-// next, as it does when the windows are full (TestDrain_AndAFullAskNeverShareAWindow).
-//
-// EACH MOVE NAMES ITS BIN, so it goes straight to dispatch and never reaches an
-// empty finder, and the empties-to-kanban door (W9) never re-points it: it
-// lifts off no line position.
+// An unloader's drain moves the part-less carts its boxes name
+// (loaders.DrainStates) out of its inbound source into its free windows,
+// where the crew strips and re-sorts them; the card walks such a cart as an
+// empty (engine/unloader_lines.go). An unloader pulls only fulls of its parts
+// (ReplenishLoader) and partials with Accept partials, so without a drain a
+// press whose outbound is a plain group strands SEND BACK's leftover-tote cart
+// there. Each move names its bin, so it goes straight to dispatch, never
+// reaches an empty finder, and lifts off no line position.
 
 // DrainLoader moves carts of the states an unloader ticked from its inbound
 // source into its free windows, one move per free window, and returns how many
-// it made. A loader that drains nothing reads its own row and stops.
-//
-// THE WINDOWS are the loader's delivery targets for a part-less carrier
-// (loaders.DeliveryTargets with no part: the shared windows in the plant's
-// order, a funnelling unloader's first window only; a dedicated position
-// never), each judged free by the predicate stage 2 shares (freeWindows) and
-// taking only a cart it admits (windowAdmits). THE CARTS are
-// bins.ListDrainableInGroup's, best first. A level declared on the source
-// since the save stops the pull: the save's own test, asked again
-// (store.DeclaresLevel).
-//
-// THE MOVE HOLDS ITS WINDOW FROM ITS ISSUE (windowMove, Need.Window): a slot
-// reservation taken in the issue's transaction. A full ask's window choice
-// (plan.LoaderWindows) counts what the capacity gate counts (a bin on the
-// window, an order holding a claimed bin bound for it), the asks of its own
-// intent, and another order's reservation on the window. A drain's move is
-// neither an empty nor a full ask, and holds no claim until the fleet takes it,
-// so the reservation is what a full ask sees: born after the move, it is asked
-// at another free window, even while the fleet cannot take the move yet. The
-// move's dispatch reuses the row and its end releases it (TerminalizeOrder's
-// ReleaseByOrder).
-//
-// THE ACQUIRE RUNS UNDER THE LOCK, unlike ReplenishLoader's, so a move the
-// fleet takes at once is in flight before the next decision at the loader. The
-// scan lock ranks below the loader's, so the order is the lock order's own.
+// it made. The windows are loaders.DeliveryTargets for a part-less carrier,
+// judged by freeWindows and taking only a cart windowAdmits; the carts are
+// bins.ListDrainableInGroup's, best first; a level declared on the source since
+// the save stops the pull (store.DeclaresLevel). The decision and the acquire
+// run under the loader's lock (loaderLock), the one ReplenishLoader decides
+// under, so a drain and a full ask at one unloader are decided one at a time,
+// first come first served, with no preference between them.
+// PIN: TestDrain_AndAFullAskNeverShareAWindow
 func (d *Dispatcher) DrainLoader(loaderID int64) (int, error) {
 	l, err := d.db.GetLoader(loaderID)
 	if err != nil {
@@ -77,17 +44,13 @@ func (d *Dispatcher) DrainLoader(loaderID int64) (int, error) {
 
 // drainsAt reports whether a loader's own row lets it drain, reading nothing:
 // a live unloader with a box ticked, an inbound source and shared windows, and
-// not stage 1 of a pair. The save refuses a box everywhere else, the layout
-// among them (service LoaderService.checkDrains, ErrDrainDedicatedLayout), and
-// the page draws the boxes where the save would keep them (DrainAllowed); this
-// keeps a row the save never wrote from pulling. (Stage 2 of a pair is known
-// only by a read, and a pair is born whole with its boxes off, so it is the
-// save's alone.)
-//
-// THE UPDATE DRAINS AT THE SAVE, THE CREATE DOES NOT. A save that leaves a box
-// on drains at once (engine SaveLoader). A create with boxes on drains nothing
-// until the events: a new loader has no windows until its homes are added, so
-// there is nothing to drain into.
+// not stage 1 of a pair. The save refuses a box everywhere else
+// (LoaderService.checkDrains) and the page draws boxes where the save keeps
+// them (LoaderService.DrainAllowed); this keeps a row the save never wrote
+// from pulling. Stage 2 of a pair is known only by a read and a pair is born
+// with its boxes off, so that is the save's alone. A save that leaves a box on
+// drains at once (engine SaveLoader); a create drains nothing until its homes
+// are added, since a new loader has no windows.
 func drainsAt(l *loaders.Loader) bool {
 	return l != nil && l.ArchivedAt == nil && len(l.Drains) > 0 &&
 		l.Role == loaders.RoleConsume && l.InboundSource != "" &&

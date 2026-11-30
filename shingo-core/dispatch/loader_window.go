@@ -38,19 +38,14 @@ const (
 )
 
 // PullStage2 moves bare carts from a pair's wait group into its free stage-2
-// windows, one move per free window, and returns how many it made. A pair in
-// direct mode (stage 2 has no inbound source) never pulls.
-//
-// The windows are stage 2's homes, judged by freeWindows. The carts are the
-// wait group's bare carts, unclaimed, sourceable and reachable, oldest arrival
-// first (bins.ListBareInGroup), each taken only by a window that admits it. A
-// wait group is an ordinary group that several pairs may name: two pairs with
-// different cart types share it without taking each other's carts, and two
-// with the same type share it first come first served.
-//
-// THE DECISION IS UNDER STAGE 2'S OWN LOADER LOCK (loaderLock), the one its
-// full asks and a drain hold: a pull and a full ask at stage 2 are decided one
-// at a time, and a burst of triggers makes one move per free window.
+// windows, one move per free window, and returns how many it made; a pair in
+// direct mode (stage 2 has no inbound source) does not pull. The windows are
+// stage 2's homes, judged by freeWindows; the carts are the wait group's bare,
+// unclaimed, sourceable and reachable carts, oldest arrival first
+// (bins.ListBareInGroup), each taken only by a window that admits it, so pairs
+// sharing a wait group do not take each other's cart types. The decision is
+// under stage 2's own loader lock (loaderLock), as its full asks and a drain
+// are, so a burst of triggers makes one move per free window.
 func (d *Dispatcher) PullStage2(stage1ID int64) (int, error) {
 	one, two, err := d.pullPair(stage1ID)
 	if err != nil || two == nil || two.InboundSource == "" {
@@ -146,22 +141,14 @@ func (d *Dispatcher) pullInto(free []*nodes.Node, carts []*bins.Bin, prefix, des
 }
 
 // windowMove issues one move of cart c into window w, for the cart and holding
-// the window from its issue (Need.Cart, Need.Window), and acquires it once. The
-// plan is the bin move's (PlanMove: the cart at its node, the window's capacity
-// and carrier rule). A window pull is Core's own errand, never a person's, so
-// it takes no hold another order has: a stranger's hold on the cart refuses the
-// issue (the pulls' reads of carts pass over a held one, so only a race meets
-// it), and so does another order's on the window (ErrWindowTaken). It asks no
-// dig verdict: both pulls read only reachable carts. Station-unaware like every
-// Core-born move; its material notices project to the window's Edge
-// (Need.Projects), which binds the cart when it lands.
-//
-// The row is whole at its INSERT, as a Core ask's is, so it takes the same one
-// acquire (acquireCoreAsk), under the loader's lock its pull holds.
-//
-// station and projects are the row's station and who hears of the cart, for a window
-// both its own (windowStation). The surplus arm sends a cart to a source's slot the same
-// way, a slot no Edge models (SurplusToSlot).
+// the window from its issue (Need.Cart, Need.Window), and acquires it once
+// (acquireCoreAsk, under the loader's lock its pull holds). The plan is the bin
+// move's (PlanMove). A window pull is Core's own errand, so it takes no hold
+// another order has: a stranger's hold on the cart, or another order's on the
+// window (ErrWindowTaken), refuses the issue. It asks no dig verdict (the
+// pulls read only reachable carts). station and projects are the row's
+// station and who hears of the cart (windowStation); the surplus arm
+// (SurplusToWindows) sends a cart to a source's slot the same way.
 func (d *Dispatcher) windowMove(prefix, desc string, c *bins.Bin, w *nodes.Node, station, projects string) error {
 	if c.NodeID == nil {
 		return errors.New("the cart is at no node")
@@ -195,23 +182,13 @@ func (d *Dispatcher) windowMove(prefix, desc string, c *bins.Bin, w *nodes.Node,
 }
 
 // freeWindows returns, in the order given, the windows a pull may send a cart
-// to now: enabled, no bin on it, no carrier coming to it, and no other order's
-// slot reservation. Core's own truth, no Edge heuristic.
-//
-// NO CARRIER COMING is rule 8's one spelling (orders.CarrierComingTo:
-// protocol.OrderPlacesBinAt over the live rows whose delivery node or steps
-// name the window), so a leg that sets a carrier down at the window before its
-// last act holds it, and a leg that only lifts from it does not. A pull is no
-// order yet, so it asks as the zero order and excludes nobody. Pinned by
-// TestComingVectors_TheWindowReadersAgree.
-//
-// ANOTHER ORDER'S SLOT RESERVATION: a pull's move and a Core ask hold their
-// window from their issue (windowMove, AdmitCoreAsk), and a plain order bound
-// for it from its acquire (holdPosition), so a window one of them is on its way
-// to is not another's (plan.LoaderWindows reads the same row).
-//
-// Three reads per enabled window (its bins, the live rows naming it, its slot
-// reservations), none for a disabled one.
+// to now: enabled, no bin on it, no carrier coming to it
+// (orders.CarrierComingTo, asked as the zero order, which excludes nobody),
+// and no other order's slot reservation (a pull's move and a Core ask hold
+// their window from issue, a plain order bound for it from its acquire,
+// holdPosition; plan.LoaderWindows reads the same row). Three reads per
+// enabled window, none for a disabled one.
+// PIN: TestComingVectors_TheWindowReadersAgree
 func (d *Dispatcher) freeWindows(windows []*nodes.Node) ([]*nodes.Node, error) {
 	var free []*nodes.Node
 	for _, w := range windows {
@@ -252,22 +229,13 @@ func windowAdmits(w *nodes.Node, c *bins.Bin, reads *binresolver.FenceReads) (bo
 // windowStation is the Edge station a pull's move belongs to, so the delivered
 // notice reaches the board holding the window: the one station that claims or
 // publishes the window (plantclaims.ClaimingStationsSQL, the claimants the
-// window's landing is addressed to, ResolveLandingAddress), else the plant's
-// one Edge, else none (the move still runs; the Edge learns of the cart from
-// the bin on the window).
-//
-// ONE ADDRESSEE FOR A WINDOW (brief M eighth answers, N7). It read the window's
-// node assignment (node_stations by station_mode) while the landing read the
-// claims mirror, so a window assigned to one Edge and published by another had
-// its pull's notice and its landing go to two stations. Read at both plants'
-// copies of 2026-11-29: no loader position has a node assignment, each plant
-// has one Edge, and no position's addressee moves. Pin:
-// TestStage2Pull_TheMoveBelongsToTheStationTheLandingAddresses (engine).
-//
-// A station Remove station took off is no addressee: its removal clears its
-// claims (store.RemoveStaleStation, plantclaims.RemoveStation; closing ruling
-// 2026-11-22; TestWindowStation_NeverARemovedStation). One statement when one
-// station claims the window, two otherwise.
+// landing is addressed to, ResolveLandingAddress), else the plant's one Edge,
+// else none (the move still runs; the Edge learns of the cart from the bin on
+// the window). A removed station is no addressee: its removal clears its
+// claims (store.RemoveStaleStation). One statement when one station claims the
+// window, two otherwise.
+// PIN: TestStage2Pull_TheMoveBelongsToTheStationTheLandingAddresses
+// PIN: TestWindowStation_NeverARemovedStation
 func (d *Dispatcher) windowStation(w *nodes.Node) string {
 	if sts, err := d.db.StationsClaimingNode(w.Name); err == nil && len(sts) == 1 {
 		return sts[0]
