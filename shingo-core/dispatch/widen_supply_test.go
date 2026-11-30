@@ -20,9 +20,6 @@ import (
 // pickups and empty legs are untouched. An order with no ProcessNode reads
 // isRemovalPickup as never-removal, so all its pickups are widened, intended for
 // that supply-shaped population (pickup SMN → dropoff SLN → wait).
-//
-// Scar: at Springfield a terminal skip set off a swap-peer cancel and an
-// autoreorder runaway; parking collapses it into one escapable wait.
 
 func widenNode(t *testing.T, db interface {
 	CreateNode(n *nodes.Node) error
@@ -57,6 +54,9 @@ func mkWidenOrder(t *testing.T, db interface {
 // C(ii) this shape rode through to a terminal no-source fail; now it parks
 // with the scoped waiting_for_material reason and stays queued for the
 // scanner to retry.
+//
+// Scar: at Springfield a terminal skip set off a swap-peer cancel and an
+// autoreorder runaway; parking collapses it into one escapable wait.
 func TestWiden_AprilLegacyDryNodeParks(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

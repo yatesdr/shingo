@@ -32,9 +32,6 @@ import (
 //
 // Step 7 is an intermediate dropoff: the rebind rides the landing
 // handleStoreBlockCompleted writes, and with it lost the node stays unbound.
-//
-// Scar: a sim run froze a weld cell, its line node unbound with a full carrier
-// standing on it; no test had driven this sequence on either side of the wire.
 
 // singleRobotSwapSteps is BuildSingleSwapSteps' shape, written out so this test
 // does not depend on the Edge package. Verified against the builder.
@@ -100,6 +97,9 @@ func landingsAt(t *testing.T, db *store.DB, coreNodeName string) []protocol.BinL
 // TestSingleRobotSwap_LineDropoffAnnouncesTheRebind pins that a single_robot
 // consume swap's line dropoff (step 7) emits a landing, the Core half of the
 // rebind; whether the Edge processes it is the Edge's test.
+//
+// Scar: a sim run froze a weld cell, its line node unbound with a full carrier
+// standing on it; no test had driven this sequence on either side of the wire.
 func TestSingleRobotSwap_LineDropoffAnnouncesTheRebind(t *testing.T) {
 	t.Parallel()
 

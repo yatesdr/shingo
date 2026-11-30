@@ -23,10 +23,6 @@ import (
 // buffer its supply empties; the home is never cleared. The tests are labelled
 // by case (P1, P2, ...); where a case says what happens without the rule, that
 // is what the tree did before it.
-//
-// Scar: at Springfield the supply was widened FIFO onto a buffer partial, the
-// return found its home holding a bin nobody lifts and every buffer full, and
-// the pair parked on loader-park-no-slot every pass.
 
 // ── fixtures ────────────────────────────────────────────────────────────────
 
@@ -141,6 +137,10 @@ func vsBinAt(t *testing.T, db *store.DB, binID, nodeID int64, claimedBy *int64, 
 
 // P1, the incident: without the rule the pair parks on loader-park-no-slot,
 // and parks again every pass.
+//
+// Scar: at Springfield the supply was widened FIFO onto a buffer partial, the
+// return found its home holding a bin nobody lifts and every buffer full, and
+// the pair parked on loader-park-no-slot every pass.
 func TestVacatedSlot_P1_IncidentReturnLandsOnTheBufferTheSupplyEmpties(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

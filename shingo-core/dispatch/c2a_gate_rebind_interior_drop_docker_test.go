@@ -17,10 +17,6 @@ import (
 // swap). The re-bind writes orders.delivery_node only when the entry is the final
 // dropoff, reads the slot it holds from the entry step's own node, and releases
 // only that slot's claim, never the swap's far end.
-//
-// Scar: an interior lane slot written into delivery_node was taken for the final
-// drop, so the bin stayed in _TRANSIT until the order finished, the slot book read
-// the lane's mouth as empty, and a dig was admitted in front of a bin.
 
 // TestC2aPin_AGateRebindOfAnInteriorDropKeepsTheOrdersDestination pins that the
 // gate releases the swap into lane D and the order still ends at the press, in two
@@ -28,6 +24,10 @@ import (
 // nothing is re-bound) and "re-aimed" (the plan names the shallower slot, so the
 // step moves to the deeper one; the row does not, the press claim is untouched,
 // and the old lane slot's claim is released).
+//
+// Scar: an interior lane slot written into delivery_node was taken for the final
+// drop, so the bin stayed in _TRANSIT until the order finished, the slot book read
+// the lane's mouth as empty, and a dig was admitted in front of a bin.
 func TestC2aPin_AGateRebindOfAnInteriorDropKeepsTheOrdersDestination(t *testing.T) {
 	t.Parallel()
 	deepest := func(db *store.DB, laneD int64, _ []*nodes.Node) *nodes.Node {

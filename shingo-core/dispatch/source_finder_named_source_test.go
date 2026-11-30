@@ -19,9 +19,6 @@ import (
 // dedicated-loader position (tier 2) are, and does not fall through to tier
 // 5's plant-wide FindSourceBinFIFO. It is tier 3's rule for empties applied to
 // fulls.
-//
-// Scar: a scoped need that fell through took a full of the part from wherever
-// it stood, another cell's supermarket included, at Hopkinsville.
 
 // namedSourceFixture is the production U1's destination (consume window
 // SMN_001) plus three candidate sources — a LANE, a concrete non-loader node,
@@ -58,6 +55,9 @@ func (r *laneRecordingResolver) Resolve(n *nodes.Node, mode binresolver.ResolveM
 }
 
 // LANE, nothing in it: waits scoped on the lane, never widens.
+//
+// Scar: a scoped need that fell through took a full of the part from wherever
+// it stood, another cell's supermarket included, at Hopkinsville.
 func TestNamedSourcePin_LaneSourceStaysInTheLane(t *testing.T) {
 	t.Parallel()
 	db := namedSourceFixture()

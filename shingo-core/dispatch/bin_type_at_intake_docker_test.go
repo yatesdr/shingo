@@ -20,10 +20,6 @@ import (
 // signal is on the order itself (its source holds exactly one carrier). These drive
 // binTypeAtIntake directly, where the fact is recovered; the resolver end is
 // binresolver/bin_type_derivation_test.go.
-//
-// Scar: at Hopkinsville an unloader's empty-out move to a group sent a knockdown
-// carrier to a tote-only position: the Allowed Bin Types fence read "I do not
-// know" as "do not narrow", with every gate behaving exactly as written.
 
 func intakeFixture(t *testing.T, db *store.DB) (kdType, toteType int64, srcNode *nodes.Node) {
 	t.Helper()
@@ -39,6 +35,10 @@ func intakeFixture(t *testing.T, db *store.DB) (kdType, toteType int64, srcNode 
 // THE REGRESSION. A move off an unloader names no bin — the scanner claims it
 // moments later — so the source node is the only thing that can say what is
 // being placed. Before this, intake answered "unknown" and the fence was skipped.
+//
+// Scar: at Hopkinsville an unloader's empty-out move to a group sent a knockdown
+// carrier to a tote-only position: the Allowed Bin Types fence read "I do not
+// know" as "do not narrow", with every gate behaving exactly as written.
 func TestBinTypeAtIntake_ReadsTheSourceNode(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
