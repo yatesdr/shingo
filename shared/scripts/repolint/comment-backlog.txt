@@ -31,8 +31,6 @@ integration/scenarios/status_pair_pin_test.go comment-dates 2
 integration/scenarios/two_robot_home_test.go comment-dates 2
 integration/scenarios/two_robot_home_test.go comment-length 42
 integration/scenarios/two_robot_home_test.go comment-outside-refs 9
-protocol/must_arrive.go comment-dates 2
-protocol/plant_claim_legs_test.go comment-outside-refs 2
 shared/claimrules/claimrules.go comment-dates 11
 shared/claimrules/claimrules.go comment-length 122
 shared/claimrules/claimrules.go comment-outside-refs 5
