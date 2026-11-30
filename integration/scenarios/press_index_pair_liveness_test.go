@@ -24,6 +24,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 
 	"shingoedge/domain"
 	edgeengine "shingoedge/engine"
@@ -56,23 +57,15 @@ func refillFor(flipped bool) protocol.RefillBy {
 func seedPressIndexCell(t *testing.T, edge *edgeharness.Edge, prefix string, role protocol.ClaimRole, flipped bool) pressIndexCell {
 	t.Helper()
 	processID, err := edge.DB.CreateProcess(prefix+"-PROC", "press index scenario", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := edge.DB.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: prefix + "-PRESS", Code: prefix[:3],
 		Name: prefix + " Press", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create process node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process node")
 	styleID, err := edge.DB.CreateStyle(prefix+"-STYLE", "style", processID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
-	if err := edge.DB.SetActiveStyle(processID, &styleID); err != nil {
-		t.Fatalf("set active style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
+	testutil.MustNoErr(t, edge.DB.SetActiveStyle(processID, &styleID), "set active style")
 	claimID, err := edge.DB.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID:             styleID,
 		CoreNodeName:        prefix + "-PRESS",
@@ -85,15 +78,11 @@ func seedPressIndexCell(t *testing.T, edge *edgeharness.Edge, prefix string, rol
 		PairedCoreNode:      prefix + "-INDEX-B",
 		RefillBy:            domain.Ptr(refillFor(flipped)),
 	})
-	if err != nil {
-		t.Fatalf("upsert claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert claim")
 	if _, err := edge.DB.EnsureProcessNodeRuntime(nodeID); err != nil {
 		t.Fatalf("ensure runtime: %v", err)
 	}
-	if err := edge.DB.SetProcessNodeRuntime(nodeID, &claimID, 100); err != nil {
-		t.Fatalf("set runtime: %v", err)
-	}
+	testutil.MustNoErr(t, edge.DB.SetProcessNodeRuntime(nodeID, &claimID, 100), "set runtime")
 	return pressIndexCell{processID: processID, nodeID: nodeID, styleID: styleID, claimID: claimID}
 }
 
@@ -101,26 +90,18 @@ func seedPressIndexCell(t *testing.T, edge *edgeharness.Edge, prefix string, rol
 func pendingComplexRequests(t *testing.T, edge *edgeharness.Edge) []protocol.ComplexOrderRequest {
 	t.Helper()
 	msgs, err := edge.DB.ListPendingOutbox(100)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	var out []protocol.ComplexOrderRequest
 	for _, m := range msgs {
 		if m.MsgType != protocol.TypeComplexOrderRequest {
 			continue
 		}
 		var env protocol.Envelope
-		if err := json.Unmarshal(m.Payload, &env); err != nil {
-			t.Fatalf("unmarshal envelope: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(m.Payload, &env), "unmarshal envelope")
 		var req protocol.ComplexOrderRequest
-		if err := env.DecodePayload(&req); err != nil {
-			t.Fatalf("decode ComplexOrderRequest: %v", err)
-		}
+		testutil.MustNoErr(t, env.DecodePayload(&req), "decode ComplexOrderRequest")
 		out = append(out, req)
-		if err := edge.DB.AckOutbox(m.ID); err != nil {
-			t.Fatalf("ack outbox: %v", err)
-		}
+		testutil.MustNoErr(t, edge.DB.AckOutbox(m.ID), "ack outbox")
 	}
 	return out
 }
@@ -179,9 +160,7 @@ func TestScenario_PressIndexSwap_BothLegsGoOutMutuallyPaired(t *testing.T) {
 			// supply-bin guard read. A scenario that checked only one of them
 			// would pass with the other broken.
 			ords, err := edge.DB.ListActiveOrders()
-			if err != nil {
-				t.Fatalf("list active orders: %v", err)
-			}
+			testutil.MustNoErr(t, err, "list active orders")
 			linked := 0
 			for _, o := range ords {
 				if o.SiblingOrderID != nil {
@@ -221,9 +200,7 @@ func TestScenario_PressIndexRelease_HoldsThenReleasesBothLegs(t *testing.T) {
 	drainOutbox(t, edge)
 
 	res, err := edge.Engine.RequestProduceSwap(cell.nodeID, 0)
-	if err != nil {
-		t.Fatalf("request produce swap: %v", err)
-	}
+	testutil.MustNoErr(t, err, "request produce swap")
 	if res.OrderA == nil || res.OrderB == nil {
 		t.Fatalf("expected a two-legged swap, got A=%v B=%v", res.OrderA, res.OrderB)
 	}
@@ -236,9 +213,7 @@ func TestScenario_PressIndexRelease_HoldsThenReleasesBothLegs(t *testing.T) {
 	// leg A — the evac — queued, which is the state a slow evac robot produces
 	// and which ComputeSwapReady still shows a button for (it accepts EITHER
 	// staged leg for press-index).
-	if err := edge.DB.UpdateOrderStatus(legB.ID, string(orders.StatusStaged)); err != nil {
-		t.Fatalf("stage leg B: %v", err)
-	}
+	testutil.MustNoErr(t, edge.DB.UpdateOrderStatus(legB.ID, string(orders.StatusStaged)), "stage leg B")
 	disp := edgeengine.ReleaseDisposition{
 		Mode: edgeengine.DispositionCaptureLineside, CalledBy: "scenario-operator",
 	}
@@ -256,12 +231,8 @@ func TestScenario_PressIndexRelease_HoldsThenReleasesBothLegs(t *testing.T) {
 	}
 
 	// ── Half two: the evac stages too, and the click goes through. ──
-	if err := edge.DB.UpdateOrderStatus(legA.ID, string(orders.StatusStaged)); err != nil {
-		t.Fatalf("stage leg A: %v", err)
-	}
-	if err := edge.Engine.ReleaseStagedOrders(cell.nodeID, disp); err != nil {
-		t.Fatalf("release with both legs staged: %v", err)
-	}
+	testutil.MustNoErr(t, edge.DB.UpdateOrderStatus(legA.ID, string(orders.StatusStaged)), "stage leg A")
+	testutil.MustNoErr(t, edge.Engine.ReleaseStagedOrders(cell.nodeID, disp), "release with both legs staged")
 
 	releases := pendingReleases(t, edge)
 	if len(releases) != 2 {
@@ -308,9 +279,7 @@ func TestScenario_PressIndexConsumeRelease_DispositionRidesTheEvacLeg(t *testing
 	drainOutbox(t, edge)
 
 	res, err := edge.Engine.RequestNodeMaterial(cell.nodeID, 1)
-	if err != nil {
-		t.Fatalf("request node material: %v", err)
-	}
+	testutil.MustNoErr(t, err, "request node material")
 	if res.OrderA == nil || res.OrderB == nil {
 		t.Fatalf("expected a two-legged swap, got A=%v B=%v", res.OrderA, res.OrderB)
 	}
@@ -322,11 +291,9 @@ func TestScenario_PressIndexConsumeRelease_DispositionRidesTheEvacLeg(t *testing
 	}
 	drainOutbox(t, edge)
 
-	if err := edge.Engine.ReleaseStagedOrders(cell.nodeID, edgeengine.ReleaseDisposition{
+	testutil.MustNoErr(t, edge.Engine.ReleaseStagedOrders(cell.nodeID, edgeengine.ReleaseDisposition{
 		Mode: edgeengine.DispositionCaptureLineside, CalledBy: "scenario-operator",
-	}); err != nil {
-		t.Fatalf("release staged orders: %v", err)
-	}
+	}), "release staged orders")
 
 	byUUID := map[string]protocol.OrderRelease{}
 	for _, r := range pendingReleases(t, edge) {

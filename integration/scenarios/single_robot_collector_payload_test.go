@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 
 	"shingocore/dispatch"
 	corenodes "shingocore/store/nodes"
@@ -47,13 +48,9 @@ func TestScenario_SingleRobotCollectorCollectsTheIncomingPart(t *testing.T) {
 		}
 	}
 	line, err := coreDB.GetNodeByDotName("SRC-LINE")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	src, err := coreDB.GetNodeByDotName("SRC-SRC")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	// The outgoing bin on the line, and the incoming bin at its source.
 	coreharness.CreateBinAtNode(t, coreDB, "SRC-P-FROM", line.ID, "SRC-OUTGOING")
 	incoming := coreharness.CreateBinAtNode(t, coreDB, "SRC-P-TO", src.ID, "SRC-INCOMING")
@@ -81,9 +78,7 @@ func TestScenario_SingleRobotCollectorCollectsTheIncomingPart(t *testing.T) {
 		ProcessNode: "SRC-LINE", Steps: collector,
 	})
 	order, err := coreDB.GetOrderByUUID("src-collector")
-	if err != nil {
-		t.Fatalf("collector order not created: %v", err)
-	}
+	testutil.MustNoErr(t, err, "collector order not created")
 	if err := d.DispatchPreparedComplex(order); err != nil {
 		t.Fatalf("the order did not dispatch: %v\n"+
 			"Its fetch is judged against the order's FROM payload while the bin it came for is "+

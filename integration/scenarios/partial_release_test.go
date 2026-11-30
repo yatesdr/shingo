@@ -18,6 +18,7 @@ import (
 
 	"shingo/integration/harness"
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 
 	"shingocore/dispatch"
 	corebins "shingocore/store/bins"
@@ -83,30 +84,20 @@ func TestScenario_PartialReleaseLandsBinWithCorrectManifest(t *testing.T) {
 		NodeID:    &sd.LineNode.ID,
 		Status:    "staged",
 	}
-	if err := coreDB.CreateBin(bin); err != nil {
-		t.Fatalf("create bin: %v", err)
-	}
+	testutil.MustNoErr(t, coreDB.CreateBin(bin), "create bin")
 	// A payload whose CODE and template PART NUMBER differ. The reconstruction
 	// writes part numbers, and sd.Payload is code "PART-A" with no template
 	// lines at all — so the assertion below could be satisfied by either
 	// identifier, and the rebuild could not run for want of a part list.
 	pay := &corepayloads.Payload{Code: "SCN-PART-PAYLOAD", UOPCapacity: 1000}
-	if err := coreDB.CreatePayload(pay); err != nil {
-		t.Fatalf("create payload: %v", err)
-	}
+	testutil.MustNoErr(t, coreDB.CreatePayload(pay), "create payload")
 	const wantPart = "SCN-PART-1"
-	if err := coreDB.CreatePayloadManifestItem(&corepayloads.ManifestItem{
+	testutil.MustNoErr(t, coreDB.CreatePayloadManifestItem(&corepayloads.ManifestItem{
 		PayloadID: pay.ID, PartNumber: wantPart, PartsPerCycle: 1,
-	}, ""); err != nil {
-		t.Fatalf("create template line: %v", err)
-	}
+	}, ""), "create template line")
 	const fullManifest = `{"items":[{"catid":"STALE-PART","qty":1000}]}`
-	if err := coreDB.SetBinManifest(bin.ID, fullManifest, pay.Code, 1000); err != nil {
-		t.Fatalf("set manifest: %v", err)
-	}
-	if err := coreDB.ConfirmBinManifest(bin.ID, ""); err != nil {
-		t.Fatalf("confirm manifest: %v", err)
-	}
+	testutil.MustNoErr(t, coreDB.SetBinManifest(bin.ID, fullManifest, pay.Code, 1000), "set manifest")
+	testutil.MustNoErr(t, coreDB.ConfirmBinManifest(bin.ID, ""), "confirm manifest")
 
 	// Staged complex order claiming the bin. The release path requires
 	// Status=Staged AND claimed_by=order.ID.
@@ -123,9 +114,7 @@ func TestScenario_PartialReleaseLandsBinWithCorrectManifest(t *testing.T) {
 			`{"action":"pickup","node":"` + sd.LineNode.Name + `"},` +
 			`{"action":"dropoff","node":"OUTBOUND-DEST"}]`,
 	}
-	if err := coreDB.CreateOrder(order); err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, coreDB.CreateOrder(order), "create order")
 	// CreateOrder writes the order's status as given, so the row is born
 	// staged; claimed_by, the release path's other guard, comes next.
 	// Reserve→claim→confirm: a bare ClaimBin fails the demoted-CAS seatbelt
@@ -135,9 +124,7 @@ func TestScenario_PartialReleaseLandsBinWithCorrectManifest(t *testing.T) {
 	// Need the OUTBOUND-DEST node for step resolution downstream
 	// (HandleOrderRelease reads steps to figure out post-wait segments).
 	outNode := &corenodes.Node{Name: "OUTBOUND-DEST", Enabled: true}
-	if err := coreDB.CreateNode(outNode); err != nil {
-		t.Fatalf("create outbound node: %v", err)
-	}
+	testutil.MustNoErr(t, coreDB.CreateNode(outNode), "create outbound node")
 
 	// Build the Core dispatcher and main's tables over it (no engine),
 	// routing the release alone, with no inbox dedup. The trackingBackend
@@ -185,13 +172,9 @@ func TestScenario_PartialReleaseLandsBinWithCorrectManifest(t *testing.T) {
 		protocol.Address{Role: protocol.RoleCore},
 		releasePayload,
 	)
-	if err != nil {
-		t.Fatalf("build envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build envelope")
 	encoded, err := env.Encode()
-	if err != nil {
-		t.Fatalf("encode envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "encode envelope")
 	if _, err := edgeDB.EnqueueOutbox(encoded, protocol.TypeOrderRelease); err != nil {
 		t.Fatalf("enqueue release on Edge outbox: %v", err)
 	}
@@ -204,9 +187,7 @@ func TestScenario_PartialReleaseLandsBinWithCorrectManifest(t *testing.T) {
 
 	// ── Assert bin record post-release ─────────────────────────────
 	got, err := coreDB.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("get bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin")
 
 	// #15: uop_remaining synced to operator-declared value
 	if got.UOPRemaining != partialUOP {
@@ -228,9 +209,7 @@ func TestScenario_PartialReleaseLandsBinWithCorrectManifest(t *testing.T) {
 		t.Fatal("Manifest = nil; want reconstructed single-payload manifest")
 	}
 	parsed, err := got.ParseManifest()
-	if err != nil {
-		t.Fatalf("parse manifest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse manifest")
 	if len(parsed.Items) != 1 {
 		t.Fatalf("manifest items = %d, want 1 (single-payload normalization)",
 			len(parsed.Items))

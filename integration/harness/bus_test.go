@@ -6,6 +6,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/router"
+	"shingo/protocol/testutil"
 
 	edgemessaging "shingoedge/store/messaging"
 
@@ -174,13 +175,9 @@ func enqueueOrderRelease(t *testing.T, store *fakeEdgeStore, uuid string, uop *i
 		protocol.Address{Role: protocol.RoleCore},
 		&protocol.OrderRelease{OrderUUID: uuid, RemainingUOP: uop},
 	)
-	if err != nil {
-		t.Fatalf("NewEnvelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewEnvelope")
 	payload, err := env.Encode()
-	if err != nil {
-		t.Fatalf("Encode envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Encode envelope")
 	store.Enqueue(payload, protocol.TypeOrderRelease)
 }
 

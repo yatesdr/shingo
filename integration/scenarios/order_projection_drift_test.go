@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/dispatch"
 	coreorders "shingocore/store/orders"
 	edgeharness "shingoedge/testharness"
@@ -204,14 +205,10 @@ Delete the entry — the exemption has been earned out.`, name, reason)
 func readOrderRow(t *testing.T, db *sql.DB, uuid string) map[string]string {
 	t.Helper()
 	rows, err := db.Query(`SELECT * FROM orders WHERE uuid = ?`, uuid)
-	if err != nil {
-		t.Fatalf("read stored order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read stored order")
 	defer rows.Close()
 	cols, err := rows.Columns()
-	if err != nil {
-		t.Fatalf("columns: %v", err)
-	}
+	testutil.MustNoErr(t, err, "columns")
 	if !rows.Next() {
 		t.Fatalf("no Edge orders row for uuid %s — the projection did not create one", uuid)
 	}
@@ -219,18 +216,14 @@ func readOrderRow(t *testing.T, db *sql.DB, uuid string) map[string]string {
 	for i := range cells {
 		cells[i] = new(sql.NullString)
 	}
-	if err := rows.Scan(cells...); err != nil {
-		t.Fatalf("scan stored order: %v", err)
-	}
+	testutil.MustNoErr(t, rows.Scan(cells...), "scan stored order")
 	out := make(map[string]string, len(cols))
 	for i, c := range cols {
 		if ns := cells[i].(*sql.NullString); ns.Valid {
 			out[c] = ns.String
 		}
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("rows: %v", err)
-	}
+	testutil.MustNoErr(t, rows.Err(), "rows")
 	return out
 }
 

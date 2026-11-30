@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 
 	corebins "shingocore/store/bins"
 
@@ -90,14 +91,10 @@ func TestScenario_H_R4_ALateLiftsTicksAreLoggedTheNextBinLandsFresh(t *testing.T
 	acc.Flush()
 	w.shipEdgeDeltas()
 
-	if err := w.bins.MoveToTransit(w.binID); err != nil {
-		t.Fatalf("the lift: %v", err)
-	}
+	testutil.MustNoErr(t, w.bins.MoveToTransit(w.binID), "the lift")
 	var liftedAt time.Time
 	var liftEpoch int64
-	if err := w.core.QueryRow(`SELECT lifted_at, delta_epoch FROM bins WHERE id=$1`, w.binID).Scan(&liftedAt, &liftEpoch); err != nil {
-		t.Fatalf("read the lift: %v", err)
-	}
+	testutil.MustNoErr(t, w.core.QueryRow(`SELECT lifted_at, delta_epoch FROM bins WHERE id=$1`, w.binID).Scan(&liftedAt, &liftEpoch), "read the lift")
 	time.Sleep(20 * time.Millisecond) // the m ticks start strictly after T
 	for i := 0; i < m; i++ {
 		tickEdge()
@@ -109,9 +106,7 @@ func TestScenario_H_R4_ALateLiftsTicksAreLoggedTheNextBinLandsFresh(t *testing.T
 		t.Errorf("Core old bin = %d, want %d: a window starting after the lift was applied to it", got, n-k)
 	}
 	var refused int
-	if err := w.core.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger WHERE bin_id=$1 AND op='after_lift'`, w.binID).Scan(&refused); err != nil {
-		t.Fatalf("count after_lift: %v", err)
-	}
+	testutil.MustNoErr(t, w.core.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger WHERE bin_id=$1 AND op='after_lift'`, w.binID).Scan(&refused), "count after_lift")
 	if refused == 0 {
 		t.Error("no after_lift refusal recorded at Core")
 	}
@@ -132,10 +127,8 @@ func TestScenario_H_R4_ALateLiftsTicksAreLoggedTheNextBinLandsFresh(t *testing.T
 		t.Fatalf("Edge after the pickup: bound %v held %d, want nothing bound and nothing held", rt.ActiveBinID, rt.PendingUOPDelta)
 	}
 	var logged int64
-	if err := w.edge.DB.QueryRow(`SELECT COALESCE(SUM(qty), 0) FROM catid_holds WHERE process_node_id = ? AND reason = 'no-cart'
-		AND resolved_at IS NULL`, w.nodeID).Scan(&logged); err != nil {
-		t.Fatalf("the ledger: %v", err)
-	}
+	testutil.MustNoErr(t, w.edge.DB.QueryRow(`SELECT COALESCE(SUM(qty), 0) FROM catid_holds WHERE process_node_id = ? AND reason = 'no-cart'
+		AND resolved_at IS NULL`, w.nodeID).Scan(&logged), "the ledger")
 	if logged != m {
 		t.Errorf("logged after the pickup = %d, want the %d counted after the lift (decision 55: no cart of the part)", logged, m)
 	}
@@ -143,16 +136,10 @@ func TestScenario_H_R4_ALateLiftsTicksAreLoggedTheNextBinLandsFresh(t *testing.T
 	// The next bin of the part lands at M; one tick.
 	const bigM = 80
 	next := &corebins.Bin{BinTypeID: w.binType, Label: "SCN-H-R4-NEXT", NodeID: &w.lineNode, Status: "staged"}
-	if err := w.core.CreateBin(next); err != nil {
-		t.Fatalf("create next bin: %v", err)
-	}
-	if err := w.core.SetBinManifest(next.ID, `{"items":[]}`, w.payload, bigM); err != nil {
-		t.Fatalf("manifest next: %v", err)
-	}
+	testutil.MustNoErr(t, w.core.CreateBin(next), "create next bin")
+	testutil.MustNoErr(t, w.core.SetBinManifest(next.ID, `{"items":[]}`, w.payload, bigM), "manifest next")
 	var nextEpoch int64
-	if err := w.core.QueryRow(`SELECT delta_epoch FROM bins WHERE id=$1`, next.ID).Scan(&nextEpoch); err != nil {
-		t.Fatalf("next epoch: %v", err)
-	}
+	testutil.MustNoErr(t, w.core.QueryRow(`SELECT delta_epoch FROM bins WHERE id=$1`, next.ID).Scan(&nextEpoch), "next epoch")
 	w.edge.Engine.HandleBinLanded(protocol.BinLanded{
 		BinID: next.ID, CoreNodeName: nodeName, Count: bigM, Epoch: nextEpoch,
 		PayloadCode: w.payload, PayloadKnown: true, PlacedSeq: 1,
@@ -165,9 +152,7 @@ func TestScenario_H_R4_ALateLiftsTicksAreLoggedTheNextBinLandsFresh(t *testing.T
 		t.Errorf("Edge next bin = %d, want %d: it lands fresh and takes its own tick", got, bigM-1)
 	}
 	var coreNext int
-	if err := w.core.QueryRow(`SELECT uop_remaining FROM bins WHERE id=$1`, next.ID).Scan(&coreNext); err != nil {
-		t.Fatalf("read next: %v", err)
-	}
+	testutil.MustNoErr(t, w.core.QueryRow(`SELECT uop_remaining FROM bins WHERE id=$1`, next.ID).Scan(&coreNext), "read next")
 	if coreNext != bigM-1 {
 		t.Errorf("Core next bin = %d, want %d", coreNext, bigM-1)
 	}

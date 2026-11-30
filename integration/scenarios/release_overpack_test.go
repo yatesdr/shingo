@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 func TestScenario_H_R6_ACartDrawnPastZeroIsReleasedAsAnOverpack(t *testing.T) {
@@ -43,17 +44,13 @@ func TestScenario_H_R6_ACartDrawnPastZeroIsReleasedAsAnOverpack(t *testing.T) {
 		after    int
 		declSeen int
 	)
-	if err := w.core.QueryRow(`SELECT op, before_uop, after_uop, (detail->>'declared')::int FROM bin_uop_ledger
-		WHERE bin_id=$1 AND op LIKE 'released%' ORDER BY id DESC LIMIT 1`, w.binID).Scan(&op, &before, &after, &declSeen); err != nil {
-		t.Fatalf("the release's ledger row: %v", err)
-	}
+	testutil.MustNoErr(t, w.core.QueryRow(`SELECT op, before_uop, after_uop, (detail->>'declared')::int FROM bin_uop_ledger
+		WHERE bin_id=$1 AND op LIKE 'released%' ORDER BY id DESC LIMIT 1`, w.binID).Scan(&op, &before, &after, &declSeen), "the release's ledger row")
 	if op != "released_overpack" || before != -1 || after != 0 || declSeen != -1 {
 		t.Errorf("the release's row = %s %d -> %d declared %d, want released_overpack -1 -> 0 declared -1", op, before, after, declSeen)
 	}
 	entries, err := w.core.ListEntityAudit("bin", w.binID)
-	if err != nil {
-		t.Fatalf("the bin's audit: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the bin's audit")
 	line := ""
 	for _, e := range entries {
 		if strings.HasPrefix(e.Action, "released") {

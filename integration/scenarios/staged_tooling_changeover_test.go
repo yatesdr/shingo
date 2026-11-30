@@ -29,6 +29,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	edgeengine "shingoedge/engine"
 	"shingoedge/store/processes"
@@ -56,15 +57,11 @@ func seedStagedPress(t *testing.T, markedNodes []string, toStaging string) stage
 	})
 
 	processID, err := edge.DB.CreateProcess("ST-PROC", "staged tooling", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	opStationID, err := edge.DB.CreateOperatorStation(stations.Input{
 		ProcessID: processID, Code: "ST-ST", Name: "ST Station", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create station")
 	nodeIDs := map[string]int64{}
 	for i, name := range []string{"PLN-ST-A", "PLN-ST-B"} {
 		id, err := edge.DB.CreateProcessNode(processes.NodeInput{
@@ -80,16 +77,10 @@ func seedStagedPress(t *testing.T, markedNodes []string, toStaging string) stage
 		}
 	}
 	fromStyleID, err := edge.DB.CreateStyle("ST-From", "from", processID)
-	if err != nil {
-		t.Fatalf("create from style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from style")
 	toStyleID, err := edge.DB.CreateStyle("ST-To", "to", processID)
-	if err != nil {
-		t.Fatalf("create to style: %v", err)
-	}
-	if err := edge.DB.SetActiveStyle(processID, &fromStyleID); err != nil {
-		t.Fatalf("set active style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to style")
+	testutil.MustNoErr(t, edge.DB.SetActiveStyle(processID, &fromStyleID), "set active style")
 
 	// The OUTGOING claim carries the position selection — the outgoing setup put
 	// the blocking bins there — and its ordinary outbound is where they clear to.
@@ -124,14 +115,10 @@ func TestScenario_StagedToolingChangeover_EndToEnd(t *testing.T) {
 	s := seedStagedPress(t, []string{"PLN-ST-A"}, "ST-STAGE")
 
 	changeover, err := s.edge.Engine.StartProcessChangeover(s.processID, s.toStyleID, "test", "staged scenario")
-	if err != nil {
-		t.Fatalf("start staged changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start staged changeover")
 
 	tasks, err := s.edge.DB.ListChangeoverNodeTasks(changeover.ID)
-	if err != nil {
-		t.Fatalf("list tasks: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list tasks")
 	byNode := map[string]processes.NodeTask{}
 	for _, task := range tasks {
 		byNode[task.NodeName] = task
@@ -190,9 +177,7 @@ func TestScenario_StagedToolingChangeover_EndToEnd(t *testing.T) {
 
 	// (5) tooling-done is an ordinary production release.
 	res, err := s.edge.Engine.ReleaseChangeoverWait(s.processID, edgeengine.ReleaseDisposition{CalledBy: "staged-tooling-test"})
-	if err != nil {
-		t.Fatalf("tooling-done release: %v", err)
-	}
+	testutil.MustNoErr(t, err, "tooling-done release")
 	if res.Released+res.Pending+res.Deferred == 0 {
 		t.Errorf("tooling-done released nothing; result = %+v", res)
 	}
@@ -210,9 +195,7 @@ func TestScenario_StagedToolingChangeover_NothingPickedWaitsAtTheSource(t *testi
 		t.Fatalf("start with no staging picked: %v (nothing picked means the source, not a refusal)", err)
 	}
 	tasks, err := s.edge.DB.ListChangeoverNodeTasks(changeover.ID)
-	if err != nil {
-		t.Fatalf("list tasks: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list tasks")
 	var orderID *int64
 	for _, task := range tasks {
 		if task.NodeName == "PLN-ST-A" {
@@ -223,13 +206,9 @@ func TestScenario_StagedToolingChangeover_NothingPickedWaitsAtTheSource(t *testi
 		t.Fatalf("marked position PLN-ST-A has no order; tasks = %+v", tasks)
 	}
 	stepsJSON, err := s.edge.DB.GetOrderStepsJSON(*orderID)
-	if err != nil {
-		t.Fatalf("read steps: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read steps")
 	var steps []protocol.ComplexOrderStep
-	if err := json.Unmarshal([]byte(stepsJSON), &steps); err != nil {
-		t.Fatalf("decode steps: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(stepsJSON), &steps), "decode steps")
 	var trace []string
 	for _, st := range steps {
 		trace = append(trace, string(st.Action)+"@"+st.Node)

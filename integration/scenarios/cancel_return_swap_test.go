@@ -9,6 +9,7 @@ import (
 
 	"shingo/integration/harness"
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 
 	coreconfig "shingocore/config"
 	"shingocore/dispatch"
@@ -202,34 +203,22 @@ func TestScenario_ChangeoverSwapCancelledMidCarry_BothBinsGoHome(t *testing.T) {
 	// ── Edge: a consume line changing over from OLD to NEW, two_robot ──
 	edge := edgeharness.NewEdge(t, stationID)
 	processID, err := edge.DB.CreateProcess("CRS-PROC", "cancel-return swap", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := edge.DB.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: lineName, Code: "CRS1", Name: "CRS line", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create process node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process node")
 	fromStyleID, err := edge.DB.CreateStyle("CRS-FROM", "from", processID)
-	if err != nil {
-		t.Fatalf("create from style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from style")
 	toStyleID, err := edge.DB.CreateStyle("CRS-TO", "to", processID)
-	if err != nil {
-		t.Fatalf("create to style: %v", err)
-	}
-	if err := edge.DB.SetActiveStyle(processID, &fromStyleID); err != nil {
-		t.Fatalf("set active style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to style")
+	testutil.MustNoErr(t, edge.DB.SetActiveStyle(processID, &fromStyleID), "set active style")
 	fromClaimID, err := edge.DB.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: fromStyleID, CoreNodeName: lineName, Role: protocol.ClaimRoleConsume,
 		SwapMode: protocol.SwapModeTwoRobot, PayloadCode: oldPart, UOPCapacity: 100,
 		InboundSource: oldGrp.Name, InboundStaging: staging, OutboundDestination: outDest,
 	})
-	if err != nil {
-		t.Fatalf("upsert from claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert from claim")
 	if _, err := edge.DB.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: toStyleID, CoreNodeName: lineName, Role: protocol.ClaimRoleConsume,
 		SwapMode: protocol.SwapModeTwoRobot, PayloadCode: newPart, UOPCapacity: 100,
@@ -240,9 +229,7 @@ func TestScenario_ChangeoverSwapCancelledMidCarry_BothBinsGoHome(t *testing.T) {
 	if _, err := edge.DB.EnsureProcessNodeRuntime(nodeID); err != nil {
 		t.Fatalf("ensure runtime: %v", err)
 	}
-	if err := edge.DB.SetProcessNodeRuntime(nodeID, &fromClaimID, 60); err != nil {
-		t.Fatalf("set runtime: %v", err)
-	}
+	testutil.MustNoErr(t, edge.DB.SetProcessNodeRuntime(nodeID, &fromClaimID, 60), "set runtime")
 
 	bus := harness.NewBus(t,
 		harness.EdgeSide{EdgeStore: edge.DB, EdgeIngestor: edge.Ingestor},
@@ -251,31 +238,21 @@ func TestScenario_ChangeoverSwapCancelledMidCarry_BothBinsGoHome(t *testing.T) {
 
 	// The Edge's claims reach Core's mirror the way they do in the plant: the
 	// publisher's report, over the wire. This is what the return reads.
-	if err := edgemessaging.NewPlantClaimsPublisher(edge.DB, stationID, 0).PublishChanged(processID); err != nil {
-		t.Fatalf("publish plant claims: %v", err)
-	}
+	testutil.MustNoErr(t, edgemessaging.NewPlantClaimsPublisher(edge.DB, stationID, 0).PublishChanged(processID), "publish plant claims")
 	bus.PumpAll()
 
 	// ── The changeover creates the paired swap; Core takes both legs ──
 	co, err := edge.Engine.StartProcessChangeover(processID, toStyleID, "scenario", "cancel-return swap")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 	task, err := edge.DB.GetChangeoverNodeTaskByNode(co.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	if task.NextMaterialOrderID == nil || task.OldMaterialReleaseOrderID == nil {
 		t.Fatal("the two_robot changeover did not create both legs")
 	}
 	edgeSupply, err := edge.DB.GetOrder(*task.NextMaterialOrderID)
-	if err != nil {
-		t.Fatalf("read edge supply: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read edge supply")
 	edgeEvac, err := edge.DB.GetOrder(*task.OldMaterialReleaseOrderID)
-	if err != nil {
-		t.Fatalf("read edge evac: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read edge evac")
 	bus.PumpAll()
 
 	supply := crsOrder(t, coreDB, edgeSupply.UUID)
@@ -323,9 +300,7 @@ func TestScenario_ChangeoverSwapCancelledMidCarry_BothBinsGoHome(t *testing.T) {
 	bus.PumpAll()
 
 	// ── The operator cancels the evac at the Edge. ──
-	if err := edge.Engine.OrderManager().CancelOrder(edgeEvac.ID); err != nil {
-		t.Fatalf("abort the evac: %v", err)
-	}
+	testutil.MustNoErr(t, edge.Engine.OrderManager().CancelOrder(edgeEvac.ID), "abort the evac")
 	bus.PumpAll()
 
 	for _, o := range []*coreorders.Order{evac, supply} {
@@ -411,13 +386,9 @@ func crsNode(t *testing.T, db *corestore.DB, name string) *corenodes.Node {
 func crsStoreGroup(t *testing.T, db *corestore.DB, prefix string, n int) (*corenodes.Node, []*corenodes.Node) {
 	t.Helper()
 	ngrp, err := db.GetNodeTypeByCode(protocol.NodeClassNGRP)
-	if err != nil {
-		t.Fatalf("get NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP type")
 	stor, err := db.GetNodeTypeByCode("STOR")
-	if err != nil {
-		t.Fatalf("get STOR type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get STOR type")
 	grp := &corenodes.Node{Name: prefix + "-GRP", NodeTypeID: &ngrp.ID, Enabled: true, IsSynthetic: true}
 	if err := db.CreateNode(grp); err != nil {
 		t.Fatalf("create group %s: %v", grp.Name, err)
@@ -535,9 +506,7 @@ func crsCheckNotices(t *testing.T, edge *edgeharness.Edge, want map[string]crsNo
 		uuids = append(uuids, u)
 	}
 	got, err := edge.DB.BinReturnsForOrders(uuids)
-	if err != nil {
-		t.Fatalf("read edge bin_returns: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read edge bin_returns")
 	for u, w := range want {
 		g, ok := got[u]
 		if !ok {
@@ -556,9 +525,7 @@ func crsCheckNotices(t *testing.T, edge *edgeharness.Edge, want map[string]crsNo
 func crsHasNotices(t *testing.T, edge *edgeharness.Edge, uuids ...string) bool {
 	t.Helper()
 	got, err := edge.DB.BinReturnsForOrders(uuids)
-	if err != nil {
-		t.Fatalf("read edge bin_returns: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read edge bin_returns")
 	for _, u := range uuids {
 		if _, ok := got[u]; !ok {
 			return false

@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 
 	"shingocore/plantspec"
 	corebins "shingocore/store/bins"
@@ -131,9 +132,7 @@ func TestScenario_TwoRobotLine_ThroughItsHome_SavesAndBuildsItsLegs(t *testing.T
 			CalledBy: "g-line", ToStyleID: c.styleA, Cells: cells, Fingerprint: fp})
 		return err
 	}
-	if err := save(nil); err != nil {
-		t.Fatalf("the claim did not save through the Edge's save with Core's node list: %v", err)
-	}
+	testutil.MustNoErr(t, save(nil), "the claim did not save through the Edge's save with Core's node list")
 	err := save(func(cell *domain.FlowCell) { cell.InboundSource = ksrMktA + "-1" })
 	var fve *edgeengine.FlowValidationError
 	if !errors.As(err, &fve) || !strings.Contains(err.Error(), protocol.MsgMemberIsCoresToPick) {

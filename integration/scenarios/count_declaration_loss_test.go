@@ -41,6 +41,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/outbox"
 	"shingo/protocol/router"
+	"shingo/protocol/testutil"
 
 	corestore "shingocore/store"
 	corepayloads "shingocore/store/payloads"
@@ -75,9 +76,7 @@ func newDeclRig(t *testing.T, label string, count int) *declRig {
 		handoffStation); err != nil {
 		t.Fatalf("register the station: %v", err)
 	}
-	if err := w.core.ReleaseClaimForBin(w.binID, w.order.ID); err != nil {
-		t.Fatalf("release the order's claim: %v", err)
-	}
+	testutil.MustNoErr(t, w.core.ReleaseClaimForBin(w.binID, w.order.ID), "release the order's claim")
 	// The Edge's consumer for the two subjects, as cmd/shingoedge/main.go
 	// routes them.
 	subjects := router.NewSubject()
@@ -408,9 +407,7 @@ func TestScenario_CountDecl_APersonsCountOutlivesTheOutageAndIsRebased(t *testin
 	_, _, _, epoch := w.books()
 
 	b, err := w.core.GetBin(w.binID)
-	if err != nil {
-		t.Fatalf("read bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read bin")
 	if _, err := w.bins.RecordCount(b, 50, "cycle-counter"); err != nil {
 		t.Fatalf("a person's count: %v", err)
 	}
@@ -467,9 +464,7 @@ func TestScenario_CountDecl_AResetsDeclarationOutlivesTheOutage(t *testing.T) {
 			w.shipEdgeDeltas()
 			_, _, _, e := w.books()
 
-			if err := tc.reset(w, 60); err != nil {
-				t.Fatalf("the reset: %v", err)
-			}
+			testutil.MustNoErr(t, tc.reset(w, 60), "the reset")
 			decl := w.declaration()
 			if !fencedAtTheStart(decl.adj, 60, e+1, tc.actor) {
 				t.Errorf("the reset's declaration is %s, want 60 at epoch %d by %q, fenced at net 0 seq 0 for %s",
@@ -518,9 +513,7 @@ func TestScenario_CountDecl_AFencedCountLateIsRebasedToCores(t *testing.T) {
 	w.shipEdgeDeltas()
 
 	b, err := w.core.GetBin(w.binID)
-	if err != nil {
-		t.Fatalf("read bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read bin")
 	if _, err := w.bins.RecordCount(b, 50, "cycle-counter"); err != nil {
 		t.Fatalf("a person's count: %v", err)
 	}
@@ -548,9 +541,7 @@ func TestScenario_CountDecl_AFencedCountLateIsRebasedToCores(t *testing.T) {
 		t.Errorf("the Edge after the late fenced count reads %d, want 43: 50 rebased by the 6 flushed since and the 1 unflushed", edge)
 	}
 	for _, d := range onTheWire {
-		if err := w.inv.ApplyBinUOPDelta(handoffStation, d); err != nil {
-			t.Fatalf("the window on the wire: %v", err)
-		}
+		testutil.MustNoErr(t, w.inv.ApplyBinUOPDelta(handoffStation, d), "the window on the wire")
 	}
 	w.acc.Flush()
 	w.shipEdgeDeltas()
@@ -586,9 +577,7 @@ func TestScenario_CountDecl_ALateResetIsRebasedToCores(t *testing.T) {
 			w.shipEdgeDeltas()
 			_, _, _, e := w.books()
 
-			if err := tc.reset(w, 60); err != nil {
-				t.Fatalf("the reset: %v", err)
-			}
+			testutil.MustNoErr(t, tc.reset(w, 60), "the reset")
 			decl := w.declaration()
 			if !fencedAtTheStart(decl.adj, 60, e+1, tc.actor) {
 				t.Errorf("the reset's declaration is %s, want 60 at epoch %d by %q, fenced at net 0 seq 0 for %s",
@@ -647,9 +636,7 @@ func TestScenario_CountDecl_ALatePersonsLoadRecordsItsPart(t *testing.T) {
 	t.Parallel()
 	w := newDeclRig(t, "CD-D-PART", 100)
 	const other = "PART-CD-OTHER"
-	if err := w.core.CreatePayload(&corepayloads.Payload{Code: other, UOPCapacity: 100}); err != nil {
-		t.Fatalf("the other part: %v", err)
-	}
+	testutil.MustNoErr(t, w.core.CreatePayload(&corepayloads.Payload{Code: other, UOPCapacity: 100}), "the other part")
 	w.strokes(2)
 	w.shipEdgeDeltas()
 	_, _, _, e := w.books()
@@ -723,9 +710,7 @@ func TestScenario_CountDecl_CoresEchoOfTheStationsLoadKeepsItsTicks(t *testing.T
 	n := int64(60)
 	m := `{"items":[{"catid":"` + w.payload + `","qty":60}]}`
 	epoch, count, err := w.manifest.LoadAtLine(w.binID, m, w.payload, &n)
-	if err != nil {
-		t.Fatalf("the station's LOAD at Core: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the station's LOAD at Core")
 	if epoch != e+1 || count != 60 {
 		t.Fatalf("Core's answer to the LOAD is %d at epoch %d, want 60 at %d", count, epoch, e+1)
 	}
@@ -735,9 +720,7 @@ func TestScenario_CountDecl_CoresEchoOfTheStationsLoadKeepsItsTicks(t *testing.T
 			declText(decl.adj), e+1, protocol.ActorCoreLifecycle, handoffStation)
 	}
 	bin := w.binID
-	if err := w.acc.ManualLoad(w.edge.DB.DB, w.nodeID, w.edgeRuntime().ActiveClaimID, &bin, epoch, count); err != nil {
-		t.Fatalf("the station seats Core's answer: %v", err)
-	}
+	testutil.MustNoErr(t, w.acc.ManualLoad(w.edge.DB.DB, w.nodeID, w.edgeRuntime().ActiveClaimID, &bin, epoch, count), "the station seats Core's answer")
 
 	w.strokes(1)
 	w.shipEdgeDeltas()
