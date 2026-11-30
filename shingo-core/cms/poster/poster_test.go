@@ -1093,6 +1093,50 @@ func TestSweep_StaysQuietWhenThereIsNothingToFind(t *testing.T) {
 	}
 }
 
+// TestSweep_QueuesOnePostingPerMovement: the sweep enqueues one posting per
+// movement, as the subscriber does, keyed on (bin, order, created_at). The
+// orphans are two rows of one movement, a second movement of the same bin on
+// the same order (a there-and-back, a later created_at), and another bin's
+// movement at the first one's time: three postings of 2, 1 and 1 rows.
+//
+// Scar: the sweep handed its whole batch of orphans to one Enqueue, so the
+// recovery path alone built bodies carrying many bins' movements under one
+// ticket, a shape CMS was never shown to accept; the doorbell path it backs up
+// sends one movement per body.
+func TestSweep_QueuesOnePostingPerMovement(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	p := testPoster(t, store, &fakeTransport{})
+	bin7, bin8, order := int64(7), int64(8), int64(9)
+	first := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
+	back := first.Add(time.Minute)
+	row := func(id int64, bin *int64, at time.Time) *cms.Transaction {
+		return &cms.Transaction{ID: id, CatID: fmt.Sprintf("PART-%d", id), Delta: 1, BinID: bin, OrderID: &order,
+			Storeroom: "SM01", BinLabel: "B", SourceType: cms.SourceTypeMovement, CreatedAt: at}
+	}
+	store.mu.Lock()
+	store.orphans = append(store.orphans,
+		row(41, &bin7, first), row(42, &bin7, first), row(43, &bin7, back), row(44, &bin8, first))
+	store.mu.Unlock()
+
+	p.SweepOrphansOnce(context.Background())
+
+	var sizes []int
+	for id := int64(1); id <= 4; id++ {
+		if store.get(id) == nil {
+			continue
+		}
+		rows, err := store.ListCMSTransactionsByPosting(id)
+		testutil.MustNoErr(t, err, "list a posting's transactions")
+		sizes = append(sizes, len(rows))
+	}
+	sort.Ints(sizes)
+	if fmt.Sprint(sizes) != "[1 1 2]" {
+		t.Errorf("the sweep made postings of %v rows, want [1 1 2]: one posting per movement, and a "+
+			"there-and-back of one bin on one order is two movements", sizes)
+	}
+}
+
 // TestSweep_IsSilencedByTheMute. A credential fault means every send fails
 // identically; sweeping then would keep manufacturing postings to fail against
 // a credential nobody has fixed yet, which is the exact thing the mute exists
