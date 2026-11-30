@@ -487,3 +487,24 @@ dispatchHeldBin's early arms once returned with no cause written, and every
 order holding its bin re-enters there each pass, so orders sat queued for
 hours with no cause on the row. Each arm writes its cause before it returns.
 Owes a test: each early arm of dispatchHeldBin (no one held cart, source or destination unread) writes a queue code.
+
+### plantspec-dedicated-home-forced-outbound
+Validate once required every manual_swap loader to name an outbound
+destination, so a dedicated produce home whose line swaps against it was given
+one, and the loader shuffled its carriers back off the homes (ping-ponging
+inside its own pool, or draining to a market) while the homes stood empty.
+Owes a test: a dedicated produce home with no outbound_destination validates, and an unloader without one is refused.
+
+### plantspec-declared-station-never-built
+A sim station named only in operator_stations was declared and never created,
+so every node bound to it kept a NULL operator station and nothing rendered
+there, unnoticed by any run. Validate refuses a declared station that neither
+a cell_config nor a claim's operator_station builds.
+Owes a test: a spec naming an operator station no cell_config or claim builds is refused, naming the station.
+
+### plantspec-direct-unloader-not-a-consumer
+Payload parity once counted only consume claims naming an inbound source, so an
+unloader receiving direct from its cell (blank inbound_source, outbound to a
+group) read as no consumer, and a plant spec was refused for a shape a plant
+runs. A window or a home counts as consuming.
+Owes a test: an unloader window with no inbound_source satisfies parity for its payload.
