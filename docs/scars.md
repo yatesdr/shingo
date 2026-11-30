@@ -508,3 +508,10 @@ unloader receiving direct from its cell (blank inbound_source, outbound to a
 group) read as no consumer, and a plant spec was refused for a shape a plant
 runs. A window or a home counts as consuming.
 Owes a test: an unloader window with no inbound_source satisfies parity for its payload.
+
+### robotconfidence-load-segments-handles
+LoadSegments did not select scene_edges' control handles, so the roll-up's
+index snapped every curved lane as its chord, and at Springfield one sample in
+five went to a different segment. Every per-lane figure rested on that
+attribution. LoadSegments selects the four handle columns beside the names.
+Owes a test: a RollUp docker test whose one lane is a curved scene_edges row attributes a sample on its bow, off the chord, to that lane.
