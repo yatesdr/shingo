@@ -12,8 +12,7 @@ import (
 var procSystemTimes = syscall.NewLazyDLL("kernel32.dll").NewProc("GetSystemTimes")
 
 // hostBusy is the CPU time every logical processor has spent not idle since
-// boot, as gatetime's winMachine.hostBusy reads it: GetSystemTimes' kernel
-// time includes its idle time.
+// boot: GetSystemTimes' kernel time includes its idle time.
 func hostBusy() (time.Duration, error) {
 	var i, k, u syscall.Filetime
 	if r, _, err := procSystemTimes.Call(uintptr(unsafe.Pointer(&i)), uintptr(unsafe.Pointer(&k)), uintptr(unsafe.Pointer(&u))); r == 0 {

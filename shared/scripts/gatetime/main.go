@@ -1,25 +1,10 @@
-// Command gatetime is the gate's timing instrument.
+// Command gatetime records the verdicts of the gate's test steps:
 //
-//	gatetime run -out DIR [-every 3s] [-repo DIR] -- cmd args...
-//	                               times one command in a job object, holding
-//	                               the timing flag and the standby requirement,
-//	                               and judges the machine it ran on (run.go)
-//	gatetime compare A1 B1 B2 A2   judges one A B B A pair of run directories
-//	                               (compare.go)
-//	gatetime stamp -since UNIX     the load stamps gate.sh puts on its steps
-//	                               log's total line (stamp.go)
-//	gatetime testset -tags T -record F  go test -json in, the text out, each
-//	                               verdict appended to F (testset.go; the
-//	                               gate with GATE_TESTSET=on)
-//	gatetime host                  the Windows host's readings for a gatetime
-//	                               inside WSL, one JSON request a line (host.go;
-//	                               not for hands)
+//	go test -json ... | gatetime testset -tags TAGS -record FILE
 //
-// The Windows calls (job objects, the process table, power, the standby log)
-// are behind //go:build windows; on any other OS the same commands build and
-// run with what that OS can give (sys_other.go says what is missing there),
-// and inside WSL `run` and `stamp` read the Windows host through the Windows
-// build's `host` (host.go).
+// prints the text go test would have printed and appends each verdict to FILE
+// (testset.go). The gate runs it under GATE_TESTSET=on
+// (scripts/gate-testsets.sh).
 package main
 
 import (
@@ -27,30 +12,10 @@ import (
 	"os"
 )
 
-// commands are the subcommands, by name. Each returns the process exit code.
-var commands = map[string]func(args []string) int{
-	"run":     runMain,
-	"compare": compareMain,
-	"stamp":   stampMain,
-	"testset": testsetMain,
-	"host":    hostMain,
-}
-
-func usage() int {
-	fmt.Fprintln(os.Stderr, "usage: gatetime run -out DIR [-every 3s] [-repo DIR] -- cmd args...")
-	fmt.Fprintln(os.Stderr, "       gatetime compare [-a NAME -b NAME] A1 B1 B2 A2")
-	fmt.Fprintln(os.Stderr, "       gatetime stamp -since UNIX")
-	fmt.Fprintln(os.Stderr, "       go test -json ... | gatetime testset -tags TAGS -record FILE")
-	return 2
-}
-
 func main() {
-	if len(os.Args) < 2 {
-		os.Exit(usage())
+	if len(os.Args) < 2 || os.Args[1] != "testset" {
+		fmt.Fprintln(os.Stderr, "usage: go test -json ... | gatetime testset -tags TAGS -record FILE")
+		os.Exit(2)
 	}
-	run, ok := commands[os.Args[1]]
-	if !ok {
-		os.Exit(usage())
-	}
-	os.Exit(run(os.Args[2:]))
+	os.Exit(testsetMain(os.Args[2:]))
 }

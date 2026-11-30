@@ -131,10 +131,8 @@
 # clean (`full`, `full --unscoped`, `race`, proofs, sims, rigs, gate timings),
 # a parallel lane skipping it with GATE_NO_LOCK=1. On 2026-11-29 he took it
 # off by default ("we can always reinstitute if we need it"): its reason,
-# memory, is gone, and a timed run is kept clean without it by the timing flag,
-# which refuses every heavy mode beside a `gatetime run`, lock or no lock
-# (scripts/gate-timing.sh). Opt in with GATE_LOCK=1 for a timing study or a run
-# you want alone; it is alone only among the runs that opted in too. A red that
+# memory, is gone. Opt in with GATE_LOCK=1 for a timing study or a run you
+# want alone; it is alone only among the runs that opted in too. A red that
 # could be load (a timeout, a slow-path assertion, a container start) is worth
 # a re-run with nothing beside it before anyone debugs it.
 #
@@ -190,16 +188,14 @@ fi
 
 # A MIRROR (scripts/gate-mirror.sh) knows itself by .git/gate-mirror, which
 # names the Windows worktree it copies. A gate in it, synced by that worktree's
-# gate or started here by hand, takes the Windows clone's lock and timing flag,
-# whose paths the mirror records, never a private one (mirror_prelock refuses
-# a mirror that records none), and uses the Linux side's pinned tools.
+# gate or started here by hand, takes the Windows clone's lock, whose path the
+# mirror records, never a private one (mirror_prelock refuses a mirror that
+# records none), and uses the Linux side's pinned tools.
 GATE_IN_MIRROR="" GATE_LINUX_ENV_MISSING=""
 if [ -f "$ROOT/.git/gate-mirror" ]; then
   GATE_IN_MIRROR=1
   [ -n "${GATE_LOCK_DIR:-}" ] || GATE_LOCK_DIR="$(git config --get gate.lockdir 2>/dev/null)"
-  [ -n "${GATE_TIMING_DIR:-}" ] || GATE_TIMING_DIR="$(git config --get gate.timingdir 2>/dev/null)"
   [ -n "$GATE_LOCK_DIR" ] && export GATE_LOCK_DIR
-  [ -n "$GATE_TIMING_DIR" ] && export GATE_TIMING_DIR
   _env="${GATE_LINUX_ENV:-$HOME/gate-tools/env.sh}"
   # shellcheck source=/dev/null
   if [ -r "$_env" ]; then . "$_env"; else GATE_LINUX_ENV_MISSING="$_env"; fi
@@ -682,9 +678,6 @@ step_scripts() {
   [ -n "$skipped_side" ] && s="$s; Linux side and GitHub only: $skipped_side"
   echo "$s" >"$ROOT/.gate/scripts.summary"
   echo "${skipped_side:+Linux side and GitHub only: $skipped_side}" >"$ROOT/.gate/scripts.side"
-  # The guards that ran, for the steps log's selection line (gate-timing.sh).
-  # shellcheck disable=SC2086 # names is a list of guard names
-  [ -n "${GATE_SEL_DIR:-}" ] && printf '%s\n' $names >"$GATE_SEL_DIR/scripts.ran"
   if [ "$total" -eq 0 ]; then
     echo "ok   scripts (none found)"
     return 0
@@ -1651,8 +1644,6 @@ step_docker() {
   for m in $mods; do
     order="$(docker_order "$m")"
     echo "  docker: $m ($( [ "$order" = "./..." ] && echo "./..." || echo "longest first, from the steps log"))"
-    # The -p this module runs at, for the steps log's selection line (gate-timing.sh).
-    [ -n "${GATE_SEL_DIR:-}" ] && echo "$m:$p" >>"$GATE_SEL_DIR/docker.p"
     rm -f "$logdir/docker-$m.rc"
     # shellcheck disable=SC2086 # order is a package list
     ( cd "$ROOT/$m" && gotest_to "$logdir/docker-$m.log" docker,lockcheck -tags=docker,lockcheck -timeout=20m -count=1 -p "$p" $order
@@ -1816,9 +1807,6 @@ mkdir -p "$ROOT/.gate" 2>/dev/null || true
 . "$ROOT/scripts/gate-lock.sh"
 # golangci_run: golangci-lint with a bounded retry on its lock handoff (step_lint).
 . "$ROOT/scripts/golangci-run.sh"
-# gate_timing_check / gate_timing_status: the timing flag a `gatetime run`
-# holds (shared/scripts/gatetime), which every heavy mode below honours.
-. "$ROOT/scripts/gate-timing.sh"
 # mirror_prelock / mirror_route / mirror_on_exit: which side a heavy mode runs
 # on, and the mirror on WSL's ext4 that the Linux side runs it in.
 . "$ROOT/scripts/gate-mirror.sh"
@@ -1982,12 +1970,9 @@ case "${1:-all}" in
   # fmt: the pre-push hook runs it and must never wait. scope: reads git only. order:
   # reads the steps log and go list only. cachescope: reads stdin.
   fmt|scope|order|cachescope) ;;
-  lock-status) gate_lock_status; gate_timing_status; exit 0 ;;
+  lock-status) gate_lock_status; exit 0 ;;
   vet|modbuild|lint|scripts|test|race|sim|simvet|docker|full|all)
     mirror_prelock || exit 1
-    # The timing flag first, lock or no lock: a gate beside a timed run is
-    # load in the timing (scripts/gate-timing.sh).
-    gate_timing_check || { echo "gate: FAILED (a timed run holds the timing flag)"; exit 1; }
     # One gate per worktree, lock or no lock (ONE GATE PER WORKTREE, above).
     gate_live_acquire "${*:-all}" || { echo "gate: FAILED (another gate is running in this worktree)"; exit 1; }
     # Taken only with GATE_LOCK=1 (THE GATE LOCK IS OPT-IN, above).
@@ -2033,11 +2018,8 @@ gate_unscoped=""  # 1 = `full --unscoped`
 # test's own `ok pkg Ns` lines in the logs that step wrote — the format
 # shingo-core/scripts/shardplan's rePkgTime parses. lint and modbuild add a
 # `step:module` line each. `run` is the gate's start (UTC) and groups one
-# invocation's lines; a sha ending `+` had uncommitted changes. A heavy run
-# also writes one `selection` line, and its `total` line carries load stamps
-# after the five fields (scripts/gate-timing.sh). Its readers: docker_order
-# (the docker step's package order, fields 1-5), `gatetime compare` (the
-# selection lines and stamps of timed runs), and people. In-gate package
+# invocation's lines; a sha ending `+` had uncommitted changes. Its readers:
+# docker_order (the docker step's package order) and people. In-gate package
 # times overlap one another, so they attribute nothing on their own: a
 # package's cost is measured solo, and a step's wall judges the schedule.
 GATE_MODE="${1:-all}"
@@ -2058,11 +2040,9 @@ git diff --quiet HEAD 2>/dev/null || GATE_SHA="$GATE_SHA+"
 # gate-lock pin runs nested gates whose times are not a schedule).
 STEPS_LOG="${GATE_STEPS_LOG-$ROOT/.gate/steps.log}"
 GATE_T0="$EPOCHREALTIME"
-# The timing tool, built once for the run (scripts/gate-timing.sh).
+# Test-set records, off unless GATE_TESTSET=on (scripts/gate-testsets.sh).
 case "${1:-all}" in
   vet|modbuild|lint|scripts|test|race|sim|simvet|docker|full|all)
-    gatetime_prepare
-    # Test-set records, off unless GATE_TESTSET=on (scripts/gate-testsets.sh).
     testset_setup "${1:-all}" || exit 1 ;;
 esac
 
@@ -2071,11 +2051,10 @@ _secs() {
   awk -v a="$1" -v b="$EPOCHREALTIME" 'BEGIN { printf "%.1f", b - a }'
 }
 
-# steps_log <step> <seconds> [words] — one line, appended; words (key=value)
-# follow the five fields on the selection and total lines.
+# steps_log <step> <seconds> — one line, appended.
 steps_log() {
   [ -n "$STEPS_LOG" ] || return 0
-  printf '%s %s %s %s %s%s\n' "$GATE_SHA" "$GATE_MODE" "$1" "$2" "$GATE_RUN" "${3:+ $3}" >>"$STEPS_LOG"
+  printf '%s %s %s %s %s\n' "$GATE_SHA" "$GATE_MODE" "$1" "$2" "$GATE_RUN" >>"$STEPS_LOG"
 }
 
 # The logs each test-running step writes, under .gate/.
@@ -2326,14 +2305,10 @@ esac
 testset_finish || fail_step testsets
 
 # The run's wall, marked when it failed: a red run is not a measurement. fmt
-# is the pre-push hook's step and is left out. The selection line first, then
-# the total with its load stamps (scripts/gate-timing.sh); the wall is read
-# before the stamps are taken.
+# is the pre-push hook's step and is left out.
 if [ "$GATE_MODE" != fmt ]; then
-  steps_log selection - "$(gate_selection_fields)"
-  if [ "$rc" -eq 0 ]; then steps_log total "$(_secs "$GATE_T0")" "$(gate_total_stamps)"
-  else steps_log total-FAILED "$(_secs "$GATE_T0")" "$(gate_total_stamps)"; fi
-  gatetime_done
+  if [ "$rc" -eq 0 ]; then steps_log total "$(_secs "$GATE_T0")"
+  else steps_log total-FAILED "$(_secs "$GATE_T0")"; fi
 fi
 # This run's logs into .gate/runs, before the last line names them.
 gate_keep_run

@@ -45,7 +45,7 @@ TMP="$(mktemp -d 2>/dev/null || mktemp -d -t gatelogs)"
 trap 'rm -rf "$TMP"' EXIT
 # Nothing of a gate this pin may be running inside reaches case 6's.
 unset GATE_SIDE GATE_LOCK GATE_LOCK_HELD GATE_NO_LOCK GATE_IN_MIRROR GATE_MIRROR_TREE GATE_MIRROR_SOURCE \
-      GATE_TIMING_TOKEN GATE_LINUX_SETUP GATETIME_BIN GATE_MODULES GATE_DOCKER_ORDER_LOG \
+      GATE_LINUX_SETUP GATETIME_BIN GATE_MODULES GATE_DOCKER_ORDER_LOG \
       GATE_RUN_KEPT GATE_TIER GATE_TESTSET GATE_TESTSET_DIR
 
 fails=0
@@ -247,7 +247,7 @@ func TestPlanted(t *testing.T) {
 }
 EOF
   fgate() {
-    ( cd "$G" && GATE_STEPS_LOG= GATE_LOCK_DIR="$TMP/gate.lock" GATE_TIMING_DIR="$TMP/gate.timing" GATE_SIDE=windows \
+    ( cd "$G" && GATE_STEPS_LOG= GATE_LOCK_DIR="$TMP/gate.lock" GATE_SIDE=windows \
         GOWORK=off bash scripts/gate.sh test protocol 2>&1 )
   }
   side="$(skips_side)"

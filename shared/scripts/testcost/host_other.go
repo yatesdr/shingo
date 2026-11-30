@@ -11,10 +11,9 @@ import (
 )
 
 // hostBusy reads /proc/stat's first line (user nice system idle iowait irq
-// softirq steal ...), in USER_HZ ticks, as gatetime's otherMachine.hostBusy
-// reads it: busy is all but idle and iowait. Under WSL 2 it is the utility
-// VM's CPU, every distro and Docker Desktop's containers in it; the Windows
-// host's own processes are not in it.
+// softirq steal ...), in USER_HZ ticks: busy is all but idle and iowait.
+// Under WSL 2 it is the utility VM's CPU, every distro and Docker Desktop's
+// containers in it; the Windows host's own processes are not in it.
 func hostBusy() (time.Duration, error) {
 	data, err := os.ReadFile("/proc/stat")
 	if err != nil {

@@ -31,8 +31,8 @@
 #   7. a Linux side that is not set up falls back, the sentence naming why;
 #      GATE_SIDE=linux refuses instead
 #   8. fmt (the pre-push hook's), scope and lock-status never sync
-#   9. a gate started by hand in the mirror takes the caller's lock and its
-#      timing flag, and without a recorded lock refuses to start
+#   9. a gate started by hand in the mirror takes the caller's lock, and
+#      without a recorded lock refuses to start
 #  10. a second worktree with the same name does not share the mirror
 #  11. a mirror deleted behind the caller's back is made again
 #  12. the mirror keeps each run's logs, named by run, the newest 10; a red
@@ -77,12 +77,12 @@ fail() { echo "  FAIL gate-mirror: $*"; fails=$((fails + 1)); }
 # tier too: an inherited GATE_TIER is exported already, so a fixture gate that
 # set it without exporting it would still hand it on, and case 17 would pass.
 unset GATE_SIDE GATE_LOCK_HELD GATE_NO_LOCK GATE_IN_MIRROR GATE_MIRROR_TREE GATE_MIRROR_SOURCE \
-      GATE_TIMING_TOKEN GATE_LINUX_SETUP GATETIME_BIN \
+      GATE_LINUX_SETUP GATETIME_BIN \
       GATE_MODULES GATE_DOCKER_ORDER_LOG GATE_RUN_KEPT GATE_TIER
 export GATE_LINUX_EXEC=local
 export GATE_MIRROR_ROOT="$TMP/mirrors"
 export GATE_LINUX_ENV="$TMP/env.sh"
-export GATE_LOCK_DIR="$TMP/gate.lock" GATE_TIMING_DIR="$TMP/gate.timing-free"
+export GATE_LOCK_DIR="$TMP/gate.lock"
 export GATE_STEPS_LOG=
 # Case 17: where the fixture's tier_test.go writes the tier its binary read.
 export GATE_FIXTURE_TIER="$TMP/tier"
@@ -300,22 +300,13 @@ bash -c '. "$1"; trap gate_lock_release EXIT; gate_lock_acquire "pin-holder" || 
          while [ ! -e "$2/stop" ]; do sleep 0.2; done' _ "$ROOT/scripts/gate-lock.sh" "$TMP" >/dev/null 2>&1 &
 holder=$!
 i=0; until [ -e "$GATE_LOCK_DIR/heartbeat" ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
-out="$(cd "$M" && env -u GATE_LOCK_DIR -u GATE_TIMING_DIR GATE_LOCK_TIMEOUT=2 bash scripts/gate.sh simvet 2>&1)"; rc=$?
+out="$(cd "$M" && env -u GATE_LOCK_DIR GATE_LOCK_TIMEOUT=2 bash scripts/gate.sh simvet 2>&1)"; rc=$?
 { [ "$rc" -ne 0 ] && echo "$out" | grep -q 'pin-holder' && echo "$out" | grep -q 'gate lock not acquired'; } \
   || fail "a gate started by hand in the mirror did not queue on the caller's lock (exit $rc): $out"
 touch "$TMP/stop"; wait "$holder"
-out="$(cd "$M" && env -u GATE_LOCK_DIR -u GATE_TIMING_DIR bash scripts/gate.sh simvet 2>&1)"; rc=$?
+out="$(cd "$M" && env -u GATE_LOCK_DIR bash scripts/gate.sh simvet 2>&1)"; rc=$?
 { [ "$rc" -eq 0 ] && echo "$out" | grep -q 'Ran on the Linux side, started by hand in the mirror of'; } \
   || fail "a gate started by hand in the mirror did not run, or did not say so (exit $rc): $out"
-# ... and the caller's timing flag: while a timed run holds it, a gate started
-# by hand in the mirror refuses (the mirror records the flag, gate.timingdir).
-mkdir -p "$GATE_TIMING_DIR"
-printf 'holder=pin@host\npid=1\ncmd=gatetime run -- the pin\ntoken=pin-token\n' >"$GATE_TIMING_DIR/owner"
-touch "$GATE_TIMING_DIR/heartbeat"
-out="$(cd "$M" && env -u GATE_LOCK_DIR -u GATE_TIMING_DIR bash scripts/gate.sh simvet 2>&1)"; rc=$?
-{ [ "$rc" -ne 0 ] && echo "$out" | grep -q 'REFUSED .*timed run' && echo "$out" | grep -q 'the pin'; } \
-  || fail "a gate started by hand in the mirror ran beside the caller's timed run (exit $rc): $out"
-rm -rf "$GATE_TIMING_DIR"
 lock_was="$(git -C "$M" config --get gate.lockdir)"
 git -C "$M" config --unset gate.lockdir
 out="$(cd "$M" && env -u GATE_LOCK_DIR bash scripts/gate.sh simvet 2>&1)"; rc=$?

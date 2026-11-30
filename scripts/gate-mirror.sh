@@ -75,10 +75,9 @@
 # leaves the lock held by the gate still running, never free beside it (R47:
 # scripts/gate-lock.sh, NESTED RUNS; check-gate-mirror.sh case 13). An
 # interrupted caller (INT, TERM) stops the mirror's gate and releases
-# (mirror_on_exit). The mirror records the lock and timing flag paths in its
-# config, so a gate started by hand inside it with GATE_LOCK=1 takes the same
-# lock, never a private one, and every gate there reads the caller's timing
-# flag (gate.sh reads them at its top).
+# (mirror_on_exit). The mirror records the lock's path in its config, so a
+# gate started by hand inside it with GATE_LOCK=1 takes the same lock, never a
+# private one (gate.sh reads it at its top).
 #
 # ONE GATE PER WORKTREE, ON BOTH SIDES. The caller holds its worktree's
 # record (scripts/gate-lock.sh) and the mirror's gate holds the mirror's, so a
@@ -466,12 +465,12 @@ mirror_bundle() {
 }
 
 # mirror_write_spec ARGS — what the Linux side needs, as a file it sources:
-# the snapshot, the bundle, the lock and timing flag paths (where gate_lock_dir
-# and gate_timing_dir put them: GATE_LOCK_DIR / GATE_TIMING_DIR, else the
-# clone's common dir), the gate's arguments, and the caller's exported GATE_*
-# and SHINGO_* settings (paths that name a file on this side in C:/ form, for
-# wslpath there). GATE_LOCK and GATE_LOCK_HELD among them, so a run that took
-# the gate lock is one lock on both sides (check-gate-mirror.sh case 1).
+# the snapshot, the bundle, the lock's path (where gate_lock_dir puts it:
+# GATE_LOCK_DIR, else the clone's common dir), the gate's arguments, and the
+# caller's exported GATE_* and SHINGO_* settings (paths that name a file on
+# this side in C:/ form, for wslpath there). GATE_LOCK and GATE_LOCK_HELD
+# among them, so a run that took the gate lock is one lock on both sides
+# (check-gate-mirror.sh case 1).
 mirror_write_spec() {
   # Under set -u, ${ref@a} of a GATE_* or SHINGO_* name that is an empty array
   # fails as unset. None is one today (GATE_EXEC_ARGS was, until the record-only
@@ -479,16 +478,15 @@ mirror_write_spec() {
   # breaking the sync.
   local -
   set +u
-  local v val src lock timing
+  local v val src lock
   _mirror_wpath src "$ROOT"
   _mirror_wpath lock "${GATE_LOCK_DIR:-$MIRROR_COMMONW/gate.lock}"
-  _mirror_wpath timing "${GATE_TIMING_DIR:-$MIRROR_COMMONW/gate.timing}"
   {
     printf 'MS_SOURCE=%q\nMS_NAME=%q\n' "$src" "${ROOT##*/}"
     printf 'MS_HEAD=%q\nMS_BRANCH=%q\nMS_TREE=%q\nMS_INDEX=%q\nMS_CONTENT=%q\n' \
       "$MS_HEAD" "$MS_BRANCH" "$MS_TREE" "$MS_INDEX" "$MS_CONTENT"
     printf 'MS_UP_REMOTE=%q\nMS_UP_MERGE=%q\nMS_ORIGIN_URL=%q\n' "$MS_UP_REMOTE" "$MS_UP_MERGE" "$MS_ORIGIN_URL"
-    printf 'MS_LOCKDIR=%q\nMS_TIMINGDIR=%q\nMS_BUNDLE=%q\n' "$lock" "$timing" "$MS_BUNDLE"
+    printf 'MS_LOCKDIR=%q\nMS_BUNDLE=%q\n' "$lock" "$MS_BUNDLE"
     printf 'MS_ARGS=('; [ "$#" -gt 0 ] && printf '%q ' "$@"; printf ')\n'
     # The Linux side's test-set records land beside this side's (gate-testsets.sh).
     if [ "${GATE_TESTSET:-}" = on ] && [ -z "${GATE_TESTSET_DIR:-}" ]; then
@@ -499,7 +497,7 @@ mirror_write_spec() {
       declare -n _mw_ref="$v"
       [[ "${_mw_ref@a}" == *x* ]] || continue
       case "$v" in
-        GATE_SIDE|GATE_LINUX_EXEC|GATE_IN_MIRROR|GATE_MIRROR_TREE|GATE_MIRROR_SOURCE|GATE_LOCK_DIR|GATE_TIMING_DIR) continue ;;
+        GATE_SIDE|GATE_LINUX_EXEC|GATE_IN_MIRROR|GATE_MIRROR_TREE|GATE_MIRROR_SOURCE|GATE_LOCK_DIR) continue ;;
       esac
       val="$_mw_ref"
       case "$v" in
@@ -513,8 +511,8 @@ mirror_write_spec() {
 }
 
 # mirror_prelock — before a heavy mode takes the lock: in a mirror, the lock
-# and the timing flag must be the Windows clone's (read from the mirror's
-# config at gate.sh's top) and the Linux side's tools sourced; a mirror that
+# must be the Windows clone's (read from the mirror's config at gate.sh's top)
+# and the Linux side's tools sourced; a mirror that
 # records no lock would take a private one, which is the one thing it must not.
 mirror_prelock() {
   [ -n "${GATE_IN_MIRROR:-}" ] || return 0
@@ -682,12 +680,11 @@ mirror_linux_run() {
   # unstaged edits must not stop the index moving (a plain -m refused it).
   git read-tree -m -i "$MS_INDEX" || { echo "gate: the mirror's index could not be set"; return 0; }
   git update-index -q --refresh >/dev/null 2>&1
-  # 8. The caller's ignore rules, lock and timing flag; what was synced.
+  # 8. The caller's ignore rules and lock; what was synced.
   cp "$wt/.gate/mirror/exclude" .git/info/exclude 2>/dev/null || : >.git/info/exclude
   cp "$wt/.gate/mirror/global-excludes" .git/gate-global-excludes 2>/dev/null || : >.git/gate-global-excludes
   git config core.excludesFile "$m/.git/gate-global-excludes"
   git config gate.lockdir "$(_mirror_lpath "$MS_LOCKDIR")"
-  git config gate.timingdir "$(_mirror_lpath "$MS_TIMINGDIR")"
   git update-ref refs/gate-mirror/synced "$MS_CONTENT" || return 0
   git update-ref -d refs/gate-mirror/syncing
   # 9. The gate.
@@ -697,8 +694,7 @@ mirror_linux_run() {
   done
   export GATE_MIRROR_TREE="$MS_TREE" GATE_MIRROR_SOURCE="$MS_SOURCE"
   GATE_LOCK_DIR="$(_mirror_lpath "$MS_LOCKDIR")"
-  GATE_TIMING_DIR="$(_mirror_lpath "$MS_TIMINGDIR")"
-  export GATE_LOCK_DIR GATE_TIMING_DIR
+  export GATE_LOCK_DIR
   unset GATE_LINUX_EXEC GATE_SIDE
   echo running >"$st"
   echo "$$" >"$wt/.gate/mirror/inner.pid"

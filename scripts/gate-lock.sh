@@ -14,12 +14,10 @@
 # proofs, sims, rigs, gate timings), and a parallel lane skipped it with
 # GATE_NO_LOCK=1 for its dev tier and own-package docker runs. On 2026-11-29
 # the owner took it off by default ("release the lock", "we can always
-# reinstitute if we need it"): memory, its reason, is gone, and a timed run is
-# kept clean without it by the timing flag, which refuses every heavy gate mode
-# beside a `gatetime run`, lock or no lock (scripts/gate-timing.sh).
+# reinstitute if we need it"): memory, its reason, is gone.
 #
 # So gate_lock_acquire takes the lock only with GATE_LOCK=1; without it, it
-# returns at once, says nothing and touches nothing (check-gate-lock.sh case 8).
+# returns at once, says nothing and touches nothing (check-gate-lock.sh case 6).
 # GATE_NO_LOCK=1 skips the lock even beside GATE_LOCK=1. Opt in for a timing
 # study or a run you want alone. It is alone only among the runs that opted in
 # too: they queue on it, and the queue says who is in front, but a run without
@@ -369,7 +367,7 @@ gate_lock_release() {
 # gate takes over, naming it. A gate a guard starts in the same tree carries
 # the holder's token (GATE_LIVE_HELD) and runs. Other worktrees hold records of
 # their own. The Linux side never syncs a mirror whose own record is live
-# (mirror_linux_run). PIN: scripts/check-gate-lock.sh case 9 and
+# (mirror_linux_run). PIN: scripts/check-gate-lock.sh case 7 and
 # scripts/check-gate-mirror.sh case 13.
 
 GATE_LIVE_MINE=""    # the token of the record this process holds, if any

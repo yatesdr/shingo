@@ -78,21 +78,38 @@ testsets_compare() {
   echo "ok   testsets (${total:-0} verdicts compared; they differ only in the ${nused:-0} tests named in $(basename "$list"))"
 }
 
-# testset_setup MODE — at a run's start: under GATE_TESTSET=on, a fresh record
-# directory for this run's test steps. Needs gatetime (gate-timing.sh builds it
-# when GATE_TESTSET=on).
+# testset_setup MODE — at a run's start: under GATE_TESTSET=on, gatetime built
+# for this run and a fresh record directory for its test steps.
 testset_setup() {
   TESTSET_DIR_RUN=""
   [ "${GATE_TESTSET:-}" = on ] || return 0
   # This run records; a gate a guard starts inside it does not.
   export -n GATE_TESTSET
   case "$1" in test|docker|full|all) ;; *) return 0 ;; esac
-  if [ -z "${GATETIME_BIN:-}" ]; then
-    echo "gate: FAILED — GATE_TESTSET=on records through shared/scripts/gatetime, which did not build"
-    return 1
-  fi
+  testset_build || return 1
   TESTSET_DIR_RUN="$ROOT/.gate/testset.$$"
   rm -rf "$TESTSET_DIR_RUN" && mkdir -p "$TESTSET_DIR_RUN"
+}
+
+# testset_build — shared/scripts/gatetime built as .gate/gatetime-<pid>, one
+# binary per run because Windows will not overwrite an executable another
+# process has open; GATETIME_BIN is its path as native programs open it, and
+# testset_finish removes it. -buildvcs=false: built from its source alone, so
+# the binary does not change with every commit in the tree.
+TESTSET_BIN_OWN=""
+testset_build() {
+  local ext bin
+  # binaries a killed gate left behind
+  find "$ROOT/.gate" -maxdepth 1 -name 'gatetime-[0-9]*' -mmin +240 -exec rm -f {} + 2>/dev/null
+  ext="$(go env GOEXE 2>/dev/null | tr -d '\r')"
+  bin="gatetime-$$$ext"
+  if ! ( cd "$ROOT/shared" && go build -buildvcs=false -o "$ROOT/.gate/$bin" ./scripts/gatetime ) >"$ROOT/.gate/gatetime-build.log" 2>&1; then
+    echo "gate: FAILED — GATE_TESTSET=on records through shared/scripts/gatetime, which did not build:"
+    sed 's/^/    /' "$ROOT/.gate/gatetime-build.log" | head -10
+    return 1
+  fi
+  GATETIME_BIN="$(cd "$ROOT/.gate" && { pwd -W 2>/dev/null || pwd; })/$bin"
+  TESTSET_BIN_OWN="$ROOT/.gate/$bin"
 }
 
 # gotest_to LOG TAGS ARGS... — `go test -v ARGS` with its output in LOG, as the
@@ -135,6 +152,7 @@ testset_finish() {
   f="$dir/${tree:0:12}.$key.$side.tsv" o="$dir/${tree:0:12}.$key.$other.tsv"
   cat "$TESTSET_DIR_RUN"/*.tsv 2>/dev/null | LC_ALL=C sort -u >"$f"
   rm -rf "$TESTSET_DIR_RUN"
+  [ -n "$TESTSET_BIN_OWN" ] && rm -f "$TESTSET_BIN_OWN"
   if [ ! -s "$o" ]; then
     echo "testsets: recorded $(wc -l <"$f" | tr -d ' ') verdicts for tree ${tree:0:12} ($key) on the $side side; the $other side's are not recorded yet"
     return 0

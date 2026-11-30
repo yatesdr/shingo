@@ -17,7 +17,8 @@
 #   4. only the last 5 clean runs count
 #   5. GATE_DOCKER_ORDER_LOG ranks from the snapshot it names, not the live log
 #   6. a `selection` line, and key=value stamps after a total line's five
-#      fields (scripts/gate-timing.sh writes both), change nothing
+#      fields, change nothing (the gate no longer writes either, and steps
+#      logs written before still hold them)
 #   7. GATE_DOCKER_P sets the -p; a bad value is a usage error
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
