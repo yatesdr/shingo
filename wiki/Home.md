@@ -13,14 +13,38 @@ people who write it.
 
 ## Start here
 
-- [[Core/Daily AMR Reports]] - the two daily reports, what they read, and
-  how to read them
-- [[Edge/Station Screens]] - what every word on the operator screens means,
-  including the stage-2 window's cart words
+- [[Runbook/Morning Checks]] - the five-minute walk before the line starts
+- [[Runbook/When Things Stall]] - the triage order for a stopped line
+- [[Runbook/Changeover Runbook]] - the operator's steps for a style switch
+
+## Core
+
+- [[Core/The Orders Board]] - every order, its route, its reason, its history
+- [[Core/Recovery - Stuck Orders]] - reading and repairing a wedged order
+- [[Core/Demand Episodes]] - the why behind every order
+- [[Core/Nodes and Loaders]] - the plant map, the loaders, the + Station flow
+- [[Core/Robots and the Fleet]] - the AMRs, the controls, the map
+- [[Core/Inventory and Counts]] - the bins, the counts, the cycle counts
+- [[Core/Daily AMR Reports]] - the two daily reports and how to read them
+- [[Core/Config Reference - Email]] - the email settings and the test buttons
+
+## Edge
+
+- [[Edge/Production Page]] - the line's live view
+- [[Edge/Loader Boards]] - the operator's home screen, tile by tile
+- [[Edge/Station Screens]] - what every word on the glass means
+- [[Edge/Changeovers]] - the system side of a style switch
+
+## Reference
+
+- [[Reference/Glossary]] - the words, one line each
+- [[Reference/Node Naming]] - what SMN, ALN, PLN, and the rest mean
+- [[Reference/Order Statuses]] - the life of an order
+- [[Reference/Two-Stage Unloaders]] - stage 1 takes a bin off, stage 2 puts one on
 
 ## Conventions
 
-- One page per topic, named in plain words (`Daily AMR Reports.md`)
+- One page per topic, named in plain words (`Morning Checks.md`)
 - `[[Wikilinks]]` between pages - Obsidian resolves them, GitHub renders
   them as plain text until it learns better
 - Every page starts with one sentence saying what it is
