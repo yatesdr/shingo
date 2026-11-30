@@ -22,6 +22,13 @@ import (
 // dig still needs the lane (flip 2 releases a dig with nothing left in the lane).
 //
 // MUTATION: drop the mode predicate from ReleaseLaneHandoff's DELETE: this fires.
+//
+// Scar: the per-visit handoff and a dig's claim were one mode-blind delete.
+// laneOwnerFor routes a child leg's block progress to the compound parent, so
+// the first unbury leg's pickup matched the parent's dig row and deleted it,
+// and every later leg ran with no durable claim on the lane. Nothing caught it:
+// the resolver read dig locks from memory then. ReleaseLaneHandoff keeps dig
+// rows.
 func TestDigRow_SurvivesChildPickup(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

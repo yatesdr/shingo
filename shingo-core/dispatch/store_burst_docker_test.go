@@ -188,6 +188,11 @@ func TestStoreBurst_FiveAtOneDugLane_DivertToDistinctSlots(t *testing.T) {
 // MUTATION: delete the `if s.skip.entryWhenGated` early return from admitLane;
 // the second store is refused at dispatch and the "refused at DISPATCH on a
 // MARKED lane" assertion fires.
+//
+// Scar: with a bare aim term (a row naming the bin, no pick step) a store
+// closed the lane behind itself: its row went on naming the bin it had just
+// placed, and four dwellers of one burst stalled at the mark with the corridor
+// empty.
 func TestStoreBurst_DivertedOntoAMarkedLane_StagesInsteadOfParking(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

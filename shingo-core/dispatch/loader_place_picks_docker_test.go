@@ -1357,6 +1357,11 @@ func TestLoaderGroup_TheTradeOnItsOwnHomeBeforeAFreeBuffer(t *testing.T) {
 // empty search admits a home of the part asked, standing in the group asked;
 // another part's home, and the loader's buffers, stay the loader's: with only
 // those holding empties the pull waits on the group.
+//
+// Scar: in a sim, before the empty search admitted a part's home standing in
+// the group asked, a produce line naming the loader's group parked for good on
+// ngrp-resolve beside the empty on its part's home, on twelve of the fifteen
+// legs of the group-home produce vector.
 func TestLoaderGroup_AnEmptyPullTakesItsPartsHomeOnly(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {

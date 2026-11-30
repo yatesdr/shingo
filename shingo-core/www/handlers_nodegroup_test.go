@@ -763,6 +763,9 @@ func TestDeleteNodeGroup_AGroupAClaimOrALoaderNamesIsKept(t *testing.T) {
 // A group the bin ledger names (cms_transactions) is refused at both doors with
 // 409 saying why, and nothing is written; a slot the ledger names is refused the
 // same way at the Nodes page.
+//
+// Scar: at Springfield, deleting a loader node its bin ledger rows still named
+// answered a raw 500 at both group doors and the Nodes page.
 func TestDeleteNodeGroup_ChildrenAndHistoryAreAnsweredNotA500(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
