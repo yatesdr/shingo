@@ -6,21 +6,16 @@ import (
 	"time"
 )
 
-// [S.3] LINESIDE DIVERGENCES: the run's lineside report episodes, per class.
-//
-// Core compares each 60-s Edge lineside report against its replica and records
-// a disagreement as a report_divergence episode in bin_uop_exception, opened
-// when first seen and recovered when a later report agrees
-// (service/lineside_divergence.go). The episodes decide nothing and heal
-// nothing, so a rising count or a long-open one is the only sign of drift. Every
-// run says how many opened per class, how many closed, the longest, and how many
-// are open at the collect, so the trend is visible run over run
-// (RULINGS-C2b-second-jam-and-sim-stabilisation, item 4). On the 2026-10-09 demo
-// runs every one closed after one report, and every count episode had the Edge
-// one unit ahead of Core at the same seq (handed to the bucket-drift stream).
-//
-// Episodes are stamped with the report's time, on the sim clock, so an open one
-// is aged against the same now the stranded table reads.
+// measureDivergence is [S.3] LINESIDE DIVERGENCES: the run's lineside report
+// episodes per class. Core compares each Edge lineside report against its
+// replica and records a disagreement as a report_divergence episode in
+// bin_uop_exception, opened when first seen and recovered when a later report
+// agrees (service/lineside_divergence.go). The episodes decide and heal
+// nothing, so a rising count or a long-open one is the only sign of drift: the
+// section prints, per class, how many opened and closed and the longest, then
+// how many are open at the collect. Core stamps an episode on its own clock at
+// ingest (the sim clock in a sim), so an open one is aged against the same now
+// the stranded table reads.
 const measureDivergence = "[S.3] LINESIDE DIVERGENCES"
 
 type divergenceClass struct {

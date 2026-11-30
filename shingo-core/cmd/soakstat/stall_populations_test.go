@@ -7,21 +7,16 @@ import (
 	"shingo/protocol"
 )
 
-// TestStallPopulationsPartitionTheNonTerminalStatuses is the guard the stall
-// checker did not have, and its absence was a live hole.
-//
-// The three kinds were written as SQL clauses by hand: `status='staged'`,
-// `status='queued'`, and "not terminal and not (queued, staged, pending,
-// sourcing)". Read together, `pending` and `sourcing` match NONE of them — an
-// order sitting in either was watched by nothing, and those are precisely the
-// pre-dispatch statuses where a held compound leg and a fleet-refused leg wait.
-// Each clause was defensible alone. Nothing connected them.
-//
-// A PARTITION is the property that connects them: every non-terminal status in
-// exactly one kind. It is what makes "nothing is stalled" a statement about the
-// whole plant instead of about the statuses somebody remembered, and it is what
-// a new status cannot silently fall out of — adding one to protocol fails this
+// TestStallPopulationsPartitionTheNonTerminalStatuses: every non-terminal
+// status, on each side of the ask, lands in exactly one stall kind. That makes
+// "nothing is stalled" a statement about the whole plant rather than about
+// the statuses somebody remembered, and a status added to protocol fails this
 // test until a kind claims it.
+//
+// Scar: the kinds were written as SQL by hand (`status='staged'`,
+// `status='queued'`, and not terminal and not queued, staged, pending or
+// sourcing), each defensible alone, and read together `pending` and
+// `sourcing` matched none: orders waiting in them were watched by nothing.
 func TestStallPopulationsPartitionTheNonTerminalStatuses(t *testing.T) {
 	t.Parallel()
 	for _, s := range protocol.AllStatuses() {
@@ -73,12 +68,11 @@ func TestStallPopulationsExcludeTerminalStatuses(t *testing.T) {
 }
 
 // TestStallPopulationClausesAreRealSQL pins the rendering, not just the
-// predicates: a population is only as good as the query it becomes.
-//
-// The empty case is the one worth asserting. `status IN ()` is a Postgres syntax
-// error, so a kind whose predicate matched nothing would not report zero rows —
-// it would fail the query and be skipped silently by the caller's `continue`,
-// which reads exactly like "nothing is stalled".
+// predicates: a population is only as good as the query it becomes. The empty
+// case is the one worth asserting: `status IN ()` is a Postgres syntax error,
+// so a kind whose predicate matched nothing would fail its query every run,
+// and checkStalledOrders would print FAILED TO RUN for it in place of its
+// stalls.
 func TestStallPopulationClausesAreRealSQL(t *testing.T) {
 	t.Parallel()
 	for _, p := range stallPopulations {

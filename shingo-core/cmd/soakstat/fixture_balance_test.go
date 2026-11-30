@@ -9,6 +9,10 @@ import (
 // 20% faster than drawn and one drawn 20% faster than made are each flagged and
 // named for their direction; one within 10% either way, one short by less than
 // a carrier, and one never made (a loader's) are not.
+//
+// Scar: on the demo fixture every carrier of one type stood full of an
+// over-made payload and the market's slots held another, and the stranded
+// table was read as a Core jam twice before made was put beside drawn.
 func TestFixtureBalance_BothDirectionsAreFlaggedOnTheSameMargin(t *testing.T) {
 	t.Parallel()
 	bal := []payloadBalance{

@@ -15,9 +15,9 @@ import (
 // TestPinExhaustedCarrierPool_EmptiesOnlyOnUnloaderWindowsAreReported: an
 // ORDINARY type whose every carrier is an empty standing on a live unloader's
 // window is "NONE sourceable", because a live loader's own position is outside
-// the empty population (D5). A bare type is permanently in that state, which is
-// why the check skips bare types (TestExhaustedCarrierPool_ABareTypeIsNotAPool)
-// rather than report them.
+// the empty population (bins.EmptyCarrierWhere). A bare type is always in that
+// state, which is why the check skips bare types
+// (TestExhaustedCarrierPool_ABareTypeIsNotAPool) rather than report them.
 func TestPinExhaustedCarrierPool_EmptiesOnlyOnUnloaderWindowsAreReported(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

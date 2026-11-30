@@ -9,12 +9,11 @@ import (
 	"shingocore/store"
 )
 
-// forecast.go — [S.7] FORECAST: the forecasts' record over the run (D2.3).
-// Every record born a forecast, how many still are, and of those that ended:
-// opened (a hit, with the median lateness against the first projection),
-// expired (a miss), recovered by another hand, withdrawn. store.ForecastScore,
-// one read.
-
+// measureForecast is [S.7] FORECAST: the forecasts' record over the run, one
+// read of store.ForecastScore. It prints every record born a forecast, how
+// many still are, and of those that ended: opened (a hit, with the median
+// lateness against the first projection), expired (a miss), recovered by
+// another hand, withdrawn.
 const measureForecast = "[S.7] FORECAST"
 
 func readForecast(db *store.DB) (domain.ForecastScore, error) {

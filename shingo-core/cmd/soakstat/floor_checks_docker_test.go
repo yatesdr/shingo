@@ -23,21 +23,14 @@ func hasLine(lines []string, substr string) bool {
 	return false
 }
 
-// TestFloorHistogramAndUndeclaredWaits proves the SOAK'S INSTRUMENTS before the
-// soak leans on them.
-//
-// The multi-hour run is where the tripwire count is supposed to trend to zero
-// and where an undeclared (status, cause) pair would surface. That reading is
-// only worth having if the reader is right — and this repo has been burned
-// exactly there twice: soakstat counted burial-shadow OCCURRENCES and reported
-// one bypass as "322" on a line labelled a tripwire, and its stall populations
-// were hand-listed so `pending` and `sourcing` were watched by nothing. A
-// measurement bug in a soak tool is worse than no tool, because the number is
-// believed.
-//
-// So both new checks are driven against real rows: one floor release under a
-// known cause, one under the absence-class cause, and one order parked under a
-// cause the inventory does not describe.
+// TestFloorHistogramAndUndeclaredWaits drives the floor-release histogram and
+// the undeclared-waits check against real rows before a soak leans on them:
+// one floor release under a known cause, one under the absence-class cause,
+// and one order parked under a cause the inventory does not describe, beside
+// one under a declared cause. A measurement bug in a soak tool is worse than
+// no tool, because the number is believed (the burial tally and the stall
+// populations each misread once: TestTallyValue_ReadsTheValueNotTheRepetition,
+// TestStallPopulationsPartitionTheNonTerminalStatuses).
 func TestFloorHistogramAndUndeclaredWaits(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -106,29 +99,20 @@ func mustRecord(t *testing.T, db *store.DB, orderID int64, cause string) {
 	testutil.MustNoErr(t, db.RecordRecoveryAction(dispatch.FloorReleaseAction, "order", orderID, detail, "system"), "seed floor-release record")
 }
 
-// TestArmoredWithNoVendorOrder proves the crash sliver's instrument, and proves
-// it is selective — the whole value of the check is that it is the one question
-// nothing else in this file, or in Core, asks.
-//
-// Every other dispatched-family check filters for a NON-EMPTY vendor_order_id, correctly
-// for what it measures. So the empty case had no reader at all: the poller's
-// re-registration selects non-empty ids only, which means an order in this state
-// is watched by nothing. Before v183 Core wrote `dispatched` and then created the
-// vendor order, so a crash inside that window left an order armored, claimed,
-// holding its lane, and silent. The v183 rule (orders_dispatched_names_its_job)
-// refuses such a row as a new write but is NOT VALID, so a plant keeps the old
-// ones, and this check is what reads them.
-//
-// Three rows: the wedge, a fresh one inside the window that must NOT be reported
-// (or the check fires on every ordinary dispatch), and a normal armored order
-// with a vendor id. The first two are pre-v183 rows, written with the rule
-// dropped in this test's database.
+// TestArmoredWithNoVendorOrder proves the crash sliver's instrument, and that
+// it is selective: the one question nothing else asks, since every other
+// dispatched-family check filters for a vendor id and the poller's
+// re-registration selects non-empty ids only. Three rows: the wedge, a fresh
+// one inside the window that must not be reported (or the check fires on
+// every ordinary dispatch), and an armored order with a vendor id. The first
+// two are rows from before orders_dispatched_names_its_job, which is NOT
+// VALID, so a plant keeps them: the test drops the rule in its own database.
 func TestArmoredWithNoVendorOrder(t *testing.T) {
 	t.Parallel()
 	testdb.DisableWedgeSweep(t, "this fixture BACKDATES a `dispatched` order with no vendor id on purpose — that state is what the sweep under test is for, so the crash-sliver clause is correctly reporting the thing being arranged")
 	db := testdb.Open(t)
 
-	// The wedge and the in-window row are pre-v183 rows a plant keeps (NOT VALID): drop the rule here.
+	// The wedge and the in-window row are rows from before the rule, which a plant keeps (NOT VALID): drop it here.
 	if _, err := db.Exec(`ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_dispatched_names_its_job`); err != nil {
 		t.Fatalf("drop the v183 rule: %v", err)
 	}

@@ -5,10 +5,13 @@ import (
 	"time"
 )
 
-// A line whose last PLC tick is more than the quiet window before the run's
-// last tick anywhere stopped, and it is a finding at the top of the report
-// (the orc's ruling on the D2 after, §2.3: line 2 stopped before the end, and
-// the report read its tick count as a line that kept running).
+// TestLineTicks_ALineThatStoppedIsAFinding: a line whose last PLC tick is more
+// than strandedQuiet before the run's last tick anywhere stopped, and the
+// stopped lines come longest stopped first.
+//
+// Scar: a sim run's line 2 stopped before the end with nothing coming for it,
+// and the report printed its tick count beside the others as a line that kept
+// running.
 func TestLineTicks_ALineThatStoppedIsAFinding(t *testing.T) {
 	t.Parallel()
 	end := time.Date(2026, 10, 12, 6, 15, 0, 0, time.UTC)

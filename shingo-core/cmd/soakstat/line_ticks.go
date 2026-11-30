@@ -7,17 +7,15 @@ import (
 	"time"
 )
 
-// line_ticks.go — each line's last PLC tick (the orc's ruling on D2's after,
-// §2.3). A line is a process with a counter on an Edge. One that stopped before
-// the end is a finding at the top of the report: D2's after printed line 2's
-// tick count as a line that kept running, when it had stopped and nothing was
-// coming for it (TRACE-line2-empties).
-//
-// THE CLOCK IS THE COUNTER'S OWN: counter_snapshots.recorded_ms, which a sim
-// build stamps on the sim clock, so every line on every Edge reads on one
-// clock. "The end" is the last tick on any line read. A line stopped when its
-// last tick is more than strandedQuiet sim-minutes before that: the quiet the
-// stranded table already calls stranded.
+// The LINES table: each line's last PLC tick, where a line is a process with a
+// counter on an Edge. The clock is the counter's own (counter_snapshots'
+// recorded_ms, which a sim build stamps on the sim clock), so every line on
+// every Edge reads on one clock, and the end is the last tick on any line
+// read. report.addEdges makes a stopped line a violation at the top of the
+// report, since a tick count alone reads a stopped line as a running one. A
+// line stopped when its last tick is more than strandedQuiet sim-minutes
+// before the end.
+// PIN: TestLineTicks_ALineThatStoppedIsAFinding
 
 type lineTick struct {
 	line  string // the process's name
@@ -32,8 +30,9 @@ type stoppedLine struct {
 	before        time.Duration
 }
 
-// readLineTicks reads each process's PLC ticks and its last one. Rows written
-// before process_id was stamped fold under their reporting point's PLC name.
+// readLineTicks reads each process's PLC ticks and its last one. A row with no
+// process (process_id unset, or its process gone) folds under its reporting
+// point's PLC name.
 func readLineTicks(db *sql.DB) ([]lineTick, error) {
 	rows, err := db.Query(`SELECT COALESCE(p.name, rp.plc_name, ''), COUNT(*),
 		       MAX(COALESCE(cs.recorded_ms, CAST(strftime('%s', cs.recorded_at) AS INTEGER) * 1000))

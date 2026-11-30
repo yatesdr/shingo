@@ -1,28 +1,13 @@
-// Command soakstat reads the [M] measures off a running or finished soak.
-//
-// It is RIG CODE, not production code: it lives under cmd/ with the other
-// operator tools, it only ever reads, and nothing in the engine imports it. The
-// campaign's standing machinery is deliberately small — one query pass and one
-// summary line — because the battery is driven by hand and only the soak needs a
-// machine.
-//
-// WHY A TOOL RATHER THAN A SET OF QUERIES IN A DOC. The measures are the product
-// of the soak; the run is worthless if nobody can read it. A doc full of SQL gets
-// pasted wrong at 3am, and half of these need a join the operator has to get
-// right (a lane's mark lives in node_properties, a leg's depth lives two joins
-// away from the order). Getting them wrong quietly is the failure mode that makes
-// a green soak meaningless.
-//
-// WHAT IT CANNOT SEE. Two measures live only in Core's log, because the events
-// they count are logged and never written to a table: the burial shadow's soft
-// and hard tallies, and the dig steal. Pass -log to fold them in; without it
-// those lines read `n/a (no -log)` rather than zero, because a zero nobody
-// measured is the most dangerous number in a soak report.
-//
-// THE LEDGER. `-ledger FILE -sample N` appends one books-over-time sample to
-// FILE and exits instead of reporting: every live order's holds by book and
-// every storage slot's state, for the rig's 30-s cadence. Its format and every
-// column are documented at the top of ledger.go, and nowhere else.
+// Command soakstat reads a running or finished soak's measures and invariants
+// off the Core database it is pointed at (and Edges' with -edge-db or
+// -edge-dir). The full report exits non-zero on a violation or an instrument
+// that failed to run; -oneline prints the summary lines and exits 0. It is rig
+// code: it opens Core's database without migrating it. The measures read from
+// Core's log (burial shadow, steals, mid-lift dissolves, lost slots, last-arm
+// announcements) need -log; without it they read n/a or ?, since a zero nobody
+// measured is not a reading. -ledger FILE -sample N appends one books-over-time
+// sample and exits (its format is ledger.go's header). The kanban rig runs it
+// (docs/dev-env/kanban-rig.md, "The runs").
 package main
 
 import (
@@ -68,14 +53,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("load config: %v", err)
 	}
-	// WITHOUT MIGRATING. soakstat reads the database of the Core it measures,
-	// and that Core owns its schema. store.Open migrates to whatever this binary
-	// was built with, so a soakstat newer than the Core under test rewrote its
-	// schema mid-run (Stage A, 2026-09-25: the station-id migration, numbered
-	// v131 at the time, v137 once Stage A moved onto main's 131-136, v140 once
-	// it moved past main's 137-139, and v142 once it moved past main's 140-141,
-	// applied at the first sample of two A1 runs whose Core stops at v130). An instrument
-	// does not write to what it measures.
+	// Without migrating: the Core under test owns its schema, and the migrating
+	// open would move it to this binary's version mid-run. An instrument does
+	// not write to what it measures.
+	// PIN: TestSoakstat_NeverMigratesTheCoreItMeasures
 	db, err := store.OpenWithoutMigrate(&cfg.Database)
 	if err != nil {
 		log.Fatalf("open core db: %v", err)
@@ -143,9 +124,8 @@ type report struct {
 
 	// failedToRun is every measure and check whose query errored, one
 	// failedToRunPrefix line each. It is reported apart from the violations
-	// and it fails the run the same way (see main): an instrument that did not
-	// run has measured nothing, and reading its silence as "clean" is the lie
-	// this tool's header warns about.
+	// and it fails the run the same way (exitCode): an instrument that did not
+	// run has measured nothing, and its silence is not "clean".
 	failedToRun []string
 	// unrunMeasures marks the measure sections whose query failed, so the
 	// report prints FAILED-TO-RUN in place of their (empty) numbers.
@@ -156,10 +136,11 @@ type report struct {
 	pullFindings  []string
 	pullBaselined bool
 	pair          pairStats
-	// stranded is the jam check, printed before everything else (stranded.go).
-	// nil when its query failed, which is a failed-to-run line.
+	// stranded is the jam check, printed first after any stopped line
+	// (stranded.go). nil when its query failed, which is a failed-to-run line.
 	stranded *strandedReport
-	// balance is the fixture check, printed right after it (fixture_balance.go).
+	// balance is the fixture check, printed after the stranded table and the
+	// line ticks (fixture_balance.go).
 	balance []payloadBalance
 	// divergences is the run's lineside report episodes (divergences.go).
 	divergences []divergenceClass
@@ -199,10 +180,11 @@ func (r *report) addEdges(sources []edgeSource) {
 // plant, anchor and duration. One line (PAIR:) so two journals diff by eye.
 //
 //   - dispatches: history rows into `dispatched`, re-dispatches included.
-//   - parks: history rows into an acquiring status (the scanner or the complex
-//     path saying "not yet"), which is what a change to acquiring moves first.
+//   - parks: history rows into the waiting status, `queued` (the scanner or the
+//     complex path saying "not yet"), which is what a change to acquiring moves
+//     first.
 //   - wedges: orders the stall checker reports, by its per-population budgets,
-//     aged from updated_at.
+//     aged from updated_at (it reports at most 12 per population).
 //   - hist-wedges: the same populations and budgets, aged from the order's LAST
 //     HISTORY ROW against the sim clock (the newest history row in the table).
 //     updated_at is refreshed by every scanner pass that re-parks an order, so
@@ -212,19 +194,18 @@ func (r *report) addEdges(sources []edgeSource) {
 //   - holds-at-rest: orders waiting while holding a hard claim, right now.
 type pairStats struct {
 	dispatches, parks, wedges, holdsAtRest int
-	// digLockAtRest is reported beside holdsAtRest, never gated: a dig parent's
-	// lane lock is C2's to move into the hand (orders.DigLocksAtRestSQL).
+	// digLockAtRest is reported beside holdsAtRest and does not gate: a dig
+	// parent holding its lane's lock at rest (orders.DigLocksAtRestSQL).
 	digLockAtRest int
 	// storage is bins in lane slots over lane slots, per lane group, in group
 	// order. A measurement only: a dig needs a free slot outside its own lane,
-	// and on the lane-stress rig the digs starved near 30 of 37.
+	// so a group near full starves its digs.
 	storage       []groupFill
 	histWedges    int
 	histOldestMin float64
-	// vacatedHolds is the press tranche's wedge: a pair leg parked
-	// reserve-holding while its fed press's dependent position holds no bin,
-	// past vacatedHoldBound on the sim clock (vacatedLineHolds). Zero is the
-	// bar.
+	// vacatedHolds counts the pair legs parked reserve-holding while their fed
+	// press's dependent position holds no bin, past vacatedHoldBound on the sim
+	// clock (vacatedLineHolds). Zero is the bar.
 	vacatedHolds     int
 	vacatedOldestMin float64
 	ttdN             int
@@ -233,12 +214,11 @@ type pairStats struct {
 
 // ── failed-to-run ─────────────────────────────────────────────────────────────
 //
-// A QUERY ERROR IS NOT A READING. scalar() used to return 0 on error, and every
-// other query site here returned an empty result — "no rows", which every check
-// reads as "nothing wrong". checkNegativeTotalUOP asked for a column that does
-// not exist (`uop_count`) for its whole life and reported clean on every run.
-// So every query site now reports its failure as a FAILED TO RUN line, and the
-// run exits non-zero on it.
+// A query error is not a reading: every query site reports its failure as a
+// FAILED TO RUN line, never as a zero or as no rows, and the run exits non-zero
+// on it.
+// PIN: TestEveryCheckReportsFailedToRunOnABrokenDB
+// PIN: TestEveryMeasureReportsFailedToRunOnABrokenDB
 
 // failedToRunPrefix starts every failed-to-run line; collect() uses it to split
 // a check's output into violations and instruments that never ran.
@@ -350,32 +330,19 @@ type causeCount struct {
 	n     int
 }
 
-// dwellStats is the OUTBOUND DWELL's watched measure: how long dig legs stand in
-// the lanes they are digging, holding a blocker, while Core chooses where it goes.
-//
-// ── WHY IT IS WATCHED RATHER THAN CAPPED ──────────────────────────────────
-//
-// Owner ruling (§R.71): no per-node dweller counting is built. Capacity can be
-// inferred from LOCKING — a dwelling dig's lane is visibly locked, the oracle's
-// group view is honest at the granularity that governs choreography, and Core is
-// the single chooser at release time deciding against fresh state. Building a
-// counter for a problem that is waiting is a mechanism that absorbs.
-//
-// What replaces it is this number and a trend. A dwell is SUPPOSED to be short:
-// in the ordinary case the destination is open and the robot barely pauses. A
-// dwell time that balloons means legs are standing loaded while the group has
-// nowhere to put anything, and that is the signal for the oracle to stop starting
-// digs into a lock-saturated group — a day-2 decision this measure exists to
-// inform rather than to pre-empt.
-//
-// `open` is the half that cannot be read from a completed window: legs dwelling
-// RIGHT NOW, counted with their age against the sample time. A soak that ends
-// with open dwellers and a large max is a different report from one whose dwells
-// all closed.
+// dwellStats is the OUTBOUND DWELL measure: how long dig legs stand in the
+// lanes they are digging, holding a blocker, while Core chooses where it goes.
+// It is watched, not capped: no per-node dweller count is built, because a
+// dwelling dig's lane is visibly locked and Core chooses at release against
+// fresh state. A dwell should be short; one that balloons means legs standing
+// loaded in a group with nowhere to put anything, the signal to stop starting
+// digs into a lock-saturated group. open is the legs dwelling now, aged to the
+// sample: a soak that ends with open dwellers and a large max is a different
+// report from one whose dwells all closed.
 type dwellStats struct {
 	n          int     // dig legs that have dwelled at all in this window
 	open       int     // of those, how many are still standing
-	avgS, maxS float64 // seconds, open dwells measured against now
+	avgS, maxS float64 // seconds, an open dwell aged to the sim clock's now (dwellDuration)
 }
 
 type logStats struct {
@@ -383,19 +350,19 @@ type logStats struct {
 	softN, hardN, churnN, stealN int
 	digPastGrantN, undatedN      int
 	// midLiftDissolves counts dig legs a dissolve cancelled after their bin was
-	// lifted and before it was set down: the bin is left in _TRANSIT with no
-	// order (lane-stress 2026-09-25, bin 59). Counted from the log because the
-	// lift is not audited; the dissolve is the rate of a race, so is this.
+	// lifted and before it was set down, leaving the bin in _TRANSIT with no
+	// order. Read from the log's transit and dissolve lines; like the dissolve
+	// count, it is the rate of a race.
 	midLiftDissolves int
 	// lostSlots counts, per dig leg, the slots the dwell chose and then lost to
-	// another order's claim before its own (dig_dwell.go, "lost <slot> between
-	// choosing it and claiming it"): the race the slot book cannot close at
-	// plan time, measured per leg (C2a A.4).
+	// another order's claim before its own (dispatch dig_dwell.go, "lost <slot>
+	// between choosing it and claiming it"): the race the slot book cannot
+	// close at plan time.
 	lostSlots map[string]int
-	// lastArmLandings counts the landings sent by the last arm (no claiming
-	// station, no order station: RULINGS-C2c-run-through §4), one
-	// "bin_landing: last arm" line each, and lastArmRows the outbox rows they
-	// wrote (one per Edge addressed). Expected about 0 a run.
+	// lastArmLandings counts the announcements the last arm sent (no claiming
+	// station, no order station), landings and lifecycle announcements alike,
+	// one "bin_landing: last arm" line each, and lastArmRows the outbox rows
+	// they wrote (one per Edge addressed). It should be about 0 a run.
 	lastArmLandings, lastArmRows int
 }
 
@@ -440,11 +407,9 @@ func collect(db *store.DB, logSource, pullPath string, simNow *time.Time) *repor
 	r.robotReuse = robotReuse(db, u)
 	r.lanes = laneShapes(db, u)
 	r.gated = gatedVsUngated(db, u)
-	// EVERY way a chapter ends, not just the one. This counted
-	// ReshuffleDissolveDetail alone and so under-reported a chapter that ended by
-	// a leg failing — which is the other half of the same measure, and the number
-	// a soak reads to decide whether the dissolve arm is firing at all
-	// (§R.98 stage D).
+	// Every way a chapter ends (dispatch.ChapterEndCancelDetails), not the
+	// stale-plan dissolve alone: a chapter a failed leg closed is the other half
+	// of the measure that says whether the dissolve arm fires at all.
 	r.dissolves = u.read(db, measureDissolves, chapterEndCancelCountQuery(), chapterEndCancelArgs()...)
 	r.depthCost = depthCost(db, u)
 	r.waitCauses = waitCauses(db, u)
@@ -571,19 +536,16 @@ func historyWedges(db *store.DB) (int, float64, error) {
 const vacatedHoldBound = "10 minutes"
 
 // vacatedLineHolds counts the pair legs (a sibling named) parked
-// reserve-holding at a press fed from behind while a dependent position of the
-// press holds no bin: the active claim at the leg's station and process node
-// is fed (bins.FedClaimSQL), and its paired position, the position Core's
-// vacant fallback re-anchors (dispatch dependentSource), is
-// vacant. Counted when the leg's last history row is older than
-// vacatedHoldBound against the newest history row (the sim clock), with the
-// oldest such age in sim-minutes. The press's own line is not what is asked:
-// keyed on it, the count missed a pair at a held press with a vacant on-deck
-// and counted one at a vacant press with its on-deck held. The bar is zero: a
-// pair at a vacant dependent position re-anchors to its claim's inbound source
-// or holds for a carrier coming (holding-for-outside, not counted); one that
-// sits reserve-holding there is the wedge. -1 when the query fails.
-// Pin: TestVacatedLineHolds_APairAtAVacantDependentPosition.
+// reserve-holding at a press fed from behind (the active claim at the leg's
+// station and process node, bins.FedClaimSQL) while the claim's paired
+// position, the one Core's vacant fallback re-anchors (dispatch
+// Allocator.dependentSource), holds no bin, once the leg's last history row is
+// older than vacatedHoldBound on the sim clock (the newest history row), and
+// the oldest such age in sim-minutes; -1 when the query fails. The bar is zero:
+// such a pair should re-anchor to its claim's inbound source or hold for a
+// carrier coming (holding-for-outside, not counted); one sitting
+// reserve-holding is the wedge.
+// PIN: TestVacatedLineHolds_APairAtAVacantDependentPosition
 func vacatedLineHolds(db *store.DB) (int, float64, error) {
 	var n int
 	var oldest float64
@@ -655,12 +617,11 @@ func storageText(fill []groupFill) string {
 
 // ── the measures ──────────────────────────────────────────────────────────────
 
-// SUCCESS IS `confirmed`, NOT `completed`. There is no `completed` status in this
-// system, and the first draft of this tool asked for one — every measure read
-// zero against a rig that was demonstrably working, which is the exact failure
-// this file's header calls the most dangerous number in a soak report. The
-// status vocabulary is protocol/status.go and the SQL forms are generated from
-// the enum there, so they are used rather than retyped.
+// orderCounts counts the run's orders by outcome. Success is `confirmed`:
+// there is no `completed` status, and a count of one reads zero against a
+// working rig. The statuses are protocol's, and the SQL forms are generated
+// from them rather than retyped.
+// Scar: soakstat-success-is-confirmed
 func orderCounts(db *store.DB, u *unrun) counts {
 	var c counts
 	c.total = u.read(db, measureOrders+" total", `SELECT COUNT(*) FROM orders`)
@@ -678,19 +639,14 @@ func orderCounts(db *store.DB, u *unrun) counts {
 	return c
 }
 
-// stallPopulation is one PROGRESS KIND the stall checker watches: which orders
-// belong to it, how long one of them may sit before it is worth a line, and the
-// words for the report.
-//
-// The predicate is the definition and the SQL is rendered FROM it, so the set
-// the query returns and the set the drift test reasons about cannot come apart.
-// Writing the clause out by hand is what let `pending` and `sourcing` fall
-// through every kind — the bug the derivation exists to make impossible.
-//
-// It reads two columns: the status, and whether Core is asking the fleet for
-// the order (asked_vendor_order_id). An order with an ask open is spoken for
-// whatever its status says (domain.PreDispatch), so the kind it falls in turns
-// on both.
+// stallPopulation is one progress kind the stall checker watches: which orders
+// belong to it, how long one may sit before it is worth a line, and the words
+// for the report. The predicate is the definition and the SQL is rendered from
+// it, so the set the query returns and the set the tests reason about cannot
+// come apart. It reads the status and whether Core is asking the fleet for the
+// order (asked_vendor_order_id): an order with an ask open is spoken for
+// whatever its status says (domain.PreDispatch), so the kind turns on both.
+// PIN: TestStallPopulationsPartitionTheNonTerminalStatuses
 type stallPopulation struct {
 	label string
 	after string // a Postgres interval literal
@@ -707,12 +663,10 @@ func askedIf(asking bool) string {
 
 // clause renders the population as a SQL predicate over `status` and
 // `asked_vendor_order_id`: one arm per side of the ask the kind holds a status
-// on.
-//
-// A kind whose predicate matches nothing renders `FALSE` rather than an empty
-// `IN ()`, which is a syntax error. That case is a definition mistake, not a
-// runtime one — the partition test catches it — so this only has to fail
-// harmlessly rather than diagnose.
+// on. A kind whose predicate matches nothing renders `FALSE` rather than an
+// empty `IN ()`, a syntax error. That is a definition mistake, which
+// TestStallPopulationClausesAreRealSQL catches, so this only has to fail
+// harmlessly.
 func (p stallPopulation) clause() string {
 	var arms []string
 	for _, asking := range []bool{false, true} {
@@ -743,9 +697,8 @@ func (p stallPopulation) clause() string {
 //     decision, so the threshold is the length of somebody else's lane transit.
 //   - PARKED is pre-dispatch: no robot is committed or asked for, the order is
 //     waiting for material, a slot, a lane or the fleet. Long waits here are
-//     legitimate. domain.PreDispatch is exactly this set — pending or queued,
-//     no ask open — and using the predicate rather than naming `queued` is the
-//     fix.
+//     legitimate. domain.PreDispatch is exactly this set: pending or queued,
+//     no ask open.
 //   - IN FLIGHT is everything else non-terminal: asked for, handed over, moving,
 //     or waiting on a human (delivered), plus the compound parent's own
 //     `reshuffling`.
@@ -769,7 +722,7 @@ var stallPopulations = []stallPopulation{
 	},
 }
 
-// digDistribution answers catalog 3.8: how many robots a dig actually costs.
+// digDistribution answers how many robots a dig actually costs.
 // Keyed on the PARENT, counting distinct non-empty robot ids across its legs —
 // a leg that never reached the fleet has no robot and must not count as one.
 func digDistribution(db *store.DB, u *unrun) digStats {
@@ -807,14 +760,11 @@ func digDistribution(db *store.DB, u *unrun) digStats {
 	return d
 }
 
-// robotReuse answers catalog 8.8: does the SAME robot take leg N+1 after
-// finishing leg N, and does the resumed parent's own retrieve go to the robot
-// that cleared the last blocker.
-//
-// The caveat from the catalog is worth repeating at the point of measurement:
-// SIM ASSIGNMENT IS NOT RDS ASSIGNMENT. This does not measure whether the vendor
-// prefers the nearby robot. It measures whether OUR timing leaves that robot free
-// and nearest at the moment the next create fires — the half Core controls.
+// robotReuse answers whether the same robot takes leg N+1 after finishing leg
+// N, and whether the resumed parent's own retrieve goes to the robot that
+// cleared the last blocker. Sim assignment is not RDS assignment: this does not
+// measure whether the vendor prefers the nearby robot, only whether Core's
+// timing leaves that robot free and nearest when the next create fires.
 func robotReuse(db *store.DB, u *unrun) reuseStats {
 	var s reuseStats
 	rows, err := db.DB.Query(`
@@ -882,10 +832,11 @@ func robotReuse(db *store.DB, u *unrun) reuseStats {
 	return s
 }
 
-// laneShapes answers catalog 8.1: where blockers lie after hours of digging.
-// deepestFull is the drift signal — if lanes are being emptied mouth-first and
-// refilled deepest-first as designed, occupancy should stay contiguous from the
-// back; a lane holding one bin at depth 2 with depth 1 empty is an air bubble.
+// laneShapes reads where blockers lie after hours of digging. Depth 1 is the
+// mouth; a lane emptied mouth-first and refilled deepest-first stays
+// contiguous from the back, so deepestFull is the drift signal: a lane holding
+// bins whose deepest full slot is short of its depth has an empty slot behind
+// a cart, an air bubble.
 func laneShapes(db *store.DB, u *unrun) []laneShape {
 	rows, err := db.DB.Query(`
 		SELECT g.name                                            AS grp,
@@ -929,12 +880,11 @@ func laneShapes(db *store.DB, u *unrun) []laneShape {
 	return out
 }
 
-// gatedVsUngated answers catalog 8.2 — the pitch for marks, in numbers.
-//
-// An order is attributed to a lane by its DELIVERY node for a store and its
-// SOURCE node for a retrieve; either way the lane it contended for is the one
-// whose slot it named. Orders touching no lane are excluded rather than counted
-// as ungated, because they never asked the question.
+// gatedVsUngated is the case for marks, in numbers: completed orders, waits
+// and cycle time on marked lanes against unmarked ones. An order counts for
+// the lane of its source node, or of its delivery node when it names no
+// source. Orders touching no lane are excluded rather than counted as
+// ungated, because they never asked the question.
 func gatedVsUngated(db *store.DB, u *unrun) map[bool]flowStats {
 	out := map[bool]flowStats{}
 	rows, err := db.DB.Query(`
@@ -981,32 +931,15 @@ func gatedVsUngated(db *store.DB, u *unrun) map[bool]flowStats {
 }
 
 // dwellDuration measures how long dig legs stand loaded in the lane they are
-// digging — §R.71's rider 2, and the number that decides whether the outbound
-// dwell is a pause or a stall.
-//
-// ── THE MOMENTS IT READS, AND WHY THEY ARE THE RIGHT TWO ──────────────────
-//
-// A dwell starts when the robot reaches its wait — which is the order going
-// `staged`, an order_history row — and ends at the next status change, which is
-// the release driving it out. Both are written by the lifecycle rather than by
-// anything this measure asked for, so the number costs no new writer and cannot
-// drift from the thing it describes (law 4: the fact is stamped where it is made).
-//
-// THE LAST `staged` ROW, not the first. A leg digging a MARKED lane stages twice:
-// once outside at the lane's mark waiting to be let IN, and once inside at the
-// dwell waiting for a destination. They are different waits with different
-// releasers, and the second is the one this measure is about — so DISTINCT ON
-// takes the latest, which is the outbound one by construction (the dwell cannot
-// precede the entry it follows).
-//
-// AN OPEN DWELL IS MEASURED AGAINST NOW, deliberately, and NOW IS THE SIM'S:
-// the newest history row, as hist-wedges reads it. History is stamped on the
-// sim clock, which a sped-up sim runs ahead of the server's; aged against the
-// server's NOW() one open leg read minus two and a half hours and took the
-// demo run's average to -2219 s (2026-10-08). A leg still standing when
-// the sample is taken is exactly the population a ballooning trend is made of,
-// and excluding it would make the average look best at the worst moment — the
-// same premature-read error §R.12 cost this stream once already.
+// digging: whether the outbound dwell is a pause or a stall. A dwell starts at
+// the leg's last `staged` history row and ends at its next status change, the
+// release, both written by the lifecycle, so the measure needs no writer of
+// its own. The last `staged` row, because a leg digging a marked lane stages
+// twice (at the mark to be let in, then at the dwell) and the second is the
+// outbound one. An open dwell is aged to the sim clock's now (the newest
+// history row, on the clock history is stamped on) and counted: a leg still
+// standing is the population a ballooning trend is made of.
+// PIN: TestDwell_AnOpenDwellIsAgedOnTheSimClock
 func dwellDuration(db *store.DB, u *unrun) dwellStats {
 	var s dwellStats
 	// The terminal set is RENDERED from the transition table rather than passed as
@@ -1047,7 +980,7 @@ func dwellDuration(db *store.DB, u *unrun) dwellStats {
 	return s
 }
 
-// depthCost answers catalog 8.6: what depth costs, in seconds, before and after
+// depthCost answers what depth costs, in seconds, before and after
 // marks. Bucketed by the SOURCE slot's depth, so a retrieve out of slot 5 lands
 // in bucket 5 whether or not it needed a dig.
 func depthCost(db *store.DB, u *unrun) []depthBucket {
@@ -1108,16 +1041,12 @@ func waitCauses(db *store.DB, u *unrun) []causeCount {
 
 // ── the invariants that decide the exit code ──────────────────────────────────
 //
-// These are the campaign doc's §4 list, expressed as queries. Each one is a
-// statement the soak claims; a non-empty result means the claim is false, and a
-// non-zero exit is how an unattended run says so without anyone reading it.
-// invariantChecks is the flat registry checkInvariants runs, in report order.
-// It matches the shape `collect` already uses for the measures half of this
-// file: one named function per question, listed once.
-//
-// Named rather than inlined so each can be seeded and asserted on its own. The
-// docker test currently drives the whole function and greps twelve checks'
-// worth of output for the two it cares about.
+// Each is a statement the soak claims: a non-empty result means the claim is
+// false, and a non-zero exit is how an unattended run says so.
+
+// invariantChecks is the flat registry checkInvariants runs, in report order:
+// one named function per question, listed once, so each can be seeded and
+// asserted on its own. Every line a check returns is a violation (collect).
 var invariantChecks = []struct {
 	name string
 	run  func(*store.DB) []string
@@ -1142,13 +1071,11 @@ var invariantChecks = []struct {
 
 // checkHoldsAtRest reports every order that has not reached `dispatched` and
 // holds something hard (orders.HoldsAtRestSQL; compound legs excepted, and a dig
-// lock counted apart on the PAIR line). A hard claim is taken for the fleet call, so a waiting order that
-// holds one withholds it from every other order and counts at the dropoff gate
-// as if it were on its way.
-//
-// A sample can land inside one acquire, between the confirm and the fleet call,
-// while the split confirm stands. So one hit in one sample is not yet a wedge;
-// the same order in consecutive samples is, and the journal shows which.
+// lock counted apart on the PAIR line). A hard claim is taken for the fleet
+// call, so a waiting order that holds one withholds it from every other order
+// and counts at the dropoff gate as if it were on its way. The hand takes the
+// holds and opens the ask in one transaction (orders.TakeAskTx), so an order
+// mid-acquire is not pre-dispatch, and one hit in one sample is a finding.
 func checkHoldsAtRest(db *store.DB) []string {
 	held, err := orders.ListHoldsAtRest(db.DB)
 	if err != nil {
@@ -1221,28 +1148,12 @@ func readLog(source string) *logStats {
 		}
 		switch {
 		case strings.Contains(line, "burial-shadow"):
-			// THESE LINES ARE A RUNNING TALLY, NOT AN EVENT — and counting them as
-			// events is a mistake this tool made and reported for an hour.
-			//
-			// logBurialShadow re-emits the same sentence on EVERY reconciliation
-			// sweep for as long as the tally is non-zero, which is every two
-			// seconds. Counting occurrences therefore measures UPTIME SINCE THE
-			// FIRST BURIAL, not burials: one bypass read as 22, then 322, then
-			// however long the run lasts. It made a single incident look like the
-			// plant hemorrhaging, on the one number the summary line calls a
-			// tripwire.
-			//
-			// So take the LAST value each line reports, not a count of them. The
-			// two halves still mean opposite things: a soft hold buried is DATA
-			// (re-planning was always going to be paid for), a hard claim buried is
-			// a should-be-zero.
-			// TWO HARD-BURIAL COUNTERS SINCE THE PLAN §R.4 SPLIT, and reading only
-			// the first would silently under-report. BYPASS= is now the narrow
-			// should-be-zero (the claim already existed when the placer was
-			// committed, so the selector was never asked); CHURN= is the accepted
-			// population the old BYPASS= number was mostly made of. Both lines are
-			// re-emitted every sweep, so both take the LAST value rather than a
-			// count of occurrences — see the note above.
+			// A running tally, not an event: logBurialShadow re-emits each line on
+			// every reconciliation sweep while it stands, so each counter takes the
+			// last value a line reports, not a count of lines. BYPASS= is the
+			// should-be-zero (the claim stood before the placer committed); CHURN=
+			// is the accepted population. A soft hold buried is data.
+			// PIN: TestTallyValue_ReadsTheValueNotTheRepetition
 			if n, ok := tallyValue(line, "BYPASS="); ok {
 				s.hardN = n
 			}
@@ -1259,11 +1170,9 @@ func readLog(source string) *logStats {
 				s.softN = n
 			}
 		case strings.Contains(line, "outranked the holder on a positional blocker"):
-			// This one IS per-event — one line per steal, at the steal. The phrase
-			// is the substring both steal logs share (the ordinary un-point and the
-			// one for the cart), and it moved with them when the take became ranked:
-			// reaching either log now means the dig WON the rank contest, where
-			// before it always did.
+			// Per event: one line per steal. The phrase is the substring both
+			// steal logs share (the ordinary un-point and the cart's); reaching
+			// either means the dig won the rank contest.
 			s.stealN++
 		}
 	}
@@ -1432,9 +1341,9 @@ func (r *report) printStranded() {
 	printBalance(r.balance, r.unrunMeasures[measureBalance])
 }
 
-// summary is the one line the campaign asked for: a soak run readable at a
-// glance, with the tripwire and the violation count on it because those are the
-// two numbers that decide whether anyone needs to look further.
+// summary is the one line a soak run is read by at a glance, with the
+// tripwire and the violation count on it: the two numbers that decide whether
+// anyone needs to look further.
 func (r *report) summary() string {
 	hard := "?"
 	if r.logCounts != nil {
@@ -1543,13 +1452,9 @@ func chapterEndCancelArgs() []any {
 
 // scalar runs a one-number query and returns its error. A failed query is not
 // a reading of any value: every caller reports its check or measure as FAILED
-// TO RUN. This function used to return 0 on error, silently (0 is the value
-// this tool's own header calls the most dangerous number in a soak report),
-// and then -1 — which every `n > 0` check still read as clean.
-// checkNegativeTotalUOP's `SUM(uop_count)` (a column that does not exist —
-// the schema's is uop_remaining) rode that swallow for its whole life: the
-// check read "0 < 0 = false" on every run and never once executed. Pinned by
-// scalar_test.go and every_query_runs_docker_test.go.
+// TO RUN.
+// PIN: TestScalarSurfacesQueryErrors
+// PIN: TestEveryCheckReportsFailedToRunOnABrokenDB
 func scalar(db *store.DB, q string, args ...any) (int, error) {
 	var n int
 	if err := db.DB.QueryRow(q, args...).Scan(&n); err != nil {
@@ -1585,11 +1490,11 @@ func tallyValue(line, prefix string) (int, bool) {
 	return n, true
 }
 
-// checkTerminalWithCongestionCause reports a terminal order carrying a congestion-shaped queue cause.
+// checkTerminalWithCongestionCause reports a failed order carrying a congestion-shaped queue cause.
 func checkTerminalWithCongestionCause(db *store.DB) []string {
 	var out []string
 	// "Terminating demand is a no-no", executable. A congestion-shaped cause on
-	// a terminal order means something waited and then died anyway.
+	// a failed order means something waited and then died anyway.
 	n, err := scalar(db, `
 		SELECT COUNT(*) FROM orders
 		WHERE status = $1
@@ -1609,16 +1514,11 @@ func checkTerminalWithCongestionCause(db *store.DB) []string {
 func checkDoubleOccupancy(db *store.DB) []string {
 	var out []string
 
-	// Two occupants in one lane. Hold B admits the asker and refuses everyone
-	// else, so two distinct owners on one lane is the hold not holding.
-	//
-	// STILL A HARD VIOLATION, AND NO LONGER THE WHOLE COLLISION CHECK. Since the
-	// exit release (9f74ad6a) an order drops its row the moment it LIFTS its bin,
-	// while the robot is still driving out of the corridor. So the two robots this
-	// check was built to catch can now be in one lane with only ONE row between
-	// them, and this count stays at zero through exactly the scenario the release
-	// was warned about. The traversal-window check below is the other half; read
-	// them together or neither means what it says.
+	// Two occupants in one lane: hold B admits the asker and refuses everyone
+	// else, so two owners is the hold not holding. Not the whole collision
+	// check: an order drops its row when it lifts its bin, while its robot still
+	// drives out, so two robots can share a lane on one row
+	// (checkTraversalOverlap is the other half).
 	n, err := scalar(db, `
 		SELECT COUNT(*) FROM (
 			SELECT node_id FROM reservations
@@ -1634,58 +1534,24 @@ func checkDoubleOccupancy(db *store.DB) []string {
 	return out
 }
 
-// checkPhantomEntrants reports an entrant the lane never saw arrive.
+// checkPhantomEntrants reports an entrant the lane never saw arrive: an order
+// past pre-dispatch with a vendor order, sent to pick in a lane, whose bin is
+// still in that lane and which holds no occupancy row there. It asks after a
+// row that should exist, where the other occupancy checks hunt rows that
+// should not. Staged orders (a gate-staged order dwells outside the corridor
+// and holds no row) are excluded. Only the source end is judged: an order
+// drops its row when its bin lifts, and a multi-segment order takes occupancy
+// for its pre-wait nodes only, so no column here can judge the destination
+// end without the plan (checkNotJudgedAtDestEnd counts what it leaves).
+// Scar: soakstat-phantom-entrant-source-end
+// PIN: TestCharSeam_GatedCreate_TakesNoOccupancyUntilTheTail
 func checkPhantomEntrants(db *store.DB) []string {
 	var out []string
 
-	// THE PHANTOM ENTRANT — the dual of the check above, and the one whose
-	// absence made this tool's "0 violations" meaningless for F-12.
-	//
-	// Every occupancy assertion in this repo hunts rows that should not exist.
-	// Not one asked whether a row that SHOULD exist does. So an order that
-	// dispatched into a lane and wrote nothing was arithmetically incapable of
-	// raising the two-occupants count above 1, and the soak reported clean over a
-	// population that had largely been deleted from the ledger. The zero was not
-	// evidence; it was a corollary of the defect.
-	//
-	// `staged` is excluded and that is not a fudge: a gate-staged order dwells
-	// OUTSIDE the corridor and correctly holds no row, which is pinned by
-	// TestCharSeam_GatedCreate_TakesNoOccupancyUntilTheTail. So are the
-	// pre-dispatch statuses, which have no robot yet.
-	//
-	// ── REDEFINED AFTER THE EXIT RELEASE, BECAUSE IT STOPPED MEANING THIS ──
-	//
-	// "Executing in a lane and holding no occupancy row" was a defect when the
-	// only release was the DROPOFF. Since 9f74ad6a it is also the INTENDED state
-	// of every order that has picked its bin and is driving out — so the raw
-	// count began mixing a real defect with the design, and grew with throughput
-	// because the design does. It was reported as five phantom entrants and read
-	// as evidence for building the exit marker; most of it was the marker's own
-	// premise being measured back.
-	//
-	// The discriminator is WHERE THE BIN IS, which is the one fact that says
-	// whether the robot has crossed the lane boundary yet — and it is asked of
-	// the SOURCE end only:
-	//
-	//	SOURCE lane — the order was sent to take a bin OUT. While that bin is
-	//	              still in the lane it has not lifted, so the robot is inbound
-	//	              or inside and MUST be declared. Once the bin has left, the
-	//	              release was correct and the order is in the traversal window.
-	//
-	// THE DEST END IS NOT JUDGEABLE FROM THESE COLUMNS, and trying cost this
-	// checker its meaning once already. A multi-segment order takes occupancy for
-	// its PRE-WAIT nodes only — commitToFleet over planNodes(preWait), and
-	// complex_dispatch.go says why in as many words: a row for a lane the robot
-	// may reach in ten minutes would wall that lane for the whole dwell. So an
-	// order in_transit toward a delivery node in a lane it has not been dispatched
-	// into yet CORRECTLY holds no row, and no column here can separate that from a
-	// real omission — it needs steps_json and wait_index. Measured, not assumed:
-	// on the dev stack seven of the eight rows a dest-end test flagged were this
-	// exact by-design case (order 47's UTN_014 sits after its wait).
-	//
-	// Reported with lane and status rather than as a bare count, because the
-	// judgement is the reader's — unchanged from the original, and the reason the
-	// original was salvageable at all.
+	// The discriminator is where the bin is: while the bin is still in the
+	// source lane the robot is inbound or inside and must be declared; once it
+	// has left, the release was right. Reported with lane and status, for the
+	// reader to judge.
 	phantomQ := fmt.Sprintf(`
 		SELECT DISTINCT o.id, o.status, l.name
 		FROM orders o
@@ -1734,13 +1600,10 @@ func checkPhantomEntrants(db *store.DB) []string {
 func checkNotJudgedAtDestEnd(db *store.DB) []string {
 	var out []string
 
-	// WHAT THE DISCRIMINATOR REFUSES TO JUDGE, COUNTED RATHER THAN DROPPED — a
-	// filter that silently removes its hard cases reads as "covered everything".
-	//
-	// Two populations: the dest-end rows above (correct-by-design or not, this
-	// tool cannot tell without parsing the plan), and executing orders carrying no
-	// cart at all (no row), which have no cart to locate. The second is its own
-	// finding — it is the no-cart family the round left open.
+	// What the phantom check refuses to judge, counted rather than dropped, so
+	// a filter that removes its hard cases does not read as covering them: the
+	// dest-end rows (by design or not, which needs the plan) here, and
+	// executing orders carrying no cart in checkNotJudgedNoBin.
 	n, err := scalar(db, fmt.Sprintf(`
 		SELECT COUNT(DISTINCT o.id)
 		FROM orders o
@@ -1770,7 +1633,8 @@ func checkNotJudgedAtDestEnd(db *store.DB) []string {
 	return out
 }
 
-// checkNotJudgedNoBin reports a leg judged with no bin to judge.
+// checkNotJudgedNoBin reports executing orders in a lane with no occupancy row
+// and no cart, so no cart to locate against the mouth.
 func checkNotJudgedNoBin(db *store.DB) []string {
 	var out []string
 	n, err := scalar(db, fmt.Sprintf(`
@@ -1802,26 +1666,15 @@ func checkNotJudgedNoBin(db *store.DB) []string {
 	return out
 }
 
-// checkTraversalOverlap reports two legs traversing one lane at once.
+// checkTraversalOverlap reports two legs traversing one lane at once: a lane
+// where one order holds occupancy while another, its bin already out of the
+// lane and its row released, is still driving out of it. That is one row and
+// one un-rowed robot, which checkDoubleOccupancy cannot see. A non-zero count
+// is the early exit release's window biting rather than proof that something
+// broke, though its line, like every check's, is a violation (collect).
 func checkTraversalOverlap(db *store.DB) []string {
 	var out []string
 
-	// ── THE COLLISION CHECK THE EARLY RELEASE ACTUALLY NEEDS ──────────────
-	//
-	// The two-owners count above cannot see the risk 9f74ad6a took, because that
-	// risk is precisely ONE row and one un-rowed robot: the first order lifted,
-	// dropped its row, and is driving out; the second was admitted into the lane
-	// it is still inside. Two robots, one corridor, one occupancy row, and every
-	// existing assertion silent.
-	//
-	// So this counts the overlap directly: a lane where somebody HOLDS occupancy
-	// while somebody else is in the traversal window on the same lane. That is
-	// the measurement the exit-marker decision turns on — not the phantom count,
-	// which is now (correctly) dominated by orders behaving as designed.
-	//
-	// It is a WATCH, not a violation: the window is an owner ruling taken
-	// deliberately, and a non-zero count here is the evidence that it bites, not
-	// proof that something is broken. Named so the reader can tell those apart.
 	rows, err := db.DB.Query(fmt.Sprintf(`
 		SELECT l.name, COUNT(DISTINCT o.id)
 		FROM orders o
@@ -1875,16 +1728,11 @@ func checkTraversalOverlap(db *store.DB) []string {
 func checkTerminalOrderReservations(db *store.DB) []string {
 	var out []string
 
-	// A hold outliving its order. Terminalization releases by order, so a live
+	// A hold outliving its order: terminalization releases by order, so a live
 	// reservation owned by a terminal order is an orphan nothing will clear.
-	//
-	// BROKEN OUT BY KIND, because the kinds fail differently and one of them is
-	// what this soak was specifically asked to watch. A leaked `occupancy` row is
-	// a lane that reads OCCUPIED FOREVER to every future entrant — the F-12 fix's
-	// exact failure mode, and the one that silently removes a corridor from the
-	// plant. A leaked `slot` or `mouth` row is narrower. A bare total cannot tell
-	// them apart, and "N reservations leaked" is not an answer to "did complex
-	// occupancy release on every path".
+	// Broken out by kind, because a leaked occupancy row is a lane that reads
+	// occupied to every future entrant, and a leaked slot or mouth row is
+	// narrower.
 	rows, err := db.DB.Query(fmt.Sprintf(`
 		SELECT r.resource_kind, COUNT(*) FROM reservations r
 		JOIN orders o ON o.id = r.order_id
@@ -1915,23 +1763,16 @@ func checkTerminalOrderReservations(db *store.DB) []string {
 }
 
 // checkQueuedWithoutCause reports an order waiting five minutes with no cause on
-// the row.
-//
-// THE WAITING SET (IsWaiting, `queued`): the plant twin of C1.1.5's pin, that no
-// `queued` write is made without a code. It read the whole acquiring set while
-// the old ladder parked in `sourcing` too; `pending` is not a wait (an order is
-// born there and asked at once), so it reads `queued` now.
+// the row: one in a waiting status (protocol.WaitingStatusSQLList), or a
+// compound leg waiting `pending` behind its sibling. It is the plant twin of
+// the lifecycle's refusal to write `queued` without a code
+// (dispatch.WaitWithoutCause). It ages created_at against Postgres's now().
 func checkQueuedWithoutCause(db *store.DB) []string {
 	var out []string
 
-	// A wait with no cause on the row. The operator sentence is the whole point
-	// of parking rather than failing; a parked order nobody can explain is the
-	// shape this stream exists to refuse.
-	//
-	// AND A DIG LEG WAITING `pending` IS A WAIT (dig-parking ruling, 2026-10-09,
-	// item 5). The waiting statuses do not include `pending`, so a leg born behind
-	// its sibling was read by nothing: leg 968 of the 10-09 demo waited with no
-	// cause and this sweep could not see it.
+	// A parked order nobody can explain is the shape parking exists to refuse.
+	// A dig leg born `pending` behind its sibling waits too, and is read here.
+	// Scar: soakstat-pending-dig-leg-is-a-wait
 	n, err := scalar(db, fmt.Sprintf(`
 		SELECT COUNT(*) FROM orders
 		WHERE (status IN (%s) OR (status = '%s' AND parent_order_id IS NOT NULL))
@@ -1948,37 +1789,16 @@ func checkQueuedWithoutCause(db *store.DB) []string {
 }
 
 // checkArmoredWithNoVendorOrder reports an order wearing armor the fleet never
-// took: the crash sliver.
-//
-// ── THE CASE NOTHING IN THIS FILE ASKED ABOUT ─────────────────────────────
-//
-// Every dispatched-family check above filters for a NON-EMPTY vendor_order_id, and the
-// filter is right for what those checks measure — they judge a leg the fleet is
-// carrying, and a leg with no vendor id is not one. But it means the empty case
-// was never asked anywhere, and nothing else asks it either: the poller's own
-// re-registration query selects non-empty ids only (store/orders/orders.go
-// ListTrackedVendorOrderIDs), so an order in this state is watched by nothing at
-// all.
-//
-// It was reachable, and on a plant's old rows it still is. Core used to write
-// `dispatched` and then create the vendor order, so a crash inside that window left
-// an order armored, claimed, holding its lane, and invisible to the one loop that
-// would have noticed it stopped moving. Since v183 a `dispatched` row names its
-// job (`dispatched` is the fleet's yes, written with the vendor id, and
-// orders_dispatched_names_its_job holds every new write), so a new one cannot
-// arise; the rule is NOT VALID, and a row from before it can still be here. Core
-// asking the fleet now rests at its waiting status with an open ask, which Core
-// lists itself.
-//
-// THE AGE BOUND IS WHAT MAKES IT A FINDING rather than a race report. Inside the
-// old window the state was correct and expected; minutes later it is a wedge. Five
-// minutes is the same bound checkQueuedWithoutCause uses for the same reason —
-// long enough that a transient cannot reach it, short enough to catch the wedge
-// inside a shift.
-//
-// Reported with the order id and status, because what to do about one of these
-// is the reader's judgement: the bin and lane it holds have to go somewhere, and
-// no sweep in this house cancels an order on a timer.
+// took, the crash sliver: an order in a fleet-active status
+// (protocol.VendorActiveStatusSQLList) with an empty vendor_order_id, updated
+// more than five minutes ago. Every other dispatched-family check filters for
+// a vendor id, and the poller's re-registration selects non-empty ids only
+// (orders.ListTrackedVendorOrderIDs), so nothing else watches it.
+// orders_dispatched_names_its_job refuses a new one and is NOT VALID, so it
+// finds a row written before the rule. The age bound, the same five minutes
+// as checkQueuedWithoutCause and testdb's crashSliverAge, makes it a finding
+// rather than a race; what to do with the bin and lane it holds is the reader's.
+// PIN: TestArmoredWithNoVendorOrder
 func checkArmoredWithNoVendorOrder(db *store.DB) []string {
 	var out []string
 	rows, err := db.DB.Query(fmt.Sprintf(`
@@ -2010,24 +1830,16 @@ func checkArmoredWithNoVendorOrder(db *store.DB) []string {
 	return out
 }
 
-// checkFloorReleaseHistogram reports how orders were freed by the periodic floor release.
+// checkFloorReleaseHistogram reports how orders were freed by the periodic
+// floor release, by cause; each line it returns is a violation (collect).
 func checkFloorReleaseHistogram(db *store.DB) []string {
 	var out []string
 
-	// ── THE FLOOR TRIPWIRE ─────────────────────────────────────────────────
-	//
-	// Every release the lane liveness floor made is a recovery_actions row, and
-	// this is the histogram BY CAUSE. It is the batch's deliverable, not a
-	// health check: each cause with a non-zero count is a wait whose event
-	// releaser did not fire, ranked by how often, which is the worklist an
-	// emitter hunt runs on instead of a hunch.
-	//
-	// EXPECTED TO TREND TO ZERO as the emitters are found — except for
-	// fleet-error, which is absence-class. Nothing emits "the fleet became
-	// willing", so floor releases under it are the DESIGN and a fleet-health
-	// signal rather than a missing subscription. It is separated here rather
-	// than suppressed, for the same reason the burial shadow counts its known
-	// gap apart instead of hiding it.
+	// Every release the lane liveness floor made is a recovery_actions row; this
+	// is their histogram by cause, the worklist of waits whose event releaser did
+	// not fire. It should trend to zero as the emitters are found, except under
+	// fleet-error, which no event announces: those releases are by design, a
+	// fleet-health reading, so they are shown apart rather than suppressed.
 	rows, err := db.DB.Query(`
 		SELECT COALESCE(NULLIF(split_part(split_part(detail, 'cause "', 2), '"', 1), ''), '(none)'),
 		       COUNT(*)
@@ -2049,21 +1861,11 @@ func checkFloorReleaseHistogram(db *store.DB) []string {
 			out = append(out, fmt.Sprintf("FLOOR-RELEASE (expected, absence-class): %d under %s — "+
 				"no event exists for this; read it as fleet health, not a missing emitter", n, cause))
 		case "(none)", "(no cause on the row)":
-			// A BLANK IS NOT A MISSING EMITTER — causeReleasers is not the file to
-			// open — and it is not ONE defect either. It is two, and they want
-			// opposite investigations: an arm that refused without recording, or
-			// nothing having evaluated the order at all. §12.49 traced a specimen
-			// of the second kind (order 56: freed 17s after staging, with zero
-			// refusals logged against it while the same line fired 77 times for
-			// others), and the old wording sent the reader hunting an arm that did
-			// not exist. Same split the floor's own record now makes.
-			//
-			// AND A THIRD READING, NOT A DEFECT (DECISIONS D27 R1;
-			// TRACE-floor-releases.md): the waiter was born this interval and the
-			// event that made it one was in flight, milliseconds behind the floor's
-			// tick (orders 62, 263, 581). Since R1 the floor records only a waiter
-			// the previous pass already left waiting, so a row from an R1 Core is
-			// not this; a row from an older Core may be.
+			// A blank cause is not one missing emitter but two opposite ones: an
+			// arm that refused without recording, or nothing having evaluated the
+			// order. A third reading, a waiter born this interval with its event
+			// behind the floor's tick, is one the floor no longer records (it frees
+			// only a waiter its previous pass left waiting, dispatch lane_floor.go).
 			out = append(out, fmt.Sprintf("FLOOR-RELEASE (blank cause): %d order(s) freed by the "+
 				"floor with NO cause on the row. Three readings: (a) an arm refused them "+
 				"without calling setQueueReason; (b) nothing ever evaluated them and the missing "+
@@ -2090,16 +1892,10 @@ func checkFloorReleaseHistogram(db *store.DB) []string {
 func checkUndeclaredWaits(db *store.DB) []string {
 	var out []string
 
-	// ── OBSERVED VS DECLARED ───────────────────────────────────────────────
-	//
-	// The plant's own rows, grouped by what they are waiting under, minus the
-	// declared inventory. A (status, cause) pair the plant produces and the table
-	// does not describe is a hold class nobody designed a way out of — the exact
-	// shape of F-22, found from the other end.
-	//
-	// It reads the DECLARED set from dispatch rather than a copy, so this cannot
-	// drift into checking a stale list: totality guarantees those keys are the
-	// whole cause vocabulary.
+	// Observed against declared: the plant's own (status, cause) pairs minus the
+	// declared inventory, read from dispatch rather than a copy. A pair the plant
+	// produces and the table does not describe is a hold class nobody designed a
+	// way out of.
 	declared := map[string]bool{}
 	for _, c := range dispatch.DeclaredQueueCauses() {
 		declared[c] = true
@@ -2130,59 +1926,25 @@ func checkUndeclaredWaits(db *store.DB) []string {
 	return out
 }
 
-// checkStalledOrders reports orders that have not moved for their population's budget.
 // stalledPrefix starts every stall line; the PAIR line counts wedges by it.
 const stalledPrefix = "STALLED:"
 
+// checkStalledOrders reports orders that have not moved for their kind's
+// budget, each with its cause: the cause is the difference between a long
+// honest wait and a wedge, which is the reader's judgement. It watches
+// progress, which no invariant above does. The budget is per kind
+// (stallPopulations), from what the rig does:
+//
+//	dwelling at a mark  90s  about the rig's mean cycle; past it, nothing is coming
+//	parked              15m  a material wait runs to the next production tick
+//	in flight           20m  past the sim's longest transit
+//
+// One number would flag every honest material wait or miss a stuck dwell; at
+// most 12 orders a kind are listed.
+// Scar: soakstat-stall-progress-watch
 func checkStalledOrders(db *store.DB) []string {
 	var out []string
 
-	// ── THE STALL CHECKER ──────────────────────────────────────────────────
-	//
-	// "0 failures, 0 violations" was TRUE and INSUFFICIENT. Every checker above
-	// this line watches an INVARIANT — is the ledger consistent, did anything die
-	// wrongly — and an order that simply stops making progress violates none of
-	// them. The owner found four such rows on the live board by eye, after a run
-	// this tool had called clean. Nothing was watching PROGRESS.
-	//
-	// A stalled order is not a broken invariant, so it is reported with its CAUSE
-	// rather than as a bare count: the cause is the whole difference between a
-	// legitimate long wait (the loop consumed faster than it produced) and a wedge
-	// (a lane wait nothing can release). It flags both, because at soak scale the
-	// distinction is a judgement and the tool's job is to put the row in front of
-	// someone rather than to make it.
-	//
-	// T IS PER KIND, and the numbers come from what the rig actually does rather
-	// than from taste:
-	//
-	//   staged  90s — a dwell at a mark is meant to be the length of somebody
-	//                 else's lane transit. The rig's mean cycle is ~120s, so a
-	//                 robot parked longer than that is not waiting for a lane, it
-	//                 is waiting for something that is not coming.
-	//   queued  15m — a park is expected to be long. Material waits legitimately
-	//                 run to the next production tick, and the loop's slowest
-	//                 replenishment cycle is minutes. Below this it would cry
-	//                 wolf every tick.
-	//   in-flight 20m — a robot executing one leg. The sim's longest transit is
-	//                 well under this; a leg older than it is not moving.
-	//
-	// Deliberately NOT one number: 90s would flag every honest material wait and
-	// 15m would have missed all three staged rows, which are the ones that
-	// mattered. If a kind ever needs a fourth threshold, add it here rather than
-	// widening one of these.
-	//
-	// THE POPULATIONS ARE DERIVED FROM THE STATUS ENUM, NOT HAND-LISTED, and that
-	// is a fix rather than tidying. The "parked" kind used to be `status='queued'`
-	// alone while "in flight" excluded queued, staged, pending AND sourcing — so
-	// `pending` and `sourcing` matched NONE of the three and were watched by
-	// nothing. Those are the pre-dispatch statuses where a held compound leg and a
-	// rolled-back fleet refusal both wait, which is to say the checker was blind
-	// in exactly the place a stall is cheapest to miss.
-	//
-	// stallPopulations carries a Go predicate per kind and renders its own SQL, so
-	// the set the checker queries and the set the drift test reasons about are one
-	// thing. TestStallPopulationsPartitionTheNonTerminalStatuses fails if a new
-	// status lands in none of them or in two.
 	for _, s := range stallPopulations {
 		rows, err := db.DB.Query(fmt.Sprintf(`
 			SELECT id, status, COALESCE(NULLIF(queue_cause,''), '(no cause on the row)'),
@@ -2217,16 +1979,9 @@ func checkStalledOrders(db *store.DB) []string {
 func checkNegativeTotalUOP(db *store.DB) []string {
 	var out []string
 
-	// The inventory invariant, the same one /api/inventory/invariant serves
-	// (SumBinUOP in store/inventory.go spells the same sum on the real column).
-	//
-	// THE COLUMN IS uop_remaining, and it always was: this query asked for
-	// `uop_count` — a column that does not exist on bins — from the day it was
-	// written, and scalar's error swallow turned the failure into 0, so the
-	// check read "0 < 0" and never once fired. Fixed with the column, not by
-	// deleting the check: the invariant is real and /api/inventory/invariant
-	// serves the same one, so the soak losing its copy would be a silent
-	// coverage drop.
+	// The inventory invariant /api/inventory/invariant serves (store's SumBinUOP
+	// spells the same sum), on bins.uop_remaining.
+	// PIN: TestEverySoakstatQueryRunsAgainstTheMigratedSchema
 	total, err := scalar(db, `SELECT COALESCE(SUM(uop_remaining), 0) FROM bins`)
 	if err != nil {
 		// UNREADABLE is a finding in itself — a zero here would read as
@@ -2239,43 +1994,18 @@ func checkNegativeTotalUOP(db *store.DB) []string {
 	return out
 }
 
-// checkExhaustedCarrierPool reports a carrier type whose every carrier is full.
-//
-// ── THE DEADLOCK THAT PASSES EVERY RATE CHECK ────────────────────────────────
-//
-// A produce station needs an EMPTY to start the next carrier. When a type's
-// empty population reaches zero, every producer on that type stops — and it
-// stops holding a full carrier it cannot put down, so nothing frees an empty
-// either. Nothing is broken, nothing is unbalanced, and nothing moves.
-//
-// MEASURED, demo.yaml 2026-09-06: STANDARD-SM ended a run with 13 carriers, 12
-// at 30 of 30 and one at 8. Zero empty. PRESS-2 stopped for want of one and the
-// two retrieve_empty orders feeding it queued for the rest of the run, each
-// wearing a cause that named the finder rather than the pool.
-//
-// ── WHY THIS IS A RUNTIME CHECK AND NOT A SEED-TIME ONE ──────────────────────
-//
-// It was tried in simcalc first and it does not work there. At seed time the same
-// pool holds 115 units across 13 carriers with nine of them empty and is, by any
-// static reading, healthy — the 368 units that fill it are ACCUMULATED over the
-// run by a rate asymmetry simcalc now reports as a sensitivity precisely because
-// it cannot predict the realized number (see cmd/simcalc/carriers.go,
-// inputCoupling). The exhaustion is a property of a run. So it is asserted where
-// runs are read.
-//
-// ── AND IT COUNTS THE POPULATION SOURCING COUNTS ─────────────────────────────
-//
-// Over bins.EmptyCarrierWhere, not over `payload_code IS NULL`. A carrier that is
-// claimed, locked, staged, spoken for by a reservation, or standing on a cell's
-// own position is not one a producer can be given, and a check that counts those
-// as available reports a pool of empties nobody can have. That constant's own
-// comment makes the requirement explicit: "any count over the same population
-// must agree".
-//
-// A BARE TYPE IS NOT A POOL. Its carriers are never sourceable as empties by
-// design, so its sourceable count is zero for its whole life and the check would
-// report it on every run; they become a real type's carriers again when stage 2
-// stamps them back (bins.StampCarrier; TestExhaustedCarrierPool_ABareTypeIsNotAPool).
+// checkExhaustedCarrierPool reports a carrier type none of whose carriers is
+// sourceable as an empty: every carrier full, the deadlock (no producer on the
+// type can start another, and none frees one), or empties that exist but are
+// claimed, locked, staged, reserved or on a cell's own position, a different
+// fault named apart. It counts over bins.EmptyCarrierWhere, the population the
+// finders read, at a run's end rather than at seed time: the exhaustion builds
+// over a run from a rate asymmetry simcalc cannot predict (simcalc's
+// inputCoupling). A bare type is not a pool: its carriers are not sourceable
+// as empties by design.
+// PIN: TestExhaustedCarrierPool_EveryCarrierFull
+// PIN: TestExhaustedCarrierPool_EmptiesThatNobodyCanHave
+// PIN: TestExhaustedCarrierPool_ABareTypeIsNotAPool
 func checkExhaustedCarrierPool(db *store.DB) []string {
 	var out []string
 
@@ -2343,83 +2073,18 @@ func checkExhaustedCarrierPool(db *store.DB) []string {
 	return out
 }
 
-// checkBinResidenceOverlap reports a bin placed at a node that another bin was
-// still standing on.
-//
-// ── WHY THIS CHECK EXISTS ──────────────────────────────────────────────────
-//
-// The lane invariants above protect corridors; nothing protects POSITIONS.
-// A placing leg that does not ride the release-click path bypasses
-// the Edge's press-index lift rule (release.PlanAct's G7) entirely, so a robot can set a bin down
-// on an occupied position and no existing assertion ever sees it. Sim
-// 2026-09-07 proved the shape real: an index leg placed bin 30 on PLN_001 at
-// 11:32:19 while bin 17 still stood there — twenty seconds of two bins at one
-// position, invisible to every check in this registry.
-//
-// ── IT MEASURES FROM THE PER-BLOCK LEDGER, AND IT DID NOT USED TO ──────────
-//
-// Every "two bins at one node" row this check emitted before 2026-09-10 was a
-// FALSE ALARM — run3's 9128s, 470s and 310s, run2's 8971s, 5761s, 874s and
-// 522s. It timed a step by its ORDER's `delivered` stamp, so:
-//
-//   - a single_robot consume swap, which is ONE order that lifts the resident
-//     and places the replacement, had its lift and its placement stamped at the
-//     same instant — the moment the order finished, often hours after the lift;
-//   - and the lift was attributed to the order's one-bin column (since dropped),
-//     which named the bin the order PLACED, not the one it lifted. So the previous resident's arrival never
-//     found a departure, read as "never lifted (still standing)", and tripped on
-//     the next carrier's perfectly ordinary arrival.
-//
-// A reviewer then showed the event is physically impossible by that route
-// anyway — CanEnterPosition refuses a second bin at an occupied position — so
-// the instrument was manufacturing alarms for a shape the plant cannot produce,
-// in a check the soak certifies with.
-//
-// THE PLAN IS NOT THE EXECUTION. An earlier fix proposed deriving the departure
-// from the line-pickup step in steps_json. steps_json is the PLAN; it carries no
-// timestamps at all. An executed step's time lives in the per-block ledger —
-// mission_events rows carrying BLOCK_FINISHED, one per block the fleet reported
-// finished (engine.recordBlockLeg). That is what this reads.
-//
-// ── ONE CLOCK ──────────────────────────────────────────────────────────────
-//
-// Times come from `created_at` on both sources — mission_events for executed
-// blocks, order_history for the final delivery — and both are written by Core
-// from clock.Now(). The ledger also carries the vendor's own epoch seconds in
-// blocks_json, and they are deliberately NOT used: mission_events' own DDL note
-// warns that two clocks meet in that table and that order_history is the one
-// Core's state machine writes. Comparing a vendor stamp against a Core stamp to
-// decide whether two events overlapped is how a clock skew becomes a violation
-// report. A poll-interval lag applied equally to both endpoints does not move a
-// comparison; a mixed clock does.
-//
-// ── WHY THE FINAL DELIVERY COMES FROM order_history ────────────────────────
-//
-// The last block of a completed order gets no ledger row: the simulator's driver
-// represents it by the order reaching FINISHED (fleet/simulator/driver.go), and
-// the engine records that arrival through handleOrderDelivered. So an order's
-// FINAL dropoff — which for a two_robot supply or a single_robot swap is the
-// line placement, the arrival that matters most — is read from its `delivered`
-// row instead, and only when the ledger has no dropoff row at that node for that
-// order. Taking both would count one placement twice and flag it against itself.
-//
-// ── OCCUPANCY, NOT BIN PAIRING ─────────────────────────────────────────────
-//
-// The sweep tracks whether the position is occupied, not which bin is on it: a
-// pickup block at a node means whatever was standing there left, whoever lifted
-// it and whatever bin id its order happens to carry. That is the physical
-// question, and it is what dissolves the old attribution bug — the lift no
-// longer has to be matched to the right bin to count.
-//
-// Bin ids appear in the message as LABELS only. A node whose first event is a
-// lift is a pre-run resident departing and clears the position rather than
-// flagging: a run that opens with a lift must not report its first honest
-// placement.
-//
-// `_TRANSIT` is excluded (many bins legitimately in flight).
-//
-// (The final-delivery read lives in addFinalDeliveries so this function stays
-// under funlen once every row read reports its failure.)
+// checkBinResidenceOverlap reports a bin placed at a node another bin still
+// stands on: positions, which no lane invariant protects. Steps are timed off
+// the per-block ledger (mission_events at engine.BlockLegState, one row per
+// block the fleet finished), not an order's `delivered` stamp, which times a
+// swap's lift and placement at one instant; a final dropoff with no ledger row
+// is read from its order's `delivered` row (addFinalDeliveries). Both are
+// Core's created_at, one clock; the vendor's stamps in blocks_json are not
+// read. It tracks whether a position is occupied, not which bin is on it: a
+// pickup frees it, a node whose first event is a lift held a pre-run
+// resident, bin ids are labels, and _TRANSIT is excluded.
+// PIN: TestBinResidenceOverlap_SingleRobotSwapIsNotAnOverlap
+// PIN: TestBinResidenceOverlap_PlacingOntoAnOccupiedPosition
 func checkBinResidenceOverlap(db *store.DB) []string {
 	type ev = residenceEvent
 	events := map[string][]ev{} // node → events

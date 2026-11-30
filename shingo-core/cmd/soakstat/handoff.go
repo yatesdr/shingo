@@ -12,46 +12,35 @@ import (
 	"shingocore/store/bins"
 )
 
-// [S.4] HANDOFF: the carrier-handoff work's before-numbers, per Edge where the
-// row knows its Edge.
+// measureHandoff is [S.4] HANDOFF: the carrier handoff's numbers, per Edge where
+// the row knows its Edge. A carrier changes hands at a seat in three messages:
+// Core's landing (transit.bin_landed, addressed as
+// service.BinService.announceLanding says), the release that declares its
+// count at the seat (its generation ends at the lift, audit.OpLifted), and
+// Core's BinEpochRefresh when a count arrives for an ended generation. Core
+// purges a sent outbox row after outbox.MessageRetentionPeriod (wall), so a
+// and d are the run's whole count only for a run collected within a day of its
+// start.
 //
-// A carrier changes hands at a seat in three messages: Core's placement record
-// (transit.bin_landed, addressed to the station that binds there, or to every
-// Edge on the last arm), the release that ends the carrier's generation at the
-// seat, and, when a count arrives for the ended generation, Core's
-// BinEpochRefresh. The 2026-10-09 demo, when a placement was a broadcast, read
-// 400 of 486 placements unowned. Each number here is one the handoff work is
-// meant to move:
-//
-//	a. placements per Edge, owned against unowned, by node class. Counted from
-//	   Core's outbox (the landings Core enqueued), each against the Edge it was
-//	   addressed to. An Edge owns a node it has a process node for: read from
-//	   the Edge's own process_nodes when -edge-db names it, otherwise from
-//	   Core's plant-claims mirror (style_claims through process_styles, the
-//	   rows plantclaims.StationsClaimingNode reads, plus demand_registry).
-//	   Class is the node name up to its first '_', with the node type's code
-//	   after a '/' where Core has one.
-//	b. stale-epoch drops per station: bin_uop_exception kind stale_epoch, whose
-//	   station_uid is the counting station (kept forever, unlike the ledger).
+//	a. landings per Edge, owned against unowned, by node class (nodeClass),
+//	   from Core's outbox, each against the Edge it was addressed to. An Edge
+//	   owns a node it has a process node for: read from its own process_nodes
+//	   when -edge-db names it, otherwise from Core's mirror (claimsMirror).
+//	b. stale-epoch drops per counting station: bin_uop_exception kind
+//	   stale_epoch, kept forever, unlike the ledger's delta rows.
 //	c. releases whose after_uop differs from before_uop, per op.
-//	d. epoch refreshes per target node, and how many named _TRANSIT (a carrier
-//	   riding a robot, where no station models it).
-//	e. labelled carriers at 0 (or below) at rest: a payload code and no stock
-//	   (a count of 0, or an overpack below it), at a node other than _TRANSIT,
-//	   at the collect.
+//	d. epoch refreshes per target node, and how many named _TRANSIT, where no
+//	   station models a carrier (repairEpoch sends none for a carrier at no seat).
+//	e. labelled carriers with no stock (bins.StockSQL: 0, or an overpack below
+//	   it) at a node other than _TRANSIT, at the collect.
 //	f. consume ticks Core applied to a carrier after its release and before
 //	   its next generation (the next EpochBumpOps or manifest_confirmed row on
 //	   the bin): a seat still counting into a carrier it has let go.
-//	g. ticks held and replayed: Edge-only (see edge.go).
-//	h. landings sent by the last arm (no claiming station, no order station):
-//	   the landing's address for a seat nothing names, the plant's only Edge or
-//	   every Edge (RULINGS-C2c-run-through §4). Expected about 0 a run. Counted
-//	   from core.log ("bin_landing: last arm", one line per landing), so n/a
-//	   without -log: no outbox row says which arm addressed it.
-//
-// THE OUTBOX IS PURGED 24 h (wall) after a row is sent
-// (outbox.MessageRetentionPeriod), so a and d are the run's whole count only for
-// a run collected within a day of its start.
+//	g. ticks held and replayed: Edge-only (measureEdgeStarve).
+//	h. last-arm sends (no station claims the seat and no order names one:
+//	   every Edge, each addressed), counted from core.log's "bin_landing: last
+//	   arm" lines, a landing's and a lifecycle announcement's alike; n/a without
+//	   -log, since no outbox row says which arm addressed it. Expected about 0.
 const measureHandoff = "[S.4] HANDOFF"
 
 var (
@@ -172,7 +161,11 @@ func outboxByNode(db *sql.DB, msgType string, byStation bool) ([]nodeCount, erro
 }
 
 // claimsMirror is every Edge Core knows (edge_registry, and every station the
-// mirror names) and, per station, the nodes Core's mirror says it models.
+// mirror names) and, per station, the nodes Core's mirror says it models: each
+// style claim's own node through process_styles, and demand_registry. Unlike
+// plantclaims.ClaimingStationsSQL, the landing's address read, it takes no
+// paired node and no process_positions row, so a position a station publishes
+// (a loader window or home) reads unowned here.
 func claimsMirror(db *sql.DB) ([]string, map[string]map[string]bool, error) {
 	rows, err := db.Query(`
 		SELECT ps.station_uid, sc.core_node_name FROM style_claims sc
@@ -346,10 +339,10 @@ type placementSplit struct {
 	logNotFound      int // -1 when no Edge log was read
 }
 
-// splitPlacements divides every placement between owned and unowned for each
-// Edge: by the Edge's own process nodes where an Edge DB names the station,
-// else by Core's mirror. An Edge DB whose station Core does not know still
-// gets a row: it received every broadcast too.
+// splitPlacements divides each Edge's placements (those addressed to it, and
+// broadcasts) between owned and unowned: by the Edge's own process nodes where
+// an Edge DB names the station, else by Core's mirror. An Edge DB whose station
+// Core does not know still gets a row: it received every broadcast too.
 func splitPlacements(h *handoffCore, edges []*edgeReading) []placementSplit {
 	byStation := map[string]*edgeReading{}
 	stations := append([]string{}, h.stations...)

@@ -141,10 +141,10 @@ func TestEdge_ReadsAnEdgeDatabaseReadOnly(t *testing.T) {
 	}
 }
 
-// TestHandoff_PlacementsSplitByTheEdgesOwnNodesOverCoresMirror: every Edge
-// receives every placement; an Edge read from its database is judged by its
-// process nodes, one without by Core's mirror, and an Edge Core does not know
-// still gets its row.
+// TestHandoff_PlacementsSplitByTheEdgesOwnNodesOverCoresMirror: each Edge is
+// judged on the landings addressed to it, an Edge read from its database by
+// its process nodes and one without by Core's mirror; an Edge Core does not
+// know still gets its row, and another Edge's landing counts for none of them.
 func TestHandoff_PlacementsSplitByTheEdgesOwnNodesOverCoresMirror(t *testing.T) {
 	t.Parallel()
 	h := &handoffCore{

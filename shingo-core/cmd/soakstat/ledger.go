@@ -1,27 +1,26 @@
 package main
 
-// ── THE BOOKS-OVER-TIME LEDGER ────────────────────────────────────────────────
-//
-// `soakstat -ledger FILE -sample N` appends ONE sample to FILE and exits. The rig
-// calls it every 30 s; the report above keeps its own cadence. It replaces the
-// rig's psql probe, which rendered a copy of orders.HoldsAtRestSQL.
-//
-// FORMAT: JSON lines, one object per line, appended. Every object has "rec" and
-// "n" (the sample number the rig passes). These columns are fixed for every
-// phase from B0 on; a new column is added, never renamed or removed.
+// The books-over-time ledger: `soakstat -ledger FILE -sample N` appends one
+// sample to FILE as JSON lines, each object with "rec" and "n" (the rig's
+// sample number); a column should be added, never renamed or removed. A sample
+// is six reads in one snapshot, one per table rather than per order or slot
+// (takeLedgerSample). Every book is a Go reading of those rows; holds_at_rest,
+// dig_lock_at_rest and entombing, which restate SQL, are held equal to it.
+// PIN: TestLedger_ReadingsEqualTheSQL
 //
 // rec "sample": one per sample, first.
 //   n           sample number
 //   wall        wall clock, RFC3339 UTC with milliseconds
-//   sim_s       sim seconds since the run's anchor (clock.ResolveAnchor, as Core
-//               builds its clock); null unless the sim clock is anchored-running
-//   statements  statements this sample cost against Core's database
+//   sim_s       sim seconds since the run's anchor (simSeconds, as Core builds
+//               its clock); null unless the sim clock is anchored and running
+//   statements  statements the sample sent, BEGIN and COMMIT included
 //   dispatches  order_history rows into `dispatched`, re-dispatches included
-//               (soakstat's PAIR count, sampled at the ledger's cadence)
-//
+//               (the PAIR line's count, sampled at the ledger's cadence)
 // rec "order": one per LIVE order (status not terminal).
 //   id, kind (order_type), status, queue_code, queue_cause, parent (null for a
 //   top-level order), source, delivery, coordinated
+//   asked_vendor_order_id  the fleet order Core is asking for (an open ask);
+//                      absent when there is none
 //   fleet              the order has a fleet order id (vendor_order_id != '')
 //   reserved           the SOFT book: PENDING reservation rows, by resource_kind
 //                      {bin, slot, mouth, occupancy}
@@ -36,9 +35,10 @@ package main
 //                      (orders.DigLockTags)
 //   claimed            as committed
 //   holds_at_rest      the orders.HoldsAtRestSQL predicate on this row:
-//                      pre-dispatch, top-level, and bins+nodes+slot+mouth+
-//                      occupancy > 0 in whichever book holds them (the SQL does
-//                      not read the fleet id, so neither does this)
+//                      pre-dispatch with no ask open (domain.PreDispatch),
+//                      top-level, and bins+nodes+slot+mouth+occupancy > 0 in
+//                      whichever book holds them (the SQL does not read the
+//                      fleet id, so neither does this)
 //   dig_lock_at_rest   the orders.DigLocksAtRestSQL predicate: pre-dispatch,
 //                      top-level, dig_lock > 0
 //   dig_lock_tags      the reserved_by tag of each confirmed dig-lock mouth row
@@ -46,9 +46,7 @@ package main
 //                      dig handed its lane to the parent), so a dig-lock hit
 //                      says which it is
 //   no_shuffle_slot    queue_cause is dispatch.CauseNoShuffleSlot
-//
-// rec "slot": one per storage slot: a node whose parent is a LANE-type node that
-// has a parent (the group), which is soakstat's laneShapes spelling.
+// rec "slot": one per storage slot, a child of a LANE node with a parent.
 //   group, lane, node, depth
 //   bin               label of the bin stored at the slot, "" if none
 //   lifted            label of a bin that is in _TRANSIT and whose last audited
@@ -59,9 +57,11 @@ package main
 //   res_pending       order ids with a PENDING slot reservation on the slot
 //   res_confirmed     order ids with a CONFIRMED slot reservation on the slot
 //   bare_dest         live order ids whose delivery_node is this slot
-//   spoken_for        the slot is empty (no bin stored) and has a claim, an
-//                     active slot reservation or a bare destination: the three
-//                     spellings of helpers.EntombsASpokenForSlotSQL, owner-blind
+//   spoken_for        the slot is empty (no bin stored) and has a claim, a slot
+//                     reservation (pending or confirmed) or a bare destination:
+//                     the three arms of helpers.EntombsASpokenForSlotSQL,
+//                     owner-blind, except that a bare destination here is any
+//                     live order's, where the SQL counts one past pre-dispatch
 //   entombing         a spoken-for slot sits deeper in the same lane (same
 //                     parent, strictly greater depth), so a bin parked here would
 //                     seal it: store.SlotsThatWouldEntombASpokenForSlot's rule
@@ -71,20 +71,12 @@ package main
 //                     active slot reservation), "entombing" (parking here would
 //                     seal a spoken-for slot), "bare_dest" (a live order names it
 //                     as its delivery_node and holds nothing on it); "" when the
-//                     slot holds a bin or is in the pool (C2a A.4)
+//                     slot holds a bin or is in the pool
 //   out_of_pool_book  "pool" for claim, reservation or entombing, the books the
 //                     slot book reads; "record" for bare_dest, a row that names
 //                     the slot without holding it; "" with out_of_pool
 //   lane_dig_lock     order ids holding a confirmed dig-lock mouth on the lane
 //   lane_occupancy    order ids with an occupancy row on the lane, any state
-//
-// COST: one statement per table per sample, never one per order or per slot:
-// orders, bins, nodes, reservations, the audit tail (the last move of each bin
-// now in _TRANSIT) and order_history (the dispatch count). Six in all, counted
-// on the "sample" record as they run. Every book is a reading of those rows in
-// Go; the docker tests hold the readings equal to the SQL they restate
-// (ListHoldsAtRest, ListDigLocksAtRest, SlotsThatWouldEntombASpokenForSlot).
-// It reads only, through the same OpenWithoutMigrate handle as the report.
 
 import (
 	"context"
@@ -236,14 +228,11 @@ var movedNode = regexp.MustCompile(`node=(\d+)`)
 
 // takeLedgerSample reads one sample. It returns an error rather than a partial
 // sample: a ledger row that silently lost a table is worse than a missing one.
-//
-// ONE SNAPSHOT. The six reads run in one read-only REPEATABLE READ transaction,
-// so a sample cannot straddle another transaction's commit. Read as separate
-// statements, a sample could see an order still pre-dispatch (the orders read)
-// and the holds its hand committed a moment later (the reservations read), and
-// the classifier then filed a coordinated pair inside its dispatch as
-// holds-at-rest (Stage A certification, 2026-09-26: four hits, all of that
-// shape). Cost: BEGIN and COMMIT, counted in the sample's statements.
+// The six reads (orders, nodes, bins, reservations, the audit tail, the
+// dispatch count) share one read-only REPEATABLE READ snapshot, so a sample
+// cannot see an order pre-dispatch and the holds its dispatch committed a
+// moment later. BEGIN and COMMIT count in the sample's statements.
+// Scar: soakstat-ledger-one-snapshot
 func takeLedgerSample(db *sql.DB, n int, wall time.Time, simS *float64) (*ledgerRows, error) {
 	tx, err := db.BeginTx(context.Background(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {

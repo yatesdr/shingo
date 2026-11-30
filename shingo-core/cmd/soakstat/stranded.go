@@ -14,52 +14,17 @@ import (
 	"shingocore/store/orders"
 )
 
-// STRANDED ORDERS: the jam check, and the first thing a run report says.
-//
-// A run's completed count says nothing about the orders it did not complete.
-// The owner's dev stack on main ran a demo plant into a permanent jam on
-// 2026-10-05 (23 orders frozen behind one dig leg with nowhere to park), and a
-// throughput table read off that plant would have looked like a slow run, not a
-// dead one. So the run end is read for orders that stopped:
-//
-//   - every non-terminal order older than strandedAge sim-minutes, and
-//   - every non-terminal order whose status or wait has not changed for
-//     strandedQuiet sim-minutes (its newest history row: a park writes one per
-//     cause change, so a changed wait is a row).
-//
-// Both ages are on the sim clock (the newest history row in the table), as
-// hist-wedges reads it: history is stamped on the sim clock, which a sped-up sim
-// runs ahead of the server's.
-//
-// Each stranded order is shown with what it waits on and who holds that, and
-// the chain followed back until it reaches an order that is still moving, a
-// waiter nobody holds, or a cycle.
-//
-// THE VERDICT. A stranded order has a releaser pending when its chain reaches
-// a LIVE order (not stranded itself, so an event of its is still to come), or
-// ends in a wait nobody holds whose cause has an EVENT releaser in the
-// inventory (dispatch.ReleaserOf: material appears, a slot frees) AND something
-// live will put that resource there: an order in flight (dispatched or later,
-// not stranded) delivering an empty, or a bin of the part, into the place the
-// waiter draws from, or picking one up out of the group it needs room in. A
-// cycle, a chain that ends in a floored cause, or an end nothing is bringing
-// its resource to has none, and the run FAILS on it, whatever its completed
-// count.
-//
-// WORK NEAR IT IS NOT A RELEASER. The rule before this one credited any order
-// that moved at the waiter's nodes, lane or group, and D2's after read line 2's
-// three empty-waiters as pending beside a market busy shuttling partial bins
-// (TRACE-line2-empties). A swap pair waits as one: a leg whose steps open on a
-// wait takes its sibling's resource. A wait whose resource the tool cannot read
-// (no steps, an order type it does not know) falls back to work near it, and
-// its chain says so.
-//
-// THE CLOCK. Run against a live Core with its config, "now" is the sim clock
-// itself, so a frozen plant ages. Read from a dump, it is the newest history
-// row, and a frozen plant's last movers read as live: the table says which.
-//
-// Only columns main also has are read (orders, order_history, reservations,
-// nodes, bins), so -stranded reads main's database too.
+// The STRANDED ORDERS table is the jam check and the first thing a run report
+// says, because a run's completed count reads a frozen plant as a slow one. An
+// order is stranded when it is non-terminal and older than strandedAge
+// sim-minutes, or its status or wait has not changed for strandedQuiet (its
+// newest history row: a park writes one per cause change). Each is shown with
+// what it waits on, who holds that, and its chain followed back (followChain);
+// one with no releaser pending fails the run, whatever its completed count.
+// "Now" is the live sim clock when the config runs one, so a frozen plant
+// ages; read from a dump it is the newest history row, and a frozen plant's
+// last movers read as live. The table says which.
+// PIN: TestStranded_AFrozenPlantFails
 const (
 	strandedAge   = 15 // sim-minutes since the order's first history row
 	strandedQuiet = 10 // sim-minutes since its newest history row
@@ -296,9 +261,15 @@ func (re *runEnd) waitsOn(o *activeOrder) ([]int64, string) {
 }
 
 // followChain walks blockers from o until it reaches a live order (a releaser
-// is pending), a waiter nobody holds (pending only if its cause has an event
-// releaser and work progressed near it), a cycle or chainMax steps (none is).
-// Every branch is followed; the order has a releaser if any branch has one.
+// is pending: not stranded, so an event of its is still to come), a waiter
+// nobody holds, a cycle or chainMax steps (none is). A waiter nobody holds has
+// one only when its cause has an event releaser (dispatch.ReleaserOf) and
+// bringing finds something live putting its resource there (runEnd.bringer: a
+// live order delivering an empty or a bin of the part into the place it draws
+// from, or lifting one out of the group it needs room in; work near it only
+// when the resource cannot be read). Every branch is followed; the order has
+// a releaser if any branch has one.
+// PIN: TestStranded_AFrozenPlantFails
 func followChain(o *activeOrder, byID map[int64]*activeOrder,
 	waitsOn func(*activeOrder) ([]int64, string), bringing func(*activeOrder) (string, bool)) (string, bool) {
 	end := func(cur *activeOrder) (string, bool) {
@@ -375,8 +346,8 @@ func (n nearProgress) placesOf(name string) []string {
 
 // moved reports whether work progressed at the waiter's own source or
 // destination, their lane or their group. A shuttle running elsewhere is not
-// its releaser: main's 2026-10-05 market jam stood for a day beside a loop that
-// completed every two minutes.
+// its releaser.
+// PIN: TestStranded_AFrozenPlantFails
 func (n nearProgress) moved(o *activeOrder) bool {
 	for _, end := range []string{o.src, o.dst} {
 		for _, p := range n.placesOf(end) {

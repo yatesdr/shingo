@@ -13,6 +13,11 @@ import (
 // baseline written by -pull-out reads back to the same rates, a station under
 // pullBelow of its baseline is named, one within it is not, and a station the
 // baseline names that ticked nothing is named as silent.
+//
+// Scar: a packed run lost its throughput to one weld cell that wedged and read
+// 49% of its pull, every other station unchanged, and finding it took a
+// hand-written query over the dump; two healthy runs read every station within
+// 10% of a third's rates.
 func TestStationPull_ABaselineFlagsAStationThatFellShortAndOneThatStopped(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "pull.tsv")

@@ -9,8 +9,10 @@ import (
 )
 
 // TestSoakstat_NeverMigratesTheCoreItMeasures holds soakstat to a read-only
-// open: store.Open migrates, and a soakstat built newer than the Core under
-// test rewrote that Core's schema mid-run.
+// open, since store.Open migrates.
+//
+// Scar: a soakstat built newer than the Core under test rewrote that Core's
+// schema mid-run.
 func TestSoakstat_NeverMigratesTheCoreItMeasures(t *testing.T) {
 	src, err := os.ReadFile("main.go")
 	testutil.MustNoErr(t, err, "")

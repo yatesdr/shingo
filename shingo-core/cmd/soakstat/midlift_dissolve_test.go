@@ -10,7 +10,12 @@ import (
 
 // TestReadLog_CountsADissolveThatCancelsALegMidLift pins the finding: a dig leg
 // the dissolve cancelled after its lift and before its set-down counts once;
-// one that set down first, or never lifted, does not.
+// one that set down first, or never lifted, does not. The fixture is that
+// run's own log lines.
+//
+// Scar: on a lane-stress run a dissolve cancelled a dig leg after its lift and
+// before its set-down, and bin 59 was left in _TRANSIT with no order: the lift
+// is not audited, so only the log shows it.
 func TestReadLog_CountsADissolveThatCancelsALegMidLift(t *testing.T) {
 	log := `core-1  | 2026-09-25T08:05:27.630Z [engine] transit: bin 59 entered _TRANSIT (order 212, block sg-212-b2 @ LSC_014, step 0)
 core-1  | 2026/09/25 08:05:27 engine: order 212 cancelled: reshuffle dissolved: the dig's plan went stale; re-planning

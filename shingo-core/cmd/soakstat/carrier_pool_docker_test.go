@@ -118,24 +118,13 @@ func TestExhaustedCarrierPool_QuietWhileAnEmptyRemains(t *testing.T) {
 }
 
 // TestExhaustedCarrierPool_EmptiesThatNobodyCanHave is the second zero, and it
-// must not be reported as the first.
-//
-// The carriers here ARE empty. They are also LOCKED, which means a produce
-// station asking for one gets nothing — the pool reads as stocked and sources as
-// bare. That is a DIFFERENT fault with a different fix (find out what is holding
-// them) than "every carrier is full" (make fewer, or make them slower), and
-// collapsing the two sends whoever reads the soak to the wrong place.
-//
-// Locked rather than claimed because a lock is a plant state on its own: a hard
-// claim implies a committed robot, so faking one on a queued order builds a
-// half-confirmed park that the shared teardown assertion rightly refuses. The
-// branch under test is the same either way — sourceable is zero while the pool
-// is not full — and a non-expiring lock hiding an available bin is a shape this
-// plant has actually produced.
-//
-// This is the population question the check inherits from bins.EmptyCarrierWhere,
-// whose own comment requires that "any count over the same population must
-// agree". A check counting `payload_code IS NULL` would call this pool healthy.
+// must not be reported as the first: the carriers are empty but locked, so a
+// produce station asking for one gets nothing, a different fault (find what
+// holds them) from every carrier full (make fewer, or slower). Locked rather
+// than claimed, because a hard claim implies a committed robot, and faking one
+// on a queued order builds a hold at rest the teardown sweep refuses; the
+// branch is the same either way. A count over `payload_code IS NULL` instead
+// of bins.EmptyCarrierWhere would call this pool healthy.
 func TestExhaustedCarrierPool_EmptiesThatNobodyCanHave(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

@@ -15,8 +15,10 @@ import (
 // TestDwell_AnOpenDwellIsAgedOnTheSimClock: history is stamped on the sim
 // clock, which a sped-up sim runs ahead of the server's. A dig leg standing at
 // its dwell for 60 sim-seconds when the newest history row was written reads
-// 60 s, not the server's NOW() minus a timestamp from the sim's future (the
-// demo run of 2026-10-08 averaged -2219 s on one such leg).
+// 60 s, not the server's NOW() minus a timestamp from the sim's future.
+//
+// Scar: aged against the server's NOW(), one open leg read minus two and a
+// half hours and took a demo run's average dwell to -2219 s.
 func TestDwell_AnOpenDwellIsAgedOnTheSimClock(t *testing.T) {
 	t.Parallel()
 	testdb.DisableWedgeSweep(t, "seeds history rows at chosen times")

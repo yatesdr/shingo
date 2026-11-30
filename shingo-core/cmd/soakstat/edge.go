@@ -17,41 +17,26 @@ import (
 	"shingo/protocol"
 )
 
-// [S.5] EDGE STARVATION: the Edge half of the starvation watch.
-//
-// [S.1] counts what each station drew; it cannot say how long a station sat
-// with nothing to draw, because Core never sees a seat wait. The Edge does,
-// and keeps almost none of it: its tables are end state (the seat's carrier,
-// count and pending ticks NOW). The one history it keeps is its OUTBOX: every
-// 60 s (wall) the lineside reporter enqueues a LinesideLevelReport carrying,
-// per consume seat, whether a carrier is bound, its count, and the active pile
-// of the carrier's part; sent rows are purged 24 h (wall) after sending. So
-// starvation is read off those reports:
+// measureEdgeStarve is [S.5] EDGE STARVATION: how long each consume seat sat
+// with nothing to draw, which Core never sees and the Edge keeps only in its
+// outbox: a LinesideLevelReport every 60 wall-s, each seat's carrier, count and
+// pile in it, sent rows purged after outbox.MessageRetentionPeriod.
 //
 //	A seat is STARVED from one report to the next when the report shows it
-//	with no carrier, or a carrier at 0 or below, AND its pile at 0.
+//	with no carrier, or a carrier at 0 or below, and its pile at 0 or below.
 //
-// TIME IS THE ENVELOPE'S ts, the Edge's clock.Now(): sim time when the Edge
-// runs the sim clock. Each Edge prints its span on that clock beside the span
-// on reported_at (wall, time.Now()), so the ratio says which clock it was. An
-// interval longer than edgeGapFactor times the median is a gap (the Edge or
-// its link was down; an unsent report is superseded by the next) and is
-// counted as neither starved nor fed.
-//
-// WHAT IT CANNOT SEE, each a reason the number is a floor or a ceiling:
-//   - Resolution is one report (60 wall-s, ~5 sim-min on a 5x sim): a seat
-//     starved for less than an interval can read 0 or a whole interval.
-//   - The pile in the report is the pile of the BOUND carrier's part. An empty
-//     seat reports no part, so a pile of the claimed part next to an empty seat
-//     reads 0 and the seat reads starved when the cell could still draw.
-//   - A seat whose carrier nobody identified ships no row; it is "unknown" for
-//     that interval, not starved.
-//   - Ticks held and replayed (pending_uop_delta) leave no history at all:
-//     applyHoldAndReplay logs only its errors. [S.4] g prints what is held at
-//     the collect.
-//
-// -edge-db opens each Edge SQLite read-only (mode=ro, query_only): an
-// instrument does not write to what it measures, the same rule as Core's open.
+// Time is the envelope's ts, the Edge's clock; each Edge prints its span on ts
+// beside its span on reported_at (wall), so the ratio names the clock. An
+// interval past edgeGapFactor times the median is a gap (the Edge or its link
+// was down) and counts for no seat. Each blind spot is a floor or a ceiling:
+//   - one report is the resolution: a shorter starvation reads 0 or a whole
+//     interval;
+//   - the pile is the bound carrier's part's, so an empty seat beside a pile
+//     of its claimed part reads starved;
+//   - a seat whose carrier nobody identified ships no row: unknown, not
+//     starved;
+//   - ticks held and replayed (pending_uop_delta) leave no history
+//     (applyHoldAndReplay logs only its errors); [S.4] g prints what is held.
 const (
 	measureEdgeStarve = "[S.5] EDGE STARVATION"
 	edgeGapFactor     = 3.0
@@ -226,7 +211,8 @@ func readEdge(src edgeSource) (*edgeReading, error) {
 
 // readOwned is every core node the Edge has a process node for, retired ones
 // included: the adjustment handler's lookup (GetNodeByCoreNodeName) finds a
-// retired node too, so it is not "not found".
+// retired node too, so it is not "not found". A node of a deleted process
+// counts here, though that lookup misses it.
 func (e *edgeReading) readOwned(db *sql.DB) error {
 	rows, err := db.Query(`SELECT DISTINCT core_node_name FROM process_nodes WHERE core_node_name <> ''`)
 	if err != nil {
@@ -296,7 +282,7 @@ func decodeLinesideReport(payload []byte) (linesideSample, bool) {
 	return linesideSample{at: env.Timestamp, wall: rep.ReportedAt, station: env.Src.Station, entries: rep.Entries}, true
 }
 
-// starved is the seat's state in one report.
+// seatStarved is the seat's state in one report (measureEdgeStarve's rule).
 func seatStarved(e protocol.LinesideLevelEntry) bool {
 	return (e.BinCount == 0 || e.BinUOP <= 0) && e.BucketQty <= 0
 }
@@ -304,7 +290,7 @@ func seatStarved(e protocol.LinesideLevelEntry) bool {
 // starvation folds the reports into each seat's starved, observed and unknown
 // time. Each report's state holds until the next; an interval past
 // edgeGapFactor times the median is a gap, counted for no seat. Returns the
-// seats by name and the gaps skipped.
+// seats, most starved first (then by name), and the gaps skipped.
 func starvation(samples []linesideSample) ([]seatStarve, int) {
 	if len(samples) < 2 {
 		return nil, 0

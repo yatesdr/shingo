@@ -12,8 +12,10 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// [S.6] reads the sim counter's file beside the database and folds the log by
-// component, docker prefix and both timestamps stripped.
+// TestEdgeWork_ReadsStatementsAndLogComponents: [S.6] reads the sim counter's
+// file beside the database and folds the log by component, docker prefix and
+// both timestamps stripped; with no counter file it reads no statements and
+// is no error.
 func TestEdgeWork_ReadsStatementsAndLogComponents(t *testing.T) {
 	dir := t.TempDir()
 	db := filepath.Join(dir, "shingoedge.db")
@@ -100,9 +102,10 @@ func wantLines(t *testing.T, out string, want ...string) {
 	}
 }
 
-// [S.6] reads the Pi's work per PLC tick and as the run's total, with per
-// completed order as a third column; the top statements by table each with its
-// tag mix and its most frequent code path; and the split by caller tag.
+// TestEdgeWork_PerTickTotalTopTen: [S.6] reads the Edge's work per PLC tick and
+// as the run's total, with per completed order as a third column; the top
+// statements by table each with its tag mix and its most frequent code path;
+// and the split by caller tag.
 func TestEdgeWork_PerTickTotalTopTen(t *testing.T) {
 	out := edgeWorkOutput(t, writeEdgeFixture(t, taggedTSV), reading{n: 10})
 	wantLines(t, out,
@@ -123,9 +126,9 @@ func TestEdgeWork_PerTickTotalTopTen(t *testing.T) {
 	}
 }
 
-// A run dir from before the tagged counter: the old "VERB table<TAB>count"
-// file still reads, per tick and total, with a note that it has no tags or
-// code paths and that its names are the first table in the text.
+// TestEdgeWork_OldFormatDegradesWithANote: the old two-column "VERB
+// table<TAB>count" file still reads, per tick and total, with a note that it
+// has no tags or code paths and that its names are the first table in the text.
 func TestEdgeWork_OldFormatDegradesWithANote(t *testing.T) {
 	out := edgeWorkOutput(t, writeEdgeFixture(t, "SELECT payload_catalog\t120\nSELECT orders\t80\n"), reading{n: 10})
 	wantLines(t, out,
@@ -135,8 +138,8 @@ func TestEdgeWork_OldFormatDegradesWithANote(t *testing.T) {
 	)
 }
 
-// No completed orders read still prints per tick and the total; the per-order
-// column reads n/a.
+// TestEdgeWork_NoCompletedOrdersStillPerTick: with no completed orders read it
+// still prints per tick and the total; the per-order column reads n/a.
 func TestEdgeWork_NoCompletedOrdersStillPerTick(t *testing.T) {
 	out := edgeWorkOutput(t, writeEdgeFixture(t, taggedTSV), reading{failed: true})
 	wantLines(t, out,

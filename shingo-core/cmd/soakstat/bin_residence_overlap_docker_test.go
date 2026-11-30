@@ -15,29 +15,16 @@ import (
 	"shingocore/store/bins"
 )
 
-// ── THE RESIDENCE THIS ASSERTS ON IS ITS OWN ────────────────────────────────
-//
-// Same isolation rule as the carrier-pool fixtures: these tests share a
-// database and run in parallel, and the overlap check is a question about
-// EVERY node. Each case seeds its own node name and asserts only on the
-// line naming it.
-//
-// ── WHAT THE FIXTURES SEED, AND WHY IT CHANGED ─────────────────────────────
-//
-// They used to seed one ORDER per event and one order_history row per order,
-// because the check read a step's time off its order's `delivered` stamp. That
-// fixture shape could not fail: with one step per order the two are the same
-// instant, so the check looked right on every test and was wrong on every real
-// swap, where one order does several things hours apart.
-//
-// The fixtures now seed the PER-BLOCK LEDGER — mission_events rows carrying
-// BLOCK_FINISHED, which is what the engine writes when the fleet reports a
-// block finished (engine.recordBlockLeg). That is where an executed step's time
-// actually lives.
+// The residence each test asserts on is its own: these tests share a database
+// and run in parallel, and the overlap check asks about every node, so each
+// seeds its own node name and asserts only on the line naming it. The
+// fixtures seed the per-block ledger (mission_events at BLOCK_FINISHED, as
+// engine.recordBlockLeg writes when the fleet reports a block finished),
+// where an executed step's time lives: one order and one `delivered` row per
+// event could not fail, since one step per order makes the two one instant.
 
-// mustOrder mints a real order. `binID` is orders.bin_id — the order's primary
-// bin, used only as the LABEL on a violation line; the check's decision never
-// depends on it (see checkBinResidenceOverlap's own note on why).
+// mustOrder mints a real order born holding binID, the cart its rows name and
+// a violation line's label only; the check's decision does not read it.
 func mustOrder(t *testing.T, db *store.DB, label, deliveryNode, stepsJSON string, binID int64) *domain.Order {
 	t.Helper()
 	o := &domain.Order{
@@ -57,10 +44,8 @@ func mustOrder(t *testing.T, db *store.DB, label, deliveryNode, stepsJSON string
 	return o
 }
 
-// mustDelivered writes the order_history row the FINAL delivery arm reads.
-// The sim driver does not emit a block event for an order's last block — it is
-// represented by the order reaching FINISHED — so the final dropoff's arrival
-// has no ledger row and comes from here.
+// mustDelivered writes the order_history row the final-delivery arm reads: a
+// final dropoff the block ledger has no row for comes from here.
 func mustDelivered(t *testing.T, db *store.DB, o *domain.Order, at time.Time) {
 	t.Helper()
 	if _, err := db.DB.Exec(
@@ -106,28 +91,17 @@ func seedBins(t *testing.T, db *store.DB, label string, ids ...int64) {
 	}
 }
 
-// TestBinResidenceOverlap_SingleRobotSwapIsNotAnOverlap is THE REGRESSION, and
-// it is the reason the check was rewritten.
+// TestBinResidenceOverlap_SingleRobotSwapIsNotAnOverlap: a single_robot
+// consume swap is one order that lifts the resident and places the
+// replacement, pickup(LINE) then dropoff(LINE), hours before the order is
+// `delivered`; the check reads the lift off the block ledger and is quiet. The
+// fixture is a line's carousel in miniature: swaps alternate carriers
+// 18 → 19 → 18, and 19 cannot be placed unless the swap before lifted 18.
 //
-// ── THE FALSE ALARM, AND THE MECHANISM ─────────────────────────────────────
-//
-// A single_robot consume swap is ONE order that lifts the resident and places
-// the replacement: pickup(LINE) then dropoff(LINE). The old check stamped BOTH
-// of those at the order's `delivered` time and attributed the lift to
-// orders.bin_id — the bin the order PLACED, not the one it lifted. So the
-// previous resident's arrival never found a departure, the check read it as
-// "never lifted (still standing)", and the next carrier's arrival tripped it.
-//
-// Every "two bins at one node" row this check has ever produced was that:
-// run3's 9128s, 470s and 310s, run2's 8971s, 5761s, 874s and 522s. A reviewer
-// then showed the event is physically impossible anyway — CanEnterPosition
-// refuses a second bin at an occupied position — so the instrument was
-// generating alarms for a shape the plant cannot produce, in a check U3
-// certifies with.
-//
-// The fixture is run3's ALN_003 carousel in miniature: consecutive swaps
-// alternate carriers 18 → 19 → 18, and you cannot place 19 unless the swap
-// before it lifted 18 first.
+// Scar: timed by the order's `delivered` stamp, with the lift put on the bin
+// the order placed, every "two bins at one node" row the check ever printed
+// (run3's 9128s, 470s and 310s; run2's four) was this swap, a shape
+// CanEnterPosition refuses: false alarms in a check soaks certify with.
 func TestBinResidenceOverlap_SingleRobotSwapIsNotAnOverlap(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -142,7 +116,7 @@ func TestBinResidenceOverlap_SingleRobotSwapIsNotAnOverlap(t *testing.T) {
 	// The swap: ONE order, lifts 9110 and places 9111. Its line-pickup block
 	// executes at -20m; the order does not reach `delivered` until -2m, because
 	// it still has to carry 9110 out to the market afterwards. THAT GAP is what
-	// the old check mistook for two bins standing together.
+	// a check timed by delivered stamps would read as two bins standing together.
 	swap := mustOrder(t, db, "SR-swap", node,
 		fmt.Sprintf(`[{"action":"pickup","node":%q},{"action":"dropoff","node":%q}]`, node, node), 9111)
 	mustBlock(t, db, swap, node, "Load", now.Add(-20*time.Minute))   // lifts 9110
@@ -158,12 +132,12 @@ func TestBinResidenceOverlap_SingleRobotSwapIsNotAnOverlap(t *testing.T) {
 }
 
 // TestBinResidenceOverlap_PlacingOntoAnOccupiedPosition is the shape the check
-// exists for, proven real by sim 2026-09-07: the press-index index leg placed
-// bin 30 on PLN_001 while bin 17 still stood there. The lane invariants were
-// silent — corridors only — and twenty seconds of two bins at one position
-// passed every existing assertion.
+// exists for: two different orders, and the second places before the first
+// has lifted.
 //
-// Two DIFFERENT orders, and the second places before the first has lifted.
+// Scar: in a sim run a press-index leg placed bin 30 on PLN_001 while bin 17
+// still stood there, twenty seconds of two bins at one position that every
+// lane invariant (corridors only) passed.
 func TestBinResidenceOverlap_PlacingOntoAnOccupiedPosition(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -195,8 +169,8 @@ func TestBinResidenceOverlap_PlacingOntoAnOccupiedPosition(t *testing.T) {
 // healthy plant: bins handed over node-by-node, each lifting before the next
 // lands, are the ordinary choreography of every swap ever run.
 //
-// The lift is a BLOCK row now, which is the whole point — the lifting order's
-// own completion is irrelevant to when the node became free.
+// The lift is a block row: the lifting order's own completion is irrelevant to
+// when the node became free.
 func TestBinResidenceOverlap_QuietWhenSequential(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -222,14 +196,14 @@ func TestBinResidenceOverlap_QuietWhenSequential(t *testing.T) {
 	}
 }
 
-// TestBinResidenceOverlap_QuietOnARevisitingCarousel pins the false positive
-// that broke the check's first construction, measured on the 2026-09-07 re-run:
-// bin 25 cycled ALN_006 every ~2 minutes and an earliest-arrival /
-// earliest-departure collapse paired the LAST visit's arrival with the FIRST
-// visit's lift, reading a healthy carousel as "still standing since forever".
+// TestBinResidenceOverlap_QuietOnARevisitingCarousel: a bin cycling one node
+// every few minutes is not "still standing since forever". The occupancy sweep
+// never pairs by bin, so it cannot read it so; the carousel stays as a fixture
+// because it is the traffic the plant runs.
 //
-// The occupancy sweep cannot regress this way — it never pairs by bin — but the
-// carousel stays as a fixture because it is the traffic the plant actually runs.
+// Scar: the check's first construction collapsed earliest arrival with
+// earliest departure, paired the last visit's arrival with the first visit's
+// lift, and read a bin cycling ALN_006 every two minutes as still standing.
 func TestBinResidenceOverlap_QuietOnARevisitingCarousel(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

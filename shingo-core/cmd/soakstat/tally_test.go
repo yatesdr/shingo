@@ -7,21 +7,16 @@ import (
 	"shingocore/service"
 )
 
-// TestTallyValue_ReadsTheValueNotTheRepetition pins the fix for a bug in the
-// MEASUREMENT, which is the worst place to have one: it made a green run look
-// catastrophic and would have made a catastrophic one look green.
+// TestTallyValue_ReadsTheValueNotTheRepetition: logBurialShadow re-emits its
+// tally on every reconciliation sweep while it is non-zero, so a burial count
+// is the value the last line carries, never the number of lines. The rows
+// below are the current emitter's lines, the hard burials split into BYPASS=
+// and CHURN=: a parser fixture in a format the emitter no longer writes would
+// pass while describing a system that does not exist.
 //
-// logBurialShadow re-emits its tally on every reconciliation sweep — every two
-// seconds — for as long as the tally is non-zero. soakstat counted OCCURRENCES,
-// so a single guard bypass was reported as `hard-burials 22`, then 322, growing
-// linearly with uptime. On the summary line that number is labelled a tripwire
-// whose expected value is zero, so the reading was not merely wrong, it was wrong
-// in the direction that panics the reader.
-//
-// The rows below are the CURRENT emitter's lines. They were updated when the
-// PLAN R.4 split turned one hard-burial counter into two — a parser fixture
-// showing a format the emitter no longer produces is a test that passes while
-// describing a system that does not exist.
+// Scar: soakstat counted occurrences, so a single guard bypass read as
+// `hard-burials 22`, then 322, growing with uptime, on the summary line's
+// tripwire whose expected value is zero.
 func TestTallyValue_ReadsTheValueNotTheRepetition(t *testing.T) {
 	t.Parallel()
 	const bypassLine = `2026/08/12 12:24:38 burial-shadow BYPASS=1 (expected 0) — placements buried a ` +
@@ -49,14 +44,14 @@ func TestTallyValue_ReadsTheValueNotTheRepetition(t *testing.T) {
 	// THE SELF-MATCHING GUARD, on the line that carries a search instruction. A
 	// should-be-zero tally that contains its own grep pattern is counted by that
 	// grep, so the reading is tally-lines-plus-events and the counter never reads
-	// zero again (PLAN R.9, and it is why this line spells the marker in halves).
+	// zero again (why this line spells the marker in halves).
 	if strings.Contains(bypassLine, service.BurialBypassMarker) {
 		t.Errorf("the BYPASS tally line contains %q, the very string it tells the reader to search "+
 			"for — grepping it counts this line too", service.BurialBypassMarker)
 	}
 
 	// A hundred repetitions of the same tally must read as its VALUE, not as 100.
-	// This is the assertion the old code failed.
+	// Counting lines fails it.
 	last := 0
 	for i := 0; i < 100; i++ {
 		if n, ok := tallyValue(bypassLine, "BYPASS="); ok {

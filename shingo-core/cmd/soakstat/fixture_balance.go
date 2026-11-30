@@ -8,42 +8,11 @@ import (
 	"shingocore/store/bins"
 )
 
-// [S.2] FIXTURE BALANCE: is each payload made as fast as it is drawn?
-//
-// A sim fixture that makes a payload faster than its stations draw it fills its
-// carrier pool with fulls, and then every order that needs an empty of that type
-// waits, and every market slot the fulls take is gone. That is the honest state
-// of an unbalanced plant, and on the demo fixture it read as a Core jam twice
-// (2026-10-09: all 18 STANDARD-SM carriers full of PANEL-B, SYN_MARKET 41/45
-// with PANEL-A). So every run says, per payload, what it made and drew, against
-// the carrier pool it rides, and flags an imbalance before anyone reads the
-// stranded table as Core's (RULINGS-C2b-second-jam-and-sim-stabilisation, item 3).
-//
-// MEASURED, NOT NOMINAL. simcalc prices a weld at its nameplate rate, and in this
-// rig a weld cycles only while every carrier it needs is in place, so its
-// effective draw is about a third of nameplate: on nameplate the demo fixture was
-// "balanced" while its presses made two and 1.7 times what the welds drew. The
-// unit ledger's produce and consume ticks are the stations' own count of what
-// they did, so this reads them.
-//
-// MADE IS ATTRIBUTED BY THE PRODUCING NODE. A produce tick carries the carrier's
-// payload code only while the carrier is labelled, and a press ticks into an
-// empty carrier: on the 8a2b01e4 demo 1080 of PLN_001/003/004's 1170 produce
-// ticks carried no code. So each produce node's ticks count for the payload its
-// labelled ticks name (PLN_001 PANEL-A, PLN_003/004 PANEL-B); a tick's own code
-// wins where it has one, and a node with no labelled tick is not counted.
-//
-// A payload is flagged when it was made more than balanceOver faster than drawn,
-// or drawn more than balanceOver faster than made, by at least one carrier's
-// worth (its uop_capacity) either way, so a run that ends between two swaps is
-// not called unbalanced on one bin. Both directions, because an under-made
-// payload is the same fixture fault seen from the other side: its welds wait on
-// fulls the presses cannot make, and that wait reads as a Core material wait
-// just as the over-made pool's reads as a jam. Until 2026-10-10 only over-make
-// was flagged. A payload with no consume tick (drained by an unloader, or
-// delivered and never ticked) or no produce tick (supplied by a loader, made by
-// no press in the rig) is reported, not judged. A flag is a fixture finding, not
-// a Core failure: it does not fail the run, the stranded table decides that.
+// measureBalance is [S.2] FIXTURE BALANCE: per payload, what it made and drew
+// against the carrier pool it rides. A sim fixture that makes a payload faster
+// than its stations draw it fills that pool with fulls and takes the market's
+// slots, and every order needing an empty of the type waits: the honest state
+// of an unbalanced plant, which the stranded table reads as a Core jam.
 const (
 	measureBalance = "[S.2] FIXTURE BALANCE"
 	balanceOver    = 1.10
@@ -56,13 +25,20 @@ type payloadBalance struct {
 	pool, fullOfIt   int
 }
 
-// over reports whether the payload was made faster than drawn past the margin.
+// over reports whether the payload was made more than balanceOver faster than
+// drawn, by at least one carrier's worth (uop_capacity), so a run that ends
+// between two swaps is not flagged on one bin. A payload with no consume tick
+// (drained by an unloader, or delivered and never ticked) is reported, not
+// judged. A flag is a fixture finding, not a violation.
+// PIN: TestFixtureBalance_BothDirectionsAreFlaggedOnTheSameMargin
 func (b payloadBalance) over() bool {
 	return b.drawn > 0 && float64(b.made) > float64(b.drawn)*balanceOver && b.made-b.drawn >= max(b.capacity, 1)
 }
 
 // under is over's mirror: drawn faster than made past the same margin and the
-// same carrier's worth.
+// same carrier's worth. An under-made payload is the same fixture fault: its
+// welds wait on fulls the presses cannot make, which reads as a Core material
+// wait. A payload with no produce tick (a loader's) is not judged.
 func (b payloadBalance) under() bool {
 	return b.made > 0 && float64(b.drawn) > float64(b.made)*balanceOver && b.drawn-b.made >= max(b.capacity, 1)
 }
@@ -74,7 +50,14 @@ func (b payloadBalance) flag() string {
 
 // fixtureBalance reads each ticked payload's made and drawn units, its carrier
 // type (the type most of its bins are), that type's pool, and how many of the
-// pool hold the payload with stock at the end. One statement.
+// pool hold the payload with stock at the end, in one statement. Made and drawn
+// are the unit ledger's produce and consume ticks, the stations' own count:
+// simcalc's nameplate rate overstates a weld, which cycles only while every
+// carrier it needs is in place. A press ticks into an empty, unlabelled
+// carrier, so a produce tick with no code counts for the payload its node's
+// labelled ticks name most, and not at all at a node with none.
+// Scar: soakstat-balance-made-by-node
+// PIN: TestFixtureBalance_AnOverMadePayloadIsFlagged (the ledger read)
 func fixtureBalance(db *sql.DB) ([]payloadBalance, error) {
 	rows, err := db.Query(`
 		WITH ticks AS (
