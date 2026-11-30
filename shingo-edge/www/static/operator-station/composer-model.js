@@ -1599,22 +1599,6 @@ function legs(state) {
     return out;
 }
 
-// legFields is which claim field each mode's legs read, for the totality test.
-// Derived from the table itself rather than restated, so a mode that grows a
-// leg cannot be missed by the test that checks the table is total.
-function legFields(mode) {
-    const probe = { staging: 'S', parkOld: 'P', paired: 'D' };
-    const named = (LEGS[mode] || (() => []))(probe);
-    const fields = [];
-    for (const leg of named) {
-        const end = leg.from || leg.to;
-        if (end === 'S') fields.push('inbound_staging');
-        if (end === 'P') fields.push('outbound_staging');
-        if (end === 'D') fields.push('paired_core_node');
-    }
-    return fields;
-}
-
 // WHICH ROBOTS THE CHOREOGRAPHY USES, not how many legs got drawn: an index
 // flow draws one leg and still takes two robots (Robot 1 supplies the deck,
 // and that trip is outside the cell so it has no line).

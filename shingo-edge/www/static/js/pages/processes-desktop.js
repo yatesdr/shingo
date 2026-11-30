@@ -8201,14 +8201,6 @@ function pickerBox(key) {
     return '<div class="pd-npk' + (p && p.checklist ? ' check' : '') + '" data-npkbox="' + key + '" id="npk-' + key + '"></div>';
 }
 
-// The same component inside a sheet's field grid, so a picker sits under a
-// label like every other control on the sheet.
-function pickerField(key, label, sub) {
-    return '<div class="pd-fld"><label>' + esc(label) +
-        (sub ? '<small>' + esc(sub) + '</small>' : '') + '</label>' +
-        '<div class="v">' + pickerBox(key) + '</div></div>';
-}
-
 // THE PART SET'S OPTIONS COME FROM THE PAYLOAD CATALOG, not from Core's node
 // list. Same shell, same chips, same search field — a different universe,
 // because a part is not a place. The catalog is Core's too and shingo mirrors
@@ -8308,15 +8300,6 @@ function drawPicker(key) {
         else { p.ui.input.value = p.q; p.ui.input.dispatchEvent(new Event('input')); }
     }
     p.ui.input.addEventListener('input', () => { p.q = p.ui.input.value; });
-}
-
-// redrawPicker draws a picker again from the page's state: the selection the
-// page holds, and its rows (an exclusion that a read just made true). clean:
-// that selection is the new starting point (another screen's list), not work.
-function redrawPicker(key, clean) {
-    const p = S.pickers[key];
-    if (!p || !p.ui) return;
-    p.ui.set(p.sel, clean ? { clean: true } : undefined);
 }
 
 // Every declared picker whose host is in the document, drawn. BOTH LISTS,

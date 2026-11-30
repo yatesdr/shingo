@@ -780,7 +780,7 @@ console.log('relation picture: cards in their cells');
         nodes.length + ' cards');
     // Columns at 188 + 22 and rows at a fixed pitch: the grid is the layout's,
     // read back off the cards' left edges and their rows' top edges.
-    const xOf = c => c, cols = [...new Set(nodes.map(c => c.x))].sort((a, b) => a - b);
+    const cols = [...new Set(nodes.map(c => c.x))].sort((a, b) => a - b);
     check('press 6: five columns, 210 apart', cols.length === 5 && cols.every((x, i) => !i || x - cols[i - 1] === 210), JSON.stringify(cols));
     for (const [n, cr] of Object.entries(PRESS6)) {
         const c = nodeCard(cards, n);

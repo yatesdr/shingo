@@ -154,7 +154,6 @@ function load(gets) {
         UOP_WORD: COUNT.UOP_WORD,
         hideModal() {},
         showModal() {},
-        removeParentElement() {},
         delegateActions() {},
         encodeURIComponent,
         JSON, Promise, Error, parseInt, isNaN,

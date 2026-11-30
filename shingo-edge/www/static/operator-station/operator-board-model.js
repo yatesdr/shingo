@@ -112,14 +112,6 @@ export function carriersOf(tile) {
     return (loader && loader.carriers) || [];
 }
 
-// isOperatorReplenished: a person stages this loader (Core's replenishment
-// `operator`). A board set to hide idle cards still keeps such a loader's
-// EMPTY spot, where the operator orders the next empty.
-export function isOperatorReplenished(tile) {
-    const loader = loaderOf(tile);
-    return !!loader && loader.replenishment === 'operator';
-}
-
 // showsAllParts: the station's board lists every part this loader takes, not
 // only what a running style needs (Core's bin_loaders.board_shows_all_parts,
 // backfilled from replenishment = operator).

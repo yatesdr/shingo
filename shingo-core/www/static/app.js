@@ -111,30 +111,6 @@ onSSE('build-changed', showNewBuildBanner);
 onSSE('disconnected', function() { showLostConnectionBanner('core', sseStatus().lastFrameAt); });
 onSSE('connected', clearLostConnectionBanner);
 
-// ─── Generic action handlers ───────────────────────────────────────────
-// Per-page scripts register these via delegateActions when they
-// emit elements with data-action="removeParentElement" /
-// "removeClosestRow" / "toggleVisibility". Stay small and
-// DOM-mechanical — domain logic belongs in page scripts.
-
-export function removeParentElement() {
-  // `this` is the clicked element; e.g. a "×" button inside a row.
-  if (this && this.parentElement) this.parentElement.remove();
-}
-
-export function removeClosestRow() {
-  if (this && this.closest) {
-    var row = this.closest('tr');
-    if (row) row.remove();
-  }
-}
-
-export function toggleVisibility(id) {
-  var el = document.getElementById(id);
-  if (!el) return;
-  el.style.display = (el.style.display === 'none' || !el.style.display) ? '' : 'none';
-}
-
 // openFromQuery is the ?open=<value> deep link: a page reached as
 // /orders?open=42, /robots?open=AMR-07, /nodes?open=ALN_003 or /bins?open=17
 // opens that thing's pop-up on load. The order pop-up links every robot, node

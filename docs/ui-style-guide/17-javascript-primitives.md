@@ -173,8 +173,7 @@ The hubs re-export none of these; a page imports each from its file.
   Core's pages were written to, `apiGet` / `apiPost` / `apiPut` / `apiDelete`,
   over `http.js` with the notice off; a refusal rejects an Error named
   `ApiError` whose string is the door's sentence. Page verbs: `timeAgoHTML`,
-  `setText`, `openFromQuery`, `enterSubmits`, `removeParentElement`,
-  `removeClosestRow`, `toggleVisibility`, and the submit gates
+  `setText`, `openFromQuery`, `enterSubmits`, and the submit gates
   `confirmDeleteForm` / `containmentForm`. At load: table sort, the bus
   subscription every page holds, the new-build banner on `build-changed`.
 - **Edge admin, `/static/js/shingoedge.js`**: its `api` (`get`, `post`, `put`,

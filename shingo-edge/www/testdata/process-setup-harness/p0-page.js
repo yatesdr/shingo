@@ -1052,13 +1052,6 @@ async function pinSheetStack() {
     // sheet). Its + Add a setting is a popover the first Escape closes, and a
     // value typed into it is the style's draft, which Save style or Discard
     // changes answers; Escape takes nothing away.
-    const pickIn = async (page, id, value) => {
-        const r = page.byId(id).querySelectorAll('.picker-row').find(x => x.getAttribute('data-value') === value);
-        if (!r) return false;
-        r.click();
-        await page.settle();
-        return true;
-    };
     {
         const page = await open();
         const rows = [];
