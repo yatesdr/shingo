@@ -482,6 +482,36 @@ fill (`helpers.EntombsASpokenForSlotSQL`). It is owner-blind, and the store sele
 has no entombment term: one there refuses the five-store burst that packs a lane
 back to front.
 
+### Who asks the dig-lock question
+
+"Does the dig holding this lane exclude the order asking?" has one Go answer,
+`domain.DigAsker.ExcludedBy`, and one SQL spelling, `reservations.DigExclusionSQL`,
+rendered into every query that asks rather than written out. The asker and the
+order that owns lane locks on its behalf (its compound parent) are both exempt:
+in expose mode a dig's lane claim passes to the complex parent, whose own pickup
+ends it, so refusing that owner would be a wedge, not a wait. Its readers:
+
+- **admission** — `dispatch.Dispatcher.ownsDig`;
+- **sourcing** — `store.DB.ListChildNodesUnlocked` (and the pass-scoped
+  `store.GroupPassReads.ListChildNodesUnlocked`), which drop a lane a foreign
+  dig holds;
+- **dig planning** — `findShuffleSlots` in dispatch, which takes the asker;
+- **empty selection** — the empty finders in `store/bins`, through
+  `bins.NotForeignDugArm`;
+- **the bin claim** — `reservations.Acquire`'s dig arm, the one reader that is
+  not a filter. A find-time answer cannot hold: a dig can take the lane between
+  the find and the claim, leaving the claimant owning the one bin the dig must
+  move, in a corridor it can never enter. The acquire is the serialization
+  point, so it asks against the insert's own snapshot
+  (`TestAcquire_RefusesABinInsideAForeignDugLane`). A dig lock and a foreign
+  claim committing at once can still miss each other; reconciliation counts
+  that state (`claim_inside_foreign_dug_lane`).
+
+Guards: `TestDigExclusionHasExactlyOneSQLSpelling` and
+`TestDigOwnerComparisonHasExactlyOneSpelling` keep the spelling single;
+`TestDigExclusion_GoAndSQLAgree` holds the Go answer and the SQL to one verdict
+for admission and sourcing (not for planning, the finders or the claim).
+
 ### The standoff tripwire
 
 Dig admission is supposed to make a mutual hold unreachable. `SweepMutualDigHolds`
