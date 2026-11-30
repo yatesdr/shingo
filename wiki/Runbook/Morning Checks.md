@@ -23,26 +23,24 @@ Each line's board (Edge, the loader board) reads green on its empties: the
 counted slots show their counts, nothing flashes red. A red tile with **NOW**
 means the line is stopped waiting for that cart - deal with it first.
 
-## 3. Yesterday's report
-
-`/daily-report` on Core. Two things to read: any robot flagged
-**INVESTIGATE** under Daily AMR Confidence, and the top of the Most
-Issue-Prone table. If the same robot tops the list two days running, that is
-a maintenance conversation, not a coincidence.
-
-## 4. The press counters are counting
+## 3. The press counters are counting
 
 On each press process page, the counter card ticks as the press strokes. A
 counter that stopped while the press runs is the loudest problem on the floor
 - see [[Edge/Station Screens]] for what the strip tells you.
 
-## 5. Nothing is stuck
+## 4. Nothing is stuck
 
 The Orders board shows no order sitting in **queued** older than a few
-minutes. A stuck order's row names its reason - [[Core/Daily AMR Reports]]
-and the demand-episodes page explain the system side.
+minutes. A stuck order's row names its reason - the demand-episodes page
+explains the system side.
+
+## The habit
+
+Five minutes before the line starts catches the empty, the stopped counter,
+and the stuck order while they are still cheap.
 
 ## Related
 
 - [[Edge/Station Screens]]
-- [[Core/Daily AMR Reports]]
+- [[Runbook/When Things Stall]]

@@ -1,29 +1,26 @@
 {{define "content"}}
-<div>
+<div class="wiki">
   <div class="flex flex-between mb-2">
     <h1>{{.Title}}</h1>
     {{if .Current}}<a class="btn btn-sm" href="/wiki">&larr; All pages</a>{{end}}
   </div>
 
   {{if .Doc}}
-  <div class="card">
-    <div class="card-body wiki-body">
-      {{.Doc.Content}}
-    </div>
+  <div class="wiki-body">
+    {{.Doc.Content}}
   </div>
   {{else}}
-  <p class="text-muted text-sm mb-2">The plant's own documentation - plain markdown, the same files on
-    GitHub and in Obsidian. Edited in a text editor and committed; this page only reads.</p>
+  <p class="text-muted">The plant's own documentation - plain markdown, the same files on
+  GitHub and in Obsidian. Edited in a text editor and committed; this page only reads.</p>
+  {{$cur := .Current}}
   {{range .Folders}}
-  <div class="card mb-2">
-    <div class="card-header"><strong>{{if .Name}}{{.Name}}{{else}}Home{{end}}</strong></div>
-    <div class="card-body">
-      {{$f := .Name}}
-      {{range .Pages}}
-      <div><a href="/wiki/{{if $f}}{{$f}}/{{end}}{{.}}">{{.}}</a></div>
-      {{end}}
-    </div>
-  </div>
+  <h2 class="wiki-folder">{{if .Name}}{{.Name}}{{else}}Home{{end}}</h2>
+  <ul class="wiki-list">
+    {{$f := .Name}}
+    {{range .Pages}}
+    <li><a href="/wiki/{{if $f}}{{$f}}/{{end}}{{.}}">{{.}}</a></li>
+    {{end}}
+  </ul>
   {{end}}
   {{end}}
 </div>

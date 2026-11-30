@@ -3,15 +3,15 @@
 The plant's own documentation - how to run, configure, and live with Shingo
 Core and Shingo Edge. Written by the people who do the work.
 
-This folder is a plain set of markdown files: it reads fine on GitHub, it
+This folder is a plain set of markdown files: it reads fine on GitHub and it
 opens directly as an [Obsidian](https://obsidian.md) vault (File → Open
-folder as vault → this `wiki/` folder), and Core serves it at `/wiki`.
+folder as vault → this `wiki/` folder).
 
 The developer documentation lives in [`docs/`](../docs) and is a different
 thing: it is held to the code by CI. This wiki is held to the floor by the
 people who write it.
 
-## Start here
+## Runbook
 
 - [[Runbook/Morning Checks]] - the five-minute walk before the line starts
 - [[Runbook/When Things Stall]] - the triage order for a stopped line
@@ -25,8 +25,7 @@ people who write it.
 - [[Core/Nodes and Loaders]] - the plant map, the loaders, the + Station flow
 - [[Core/Robots and the Fleet]] - the AMRs, the controls, the map
 - [[Core/Inventory and Counts]] - the bins, the counts, the cycle counts
-- [[Core/Daily AMR Reports]] - the two daily reports and how to read them
-- [[Core/Config Reference - Email]] - the email settings and the test buttons
+- [[Core/Config Reference - Notifications]] - the email alerts and the test buttons
 
 ## Edge
 

@@ -18,18 +18,10 @@ by the process**, not ordered out one at a time.
 
 After a stage-1 clear, the cart is bare: the carrier with no bin on it. Bare
 is a real state with its own bin type - the `-BARE` variant of the cart's
-type, linked back to its parent. On the stage-2 screen a bare cart names
-itself:
-
-```
-32x30x34 · cart, no bin
-```
-
-It never reads as "no bin" - an occupied window and an empty one must never
-look alike. Tapping the bare cart offers **EMPTY ON** or **PARTIAL ON**.
-
-An empty stage-2 window reads **TAP TO LOAD**: the only thing an empty
-stage-2 window is for is receiving a carrier.
+type, linked back to its parent. On the glass a bare cart reads `no bin`,
+by the ruling that a cart is never called a bin - but its tap knows what it
+is: at a stage-2 window, tapping a bare cart offers **EMPTY ON** or
+**PARTIAL ON**, put a bin on the cart.
 
 ## The group
 

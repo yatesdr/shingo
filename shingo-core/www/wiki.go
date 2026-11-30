@@ -91,7 +91,8 @@ func (h *Handlers) handleWiki(w http.ResponseWriter, r *http.Request) {
 // handleWikiPage renders one markdown page: /wiki/{name...}, the path under
 // the wiki root. The path is cleaned and required to stay under the root -
 // a viewer that can be walked out of its folder is a file server, not a
-// reader.
+// reader. Extensionless is the canonical form (the links carry no .md);
+// a .md URL redirects to it.
 func (h *Handlers) handleWikiPage(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "*")
 	// chi hands the raw path segment; the viewer's links carry escaped spaces.
@@ -102,14 +103,18 @@ func (h *Handlers) handleWikiPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/wiki", http.StatusFound)
 		return
 	}
-	clean := filepath.Clean(filepath.FromSlash(name))
+	if strings.HasSuffix(name, ".md") {
+		http.Redirect(w, r, "/wiki/"+strings.ReplaceAll(strings.TrimSuffix(name, ".md"), " ", "%20"), http.StatusMovedPermanently)
+		return
+	}
+	clean := filepath.Clean(filepath.FromSlash(name) + ".md")
 	root, err := filepath.Abs(wikiRoot)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	full := filepath.Join(root, clean)
-	if !strings.HasPrefix(full, root+string(filepath.Separator)) || !strings.HasSuffix(full, ".md") {
+	if !strings.HasPrefix(full, root+string(filepath.Separator)) {
 		http.Error(w, "not a wiki page", http.StatusNotFound)
 		return
 	}
@@ -131,11 +136,11 @@ func (h *Handlers) handleWikiPage(w http.ResponseWriter, r *http.Request) {
 	h.render(w, r, "wiki.html", map[string]any{
 		"Page":    "wiki",
 		"Title":   title,
-		"Current": name,
+		"Current": strings.TrimSuffix(filepath.ToSlash(clean), ".md"),
 		// template.HTML, deliberately: goldmark escapes raw HTML in the source
 		// (Unsafe is not set), so the string it hands back is the safe one -
 		// letting the template escape it again would show the page as tags.
-		"Doc": wikiPage{Name: name, Title: title, Content: template.HTML(buf.String())},
+		"Doc": wikiPage{Name: strings.TrimSuffix(filepath.ToSlash(clean), ".md"), Title: title, Content: template.HTML(buf.String())},
 	})
 }
 
@@ -159,9 +164,9 @@ func wikiLinkize(text string) string {
 		if k := strings.LastIndex(label, "/"); k >= 0 {
 			label = label[k+1:]
 		}
-		// Spaces escape; slashes do not - the path's own separators stay
-		// path separators, or the viewer could not find the file.
-		b.WriteString("[" + label + "](/wiki/" + strings.ReplaceAll(target, " ", "%20") + ".md)")
+		// Extensionless links: spaces escape, the path's own separators stay
+		// path separators, and the handler appends the .md it reads from.
+		b.WriteString("[" + label + "](/wiki/" + strings.ReplaceAll(target, " ", "%20") + ")")
 		text = text[i+j+2:]
 	}
 }
@@ -186,6 +191,9 @@ func wikiWalk() (*wikiList, error) {
 		if err != nil {
 			return err
 		}
+		// The viewer's names are extensionless - the display and the href
+		// both read clean; the handler appends the .md it reads from.
+		rel = strings.TrimSuffix(rel, ".md")
 		folder := ""
 		page := filepath.ToSlash(rel)
 		if k := strings.LastIndex(page, "/"); k >= 0 {
