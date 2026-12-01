@@ -28,15 +28,19 @@ const (
 var answers = map[string]bool{"Required": true, "Used": true, "Unused": true, "Forbidden": true}
 
 // TestRowsAreBoundOnlyHere: the per-type field rules have one definition site,
-// this package (brief M: unify and extract, docs/shared-layer-promotion.md's
-// one-definition-site guard). Outside it, no production Go file in any of the
-// five modules binds one of the four answers into a map — an index assignment
-// (row[f] = flowspec.Forbidden) or a map literal ({f: claimrules.Required}) —
-// through this package or the Edge's alias of it (shingo-edge
-// domain/flowspec, where an answer may be named bare). That is the shape a
-// second table takes. Reading an answer (row[f] == Required) and naming one
-// in a struct (domain.SteadyViolation{Need: ...}) are not rows. Modelled on
-// protocol/wire_vocabulary_drift_test.go.
+// this package (docs/shared-layer-promotion.md's one-definition-site guard).
+// Outside it, no production Go file in any of the five modules binds one of
+// the four answers into a map, by an index assignment (row[f] =
+// flowspec.Forbidden) or a map literal ({f: claimrules.Required}), through
+// this package or the Edge's alias of it (shingo-edge domain/flowspec, where
+// an answer may be named bare): that is the shape a second table takes.
+// Reading an answer (row[f] == Required) and naming one in a struct
+// (domain.SteadyViolation{Need: ...}) are not rows.
+//
+// Scar: the answer was once written six times in three languages (the Edge's
+// validator and store, the changeover planner's field list, the admin page's
+// lists), and they disagreed: a claim with no destination saved clean and the
+// planner refused it at ALN_001 after the operator had pressed START.
 func TestRowsAreBoundOnlyHere(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
