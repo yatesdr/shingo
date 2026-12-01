@@ -215,8 +215,7 @@ func TestReportKanbans_FailsBelowWantAndOnADrainInsideTheRun(t *testing.T) {
 
 // TestMasterKanbans_EveryKanbanHoldsTheRun: every kanban of the master, [demo]'s
 // press empties included, at its want and every family at its pool for a 40-minute
-// run at 10x. RED while [demo]'s kanban was seeded at its level: its families stood
-// 6 of 8 and 4 of 6.
+// run at 10x.
 func TestMasterKanbans_EveryKanbanHoldsTheRun(t *testing.T) {
 	t.Parallel()
 	p, err := plantspec.Load(filepath.Join("..", "..", "..", "plants", "master.yaml"))
@@ -230,7 +229,7 @@ func TestMasterKanbans_EveryKanbanHoldsTheRun(t *testing.T) {
 	}
 }
 
-// The two repairs of the master, as data a test can set either way.
+// The three repairs of the master, as data a test can set either way.
 const (
 	oldUnloaderOutbound = "SYN_PRESS_EMPTIES" // UNLOADER-A pushed into the press empties
 	newUnloaderOutbound = "SYN_MARKET"        // it returns them where ASSY drew them
@@ -241,7 +240,7 @@ const (
 	simcalcChildEnv     = "SIMCALC_CHILD_MASTER"
 )
 
-// setRepairs puts the master at one state of the two repairs, whichever state
+// setRepairs puts the master at one state of the three repairs, whichever state
 // the file ships in, so "the old one" stays a case after the file is repaired.
 func setRepairs(t *testing.T, p *plantspec.Plant, outbound string, spares, market int) {
 	t.Helper()
@@ -355,7 +354,7 @@ func failsNaming(out, pool, verdict string) bool {
 }
 
 // TestMasterCarriers_TheShippedPlantPasses: the command passes the plant the
-// repo ships. RED at 6bd55616, the unrepaired plant.
+// repo ships.
 func TestMasterCarriers_TheShippedPlantPasses(t *testing.T) {
 	t.Parallel()
 	if code, out := runCarriersAsTheCommand(t, "shipped"); code != 0 {
@@ -366,10 +365,7 @@ func TestMasterCarriers_TheShippedPlantPasses(t *testing.T) {
 
 // TestMasterCarriers_EachRepairIsNeededOnItsOwn: the three repairs, every one of
 // the eight ways to have some: all three pass, and each missing one fails by its
-// own finding and no other's. RED at 6bd55616: neither kanban finding existed,
-// and the repaired plant read as draining. RED at 1c3df0ec: a plain pool's
-// floor summed its types, and SYN_MARKET's 5 STANDARD-SM stood in for the 4
-// STANDARD it is short.
+// own finding and no other's.
 func TestMasterCarriers_EachRepairIsNeededOnItsOwn(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -415,8 +411,7 @@ func TestMasterCarriers_EachRepairIsNeededOnItsOwn(t *testing.T) {
 
 // TestMasterCarriers_P5FloorOverABand: with the edge repaired, the floor of P5
 // is 1.00 a minute over a 10 minute transit, and its spares stand either side
-// of it by 1/5/10/25/50%, to the cart. RED at 6bd55616: no count of spares
-// changed the verdict.
+// of it by 1/5/10/25/50%, to the cart.
 func TestMasterCarriers_P5FloorOverABand(t *testing.T) {
 	t.Parallel()
 	const floor = 10
@@ -500,8 +495,8 @@ func setMarketStandard(t *testing.T, p *plantspec.Plant, n int) {
 // TestMasterCarriers_MarketStandardFloorOverABand: with the kanban repairs in,
 // SYN_MARKET's STANDARD floor is 1.00 a minute over a 10 minute transit and its 6
 // stations, 16, and its empty STANDARD stand either side of it by 1/5/10/25/50%,
-// to the cart, beside 5 STANDARD-SM that no draw there takes. RED at 1c3df0ec
-// on the short side: the floor summed the types.
+// to the cart, beside 5 STANDARD-SM that no draw there takes, which the
+// per-type floor keeps from standing in for STANDARD.
 func TestMasterCarriers_MarketStandardFloorOverABand(t *testing.T) {
 	t.Parallel()
 	const floor = newMarketStandard

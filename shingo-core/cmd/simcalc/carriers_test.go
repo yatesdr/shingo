@@ -33,9 +33,8 @@ func carrierPlant(pressCap, weldCap int64) *plantspec.Plant {
 // a panel loop whose stations name SYN_STAMP, and a component loop whose stations
 // name SYN_COMP. Each zone has one lane of seeded empties.
 //
-// This is lane-stress in miniature, and the shape the plant-wide check could not
-// see: no station in one loop ever names the other's pool, so an empty parked in
-// SYN_COMP can never serve the press drawing from SYN_STAMP.
+// No station in one loop names the other's pool, so an empty parked in
+// SYN_COMP cannot serve the press drawing from SYN_STAMP.
 func twoPoolPlant(stampEmpties, compEmpties int) *plantspec.Plant {
 	p := &plantspec.Plant{
 		Payloads: []plantspec.Payload{
@@ -81,18 +80,14 @@ func twoPoolPlant(stampEmpties, compEmpties int) *plantspec.Plant {
 	return p
 }
 
-// TestCarriers_APoolCanStarveWhileThePlantTotalLooksFine is why the check is per
-// pool, and it is the lane-stress wedge of 2026-08-10 reduced to its bones.
+// TestCarriers_APoolCanStarveWhileThePlantTotalLooksFine is why the check is
+// per pool. Both loops need the same carriers and all are seeded into one
+// zone: plant-wide the total is generous, the other zone has none, and the
+// press drawing from it cannot swap.
 //
-// Both loops need the same number of carriers. All of them are seeded into ONE
-// zone. Plant-wide the total is generous; the other zone has nothing, and the
-// press drawing from it cannot swap — an empty in SYN_COMP is not reachable by a
-// station whose inbound_source is SYN_STAMP.
-//
-// On the real rig this read as "REQUIRED 22, seeded 24, ok" while the run wedged
-// with 15 empties in SYN_COMP, ZERO in SYN_STAMP, and three presses queued on
-// "waiting for an empty bin". The global number was arithmetically correct and
-// answered a question nobody had asked.
+// Scar: on the lane-stress rig the plant-wide check read "REQUIRED 22, seeded
+// 24, ok" while the run wedged with 15 empties in SYN_COMP, none in SYN_STAMP,
+// and three presses queued on "waiting for an empty bin".
 func TestCarriers_APoolCanStarveWhileThePlantTotalLooksFine(t *testing.T) {
 	t.Parallel()
 	// Every carrier in SYN_COMP, none in SYN_STAMP.
@@ -139,12 +134,11 @@ func TestCarriers_APoolCanStarveWhileThePlantTotalLooksFine(t *testing.T) {
 	}
 }
 
-// TestCarriers_PoolsAreKeyedOnTheSourceNotTheZoneOfTheBin pins the attribution
-// rule, because it is the half that is easy to get backwards: a produce station's
-// demand belongs to the pool it DRAWS FROM (inbound_source), and a consume
-// station's supply to the pool it RETURNS TO (outbound_destination). Keying
-// either on the station's own location would put both loops' flows in whichever
-// zone the machine happens to sit in.
+// TestCarriers_PoolsAreKeyedOnTheSourceNotTheZoneOfTheBin holds the attribution
+// rule, the half that is easy to get backwards: a produce station's demand
+// belongs to the pool it draws from (inbound_source), a consume station's
+// supply to the pool it returns to (outbound_destination), not the zone the
+// machine sits in.
 func TestCarriers_PoolsAreKeyedOnTheSourceNotTheZoneOfTheBin(t *testing.T) {
 	t.Parallel()
 	plant := twoPoolPlant(4, 4)
@@ -210,15 +204,14 @@ func TestCarriers_SlowerConsumerDrainsThePool(t *testing.T) {
 	}
 }
 
-// TestCarriers_ManualPointIsNotChargedAtItsCeiling pins the correction that
-// mattered most.
+// TestCarriers_ManualPointIsNotChargedAtItsCeiling: a manual_swap loader's
+// operator cadence is a capacity ceiling, set high so the operator is never
+// the bottleneck; in steady state the loader matches the draw, so the tick
+// side sets the rate.
 //
-// A manual_swap loader's operator cadence is a CAPACITY CEILING — the sim sets
-// it deliberately high so the operator is never the bottleneck. Charging
-// carriers at that ceiling claims the loader eats bins whether or not anything
-// downstream wants them, which reported a 40 bins/min deficit on a plant whose
-// real imbalance was a fifth of a bin. In steady state the loader matches the
-// draw, so the tick side sets the rate.
+// Scar: charged at its ceiling, a loader read as eating bins whether or not
+// anything downstream wanted them, and the check reported a 40 bins/min
+// deficit on a plant whose real imbalance was a fifth of a bin.
 func TestCarriers_ManualPointIsNotChargedAtItsCeiling(t *testing.T) {
 	t.Parallel()
 	plant := &plantspec.Plant{
@@ -249,21 +242,14 @@ func TestCarriers_ManualPointIsNotChargedAtItsCeiling(t *testing.T) {
 	}
 }
 
-// TestHeadroom_GatedFreeSlotsDoCount pins the rule the DISPATCHER now applies,
-// which is the opposite of what this test used to assert: that a dig cannot
-// park a blocker in a gated lane, so gated free space is not headroom.
+// TestHeadroom_GatedFreeSlotsDoCount: free slots in gated lanes count as
+// shuffle headroom, as the dispatcher parks a gated dig's blocker in another
+// gated lane (TestGatedDig_BlockerMayGoToAnotherGatedLane). With every lane of
+// a plant marked, ungated headroom is zero by construction.
 //
-// It was TestHeadroom_GatedFreeSlotsDoNotCount, and it was right when it was
-// written: shuffleSlotsFrom excluded gated lanes from the shuffle pool. That
-// exclusion was DELETED on 2026-08-31 — the function now opens "A GATED DIG MAY
-// PARK ITS BLOCKER IN ANOTHER GATED LANE. IT USED NOT TO." — because with every
-// lane in demo.yaml marked, "park in an ungated lane" named no slot in the plant
-// and six digs held from the first minute of the run.
-//
-// The test kept passing the whole time, which is the point worth keeping: it was
-// pinning simcalc against simcalc, not against the dispatcher, so nothing went
-// red when the behaviour it described stopped being true. What it cost was a
-// permanent false SHORT on the only fixture anyone runs.
+// Scar: simcalc held gated lanes out of headroom after the dispatcher began
+// parking in them, and its own test, pinning simcalc against simcalc, stayed
+// green: the only fixture anyone ran read a permanent false SHORT.
 func TestHeadroom_GatedFreeSlotsDoCount(t *testing.T) {
 	t.Parallel()
 	plant := &plantspec.Plant{
@@ -322,20 +308,14 @@ func TestHeadroom_GatedFreeSlotsDoCount(t *testing.T) {
 	}
 }
 
-// TestFlatPositionsAreCountedAsSlots pins the shape a KANBAN is
-// always in: a zone that holds its slots DIRECTLY, with no lane between.
+// TestFlatPositionsAreCountedAsSlots: a zone that holds its slots directly,
+// with no lane between, counts its slots and its seeded carriers. The
+// save-time rules refuse a kanban with lanes, so this is the only shape a
+// kanban has.
 //
-// THE TOOL WALKED z.Lanes AND NOTHING ELSE, so such a zone contributed zero
-// slots and its seeded carriers were attributed to no pool. On demo.yaml that
-// made SYN_PRESS_EMPTIES — eight positions, six of them seeded — report as a
-// zone with no capacity holding nothing, and the per-pool check said "SHORT BY
-// 6" about a kanban that was exactly at its level. A tool that raises a false
-// alarm on the healthiest pool in the plant is worse than one that says nothing:
-// the next real shortage reads as more of the same noise.
-//
-// The save-time rules REFUSE a kanban with lanes, so this is not an
-// exotic shape the tool could reasonably not know about — it is the only shape
-// a kanban can have.
+// Scar: the tool walked lanes only, and on the demo plant SYN_PRESS_EMPTIES,
+// eight positions with six seeded, read as a zone with no capacity holding
+// nothing: "SHORT BY 6" about a kanban exactly at its level.
 func TestFlatPositionsAreCountedAsSlots(t *testing.T) {
 	t.Parallel()
 	p := carrierPlant(30, 30)
@@ -422,18 +402,14 @@ func dedicatedLoopPlant() *plantspec.Plant {
 	}
 }
 
-// TestCarriers_ClosedDedicatedLoopIsNotADrawOnTheMarket pins the first of the two
-// mis-models that invented demo.yaml's 0.45 bins/min SYN_MARKET deficit.
+// TestCarriers_ClosedDedicatedLoopIsNotADrawOnTheMarket: a dedicated loop
+// conserves its carriers (the empty the loader fills next is the one the cell
+// returned), so it charges no draw to its inbound_source and its supply to no
+// pool outside the loop.
 //
-// The loop conserves every carrier it holds: the empty the loader fills next is
-// the one the cell just returned. Reading inbound_source literally charged the
-// whole spend to the market and credited the whole supply to the home, so a
-// closed circuit read as a drain on a pool it never touches — and the matching
-// surplus landed on a pool that is "not a seeded zone", where it went unjudged.
-//
-// The tell was there all along and nobody could see it: the plant-wide balance
-// was EXACTLY 0.00 while a pool showed a deficit. Material was conserved; only
-// the attribution leaked.
+// Scar: read literally, inbound_source charged the loop's spend to the market
+// and its supply to the home, and the demo read a 0.45 bins/min SYN_MARKET
+// deficit while the plant-wide balance was exactly 0.00.
 func TestCarriers_ClosedDedicatedLoopIsNotADrawOnTheMarket(t *testing.T) {
 	t.Parallel()
 	plant := dedicatedLoopPlant()
@@ -520,13 +496,15 @@ func coupledPlant() *plantspec.Plant {
 	}
 }
 
-// TestCoupling_FindsTheConsumerWithMoreWaysToStop pins the shape that drained
-// the demo loop's STANDARD-SM pool, and the arithmetic that sizes how long it takes.
+// TestCoupling_FindsTheConsumerWithMoreWaysToStop: the rate check passes this
+// plant (PANEL is filled and emptied at one configured rate), but only one side
+// can hit its rate, since the weld also waits on BRKT; the difference lands as
+// full carriers and the small-carrier pool drains. Also the hours-to-jam sum.
 //
-// The rate check passes this plant at every moment: PANEL is filled and emptied
-// at the same configured rate. What it cannot see is that only one side is ABLE
-// to hit its rate — the weld cell also waits on BRKT — so the difference lands
-// as full carriers and the small-carrier pool goes to zero.
+// Scar: on the demo, WELD-2 (PANEL-B from PRESS-2 and BRKT from a loader) ran
+// 17 consume swaps to PRESS-2's 28, and STANDARD-SM ended with 13 carriers
+// full and none empty; PRESS-2 stopped for want of an empty for the rest of
+// the run.
 func TestCoupling_FindsTheConsumerWithMoreWaysToStop(t *testing.T) {
 	t.Parallel()
 	// The press fills 6 parts/min into 30-UOP carriers: 0.20 bins/min.
@@ -583,11 +561,10 @@ func TestCoupling_SaysNothingWhenBothSidesAreEquallyExposed(t *testing.T) {
 	}
 }
 
-// ── THE THREE RULES A KEPT POOL IS HELD TO (edge-db-followups, Lane E) ───────
-//
-// A level-kept pool with surplus inflow fails, a kanban with no sources holds
-// demand × transit, and the keeper's pull is a term. Each is asserted over a
-// band of margins, through the sections that fail the command.
+// The three rules a kept pool is held to: a level-kept pool with surplus
+// inflow fails, a kanban with no sources holds demand × transit, and the
+// keeper's pull is a term. Each is asserted over a band of margins, through
+// the sections that fail the command.
 
 // checkMargins is how far each side of a rule's line its tests stand.
 var checkMargins = []float64{0.01, 0.05, 0.10, 0.25, 0.50}
@@ -682,8 +659,7 @@ func poolsHold(p *plantspec.Plant, rate map[string]float64, transitMins, runMins
 
 // TestKanbanFloor_NoSourcesHoldsDemandTimesTransit: a kanban that names no
 // source stands demand × transit of each type it spends, whatever its level
-// and whatever else stands in it. RED at 6bd55616: any stock passed, because a
-// level-kept pool was exempt from the floor.
+// and whatever else stands in it.
 func TestKanbanFloor_NoSourcesHoldsDemandTimesTransit(t *testing.T) {
 	t.Parallel()
 	// The same floor of 100 reached by three rates and transits.
@@ -746,8 +722,7 @@ func TestKanbanFloor_NoSourcesHoldsDemandTimesTransit(t *testing.T) {
 
 // TestLevelKept_SurplusInflowFails: a kanban has no overflow, so what returns
 // to it faster than it spends fills it. Judged per family, because the shortfall
-// of one family is no room for the surplus of another. RED at 6bd55616: the
-// rate of a kanban was no verdict in that direction.
+// of one family is no room for the surplus of another.
 func TestLevelKept_SurplusInflowFails(t *testing.T) {
 	t.Parallel()
 	stock := map[string]int{"A": 20, "B": 20}
@@ -786,8 +761,7 @@ func TestLevelKept_SurplusInflowFails(t *testing.T) {
 
 // TestKeeperPull_FeedsAKanbanFromWhatComesBackElsewhere: a kanban with no
 // sources searches the plant, so a pool the keeper may take from that gets its
-// carts back is what feeds it. RED at 6bd55616: with no source named the pull
-// had no term, and a fed kanban read as draining.
+// carts back is what feeds it; without the pull a fed kanban reads as draining.
 func TestKeeperPull_FeedsAKanbanFromWhatComesBackElsewhere(t *testing.T) {
 	t.Parallel()
 	for _, over := range append([]float64{0}, checkMargins...) {
@@ -815,8 +789,7 @@ func TestKeeperPull_FeedsAKanbanFromWhatComesBackElsewhere(t *testing.T) {
 
 // TestKeeperPull_DoesNotHideADeficit: the pull moves only what really comes
 // back, of the type, to a place the keeper takes from, and once. Each case is
-// short by the margin and must fail. GREEN at 6bd55616, where there was no
-// pull to hide one: these guard the term.
+// short by the margin and must fail: these guard the pull term from hiding one.
 func TestKeeperPull_DoesNotHideADeficit(t *testing.T) {
 	t.Parallel()
 	for _, m := range checkMargins {
@@ -854,8 +827,7 @@ func TestKeeperPull_DoesNotHideADeficit(t *testing.T) {
 // TestKeeperPull_OneTransitWindowIsChargedOnce: the carts a pull has on the way
 // stand in the kanban, which holds demand × transit itself when it names no
 // source, so the pool they come from holds the floor of its own swap points and
-// no second window for the same carts. RED at 6bd55616: the kanban read as
-// draining.
+// no second window for the same carts.
 func TestKeeperPull_OneTransitWindowIsChargedOnce(t *testing.T) {
 	t.Parallel()
 	for _, pull := range []float64{0.1, 0.18, 0.5, 1, 2} {
@@ -876,7 +848,7 @@ func TestKeeperPull_OneTransitWindowIsChargedOnce(t *testing.T) {
 
 // TestKeeperPull_ANamedSourceKeepsItsFloor: the limit on charging a transit
 // window once. A source a kanban names carries the kanban's shortfall in its
-// floor as well as its rate. GREEN at 6bd55616.
+// floor as well as its rate.
 func TestKeeperPull_ANamedSourceKeepsItsFloor(t *testing.T) {
 	t.Parallel()
 	for _, shortfall := range []float64{0.1, 0.18, 0.5, 1, 2} {
@@ -897,8 +869,8 @@ func TestKeeperPull_ANamedSourceKeepsItsFloor(t *testing.T) {
 
 // TestPlainPoolFloor_ByType: a plain pool stands demand × transit and one per
 // station of each carrier type its stations draw, since an empty of one type is
-// no empty of another. RED at 1c3df0ec: the floor summed the types, and
-// SYN_MARKET's 5 STANDARD-SM stood in for 4 STANDARD it is short.
+// no empty of another: summed, SYN_MARKET's 5 STANDARD-SM would stand in for
+// the 4 STANDARD it is short.
 func TestPlainPoolFloor_ByType(t *testing.T) {
 	t.Parallel()
 	holds := func(stock map[string]int, flows ...testFlow) bool {

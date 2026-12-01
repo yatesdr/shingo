@@ -9,8 +9,8 @@ import (
 	"shingocore/plantspec"
 )
 
-// kanban_pins_family_test.go — the one truth table at simcalc: a plant file's families,
-// never a size it re-measures. Prediction: PINS.md, "BRIEF v5".
+// The one truth table at simcalc: a plant file's families, never a size it
+// re-measures.
 
 // pinFamilyPlant states the table as a plant file does.
 func pinFamilyPlant(types map[string]struct {
