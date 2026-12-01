@@ -1,6 +1,6 @@
 ## Drift detection
 
-Verified against: 3549e82d
+Verified against: 720454d8
 
 Every `*_drift_test.go` in the workspace's modules, each test with the first
 sentence of its doc comment. A rule chapter names the guard that holds it; this

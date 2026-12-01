@@ -1,6 +1,6 @@
 # Bin Transit State
 
-Verified against: 3549e82d
+Verified against: 720454d8
 
 This document covers how Shingo tracks bins while they're physically in
 flight, and how dropoff capacity gates dispatch.
