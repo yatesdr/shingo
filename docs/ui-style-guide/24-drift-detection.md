@@ -25,8 +25,8 @@ is the whole set.
 | `shared/identity_hue_drift_test.go` | `TestSurfaceInkTokensAreDeclared` | — |
 | `shared/identity_hue_drift_test.go` | `TestStyleGuideQuotesTheSurfaceInkTokens` | — |
 | `shared/identity_hue_drift_test.go` | `TestSurfaceInkTokensAreReadByBothAdminSurfaces` | TestSurfaceInkTokensAreReadByBothAdminSurfaces is the half that keeps the literal from coming back. |
-| `shared/identity_hue_drift_test.go` | `TestTheStationPictureCarriesNoLiteralColour` | TestTheStationPictureCarriesNoLiteralColour: the exception is retired. |
-| `shared/status_drift_test.go` | `TestStatusClassesCoversAllProtocolStatuses` | TestStatusClassesCoversAllProtocolStatuses asserts that every value in protocol.AllStatuses() has a corresponding .badge-&lt;status&gt; rule in shared/status-classes.css. |
+| `shared/identity_hue_drift_test.go` | `TestTheStationPictureCarriesNoLiteralColour` | TestTheStationPictureCarriesNoLiteralColour holds flow-picture.css, the one stylesheet the station and the Processes page share, to tokens only. |
+| `shared/status_drift_test.go` | `TestStatusClassesCoversAllProtocolStatuses` | TestStatusClassesCoversAllProtocolStatuses asserts that every value in protocol.AllStatuses() has a .badge-&lt;status&gt; rule in shared/status-classes.css, so a new status without one fails rather than rendering as the neutral base .badge. |
 | `shared/status_drift_test.go` | `TestStatusClassesNoStrayBadgeClasses` | TestStatusClassesNoStrayBadgeClasses asserts the inverse: no .badge-&lt;x&gt; class in the file references a status that isn't in protocol.AllStatuses(). |
 | `shared/status_drift_test.go` | `TestTokensCSSHasRequiredSemantic` | TestTokensCSSHasRequiredSemantic ensures the design tokens the style guide promises are all defined. |
 | `shared/status_drift_test.go` | `TestTokensCSSInfoDistinctFromPrimary` | TestTokensCSSInfoDistinctFromPrimary holds --info and --primary to distinct colours in both themes, so an info callout never reads as a primary CTA. |
