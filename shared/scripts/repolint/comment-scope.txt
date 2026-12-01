@@ -100,3 +100,4 @@ shingo-edge/testharness
 shingo-edge/engine/changeover
 shingo-edge/cmd/schemabaseline
 shingo-edge/cmd/defaultssnapshot
+shingo-edge/internal/schemadump
