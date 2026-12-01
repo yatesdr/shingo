@@ -246,6 +246,18 @@ The monitor computed the diff every two minutes and wrote nothing down, so a zer
 known continuously and recorded nowhere. Owes a test: a verdict that flips and recovers leaves two events
 readable through SourceabilityEvents.
 
+### www-delete-forms-unconfirmed
+Each Core page once registered confirmDeleteForm itself and most did not, so the payload and bin-type delete forms
+submitted with no confirmation. The rule forbids a page-by-page registration: app.js registers the submit gates on
+document.body for every admin page. Owes a test: a page that loads app.js and registers no handler of its own asks to
+confirm before a data-action-submit="confirmDeleteForm" form submits.
+
+### www-board-pointer-capture
+The robots page's localization board captured the pointer on its SVG to pan, so every pointerup targeted the SVG and
+a click on a lane selected nothing. The rule forbids setPointerCapture on the board: it pans on mousedown and window
+mousemove/mouseup, as dashboard-map.js does. Owes a test: a click on a lane after a pan selects it (createBoard over
+a recording SVG, as localization-board.test.js mounts it).
+
 ### store-occupied-lane-leaves-the-parking-pool
 In a closing sim run the four-slot lane LS_C4 came out X X . X: the release-time resolver offered
 a slot in a lane a robot was driving into, was refused (lane-occupied), and walked on to the next
