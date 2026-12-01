@@ -122,3 +122,4 @@ protocol/auth
 protocol/backoff
 protocol/debuglog
 protocol/eventbus
+protocol/outbox
