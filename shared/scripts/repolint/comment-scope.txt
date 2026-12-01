@@ -80,3 +80,4 @@ shared/scenefixtures
 shared/clockglobals
 shared/assets/...
 shared/scripts/testledger
+shared/scripts/docstamp
