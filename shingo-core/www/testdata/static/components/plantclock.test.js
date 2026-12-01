@@ -93,8 +93,8 @@ for (const tz of ZONES) {
     check('null is empty', c.plantDate(null) === '' && c.formatClockSeconds(null) === '' && c.bucketLabel(null, 'day') === '');
 }
 
-// windowFor resolves from the SERVER's now on the plant's calendar. 2026-10-05
-// 03:00Z is still Oct 4 in Chicago and already Oct 5 in Tokyo.
+// windowFor resolves from the SERVER's now on the plant's calendar: 03:00Z on
+// Oct 5 is still Oct 4 in Chicago and already Oct 5 in Tokyo.
 {
     const at = { now: '2026-10-05T03:00:00Z', speed: 1, sim: false };
     const ch = load({ PLANT_TZ: 'America/Chicago', SHINGO_CLOCK: at });

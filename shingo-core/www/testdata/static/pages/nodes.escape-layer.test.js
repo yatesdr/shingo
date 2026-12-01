@@ -1,27 +1,23 @@
 // nodes.escape-layer.test.js — Escape on a real Core page belongs to the one
-// overlay stack (shared/layer.js). Run by TestNodesEscapeLayerJS
-// (nodes_escape_layer_test.go). Exit 0 on pass, 1 on any failure.
-//
-// The Nodes page runs unmodified: nodes-supermarket.js (and what it imports:
-// nodes-detail.js, nodes-kanban.js, app.js, the shared modules) loads in the
-// helper pins' realm (shared/testdata/helper-pins-harness/world.js), one tab
-// with its own DOM, events and module instances, the layer included. Its
-// New node group modal is the template's markup, opened by its own button.
+// overlay stack (shared/layer.js). Run by TestJSUnits (jsunits_test.go); exit
+// 0 on pass. The Nodes page runs unmodified (nodes-supermarket.js and what it
+// imports) in the helper pins' realm (shared/testdata/helper-pins-harness/
+// world.js), one tab with its own DOM, events and modules, the layer included;
+// its New node group modal is the template's markup, opened by its button.
 //
 // What it holds, on that page:
+//   - the page loads on a fresh Core: a nil list (no Edge enrolled, or a failed
+//     read of the Edges or the bin types) writes `null` into #page-data's
+//     data-edges and data-bin-types (handlers_nodes.go handleNodes), and
+//     nodes-detail.js reads it as none, so the tile pop-ups and modals open;
 //   - Escape closes the innermost entry first: a confirm opened over the modal
-//     goes, and the modal stays, until the next Escape.
+//     goes, and the modal stays, until the next Escape;
 //   - Escape asks before it discards what was typed; Keep editing keeps it;
 //     Discard closes and the field goes back to its markup.
-// The page used to close its modals from its own document Escape handler,
+//
+// Scar: the page closed its modals from its own document Escape handler,
 // which ran before the layer's: one Escape shut the modal and the confirm
 // over it, and typed work went without a question.
-//
-// And, before any of that, the page loads on a fresh Core: with no Edge
-// enrolled (or a failed read of them, or of the bin types) the handler writes
-// `null` into #page-data's data-edges and data-bin-types (a nil list,
-// handlers_nodes.go handleNodes), and nodes-detail.js threw on it at load, so
-// no tile pop-up and no modal opened (the owner's eighth answers).
 
 'use strict';
 

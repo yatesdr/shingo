@@ -1,13 +1,12 @@
-// overview.maxwait.test.js — LC9 follow-up (ui-cleanup 2026-10-07).
-// The Overview's order-update schedule (createLiveSchedule in live-schedule.js,
-// wired in overview/hero.js) has a 10 s max wait, like the Dashboard's W4
-// debounceMaxWait. A plain trailing debounce never fires while order-update
-// events arrive closer than 1.5 s, so the active count and the alerts banner
-// were never read under a steady stream.
+// overview.maxwait.test.js — the Overview's order-update schedule
+// (createLiveSchedule in live-schedule.js, wired in overview/hero.js) has a
+// 10 s max wait, like the Dashboard's debounceMaxWait. A plain trailing
+// debounce does not fire while order-update events arrive closer than 1.5 s,
+// so without it the active count and the alerts banner would not be read
+// under a steady stream.
 //
-// Runs under plain node through its Go wrapper
-// (overview_maxwait_wrapper_test.go). The real hero.js and live-schedule.js run
-// in a vm on a fake clock; every read is counted by URL.
+// Run under plain node by TestJSUnits (jsunits_test.go). The real hero.js and
+// live-schedule.js run in a vm on a fake clock; every read is counted by URL.
 
 'use strict';
 

@@ -1,8 +1,7 @@
-// Unit tests for the count ledger lists on /inventory/count-history (moved
-// from /inventory on 2026-10-29): the dropped produce holds, the declared-full
-// stamps (lane P0) and the negative-count list. Run under plain Node via the Go
-// wrapper inventory_ledger_panels_test.go. Exit 0 on pass, 1 on any assertion
-// failure.
+// Unit tests for the count ledger lists on /inventory/count-history: the
+// dropped produce holds, the declared-full stamps and the negative-count list.
+// Run under plain Node by TestInventoryLedgerPanelsJS. Exit 0 on pass, 1 on
+// any assertion failure.
 //
 // The renderers are lifted out of count-history.js by name and run in a vm with
 // the page's imports stubbed, because the module's top level starts its fetch
@@ -127,8 +126,8 @@ console.log('inventory: the two lists render their rows');
 
 console.log('inventory: a line running full is one line with its total, its runs underneath');
 {
-    // SPR ALN_011, 2026-10-29: a part a stroke dropped (hold_cap) in runs
-    // through the day; 200 identical lines before. Runs arrive latest first.
+    // A part a stroke dropped (hold_cap) in runs through the day, as at
+    // ALN_011, is one line with its runs under it. Runs arrive latest first.
     const run = (first, mins, qty) => ({ node: 'ALN_011', payload_code: 'SYN44-PARTA.06', reason: 'hold_cap',
         station: 'stn-a', drops: qty, qty: qty, first: first,
         last: new Date(new Date(first).getTime() + mins * 60000).toISOString() });
@@ -170,9 +169,7 @@ console.log('inventory: an empty window is a quiet line, not a blank');
 
 console.log('count history: bins below zero — none renders nothing, two render two');
 {
-    // Pinned at the base (lane D, 2026-10-29) on /inventory, where this list
-    // was the page's doubt; it moved here unchanged. Absent when none, not
-    // "0 problems". /inventory's doubt line is pinned in inventory.loop.test.js.
+    // Absent when none, not "0 problems". /inventory's doubt line is pinned in inventory.loop.test.js.
     const render = (openBins) => {
         const host = { innerHTML: 'stale' };
         const ctx = {

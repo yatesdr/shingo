@@ -1,7 +1,7 @@
-// Unit tests for relevantNotices (fleet-notices.js). Run under plain Node via
-// the Go wrapper fleet_notices_test.go. Exit 0 on pass, 1 on any failure.
+// Unit tests for relevantNotices (fleet-notices.js). Run under plain Node by
+// TestJSUnits (jsunits_test.go). Exit 0 on pass, 1 on any failure.
 //
-// The fixture is SPR order 6903's live notice (2026-09-24): three other robots'
+// The fixture is SPR order 6903's live notice: three other robots'
 // roll-call reasons, shown while AMR-10 was mid-unload on the order.
 
 'use strict';

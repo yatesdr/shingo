@@ -1,17 +1,13 @@
-// Unit tests for the robot-map dashboard's CURVED-SEGMENT rendering — the
-// rule that makes the drawn network the driven network. Run under plain Node
-// via the Go wrapper dashboard_map_curve_test.go. Exit 0 on pass, 1 on any
-// assertion failure.
+// Unit tests for the robot-map dashboard's CURVED-SEGMENT rendering: the drawn
+// network is the driven network. Run under plain Node by TestJSUnits
+// (jsunits_test.go). Exit 0 on pass, 1 on any assertion failure.
 //
-// The bug these exist to prevent: shingo knew a lane was a BezierPath or a
-// DegenerateBezier and drew the CHORD anyway, because SEER's two control
-// handles were dropped at JSON decode three layers upstream. At Springfield
-// that paints a lane up to 1.30 m from the one the robot drives (LM10-LM113,
-// off a 7.17 m chord), so the fleet visibly leaves the network as painted, and
-// the Dijkstra weight built on the same chord runs up to 24% short of the
-// driven distance.
+// Scar: SEER's two control handles were dropped at JSON decode, so a lane
+// shingo knew was a BezierPath or DegenerateBezier drew as its CHORD: at
+// Springfield up to 1.30 m from the lane the robot drives (LM10-LM113, off a
+// 7.17 m chord), the route weight up to 24% short of the distance driven.
 //
-// Three properties carry the fix:
+// Three properties carry the rule:
 //   1. The decision is the HANDLES, not the className. 264 of Springfield's
 //      377 segments say "DegenerateBezier"; 171 of those are straight lines
 //      spelled as cubics, 93 bow past a centimetre and 58 past 10 cm — while
@@ -47,20 +43,14 @@ function check(name, cond, detail) {
 }
 
 // --- harness -------------------------------------------------------------
-// Same injection technique as dashboard-map.stall.test.js: dashboard-map.js is
-// an IIFE, so one __export call goes in just before it closes rather than
-// stripping the wrapper and changing scoping for every `var` in the file.
-// scene/sceneEdges/points are REASSIGNED inside the module, and so is `proj`
-// (computeView reconfigures it for the plant's orientation), so all of them
-// are handed out through accessors — an exported reference would go stale the
-// first time buildGraph ran and every assertion after that would read the old
-// scene, or the old projection.
-//
-// The geometry and the drawing are shared/'s now (scene-geom.js, scene-net.js,
-// scene-view.js). vm runs a SCRIPT, not a module, so shared-modules.js loads
-// each shared file once into the page's context, as a browser's module map
-// does, and binds the page's imports to them: the page and the assertions
-// below hold the very same functions.
+// dashboard-map.js is an IIFE, so one __export call goes in just before it
+// closes (as in dashboard-map.stall.test.js), not a stripped wrapper. scene,
+// sceneEdges, points and proj are REASSIGNED inside the module (computeView
+// re-projects for the plant's orientation), so they are handed out through
+// accessors: an exported reference would go stale on the first buildGraph.
+// vm runs a SCRIPT, so shared-modules.js loads each shared file (scene-geom.js,
+// scene-net.js, scene-view.js) once into the page's context, as a browser's
+// module map does: the page and the assertions hold the same functions.
 const SM = require(path.join(SRC_DIR, '..', '..', '..', '..', 'shared', 'testdata', 'js', 'shared-modules.js'));
 
 function load() {
@@ -236,9 +226,8 @@ console.log('edge weight');
         'w=' + w + ' chord=' + chord(STRAIGHT));
 })();
 
-// Rewritten when the graph became directed (lead decision D9): it handed one
-// stored row and read the reverse entry the undirected graph made up, which
-// no longer exists. Both directions now come from two stored rows.
+// The graph is directed: both directions of a lane come from two stored rows,
+// and weigh the same.
 (function bothDirectionsWeighTheSame() {
     const m = load();
     m.setEdges([CURVED, reverseOf(CURVED)]);
@@ -501,11 +490,11 @@ console.log('projection');
 })();
 
 // --- routes ride the lane ------------------------------------------------
-// The comet and the frozen lane draw a robot's RDS path (robotRoute, lead
-// decision D10), the intent line the route model's way (intentPts, D9); both
-// run hop by hop along the stored rows, a curved row sampled along its cubic.
-// A route once joined the graph's VERTICES, so a route over LM10-LM113 drew
-// the 7.17 m chord while the aisle beneath it bowed 1.30 m away.
+// The comet and the frozen lane draw a robot's RDS path (robotRoute), the
+// intent line the route model's way (intentPts); both run hop by hop along the
+// stored rows, a curved row sampled along its cubic, not vertex to vertex (a
+// route over LM10-LM113 would draw the 7.17 m chord while the aisle bows
+// 1.30 m away).
 
 console.log('routes');
 
@@ -549,9 +538,7 @@ function worstOffCurve(m, pts, from, c, to) {
     check('an intent line over the curved lane lies on the authored cubic too',
         it.length > 4 && worstOffCurve(m, it, from, c, to) < 0.02, it.length + ' points');
 
-    // REWRITTEN when the routes became directed (lead decisions D9, D10): this
-    // half drove the one stored row backwards on the undirected graph's
-    // made-up reverse entry. A lane stored one way is no route the other way;
+    // Routes are directed: a lane stored one way is no route the other way;
     // stored both ways, the way back rides its own row, the same curve, so the
     // quarter point going back is the three-quarter point going out.
     check('a lane stored one way is no route against its direction',
@@ -586,14 +573,10 @@ function worstOffCurve(m, pts, from, c, to) {
 // through the page's own adaptation of /api/map/edges (sceneOfRows). Three
 // ways run from SMN_05 to PLN_02: A straight and two-way (20 m), C straight
 // and stored ONE WAY toward SMN_05 (16.47 m), B two cubic hops (16 m of chord,
-// 21.6 m of arc). The route model (shared/scene-net.js sceneRoute, lead
-// decision D9) keeps the stored direction and weighs the arc, so it takes A,
-// as RDS plans.
-//
-// THREE ANSWERS FLIPPED ON PURPOSE (D9, 2026-11-14) when the map moved onto
-// the route model: the two this map drove against the stored direction while
-// its graph was undirected (SMN_05 -> PLN_02 along C, LM931 -> LM932 straight
-// back up C), and a vertex to itself, which was [itself] and is no route.
+// 21.6 m of arc). The route model (shared/scene-net.js sceneRoute) keeps the
+// stored direction and weighs the arc, so it takes A, as RDS plans; it does
+// not drive against the stored direction (SMN_05 -> PLN_02 along C, LM931 ->
+// LM932 back up C), and a vertex to itself is no route.
 
 console.log('route vectors (synthetic route scene)');
 

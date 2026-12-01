@@ -1,4 +1,4 @@
-// The Core picker pins (census rows #50-#71). Run by TestCorePickerPins
+// The Core picker pins. Run by TestCorePickerPins
 // (core_pickers_pins_test.go) as `node pins.test.js <fixture.json>`; prints
 // {"goldens": {name: text}} on stdout and nothing else.
 //
@@ -166,7 +166,7 @@ function seedSelects(doc, rel) {
 }
 
 // ============================================================================
-// Core Orders · Manual order (census #53-#57, C4 C5 C6; bugs #6, #7)
+// Core Orders · Manual order
 // ============================================================================
 
 function ordersPage() {
@@ -350,7 +350,7 @@ async function ordersPins() {
         t.doc.getElementById('manual-order-submit-btn').disabled = false;
     }
 
-    // --- census #7 ------------------------------------------------------
+    // --- the first /api/nodes read fails ---------------------------------
     L.push('', '== census #7 fixed: the first /api/nodes read fails');
     t = ordersPage();
     t.net.on('GET', '/api/nodes', answer('json.500'))
@@ -380,7 +380,7 @@ async function ordersPins() {
 }
 
 // ============================================================================
-// Core Bins · bin pop-up Move and Load, Create bin's label check (census #50-#52, C2 C3)
+// Core Bins · bin pop-up Move and Load, Create bin's label check
 // ============================================================================
 
 function binsPage() {
@@ -543,7 +543,7 @@ async function binsPins() {
 }
 
 // ============================================================================
-// Core Nodes · node pop-up · kanban Overflow and Sources (census #63-#64, C9 C10)
+// Core Nodes · node pop-up · kanban Overflow and Sources
 // ============================================================================
 
 // pageTiles are the Nodes page's tiles as nodes.html draws them: every node
@@ -674,8 +674,8 @@ async function kanbanPins() {
 }
 
 // ============================================================================
-// Core Nodes · stations (census #65-#69, C11 tap-to-assign, C12 drag-drop,
-// C13 payloadSelect/fillPayloadSelect, C14 payloadChipsHtml)
+// Core Nodes · stations: tap-to-assign, drag-drop, payloadSelect and
+// fillPayloadSelect, payloadChipsHtml
 // ============================================================================
 
 // Two stations: UNL-A, an unloader with shared windows (window GRP-A-L1-S1,
@@ -825,7 +825,7 @@ async function loadersPins() {
     L.push('', '== refresh() re-reads /api/nodes, /api/loader/list and, signed in, /api/edges (the catalogue, /api/payloads, once a page); called ' + calls.length + ' times, from:');
     L.push('  ' + calls.join(', '));
 
-    // --- C11: what each armed slot lights --------------------------------
+    // --- what each armed slot lights --------------------------------
     t = await stationsReady();
     for (const a of [[20, 'windows', 'UNL-A Windows'], [20, 'inbound', 'UNL-A "Fulls come from"'],
         [20, 'outbound', 'UNL-A "Empties go to"'], [21, 'windows', 'LDR-B Windows (one spot per part)']]) {
@@ -871,7 +871,7 @@ async function loadersPins() {
     L.push('-- UNL-A "Fulls come from", tap GRP-B (already here: dimmed as current)');
     flush(L, t.net, t.rec);
 
-    // --- C12: drag and drop --------------------------------------------------
+    // --- drag and drop --------------------------------------------------
     L.push('', '== drag and drop (C12)');
     t = await stationsReady();
     let b = box(20, [3]);
@@ -901,7 +901,7 @@ async function loadersPins() {
         flush(L, t.net, t.rec);
     }
 
-    // --- C13 and C14: the part pickers ---------------------------------------
+    // --- the part pickers ---------------------------------------
     L.push('', '== C13: LDR-B\'s per-spot part picker (payloadSelect at rest, fillPayloadSelect on open)');
     L.push('  at rest, PART-C picked: ' + t.p.run('payloadSelect("PART-C")'));
     L.push('  at rest, none picked:   ' + t.p.run('payloadSelect("")'));
@@ -999,7 +999,7 @@ async function loadersPins() {
 }
 
 // ============================================================================
-// Core Nodes · supermarket drag into a group or lane (census #70, C15): bodies only
+// Core Nodes · supermarket drag into a group or lane: bodies only
 // ============================================================================
 
 function supermarketPage() {
@@ -1081,7 +1081,7 @@ async function supermarketPins() {
 }
 
 // ============================================================================
-// Core RDS explorer · block builder Location (census #71, C16): the body only
+// Core RDS explorer · block builder Location: the body only
 // ============================================================================
 
 async function rdsPins() {
@@ -1121,7 +1121,7 @@ async function rdsPins() {
 }
 
 // ============================================================================
-// Core Test orders · the submits (census #58-#62, C7 C8): what the served selects send
+// Core Test orders · the submits: what the served selects send
 // ============================================================================
 
 function testOrdersPage() {
@@ -1291,7 +1291,7 @@ async function testOrdersPins() {
     }
 
     // An order Core reports failed, on the stream: nobody on the page asked,
-    // so the toast stays until its × (style guide §11).
+    // so the toast stays until its × (docs/ui-style-guide/11-dialog-ux-confirmation-prompt-toast.md).
     L.push('', '== the stream says an order failed');
     t.sse['order-update']({ type: 'failed', order_id: 7, detail: 'no bin of PART-A in storage' });
     await D.settle();

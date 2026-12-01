@@ -1,6 +1,6 @@
-// Unit tests for live-schedule.js and the Overview hero's live wiring (LC9,
-// LC11). Run under plain Node via the Go wrapper live_schedule_test.go. Exit 0
-// on pass, 1 on any assertion failure.
+// Unit tests for live-schedule.js and the Overview hero's live wiring. Run
+// under plain Node by TestJSUnits (jsunits_test.go). Exit 0 on pass, 1 on any
+// assertion failure.
 //
 // What they hold:
 //   - a burst of events is one run, after it settles;

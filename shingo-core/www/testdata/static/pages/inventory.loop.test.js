@@ -3,7 +3,7 @@
 // one chip), the lines (consume and produce), the default view (the rows that
 // need a look, worst first, the rest folded; never an empty body), and the
 // calculator reached only from the UoP threshold column's ⓘ. Run under plain
-// Node via the Go wrapper inventory_ledger_panels_test.go. Exit 0 on pass, 1 on
+// Node by TestInventoryLoopJS. Exit 0 on pass, 1 on
 // any failure.
 //
 // The renderers are lifted out of inventory.js by name and run in a vm with the
@@ -94,9 +94,9 @@ if (ctx.missing) {
 }
 const run = (expr) => vm.runInContext(expr, ctx);
 
-// Counts above a ratio of 1 (owner, 2026-11-19): the answer's uop_ratios names
-// the part, and its counts read in UoP with the parts beside them. A part not
-// in it reads as it always did.
+// Counts above a ratio of 1: the answer's uop_ratios names the part, and its
+// counts read in UoP with the parts beside them. A part not in it reads as
+// parts.
 {
     ctx.view = { uop_ratios: { 'P-8': 8 } };
     check('ratio: a part above 1', run('ratioOf("P-8")') === 8);
@@ -170,8 +170,8 @@ console.log('inventory: supermarket positions');
     const norate = call('posRowHtml', loader({ cover_seconds: null }));
     check('a running line with no measured rate: ?', cells(norate)[3] === '?', JSON.stringify(cells(norate)));
 
-    // The threshold line (owner, 2026-10-30: "the old threshold line with the
-    // | and colors"): in loop against the threshold tick, in the In loop cell.
+    // The threshold line: in loop against the threshold tick, in the In loop
+    // cell.
     // 300 in loop, threshold 120: scale max(192, 330) = 330, fill 90.9 %,
     // tick 36.4 %.
     const clear = call('meterHtml', loader());
@@ -280,8 +280,8 @@ console.log('inventory: the default view');
 
 console.log('inventory: the calculator, from the ⓘ only');
 {
-    // Owner, 2026-10-29/30: no suggestion is one click into a live setting;
-    // the calculator is uncalibrated and opens only from the column's ⓘ.
+    // No suggestion is one click into a live setting: the calculator is
+    // uncalibrated and opens from the column's ⓘ alone.
     const open = (authenticated) => {
         const posts = [];
         const opened = [];

@@ -1,10 +1,10 @@
-// app.entersubmits.test.js — W5 (ui-cleanup 2026-10-07): Enter in an input
-// carrying data-action-keydown="enterSubmits:<verb>" calls <verb> from the
-// page's delegateActions map, as the Nodes page's "New Node Group" and
-// "Add Lane" inputs do. A page module's functions are never on window, so the
-// target must be found in the map, not on window.
+// app.entersubmits.test.js — Enter in an input carrying
+// data-action-keydown="enterSubmits:<verb>" calls <verb> from the page's
+// delegateActions map, as the Nodes page's "New Node Group" and
+// "Add Lane" inputs do. A page module's functions are not on window, so the
+// target is found in the map.
 //
-// Runs under plain node through its Go wrapper (app_entersubmits_wrapper_test.go).
+// Run under plain node by TestJSUnits (jsunits_test.go).
 // The real delegateActions (shared/dom.js) and the real enterSubmits (app.js,
 // cut out of the file by name) are evaluated against a minimal DOM stub.
 
