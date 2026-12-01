@@ -112,3 +112,4 @@ shingo-core/messaging
 shingo-core/messaging/middleware
 shingo-core/cmd/seeddev
 shingo-core/fleet/simulator
+shingo-core/fleet/simulator/scenesim

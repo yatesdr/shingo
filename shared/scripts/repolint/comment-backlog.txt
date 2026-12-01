@@ -32,13 +32,6 @@ integration/scenarios/two_robot_home_test.go comment-dates 2
 integration/scenarios/two_robot_home_test.go comment-length 42
 integration/scenarios/two_robot_home_test.go comment-outside-refs 9
 shared/testdata/js/utils.settings.test.js comment-dates 1
-shingo-core/cmd/seeddev/master_template_docker_test.go comment-length 4
-shingo-core/cmd/seeddev/master_template_docker_test.go comment-outside-refs 1
-shingo-core/cmd/seeddev/planner_golden_docker_test.go comment-dates 1
-shingo-core/cmd/seeddev/planner_golden_docker_test.go comment-outside-refs 2
-shingo-core/cmd/seeddev/seed_core.go comment-dates 2
-shingo-core/cmd/seeddev/seed_core.go comment-outside-refs 1
-shingo-core/cmd/seeddev/seed_core_test.go comment-outside-refs 2
 shingo-core/engine/boot_report_nameless_docker_test.go comment-outside-refs 1
 shingo-core/engine/c1_ladder_pins_docker_test.go comment-outside-refs 7
 shingo-core/engine/core_restart_fleet_outlives_docker_test.go comment-dates 1
