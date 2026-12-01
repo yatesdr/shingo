@@ -4,8 +4,7 @@
 // live order placing a carrier at the node has the hold dropped with a
 // hold_dropped row (Engine.sweepProduceHold, produce_hold.go), every scan and
 // once at boot (sweepAtBoot). A consume seat holds nothing to watch: a stroke
-// with no cart of its part is logged in the ledger (decision 55), which the
-// strip shows.
+// with no cart of its part is logged in the ledger, which the strip shows.
 
 package engine
 

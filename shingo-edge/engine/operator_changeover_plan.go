@@ -130,7 +130,7 @@ func (e *Engine) planChangeoverFrom(processID, toStyleID int64, fromClaims, toCl
 	// The tooling decoration, from the original claims. Applied last, by
 	// BuildChangeoverPlan, over the finished plan. A tool change with no
 	// staging picked is not refused: each new bin waits at its source until
-	// Tooling done (toolChangeHoldAt; owner, fifth answers, rule 2).
+	// Tooling done (toolChangeHoldAt).
 	tooling := planToolingChangeover(fromClaims, toClaims)
 	// One reading of the seats serves the diff pipeline and rule 12's reading
 	// of the line (withLine), so the two cannot disagree about a seat.

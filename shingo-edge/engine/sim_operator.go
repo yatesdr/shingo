@@ -344,9 +344,8 @@ const defaultSwapReleaseDelay = 3 * time.Second
 // A KNOB BECAUSE THE DEFAULT CLOSES THE WINDOW UNDER TEST. Three seconds is a
 // good imitation of a person and a poor instrument: a scenario built to observe
 // a HELD release — one leg staged, its sibling still coming — has three seconds
-// to look before the operator releases anyway. A run against the round-4
-// collision gate lost that window 480 times to this timer and reported the gate
-// as never firing.
+// to look before the operator releases anyway.
+// PIN: TestSimOperator_SwapReleaseDelayIsConfigurable
 func (op *simOperator) swapReleaseDelay() time.Duration {
 	if op.ops.SwapRelease > 0 {
 		return op.ops.SwapRelease

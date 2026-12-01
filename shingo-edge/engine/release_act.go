@@ -1,7 +1,7 @@
 package engine
 
-// release_act.go — the act's commit, its loads, and the intent worker's
-// plumbing (S5, SHAPE §3.5-3.6).
+// release_act.go: the act's commit, its loads, and the intent worker's
+// plumbing.
 
 import (
 	"errors"
@@ -20,7 +20,7 @@ import (
 
 // ── The act's commit ──────────────────────────────────────────────────────
 
-// commitAct carries out an act's plan, in SHAPE §3.6's order:
+// commitAct carries out an act's plan, in this order:
 //
 //  1. a refused act changes nothing;
 //  2. the press: an operator's act declares what it declares whether its legs
@@ -480,12 +480,10 @@ const intentFloor = 15 * time.Second
 
 // startIntentWorker runs the worker goroutine, the 15 s floor, and the boot
 // sweep of every node holding an intent. Both goroutines run on the engine's
-// group and leave on the stop channel, and Stop waits for them (the worker's
-// leaving is PIN: TestIntentWorker_AStoppedEngineReleasesNothing, the
-// wait by TestEngineStop_WaitsForTheLoopsStartLaunched). Until 2026-11-24
-// neither left, and a stopped engine went on releasing held legs from its
-// floor (docket B5; in the scenario rig, where a stopped engine shares its
-// database with the next one, docket G12's double count).
+// group and leave on the stop channel, and Stop waits for them: a stopped
+// engine releases nothing from its floor. The leaving is
+// PIN: TestIntentWorker_AStoppedEngineReleasesNothing, the wait
+// PIN: TestEngineStop_WaitsForTheLoopsStartLaunched.
 func (e *Engine) startIntentWorker() {
 	q := &e.intents
 	q.mu.Lock()
@@ -599,10 +597,9 @@ func (e *Engine) wakeOrderNodes(o *storeorders.Order, why string) {
 // pickup handler's station-node filter: a lifter's lift is a held placer's
 // wake wherever it happened.
 //
-// IT TAKES THE ORDER, NOT ITS UUID. HandleBinPickedUp has just read the order
-// by uuid; this used to read it again, one more statement per pickup on the
-// one SQLite connection for an answer already in hand (DESIGN-H §9.3, pin
-// TestPinH_PickupHandlerReadsItsOrderOnce).
+// It takes the order, not its uuid: HandleBinPickedUp has just read the order
+// by uuid, and a second read is one more statement per pickup on the one
+// SQLite connection. PIN: TestPinH_PickupHandlerReadsItsOrderOnce.
 func (e *Engine) onPickupForIntents(o *storeorders.Order) {
 	if o != nil {
 		e.wakeOrderNodes(o, "lift")

@@ -88,7 +88,7 @@ type PostCutoverFlag struct {
 	// would land: the live value names a part and no other style of the process
 	// runs it (CheckStyleCATIDPin, the check the Update makes). The station shows
 	// the button only then: a part another style runs is that style's, and the
-	// Update would be refused (HK P400 2026-11-11, the KK21 part offered to LK41).
+	// Update would be refused. PIN: TestPostCutoverVerify_MismatchMapped
 	CanUpdateCATID bool   `json:"can_update_catid"`
 	Message        string `json:"message"`
 }
@@ -199,11 +199,11 @@ func (e *Engine) DismissPostCutoverFlag(processID int64) error {
 // clearAnsweredPostCutoverFlag clears a standing flag the press has answered:
 // the PLC now reports liveCATID, a part of styleID, and the flag is on a
 // changeover to styleID. The watch that raises a flag closes when it flags, so
-// before this a press changed after shingo's cutover (the robots done before
-// the die change) kept its banner until someone confirmed a part that was
-// never wrong, and Confirm is refused when that part is the old style's (HK
-// P400 2026-11-11). Called by the monitor on a confirm edge, with cm.mu held,
-// as the watch's own clear is.
+// without this a press changed after shingo's cutover (the robots done before
+// the die change) keeps its banner until someone confirms a part that was
+// never wrong, and Confirm is refused when that part is the old style's.
+// Called by the monitor on a confirm edge, with cm.mu held, as the watch's own
+// clear is. PIN: TestPostCutoverFlag_ClearsWhenThePressCatchesUp
 func (e *Engine) clearAnsweredPostCutoverFlag(processID, styleID int64, liveCATID string) {
 	co, err := e.db.LatestFlaggedChangeover(processID)
 	if err != nil || co == nil || co.ToStyleID != styleID {

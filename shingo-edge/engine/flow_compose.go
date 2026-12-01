@@ -551,11 +551,10 @@ func (e *Engine) PreviewFlow(ctx context.Context, processID int64, req FlowPrevi
 	if err != nil {
 		return nil, err
 	}
-	// THE KEEP-STAGED SPOTS ARE DECIDED AS START DECIDES THEM (previewSpots;
-	// the owner's eighth answers: on a keep-staged line Go named one place
-	// while START took the other). Where the bins table cannot answer for a
-	// spot START refuses, and the preview plans the claims' own legs, as
-	// before.
+	// THE KEEP-STAGED SPOTS ARE DECIDED AS START DECIDES THEM (previewSpots),
+	// so on a keep-staged line Go names the place START takes. Where the bins
+	// table cannot answer for a spot START refuses, and the preview plans the
+	// claims' own legs.
 	diffs, tooling, _, err := e.previewSpots(plan)
 	if err != nil {
 		return nil, err

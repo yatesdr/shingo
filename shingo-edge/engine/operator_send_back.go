@@ -148,8 +148,8 @@ func (e *Engine) SendBack(nodeID int64) (*SendBackResult, error) {
 		return nil, fmt.Errorf("send back %s: %w", f.Paired, err)
 	}
 	// The pull: an empty of the press's part from its inbound source, wanted
-	// at exactly tops & bottoms (the owner's ruling, 2026-10-24), auto-confirmed
-	// (the outside has no tile and no operator receives it).
+	// at exactly tops & bottoms, auto-confirmed (the outside has no tile and
+	// no operator receives it).
 	pull, err := e.orderMgr.CreateRetrieveOrder(ordermgr.RetrieveSpec{Process: &c.outside.ID, Delivery: f.Paired,
 		Source: claim.InboundSource, Payload: claim.PayloadCode, Quantity: 1, Empty: true,
 		Want: protocol.TopsAndBottomsOnly, AutoConfirm: true, Origin: origin, Press: claim.CoreNodeName})

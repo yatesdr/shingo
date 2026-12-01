@@ -6,6 +6,7 @@
 // its lifecycle moves, and no lineside count changes. The notice is stored in
 // bin_returns, keyed by the cancelled order's uuid, and the orders board and
 // the changeover row print one line from it.
+
 package engine
 
 import (

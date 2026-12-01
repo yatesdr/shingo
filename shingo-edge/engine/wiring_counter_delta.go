@@ -235,7 +235,7 @@ func (e *Engine) walkTick(process *processes.Process, nodes []processes.Node, cl
 			if isInactivePairedNode(claim, runtime) {
 				attr.inactiveConsume++
 				// The first dark side of a pair is its fallback, under the
-				// tick's style's claim, not a re-derived one (R43-1).
+				// tick's style's claim, not a re-derived one.
 				if pair != "" {
 					ab.noteDark(pair, node, runtime, claim)
 				}

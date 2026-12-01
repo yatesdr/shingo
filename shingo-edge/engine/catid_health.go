@@ -42,7 +42,7 @@ const (
 	catidKindPostCutover     = "post_cutover_failed"
 	catidKindHeld            = "held"
 	// catidKindAssumed: the PLC's part taken as the unpinned style's
-	// (decision 56), its pin asked for.
+	// (withAssumed), its pin asked for.
 	catidKindAssumed = "assumed_catid"
 	// catidKindOneWayPair is not a part-identity condition: it is the page's
 	// warning on a legacy A/B pair, shown in the same strip.
@@ -109,9 +109,9 @@ func (e *Engine) CatidHealth(processID int64) ([]CatidHealthItem, error) {
 				func() time.Time { return e.lastCountedAt(processID) })...)
 		}
 		// The wrong-part item reads what the attribution reads: the PLC's
-		// part taken as the unpinned style's where decision 56 assumes it.
+		// part taken as the unpinned style's where withAssumed assumes it.
 		// The items that say what is configured (no CATIDs, unmapped and its
-		// pin verbs, the suggestion of decision 17) read the pins as they are.
+		// pin verbs, the pin suggestion) read the pins as they are.
 		assumed := withAssumed(sets, facts.value)
 		parts := e.partItems(proc, facts, assumed, holds)
 		items = append(items, parts...)
@@ -250,7 +250,7 @@ func (e *Engine) partItems(proc *processes.Process, f catidFacts, sets []styleCA
 	}
 	switch to := e.changeoverOffer(proc, f, sets); {
 	case to != nil && to.Assumed:
-		// Decision 56: the part taken as the unpinned style's; the offer
+		// The part taken as the unpinned style's (withAssumed); the offer
 		// stands, and the item asks for the pin, yellow.
 		item.Severity = CatidHealthAmber
 		item.Headline = assumedHeadline(v, to.Name)
@@ -269,12 +269,12 @@ func (e *Engine) partItems(proc *processes.Process, f catidFacts, sets []styleCA
 }
 
 // assumedHeadline is the strip's words for a part taken as the unpinned
-// style's (decision 56).
+// style's (withAssumed).
 func assumedHeadline(v, style string) string {
 	return fmt.Sprintf("The PLC is on %s, taken as %s — %s's CATID is not pinned; pin it.", v, style, style)
 }
 
-// assumedItems: the PLC's part taken as the unpinned style's (decision 56),
+// assumedItems: the PLC's part taken as the unpinned style's (withAssumed),
 // when the wrong-part item does not already say so — the style running it, or
 // the changeover open to it. Yellow, the pin asked for; nothing moves.
 func assumedItems(sets []styleCATIDEntry, v string, parts []CatidHealthItem) []CatidHealthItem {
@@ -300,8 +300,8 @@ func assumedItems(sets []styleCATIDEntry, v string, parts []CatidHealthItem) []C
 // another style's plan, that style is the only live one whose set holds it,
 // and no changeover is open (the start would refuse it). A read that fails
 // offers nothing. The item offers the one-tap when the style's set is a
-// person's pin (to.Pinned), or the part is taken as its (to.Assumed, decision
-// 56); else its headline names the style to pin.
+// person's pin (to.Pinned is set), or the part is taken as its (to.Assumed);
+// else its headline names the style to pin.
 func (e *Engine) changeoverOffer(proc *processes.Process, f catidFacts, sets []styleCATIDEntry) *styleCATIDEntry {
 	if e.catidMon == nil || proc.ActiveStyleID == nil || f.baseline || !countedSince(f, plc.TickOffPlan) ||
 		!f.confirmedAt.After(e.catidMon.landedAt(proc.ID)) {
@@ -490,10 +490,10 @@ func (e *Engine) oneWayPairItems(processID int64) []CatidHealthItem {
 }
 
 // heldItems: each open row of the ledger. A held or off-plan row is red, with
-// its quantity and its age; a "no cart" row (decision 55) is a count, not an
-// alarm — info, in the words a person reads it by (noCartItem). Charge and
-// Write off act on its id either way. The node names are read once, only when
-// a "no cart" row is open.
+// its quantity and its age; a "no cart" row (a stroke with no cart of its part
+// at the position) is a count, not an alarm — info, in the words a person reads
+// it by (noCartItem). Charge and Write off act on its id either way. The node
+// names are read once, only when a "no cart" row is open.
 func (e *Engine) heldItems(processID int64, holds []store.CatidHold, now time.Time) []CatidHealthItem {
 	items := make([]CatidHealthItem, 0, len(holds))
 	var names map[int64]string

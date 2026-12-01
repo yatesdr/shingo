@@ -7,6 +7,7 @@
 // ActiveBinID, and later ticks hold until the next carrier binds. An Edge crash
 // in the pickup window can charge a tick or two to a bin already gone; no
 // reconciler heals it, and Core records any delta it then refuses on its ledger.
+
 package engine
 
 import (
@@ -33,9 +34,10 @@ func (e *Engine) HandleBinPickedUp(orderUUID string, binID int64, location strin
 }
 
 // HandleBinPickedUpMessage is HandleBinPickedUp with the whole message: the
-// lift's generation (Epoch) and time (PickedUpAt) that Lane H's mechanisms
-// read (DECISIONS D11). A message without an Epoch (a Core that predates it)
-// is handled as before.
+// lift's generation (Epoch) and time (PickedUpAt) that the late-lift rule
+// (takeTicksAfterLift) and the departed carrier's generation
+// (carrierLeftAtPickup) read. A message without an Epoch (from a Core that
+// predates it) takes nothing out after the lift.
 func (e *Engine) HandleBinPickedUpMessage(bp protocol.BinPickedUp) {
 	orderUUID, location := bp.OrderUUID, bp.Location
 	order, err := e.db.GetOrderByUUID(orderUUID)

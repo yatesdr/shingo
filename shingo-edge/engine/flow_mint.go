@@ -14,8 +14,8 @@ import (
 	"shingoedge/store/processes"
 )
 
-// flow_mint.go — a style from (recipe, parts): the floor's one write, and the
-// desktop's "New part flow" (pick-a-part brief, unit U3).
+// flow_mint.go: a style from (recipe, parts): the floor's one write, and the
+// desktop's "New part flow".
 //
 // THE FLOOR DESCRIBES WHAT IT WANTS; SHINGO FINDS THE ENGINEER'S RECIPE. The
 // station sends a recipe id and the parts the operator tapped, in tap order —
@@ -27,19 +27,20 @@ import (
 //     resolving by provenance would mint a duplicate of every one of them.
 //   - MOVE: the Spots step's moves rename the recipe's nodes, checked against
 //     the recipe's places (domain.RefuseSpotMoves). The slots keep the
-//     recipe's order with their nodes renamed (D9 of DECISIONS-recipe-groups),
-//     so the tap order and the minted name read as they did unmoved.
+//     recipe's order with their nodes renamed, so the tap order and the
+//     minted name read as they did unmoved.
 //   - PLACE: each part goes to the node it last ran on here if that node is a
 //     slot of the moved recipe, or on a grouped recipe one of a slot's group's
 //     spots; the rest go to the free slots in picture order, in tap order.
 //     The desktop may name a node per part.
 //   - EXPAND: the recipe's cells with the parts on their slots, the recipe's
 //     role kept, and the minted policy: no auto-reorder, reorder point 0
-//     (R-H / R-L) — the operator reorders by hand until an engineer sets
-//     it — and over it, on a grouped recipe, each slot's group Advanced,
-//     which is the engineer setting it.
+//     — the operator reorders by hand until an engineer sets it — and over
+//     it, on a grouped recipe, each slot's group Advanced, which is the
+//     engineer setting it.
 //   - CREATE: the style row and its claims in ONE transaction — SaveFlow's own
-//     body (saveFlowTx) — named per R-D, provenance stamped.
+//     body (saveFlowTx) — named by domain.MintedStyleName (uniqueStyleName on
+//     a collision), provenance stamped.
 //
 // MINT AT GO, NEVER AT A TAP. flow/preview takes the same request and draws
 // the plan before anything exists; backing out leaves nothing behind.
@@ -68,7 +69,7 @@ type MintRequest struct {
 	// already run in and chose to set up another, so the parts are not
 	// resolved to one of them. The name takes the recipe's on a collision.
 	New bool `json:"new,omitempty"`
-	// Overrides are the Spots step's moves (R-K): a node the recipe names →
+	// Overrides are the Spots step's moves: a node the recipe names →
 	// the node it should use instead. Same choreography, different core node,
 	// and only where the engineer's recipes allow it (domain.RecipeSpots,
 	// checked by applyMoves). A station on a cell whose HMI setup is off
@@ -98,7 +99,7 @@ type MintRefusal struct{ Reason string }
 
 func (e *MintRefusal) Error() string { return e.Reason }
 
-// ErrMintRecipe: the recipe id is not a live recipe of this process.
+// ErrMintRecipe refuses a recipe id that is not a live recipe of this process.
 var ErrMintRecipe = errors.New("no such recipe on this process")
 
 // mintPlan is a mint decided and not yet written. nodes and routing are the
@@ -267,8 +268,8 @@ func pickedCodes(picks []PartPick) ([]string, error) {
 // recipeSlots reads the recipe (onto plan.preset) against the process's Settings
 // (domain.ReadRecipe), and its slots in picture order. It refuses a recipe with a
 // routing role the process has no node for or naming a node the process no longer
-// has, by name, before anything is placed (owner, 2026-10-22: refuse and flag,
-// never carry the last style's node), in a cell or in a group, and a recipe whose
+// has, by name, before anything is placed (it refuses and flags; it does not
+// carry the last style's node), in a cell or in a group, and a recipe whose
 // slot count is not the number of parts. The node list and routing rows it reads
 // go on the plan; the routing read is the one statement the resolution costs a
 // mint.
@@ -312,9 +313,9 @@ func (e *Engine) recipeSlots(processID, presetID int64, parts int, plan *mintPla
 }
 
 // expandRecipe puts each part on its slot's positions and gives every cell the
-// minted policy (R-H / R-L): no auto-reorder, reorder point 0; then, on every
-// cell of a slot whose group has an Advanced, that Advanced over it. A group
-// that says nothing mints as an ungrouped recipe does. It returns
+// minted policy: no auto-reorder, reorder point 0, carryover replace; then, on
+// every cell of a slot whose group has an Advanced, that Advanced over it. A
+// group that says nothing mints as an ungrouped recipe does. It returns
 // the cells and the placement (each slot's first position → part).
 func expandRecipe(cells []domain.FlowCell, slots []domain.Slot, codes []string, slotOf []int,
 	groups []*domain.RecipeGroup) ([]domain.FlowCell, map[string]string) {
@@ -520,7 +521,7 @@ func (e *Engine) moveSpots(plan *mintPlan, cells []domain.FlowCell, moves map[st
 	return applyMoves(cells, plan.groups, moves, used, rules)
 }
 
-// applyMoves renames recipe nodes per the Spots step (R-K): the cell's
+// applyMoves renames recipe nodes per the Spots step: the cell's
 // positions, its stagings, its paired pick and its tool-change marks name the
 // moved node's new name (the marks name the cell's own positions, so they move
 // with them: TestApplyMoves_AMovedPositionKeepsItsToolChangeMark). Source,
@@ -568,7 +569,7 @@ func renamer(moves map[string]string) func(string) string {
 }
 
 // renameSlots is the recipe's slots, in the recipe's order, on the nodes the
-// moves put them on (D9 of DECISIONS-recipe-groups).
+// moves put them on.
 func renameSlots(slots []domain.Slot, moves map[string]string) []domain.Slot {
 	rename := renamer(moves)
 	out := make([]domain.Slot, len(slots))
@@ -581,8 +582,9 @@ func renameSlots(slots []domain.Slot, moves map[string]string) []domain.Slot {
 	return out
 }
 
-// uniqueStyleName is the R-D name, with ` · <recipe>` on a collision with a
-// live style's name, and a counter after that.
+// uniqueStyleName is the minted name (domain.MintedStyleName), with
+// ` · <recipe>` on a collision with a live style's name, and a counter after
+// that.
 func uniqueStyleName(base, recipe string, styles []processes.Style) string {
 	taken := map[string]bool{}
 	for _, st := range styles {
@@ -685,12 +687,11 @@ func (e *Engine) MintStyle(processID int64, req MintRequest) (*MintResult, error
 // mintStamp is what a minted claim takes from its cell rather than from any
 // other style: the process's containment ROUTE on produce slots, and a node's
 // light-curtain requirement. Both are facts about the cell, not policy about a
-// part — see DECISIONS-builder-pick-a-part (containment default taken without
-// a ruling; curtain copied from the node).
+// part: the containment route is the process's, the curtain the node's.
 //
-// THE CURTAIN IS ORED IN, never written over (D10 of DECISIONS-recipe-groups):
-// a group's Advanced may require the curtain on a node no live claim does yet,
-// and the stamp runs after Expand has laid that on.
+// THE CURTAIN IS ORED IN, not written over: a group's Advanced may require the
+// curtain on a node no live claim does yet, and the stamp runs after Expand has
+// laid that on.
 func (e *Engine) mintStamp(processID int64) (func(*domain.NodeClaimInput), error) {
 	dests, err := e.db.ListProduceContainmentDestinations()
 	if err != nil {

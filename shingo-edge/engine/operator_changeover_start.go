@@ -410,7 +410,14 @@ func incomingTakes(plan *changeoverPlan, coreNode, part string) bool {
 	return false
 }
 
-// Error handling policy: log and continue. Do not add early returns without understanding the caller contract. See 2567plandiscussion.md.
+// StartProcessChangeover opens a changeover of processID to toStyleID and
+// orders all its legs up front. It refuses before the changeover row is
+// inserted: a plan it cannot build, a keep-staged spot it cannot read, a
+// position it cannot plan, a participating node with an order still in flight
+// once the pre-dispatch orders there are cancelled. Past the insert a failed
+// step is logged and the start goes on; only the final read of the row returns
+// an error, with the row and its orders standing. A new refusal should go
+// before the insert.
 func (e *Engine) StartProcessChangeover(processID, toStyleID int64, calledBy, notes string) (*processes.Changeover, error) {
 	// A new changeover resolves any pending post-cutover verification flag on the
 	// process — the operator is acting on the mismatch (e.g. the one-tap corrective

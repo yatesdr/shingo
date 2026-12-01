@@ -15,7 +15,7 @@ import (
 // them to their changeover node tasks, and advances the task state.
 //
 // Error handling policy: log and continue. A failure on one node must not
-// abort the rest of the changeover. See 2567plandiscussion.md.
+// abort the rest of the changeover.
 //
 // The pulling side of a sequential pair goes last, and is held while its
 // partner's leg is still to deliver (changeover_sequential_order.go).

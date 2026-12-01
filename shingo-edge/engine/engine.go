@@ -14,6 +14,9 @@
 //   Outbound messaging          – SendEnvelope, ReconnectKafka
 //   WarLink                     – ApplyWarLinkConfig
 
+// Package engine is the Edge station's engine: the Engine that owns the
+// station's subsystems and their loops, the handlers for what Core sends, and
+// the operator doors the www handlers call.
 package engine
 
 import (
@@ -937,10 +940,11 @@ func (e *Engine) OrderManager() *orders.Manager          { return e.orderMgr }
 func (e *Engine) Reconciliation() *ReconciliationService { return e.reconciliation }
 func (e *Engine) CoreSync() *CoreSyncService             { return e.coreSync }
 
-// Service-layer accessors: the cross-aggregate coordinators (StationService,
-// ChangeoverService) and the per-domain services. Handlers should reach the
-// persistence layer through these; engine internals call them or the
-// underlying *store.DB, by whether they need orchestration semantics.
+// StationService returns the station service. It and ChangeoverService are
+// the cross-aggregate coordinators; the accessors after them return the
+// per-domain services. Handlers should reach the persistence layer through
+// these; engine internals call them or the underlying *store.DB, by whether
+// they need orchestration semantics.
 func (e *Engine) StationService() *service.StationService       { return e.stationService }
 func (e *Engine) ChangeoverService() *service.ChangeoverService { return e.changeoverService }
 func (e *Engine) AdminService() *service.AdminService           { return e.adminService }
