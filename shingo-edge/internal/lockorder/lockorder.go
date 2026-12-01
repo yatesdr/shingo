@@ -1,10 +1,8 @@
-// Package lockorder is the Edge's lock order, written once.
-//
-// Every lock on the Edge is declared lockcheck.Mutex[R] or lockcheck.RWMutex[R]
-// with one of these as R. A goroutine may take a lock only while every lock it
-// already holds has a lower rank; a test or sim build fails loudly on a take
-// that breaks this, and on a lock taken twice (protocol/lockcheck). Production
-// builds read none of it.
+// Package lockorder is the Edge's lock order, written once. Every Edge lock is
+// declared lockcheck.Mutex[R] or lockcheck.RWMutex[R] with one of these as R. A
+// goroutine may take a lock only while every lock it already holds has a lower
+// rank; a test or sim build fails on a take that breaks this, and on a lock
+// taken twice (protocol/lockcheck). Production builds read none of it.
 //
 // The outer locks, in order (each may be held while taking any below it):
 //
@@ -17,22 +15,19 @@
 //	UOPFlush, UOPBin, UOPBucket   the unit accumulator  uop/accumulator.go
 //	PLCManager, ManagedPLC        the PLCs              plc/manager.go
 //	TickShipper, MessagingClient  the wire              messaging/
-//
-// Cutover is outer to Node and Prime: the door's delivered-order pre-pass
-// confirms orders on its own goroutine, and the completion cascade a confirm
-// runs takes a cell's lock (returnUnwantedLanding).
-//
-// Node and Prime are keyed: a release act takes its nodes sorted by id, and the
-// keep-staged changeover its cells sorted by name, so instances of each are held
-// together (Nests). Everything from rank 100 down is a leaf. SQLite sits below
-// all of them: a transaction body takes no Go lock (LOCKS.md §5).
-//
-// The statement counters (QueryCount, and the sim's SimStatements) run inside
-// the database driver, so they are taken under whatever lock is held across a
-// query: they rank below every other app lock. The locks protocol packages
-// declare rank below every app lock (protocol/lockcheck/ranks.go).
+//	NodeLocks      the release act's node-lock map      engine/release_act.go
 package lockorder
 
+// The ranks. Cutover is outer to Node and Prime: the door's delivered-order
+// pre-pass confirms orders on its own goroutine, and the completion cascade a
+// confirm runs takes a cell's lock (returnUnwantedLanding). Node and Prime are
+// keyed: a release act takes its nodes sorted by id and a keep-staged
+// changeover its cells sorted by name, so instances of each are held together
+// (Nests). Every lock ranked 100 or more should be a leaf, and a transaction
+// body should take no Go lock. The statement counters (QueryCount, the sim's
+// SimStatements) run inside the database driver, under whatever lock is held
+// across a query, so they rank above every other app lock; the protocol
+// packages' locks rank above those (protocol/lockcheck/ranks.go).
 type (
 	ConfigSave      struct{}
 	Cutover         struct{}
@@ -114,16 +109,16 @@ func (SimOperator) Rank() int   { return 180 }
 func (SimStatements) Rank() int { return 991 }
 func (SimPLC) Rank() int        { return 184 }
 
-// KeeperMarks is the lock of the keep-staged keeper's marks (keeperQueue), held
-// only to add, take or drop marks. markKeeper takes it inside a trigger's own
-// section, and the keeper's worker and a changeover's let-go under a cell's
-// lock, so it should rank above every lock such a caller holds.
+// Rank places the keep-staged keeper's marks lock (keeperQueue), held to add,
+// take or drop marks. markKeeper takes it inside a trigger's own section, and
+// the keeper's worker and a changeover's let-go under a cell's lock, so it
+// should rank above every lock such a caller holds.
 func (KeeperMarks) Rank() int { return 186 }
 
-// EngineLoops is the lock of the engine's goroutine group (protocol/gogroup),
-// held only across an Add and a go statement. It should rank above every lock
-// a caller of spawn holds: the sim's are the highest such; QueryCount and
-// SimStatements are taken only inside the database driver.
+// Rank places the engine's goroutine group lock (protocol/gogroup), held
+// across an Add and, in Spawn, the go statement. It should rank above every
+// lock a caller of spawn holds: the sim's are the highest such; QueryCount and
+// SimStatements are taken inside the database driver.
 func (EngineLoops) Rank() int { return 190 }
 
 func (Node) Nests() bool  { return true }
