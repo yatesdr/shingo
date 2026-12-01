@@ -93,3 +93,4 @@ shared/scripts/release
 shared/scripts/docgen
 shared/scripts/anonymiseplantpull
 shingo-edge/internal/askbridge
+shingo-edge/engine/releasefake
