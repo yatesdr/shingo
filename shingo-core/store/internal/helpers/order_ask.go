@@ -27,16 +27,17 @@ func aliasDot(alias string) string {
 	return alias + "."
 }
 
-// AcquiringSQL: Core may ask the fleet for the order now. Born and not yet
-// tried, or tried and waiting, and not being asked for already. The fulfillment
-// scanner's population and every sweep of orders that may still be tried.
+// AcquiringSQL is true when Core may ask the fleet for the order now: born and
+// not yet tried, or tried and waiting, and not being asked for already. It is
+// the fulfillment scanner's population and every sweep of orders that may
+// still be tried.
 func AcquiringSQL(alias string) string {
 	q := aliasDot(alias)
 	return fmt.Sprintf("(%sstatus IN (%s) AND %s%s = '')", q, protocol.AcquiringStatusSQLList(), q, AskedCol)
 }
 
-// PreDispatchSQL: the order rests before the fleet, holding nothing hard for a
-// job. pending or queued, with no ask open.
+// PreDispatchSQL is true when the order rests before the fleet, holding nothing
+// hard for a job: pending or queued, with no ask open.
 func PreDispatchSQL(alias string) string {
 	q := aliasDot(alias)
 	return fmt.Sprintf("(%sstatus IN (%s) AND %s%s = '')", q, protocol.PreDispatchStatusSQLList(), q, AskedCol)

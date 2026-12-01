@@ -64,7 +64,7 @@ func ComingForBinSQL(holder, bin, slot string) string {
 // ComingForBinCommittedSQL is ComingForBinSQL as a committed robot reads it:
 // only parties already moving. The hard claim counts, and the aim counts only
 // for a holder the fleet has; a pending row and an unsent order's aim are plans,
-// and a plan never blocks a committed robot (nodes.findStoreSlot says when a
+// and a plan never blocks a committed robot (nodes.storeBurialSQL says when a
 // requester is one).
 func ComingForBinCommittedSQL(holder, bin, slot string) string {
 	return fmt.Sprintf(`(%[1]s.id = %[2]s.claimed_by
