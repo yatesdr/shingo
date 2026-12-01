@@ -83,3 +83,4 @@ shared/scripts/testledger
 shared/scripts/docstamp
 shared/scripts/buildconstraints
 shared/scripts/discardcount
+shared/scripts/anonymiserobotsstatus
