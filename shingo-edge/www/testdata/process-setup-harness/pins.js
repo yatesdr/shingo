@@ -1,32 +1,13 @@
-// pins.js — the Processes page's process-setup characterisation (U0-page),
-// and the P0 pins beside it (p0-page.js: the acts U0 left out, every write's
-// refusals, the sheet stack), which run on this file's drivers and plant.
-//
-// Run by www/processes_desktop_setup_pins_test.go, which compares what this
-// prints against www/testdata/process-setup-page/*. It prints ONE JSON object,
-// golden file name -> text, and nothing else on stdout: every golden, or with
-// `--group <name>` one group's (see groups() below; `--groups` lists them).
-// `node pins.js --sites` prints instead the table of every fetch( site in the
-// page and the goldens that reach it (no golden: its line numbers move with
-// every edit).
-//
-// WHAT THIS PINS IS WHAT THE PAGE DOES ON TOP OF THE MODEL: which options a
-// picker offers, what the positions table says in each cell, which settings
-// Set for this style offers and counts, and the requests each setup act sends,
-// in order. The model's own grid (rowColumns, advancedShows, advancedSet) and
-// desktop-bodies.js's builders are pinned on their own; this is the page's
-// use of them, so a rework that changes either the page or the model shows up
-// here as the cell that moved.
-//
-// One synthetic plant (fixture.json): Press A, every swap mode the composer
-// offers on both roles, a routing set with source, staging and destination
-// rows and a node group. Its answers are fixed: the server here never changes
-// what it says because of a write, so a sequence is "what the page sends
-// given these answers", which is what a characterisation can promise.
-//
-// No mode is spelled in this file: the modes come from the fixture and the
-// model's own MODES (modeLabels), so the swap-mode-literal rule has nothing
-// to find and a new mode reaches these pins through the fixture alone.
+// pins.js prints, as one JSON object of golden name -> text, the goldens
+// TestProcessSetupPagePins compares with testdata/process-setup-page/: all of
+// them, or one group's with `--group <name>` (groups(); `--groups` lists
+// them). They hold what the Processes page does on top of the model: picker
+// options, positions-table cells, the settings a position offers and counts,
+// and each setup act's requests in order. The plant is fixture.json (Press A,
+// every swap mode on both roles, a routing set, a node group), whose answers
+// never change after a write; no swap mode is spelled here, so a new mode
+// arrives through the fixture and modeLabels. `--sites` prints instead which
+// page fetch( site each golden reaches (no golden: the page's lines move).
 
 'use strict';
 
@@ -35,19 +16,14 @@ const path = require('path');
 const H = require('./page-harness.js');
 
 const FX = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixture.json'), 'utf8'));
-// THE STEADY STATE IS THE BUILDERS', NOT THIS FILE'S. steady.json is written by
-// engine's TestSteady_PageHarnessFixture from the fixture's own claims, through
-// the preview's draft path and the request-time builders; a preview asked with
-// ?steps=1 gets, for each cell that matches one of its entries field for
-// field (and on its Next carrier), that entry's legs, and nothing for any other
-// cell. No step is written here.
-//
-// THE FINDINGS ARE THE VALIDATOR'S TOO. An entry drafted as a swap not complete
-// carries what the preview's validator says of it (validateFlowInputs), and a
-// preview whose cells match it answers those findings, with or without
-// ?steps=1, as the server's does; so the page's incomplete-swap line shows the
-// server's sentence, not its fallback. Every other preview answers none: the
-// stored claims' own findings are not written (see steadyPageEntry.Findings).
+// STEADY IS THE BUILDERS', NOT THIS FILE'S: the engine's
+// TestSteady_PageHarnessFixture writes steady.json from the fixture's claims
+// through the preview's draft path. A preview with ?steps=1 answers, for each
+// cell matching an entry field for field (Next carrier too), that entry's
+// legs, and nothing for any other. An entry drafted as a swap not complete
+// carries the validator's findings (validateFlowInputs), which a preview whose
+// cells match it answers with or without ?steps=1, so the page shows the
+// server's sentence; every other preview answers none (steadyPageEntry).
 const STEADY = JSON.parse(fs.readFileSync(path.join(__dirname, 'steady.json'), 'utf8'));
 const STEADY_KEYS = ['core_node_name', 'role', 'swap_mode', 'payload_code', 'paired_core_node',
     'inbound_source', 'inbound_staging', 'outbound_staging', 'outbound_destination'];
@@ -63,13 +39,12 @@ function steadyFor(body) {
 function findingsFor(body) {
     return [].concat(...steadyEntries(body).map(e => e.findings || []));
 }
-// A RUNNING PRESS'S SCREENS HAVE BEEN OPENED. Setup is finished once the line
-// can run and its screen has been opened, the screen's last_seen_at (owner
-// ruling 2026-11-15); until then a process opens on Setup. Press A runs Style
-// A, so its screens (and Press B's) are seen here, 30 s before the harness's
-// fixed clock (page-harness.js: 2026-11-11 14:05:30, local). fixture.json
-// carries no last_seen_at; the Setup pins (cold-start.js) take it away where
-// they mean a screen never opened.
+// A RUNNING PRESS'S SCREENS HAVE BEEN OPENED: until a line that can run has a
+// screen seen (last_seen_at), the process opens on Setup (setupFacts). Press A
+// runs Style A, so its screens (and Press B's) are seen 30 s before the
+// harness's fixed clock (FIXED in page-harness.js); fixture.json carries no
+// last_seen_at, and the Setup pins (cold-start.js) take it away where they
+// mean a screen never opened.
 for (const st of FX.page.stations) if (!st.last_seen_at) st.last_seen_at = '2026-11-11T14:05:00';
 // Golden file name -> text. A golden has ONE WRITER: a second write throws,
 // because a group (see groups()) prints the goldens it wrote, and a golden two
@@ -85,14 +60,14 @@ const out = new Proxy({}, {
 // ── the fixture's server ─────────────────────────────────────────────────────
 const EMPTY_COMPOSER = { styles: null, routing: [], cell: { positions: [], groups: {} } };
 // extra(method, url, body), when given, is asked first: an act the base plant
-// cannot reach (a health strip, a station counter, a loader gap) answers the
-// routes it needs there, and every other route answers as it always has.
+// cannot reach (a station counter, a loader gap) answers the routes it needs
+// there, and every other route answers as below.
 function server(extra) {
     let previews = 0;
     const id = (u, re) => { const m = re.exec(u); return m ? m[1] : null; };
     // A preview of the RUNNING style is validated and fingerprinted and never
-    // planned, so it answers no order_count (owner ruling R3; applyPreview
-    // reads the absence); any other style's plans to four orders.
+    // planned, so it answers no order_count (applyPreview reads the
+    // absence); any other style's plans to four orders.
     const preview = (body, url) => {
         const running = (FX.page.processes.find(p => p.id === 1) || {}).active_style_id === (body && body.to_style_id);
         const out = { fingerprint: 'fp-' + (++previews), findings: findingsFor(body) };
@@ -130,7 +105,7 @@ function server(extra) {
                     .map(r => r.core_node_name + ' is still named by Style A.'),
             })],
             ['PATCH', /^\/api\/processes\/\d+\/routing-nodes\/\d+$/, () => ({ status: 'ok' })],
-            // A removal answers what it orphans, by name (owner ruling 2026-10-30).
+            // A removal answers what it orphans, by name.
             ['DELETE', /^\/api\/processes\/\d+\/routing-nodes\/\d+$/, () => ({
                 warning: ((FX.server.routingNodes.find(r => String(r.id) === id(u, /routing-nodes\/(\d+)$/)) || {}).core_node_name || '?') +
                     ' is still named by Style A.',
@@ -163,9 +138,10 @@ function server(extra) {
 }
 
 
-// o.page / o.search / o.extra replace the fixture's page data, the query and
-// add routes; o.storage is this browser's localStorage at boot; o.answer(method, url, body), when given, may answer any call
-// first (the refusal pins' one refused write).
+// openPage boots the page on the fixture. o.page and o.search replace its page
+// data and query, o.extra adds routes (server), o.storage is localStorage at
+// boot, and o.answer(method, url, body) may answer any call first (a refusal
+// pin's one refused write).
 function openPage(o) {
     o = o || {};
     const base = server(o.extra);
@@ -197,8 +173,8 @@ function pickRow(page, popID, attr, value) {
     page.fire(row, 'click');
 }
 
-// pickRow on the shared picker (slice 5: every chooser on the page is it): the
-// row whose data-value is `value`, in the last picker the popover holds.
+// pickerRow is pickRow on the shared picker: the row whose data-value is
+// `value`, in the last picker the popover holds.
 function pickerRow(page, popID, value) {
     const pop = page.byId(popID);
     const pickers = pop ? pop.querySelectorAll('.picker') : [];
@@ -208,7 +184,7 @@ function pickerRow(page, popID, value) {
     row.click();
 }
 
-// New style's "Start from a recipe" is the shared picker (slice 5).
+// New style's "Start from a recipe" is the shared picker.
 function pickRecipe(page, id) {
     page.click('scrim', { act: 'newstyle-recipe' }, { inside: ['.pd-modal'] });
     pickerRow(page, 'pd-advpop', id);
@@ -221,7 +197,7 @@ function pickRecipe(page, id) {
 // route point (via:0 on an empty route) — asked of optionsFor for every row.
 // A col kind the row draws no chip for answers []; it is listed so a chip
 // that appears or goes is a line that changes. `part` is not optionsFor's: it
-// opens the part popover (see the report).
+// opens the part popover.
 const COL_KINDS = ['col:partner:paired', 'col:staging:staging', 'col:staging:parkOld'];
 function pickerKinds(S, n) {
     const route = S.model.cells[n].keyRoute || [];
@@ -307,21 +283,13 @@ async function pinTable() {
 
 // ── 3 · the settings a position or a group may set ───────────────────────────
 //
-// advShows(key) for every field the old Advanced sheet drew, per (mode, role),
-// in two scopes — one position (Set for this style) and a recipe group of that
-// position (its card's list, over a one-group draft) — each with strict_pack
-// off and on, which is the one key whose answer depends on another's value.
-//
-// THE GROUP SCOPE'S DRAFT IS SYNTHETIC: one group whose ★ cell is the row, laid
-// over the style's own model. A real recipe draft has groups only on its
-// recipe's slots, so it could not put every (mode, role) under the group
-// sheet; advShows reads only the group index, the ★ node and the model, which
-// this is.
-// THE KEYS ARE EVERY FIELD THE OLD ADVANCED SHEET DREW, in its order, so this
-// golden reads across the change: the sheet went in slice 3 and Set for this
-// style (and a group's list) offers by the same advShows. The carry-over and
-// the tolerance are second values now (of Tool change, of strict pack), and
-// board order is offered nowhere a stored claim can reach.
+// advShows(key) for every key of ADV_FIELDS, per (mode, role), in two scopes,
+// one position (Set for this style) and a recipe group of it (its card's
+// list), each with strict_pack off and on, the one key whose answer depends on
+// another's value. THE GROUP SCOPE'S DRAFT IS SYNTHETIC, one group whose ★
+// cell is the row laid over the style's model: a real recipe draft has groups
+// only on its recipe's slots, and advShows reads only the group index, the ★
+// node and the model.
 const ADV_FIELDS = ['allowed_payload_codes', 'reorder_point', 'auto_reorder', 'lineside_soft_threshold',
     'auto_push', 'keep_staged_node', 'evac_nodes', 'changeover_carryover_disposition',
     'strict_pack', 'pack_tolerance_pct', 'hold_limit', 'partial_dest', 'refill_by', 'curtain_required', 'auto_confirm', 'sequence'];
@@ -356,7 +324,7 @@ async function pinAdvanced() {
     }
     out['advanced-shows.txt'] = shows.join('\n') + '\n';
 
-    // THE ROW'S ADVANCED (round 5): every row's control, "Advanced" or
+    // THE ROW'S ADVANCED: every row's control, "Advanced" or
     // "Advanced · N set" (setCount), for the all-default style (A) and the
     // all-set style (B); for a row of B, what its sheet lists, each setting by
     // its name with its value control as text.
@@ -390,24 +358,19 @@ async function pinAdvanced() {
 
 // ── 4 · request sequences ────────────────────────────────────────────────────
 //
-// Each act is driven the way an engineer drives it: a click dispatched to the
-// page's own handler (#pd-root's onClick, #pd-scrim's onScrimClick), a row of a
-// popover the page drew clicked through the listener it bound, a field typed
-// where the page reads it (a sheet's [data-f], Settings' [data-st] and curtain
-// inputs through their own input listeners). A golden lists every request the
-// act made — method, url, and the parsed body indented under it — then
-// whether the sheet is still open and its status line.
-//
-// ONE BODY, ONE GOLDEN. Most acts end by re-reading the process, which
-// previews the running style again with exactly the body the boot preview
-// sent. That body is written out once, in requests-open-process.txt, and
-// named everywhere else, so a change to it is one diff in one file and not
-// the same diff in nine.
+// Each act is driven as an engineer drives it: a click dispatched to the
+// page's own handler, a popover row clicked through the listener the page
+// bound, a field typed where the page reads it. A golden lists every request
+// the act made (method, url, the parsed body indented under it), then whether
+// the sheet is still open and its status line. ONE BODY, ONE GOLDEN: most acts
+// end by re-reading the process, which previews the running style with the
+// boot preview's body, so that body is written once, in
+// requests-open-process.txt, and named everywhere else.
 let bootPreview = null;
 // WHICH fetch( SITE EACH GOLDEN REACHES: every call a golden lists, with the
 // page line it was sent from and the golden it is in. Not a golden itself (a
 // line number moves with every edit to the page); `node pins.js --sites`
-// prints it as the table the P0 report carries.
+// prints it as a table (P0.sitesTable).
 const SEEN = [];
 let CURRENT = '';
 function seen(c) { SEEN.push({ site: c.site, stack: c.stack, golden: CURRENT, method: c.method, url: c.url }); }
@@ -526,8 +489,8 @@ function typeSetting(page, sel, match, value) {
 // act's own requests are counted (setup) and the act itself (drive), against a
 // page opened on `hash`. The request goldens run a driver once against the
 // fixture's answers; the refusal goldens (p0-page.js) run the same driver
-// again with one of its writes refused, so a refusal pin always drives
-// exactly the act its request pin does.
+// again with one of its writes refused, so a refusal pin drives exactly the
+// act its request pin does.
 
 // A pick is a click on the chip and a click on the option's row. The chip is
 // clicked as a chip: a dim placeholder first redraws itself into one
@@ -566,7 +529,7 @@ function freeMode(page) {
 }
 
 // PRESS A WITH NO SCREEN: its two screens gone and every position of it on
-// none, the line "+ Add a screen" is drawn on (ruling 2026-11-15, item 4).
+// none, the line "+ Add a screen" is drawn on.
 function noScreenPage() {
     const page = JSON.parse(JSON.stringify(FX.page));
     page.stations = page.stations.filter(st => st.process_id !== 1);
@@ -608,9 +571,9 @@ const DRIVE = {
         page.type('catid', 'CAT-M');
         await sheetOK(page);
     } },
-    // ONE SHEET MAKES A LINE (ruling 2026-11-15): a name, the screen left
-    // blank (named after the process), a group, two positions, an inbound and
-    // an outbound on the set pick, and a part. Create is its five writes.
+    // ONE SHEET MAKES A LINE: a name, the screen left blank (named after the
+    // process), a group, two positions, an inbound and an outbound on the set
+    // pick, and a part. Create is its five writes.
     addProcess: { drive: async page => {
         page.click('root', { act: 'add-process' });
         await page.settle();
@@ -630,8 +593,8 @@ const DRIVE = {
         const st = (key, value) => typeSetting(page, '[data-st]', el => el.dataset.st === key && el.tagName === 'INPUT', value);
         st('name', 'Press A2');
         st('description', 'renamed');
-        // The counter's PLC is a pick from WarLink's PLCs (F12), on the
-        // shared picker (slice 5).
+        // The counter's PLC is a pick from WarLink's PLCs, on the shared
+        // picker.
         page.click('root', { act: 'st-plc' });
         pickerRow(page, 'pd-stpop', 'PLC_B');
         st('counter_tag_name', 'CountB');
@@ -669,9 +632,9 @@ const DRIVE = {
         page.type('note', 'front HMI, moved');
         await sheetOK(page);
     } },
-    // "+ Add a screen" is a line with no screen's (ruling 2026-11-15, item 4):
-    // Press A with its two screens gone, its positions on none. The sheet
-    // takes the positions in the Positions box.
+    // "+ Add a screen" is a line with no screen's: Press A with its two
+    // screens gone, its positions on none. The sheet takes the positions in
+    // the Positions box.
     screenAdd: { hash: '#tab=settings', page: () => noScreenPage(), extra: noScreenRoutes, drive: async page => {
         page.click('root', { act: 'screen-add' });
         await page.settle();
@@ -935,20 +898,17 @@ const P0 = require('./p0-page.js');
 
 // ── the groups ───────────────────────────────────────────────────────────────
 //
-// A RUN IS GROUPS, each the goldens one pin writes, in this order. No group
-// reads what another wrote but two things, each handed over by name:
-//   - the boot preview (actOpenProcess), whose body every request and refusal
-//     golden names instead of repeating: a group run alone runs
-//     actOpenProcess first, and prints only the goldens it wrote itself;
-//   - the refusal goldens, which page-bugs.txt's F22 block reads (`reads`, a
-//     pattern over golden names): run whole, it reads this run's; run alone,
-//     the ones given it on stdin, as one JSON object of name -> text.
-// `node pins.js --groups` prints the groups, [{name, reads?}], and
-// `node pins.js --group <name>` runs one: processes_desktop_setup_pins_test.go
-// runs every group in a node process of its own, at once, and hands each
-// reader what the other groups printed. With neither flag every group runs
-// here, in this order (and `--sites` needs that: its table is over every
-// golden).
+// A RUN IS GROUPS, each the goldens one pin writes, in this order. A group
+// reads what another wrote in two places only:
+//   - the boot preview (actOpenProcess), whose body the request and refusal
+//     goldens name, so a group run alone runs actOpenProcess first and prints
+//     only the goldens it wrote;
+//   - the refusal goldens page-bugs.txt reads (`reads`, a pattern over golden
+//     names): this run's when it is whole, else those on stdin, one JSON object.
+// `--groups` prints [{name, reads?}]; TestProcessSetupPagePins runs each group
+// in a node process of its own (`--group <name>`) and hands each reader what
+// the others printed. With neither flag every group runs here, as `--sites`
+// needs.
 let stdinGoldens = null;
 // goldensRead is the goldens a reading group may read: this run's when the run
 // is whole, else those on stdin, read once.

@@ -1,35 +1,17 @@
-// p0-page.js — the Processes page's P0 pins, beside U0-page's (pins.js runs
-// both and prints one JSON object; processes_desktop_setup_pins_test.go
-// compares it against testdata/process-setup-page/*).
-//
-// EACH FAMILY IS WHAT THE PAGE DOES TODAY, bugs included (a bug is named in a
-// comment where the pin meets it, and stays pinned as is):
-//
-//   requests-*.txt (new ones): the acts U0 left out — the health strip's
-//     verbs, the style row menu, station counters, Add/Remove positions, the
-//     loader-board bind, catalog sync, Delete process, Add group, the PLC
-//     suggestions, the Recipes tab's rename/archive/apply, and the reads the
-//     tab clicks and the rail's re-read send. Same format as U0's.
-//
-//   refusals-*.txt: every write of every act pinned (U0's and these), run
-//     again with that one write answered the way the Edge refuses: the
-//     handler's own 4xx shape (writeError's {"error"}, and flow's 409/422
-//     shapes where the handler has them, handlers_flow.go), a 500 with no
-//     body (chi's Recoverer on a panic, NewRouter in router.go), no answer at all
-//     (fetch rejects, a dead Edge), and — for the admin routes only — the
-//     login page an expired session's 303 lands on (adminMiddleware,
-//     router.go). Each says what followed, what text appeared and where,
-//     whether the sheet is open and its OK pressable, and whether the page
-//     let a rejection go unhandled.
-//
-//   sheet-stack.txt: the page's sheet stack — openSheet, runSheet's one run
-//     per press, what closeSheet clears, the Escape rule innermost first, the
-//     discard question, Set for this style's list — and the facts about scroll lock
-//     and focus.
-//
-// THE PLANT IS U0's (fixture.json); the routes an act needs that the base
-// plant does not answer (a health strip, a station counter) are added per act
-// here, synthetic like the rest.
+// p0-page.js holds the Processes page's pins beside pins.js's, run as its
+// groups (groups()) on its drivers and plant, fixture.json; the routes an act
+// needs that the plant does not answer are added per act here:
+//   requests-*.txt: the acts pins.js does not drive (Settings' health verbs,
+//     the style row menu, station counters, positions, the loader-board
+//     bind, catalog sync, Delete process, Add group, the PLC suggestions, the
+//     Recipes tab's rename, archive and apply, and the reads tab clicks and
+//     the rail's re-read send), in pins.js's format;
+//   refusals-*.txt: every write of every act run again with that one write
+//     refused each way the Edge refuses (answersFor): what followed, what text
+//     appeared and where, the sheet and its OK, and any unhandled rejection;
+//   sheet-stack.txt: the sheet stack on shared/layer.js;
+//   door-bugs.txt: what must hold when a write meets no answer, a bodiless
+//     500 or a lapsed session.
 
 'use strict';
 
@@ -42,16 +24,12 @@ const PAGE = path.join(__dirname, '..', '..', 'static', 'js', 'pages', 'processe
 
 // ── unhandled rejections, per run ────────────────────────────────────────────
 //
-// A page act whose fetch rejects with no catch is an unhandled rejection: in a
-// browser it reaches the page's own window listener (processes-desktop.js's
-// unhandledrejection listener, which writes body[data-pd-error]) and the
-// console, and the engineer sees nothing. Here it reaches node's, which hands
-// it to the page that is running and records it for the run's outcome.
-//
-// THE WORDS ARE THE PIN'S, NOT V8's: a SyntaxError's message (JSON.parse of
-// the login page) is the engine's sentence and moves with node's version, so
-// a rejection is its name, and its message only when this harness wrote it
-// (fetch's "Failed to fetch").
+// A page act whose fetch rejects with no catch is an unhandled rejection: a
+// browser hands it to the page's unhandledrejection listener (which writes
+// body[data-pd-error]) and the console, and the engineer sees nothing. Here
+// node's handler hands it to the running page and records it. A rejection is
+// written as its name, and its message only when this harness wrote it
+// ("Failed to fetch"): V8's own sentences move with node's version.
 const reasonOf = r => (!r || !r.name ? String(r)
     : r.name === 'SyntaxError' ? 'SyntaxError (JSON.parse of a body that is not JSON)' : r.name + ': ' + r.message);
 let running = null;
@@ -161,15 +139,13 @@ function noticeLines(list) {
 
 // ── refusal answers ──────────────────────────────────────────────────────
 //
-// The answers a write is refused with. The 4xx shapes are the handler's own:
-// writeError's {"error": msg} (handlers_api.go) for every write on this
-// page, plus, for the flow routes, the shapes handlers_flow.go writes beside
-// it — 409 from writeFlowRefusal (with stale:true for a stale
-// fingerprint), 422 with the validation findings (apiSaveFlow, apiMintFlow), 422
-// from writeMintRefusal, and the preview's 400 that carries the
-// findings and fingerprint (apiPreviewFlow). writeAdvisoryRefusal (notice:true)
-// and writeErrorWithExit (exit) are station-action shapes
-// (handlers_operator_actions.go) that no route this page writes answers.
+// The answers a write is refused with. The 4xx shapes are the handlers' own:
+// writeError's {"error": msg} for every write on this page, plus, for the
+// flow routes, writeFlowRefusal's 409 (stale:true for a stale fingerprint),
+// the 422 with validation findings (apiSaveFlow, apiMintFlow),
+// writeMintRefusal's 422, and apiPreviewFlow's 400 carrying findings and
+// fingerprint. writeAdvisoryRefusal and writeErrorWithExit answer no route
+// this page writes.
 const FINDING = { core_node_name: 'POS_A1', side: 'to', field: 'inbound_source', severity: 'error', message: 'POS_A1 needs a source' };
 // THE PUBLIC ROUTES this page calls: NewRouter's /api routes before its admin
 // group (router.go) sit outside it, so no session answers them. Every other
@@ -328,8 +304,8 @@ const route = (table) => (method, url) => {
 const OK = () => ({ status: 'ok' });
 
 // The health items: Press A with one item of each kind that carries a verb
-// (catid-health.js actionsHTML), drawn on its Settings tab (S4: the list shows
-// one count per row; the items and their verbs are inside the process).
+// (catid-health.js actionsHTML), drawn on its Settings tab; the list shows one
+// count per row.
 const CATID_ITEMS = [
     { kind: 'wrong_part', severity: 'red', headline: 'The PLC is on CAT-B', detail: 'no changeover is open',
         action: { kind: 'start_changeover', to_style_id: 2, to_style_name: 'Style B' } },
@@ -399,8 +375,7 @@ const ON_SETTINGS = { hash: '#tab=settings', extra: CATID_ROUTES };
 const D = {
     chStart: Object.assign({ drive: strip('ch-start') }, ON_SETTINGS),
     chPin: Object.assign({ drive: async page => { await strip('ch-pin')(page); await pressOK(page); } }, ON_SETTINGS),
-    // "Pin to a style…" is the shared picker (slice 5); the first style, as
-    // the select it replaced opened on.
+    // "Pin to a style…" is the shared picker; the first style is picked.
     chPinPick: Object.assign({ drive: async page => {
         await strip('ch-pin-pick')(page);
         T.pickerRow(page, 'pd-stpop', '1');
@@ -458,8 +433,8 @@ const countedAt = (node, value) => async page => {
     if (value === undefined) return;
     await pickCounter(page, node, value);
 };
-// A Counted at row's counter is the shared picker (slice 5): its button, then
-// the counter's row.
+// A Counted at row's counter is the shared picker: its button, then the
+// counter's row.
 async function pickCounter(page, node, value) {
     const btn = page.root.querySelectorAll('[data-act="ca-pick"]').find(el => el.dataset.node === String(node));
     if (!btn) throw new Error('Settings draws no Counted at for ' + node);
@@ -495,14 +470,14 @@ Object.assign(D, {
         await saveSettings(page);
     } },
     // Two positions in one + Add, one row each at Station 1: one save, one
-    // write, one reload (owner ruling 2026-11-14, REPORT-slice1).
+    // write, one reload.
     scCountedAtTwo: { hash: '#tab=settings', extra: COUNTER_ROUTES, drive: async page => {
         await countedAdd([201, 202])(page);
         await saveSettings(page);
     } },
     // Two positions in one + Add on a process with two counters: each row
-    // waits for its counter, and the first chosen is both rows' (owner ruling
-    // 2026-11-14: one pick, one counter). One save, one write.
+    // waits for its counter, and the first chosen is both rows' (one pick,
+    // one counter). One save, one write.
     scCountedAtTwoOfTwo: { hash: '#tab=settings', extra: TWO_COUNTER_ROUTES, drive: async page => {
         await countedAdd([201, 202])(page);
         await pickCounter(page, 201, '52');
@@ -514,8 +489,7 @@ Object.assign(D, {
     } },
 });
 // PRESS A WITH ONE SCREEN: Unloader A gone, ULD_1 on no screen with the back
-// positions, so Settings offers "Put them on Screen A" (a line has one
-// screen, ruling 2026-11-15).
+// positions, so Settings offers "Put them on Screen A".
 const oneScreenPage = () => withPage(p => ({ stations: p.stations.filter(st => st.id !== 12),
     stationNodes: { 11: p.stationNodes['11'] } }));
 const ONE_SCREEN_ROUTES = route([
@@ -527,15 +501,13 @@ const ONE_SCREEN_ROUTES = route([
 ]);
 Object.assign(D, {
     // A position is ticked in the Positions box under Positions and routing
-    // (the set pick, ruling 2026-11-15), then Save: it goes on the line's
-    // first screen.
+    // (the set pick), then Save: it goes on the line's first screen.
     posAdd: { hash: '#tab=settings', drive: async page => {
         T.setPick(page, 'st', 'positions', 'NEW_1');
         await T.stSave(page);
     } },
     // And taken out there: what still names it is read first, and Save again
-    // takes it off (Settings' per-row Remove was a second door to the same
-    // write).
+    // takes it off.
     posUntick: { hash: '#tab=settings', drive: async page => {
         T.setPick(page, 'st', 'positions', 'POS_A11', 'drop');
         await T.stSave(page);
@@ -543,8 +515,8 @@ Object.assign(D, {
     } },
     // Settings opened and read, nothing pressed.
     scrLines: { hash: '#tab=settings', drive: async () => {} },
-    // A line with two screens offers the positions on no screen to each
-    // (round 4): Unloader A's, the lines it leaves, and then its Save.
+    // A line with two screens offers the positions on no screen to each:
+    // Unloader A's, the lines it leaves, and then its Save.
     posLooseOntoSecond: { hash: '#tab=settings', drive: async page => {
         page.click('root', drawn(page, 'pd-scrlines', 'loose-onto', { station: 12 }));
         await page.settle();
@@ -560,7 +532,7 @@ Object.assign(D, {
     // A move and a take-off in one Save, on a one-screen line: "Put them on
     // Screen A" moves the positions on no screen onto it, and POS_A11 comes
     // off. Only the take-off is asked about: a move keeps its curtain and
-    // counter (slice 5); the screen's write takes the moved ones.
+    // counter; the screen's write takes the moved ones.
     posMoveAndUntick: { hash: '#tab=settings', page: oneScreenPage, extra: ONE_SCREEN_ROUTES, drive: async page => {
         T.setPick(page, 'st', 'positions', 'POS_A11', 'drop');
         page.click('root', drawn(page, 'pd-scrlines', 'loose-onto'));
@@ -743,21 +715,11 @@ async function pinReads() {
 
 // ── the refusal goldens ──────────────────────────────────────────────────
 //
-// THE BUGS THESE GOLDENS FIRST PINNED, AS THEY WERE, ARE FIXED, each with its
-// own pin in door-bugs.txt (the S2 door bugs) or page-bugs.txt (the S4 page
-// bugs): a 500 with no body previewed as "Preview OK · null orders"; a
-// preview or a write with no answer was silent or an unhandled rejection
-// (FINDINGS F22); a lapsed session's write read as done, and Add process went
-// on to /api/processes/NaN/…; a refused routing-set write, Save settings or
-// catalog sync said nothing or lost the typed draft; Apply with no answer
-// wedged the modal on "Saving…"; a refusal midway through a chain was retried
-// from the top; "Creating…" stayed on a dead Edge; and Apply retried a plain
-// 409 as if it were stale. The goldens below record the fixed answers: no
-// unhandled rejection, and a press after a refusal resumes at the refused
-// write.
-//
-// THE REFUSAL GOLDENS, a group each (pins.js groups()), in the order a whole
-// run takes them: [golden, its specs], the specs built when the group runs.
+// THE REFUSAL GOLDENS record what the page does under each refusal; what it
+// must not do (a silent or unhandled no-answer, a lapsed session read as
+// done, a chain retried from the top) is door-bugs.txt's and page-bugs.txt's.
+// A group each (pins.js groups()), in the order a whole run takes them:
+// [golden, its specs], the specs built when the group runs.
 function refusalPins() {
     const U = T.DRIVE;
     return [
@@ -837,8 +799,8 @@ function refusalPins() {
 
 // ── the sheet stack ──────────────────────────────────────────────────────
 //
-// The overlay stack (shared/layer.js, which this page's own stack moved into):
-// what opening, running, closing and Escape do, one act per block. Every block
+// The overlay stack (shared/layer.js): what opening, running, closing and
+// Escape do, one act per block. Every block
 // starts on a fresh page. A sheet is the layer's shell (pageSheet) or
 // #pd-scrim (the apply modal, which draws its own markup); the
 // discard question is the layer's confirm, on the stack above the sheet.
@@ -924,7 +886,7 @@ async function pinSheetStack() {
         rows.push('after Cancel: ' + stackFacts(page), focusSince(page, f1));
         block('pageSheet: the style menu\'s Rename sheet, then Cancel', rows);
     }
-    {   // the backdrop (ruling 2): Escape for the innermost, opt-in, never a drag from the card
+    {   // the backdrop: Escape for the innermost, opt-in, never a drag from the card
         const rows = [];
         let page = await open({ extra: STYLE_ROUTES });
         await openRename(page);
@@ -1048,10 +1010,9 @@ async function pinSheetStack() {
         await esc(page, rows);
         block('Escape: a popover in a sheet (#pd-advpop), then the sheet (nothing typed)', rows);
     }
-    // SET FOR THIS STYLE IS NO SHEET (slice 3: it replaced the Advanced
-    // sheet). Its + Add a setting is a popover the first Escape closes, and a
-    // value typed into it is the style's draft, which Save style or Discard
-    // changes answers; Escape takes nothing away.
+    // A POSITION'S ADVANCED SHEET (adv-open) edits the style's draft, which
+    // Save style or Discard changes answers: the first Escape closes it and
+    // takes nothing away.
     {
         const page = await open();
         const rows = [];
@@ -1141,13 +1102,11 @@ async function pinSheetStack() {
 
 // ── the door bugs ────────────────────────────────────────────────────────
 //
-// THE S2 DOOR BUGS the refusal pins found (REPORT-v2-stop1-P0, the bug table:
-// "S2 HTTP door on the Processes page", "S2 door conversion", ruling 3), each
-// driven on a fresh page with the one answer that shows it, and what must hold
-// once it is fixed. A line is "ok   <what holds>" or "BUG  <what holds>:
-// <what happened>". The golden holds only ok lines, so each block was red
-// before its fix and goes red again if the bug comes back. The refusal
-// goldens say what the page does; these say what it must not do.
+// DOOR_BUGS: what must hold when a write meets no answer, a bodiless 500 or a
+// lapsed session, each block on a fresh page with the one answer that shows
+// it. A line is "ok   <what holds>" or "BUG  <what holds>: <what happened>";
+// the golden holds only ok lines, so a bug that comes back turns its block
+// red. The refusal goldens say what the page does; these, what it must not.
 const NO_ANSWER = { reject: 'Failed to fetch' };
 const LAPSED = { status: 200, raw: '<!doctype html><title>Log in</title>', redirected: true, sticky: true };
 const BODILESS_500 = { status: 500, raw: '' };
@@ -1264,9 +1223,9 @@ async function pinDoorBugs() {
 
 // ── the request site table (`node pins.js --sites`) ─────────────────────
 //
-// Every line of the page that calls the HTTP door (send, shared/http.js),
-// which replaced its 41 bare fetch( sites, then every line that calls
-// sheetSubmit, the page's one sheet write over the door.
+// Every line of the page that calls the HTTP door (send, over shared/http.js),
+// then every line that calls sheetSubmit, the page's one sheet write over the
+// door.
 function sitesTable(seen) {
     const src = fs.readFileSync(PAGE, 'utf8').split('\n');
     const rows = [];

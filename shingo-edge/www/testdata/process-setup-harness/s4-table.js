@@ -1,10 +1,9 @@
-// s4-table.js — the positions table's and its settings' bugs (S4 U3:
-// B4, B5, B6, B7, F15, F26), one block per bug, each on a fresh page of the
-// fixture's plant. A line is `ok <what must hold>` or `BUG <what must hold>:
-// <what happened>`; the golden holds what the page does, and a fixed bug's
-// block reads only ok lines.
-//
-// Run from pins.js with its drivers (T): openPage, pickRow.
+// s4-table.js writes table-bugs.txt for TestProcessSetupPagePins: the
+// positions table's and its settings' rules, one block each (BUGS), each on a
+// fresh page of the fixture's plant. A line is `ok <what must hold>` or
+// `BUG <what must hold>: <what happened>`; the golden holds what the page
+// does, so a block of ok lines is a rule that holds. Run from pins.js with its
+// drivers (T): openPage, pickChip, out.
 
 'use strict';
 
@@ -60,7 +59,7 @@ const BUGS = [
         },
     },
     {
-        // THE ROW'S ADVANCED (round 5): every row ends with one control,
+        // THE ROW'S ADVANCED: every row ends with one control,
         // "Advanced" with nothing set and "Advanced · N set" with N its
         // settings set (setCount), on the all-default and all-set styles.
         title: 'B6 · every row\'s Advanced control says how many of its settings are set',
@@ -94,9 +93,9 @@ const BUGS = [
                 const shows = k => page.pd('advShows')(k, ctx);
                 const curtain = !!((S.composer.cell.positions || []).find(p => p.core_node_name === n) || {}).curtain;
                 if (shows('sequence')) seq.push(n + ' (' + page.S.model.cells[n].mode + ')');
-                // SLICE 4: offered where a curtain is wired, and LISTED where
-                // the flag is set without one (a recipe group lays it on every
-                // claim it mints), so it can be seen and taken off.
+                // Curtain required is offered where a curtain is wired, and
+                // LISTED where the flag is set without one (a recipe group lays
+                // it on every claim it mints), so it can be seen and taken off.
                 const set = page.pd('advIsSet')('curtain_required', ctx);
                 if (shows('curtain_required') !== (curtain || set)) {
                     cur.push(n + (curtain ? ' has a curtain, hidden' : set ? ' is set with none, hidden' : ' has none, drawn'));
@@ -131,9 +130,8 @@ const BUGS = [
             const S = page.S;
             const before = Object.assign({}, S.model.cells.POS_A5);
             // POS_A3's mode: the one that keeps both stagings, the outbound
-            // one read by its carry-over Out and back alone (the owner's
-            // seventh answers, A2), and forbids a paired position (no mode is
-            // spelled here; the fixture says it).
+            // one read by its carry-over Out and back alone, and forbids a
+            // paired position (no mode is spelled here; the fixture says it).
             const to = S.model.cells.POS_A3.mode;
             let from = page.mark();
             T.pickChip(page, 'POS_A5', 'mode', to);
@@ -183,7 +181,7 @@ const BUGS = [
             };
             press('set');
             let a = M.advancedFor(page.S.model, 'POS_A11');
-            // ON AT ITS POINT (brief, 2026-11-14): an armed row reads "on at 15".
+            // ON AT ITS POINT: an armed row reads "on at 15".
             out.push(['Set 15 writes reorder_point 15 and auto_reorder on; the cell reads on at 15', a.reorder_point === 15 && a.auto_reorder &&
                 T2(cell('POS_A11')) === 'on at 15', 'point ' + a.reorder_point + ', auto ' + a.auto_reorder + ', cell ' + JSON.stringify(T2(cell('POS_A11')))]);
             press('off');
@@ -225,8 +223,8 @@ const BUGS = [
         },
     },
     {
-        // ONE "+ Add a position" (round 4, 2026-11-15): the dashed row closing
-        // the table; the head line's copy is gone.
+        // ONE "+ Add a position": the dashed row closing the table, and none
+        // on the head line.
         title: '+ Add a position is one control, the dashed row under the rows',
         run: async page => {
             const html = String(page.pd('positionsTable')());
@@ -238,9 +236,8 @@ const BUGS = [
         },
     },
     {
-        // A switch in a position's Advanced sheet (round 5) is the style's
-        // draft, which Save style or Discard changes answers, as the list's
-        // was; there is no Cancel to drop it.
+        // A switch in a position's Advanced sheet is the style's draft, which
+        // Save style or Discard changes answers; there is no Cancel to drop it.
         title: 'A position\'s Advanced sheet · a switch turned on is the style\'s draft, and off takes the draft back',
         run: async page => {
             const n = tableRows(page.S).find(x => page.pd('advShows')('strict_pack', page.pd('setCtx')({ node: x })));
@@ -263,8 +260,8 @@ const BUGS = [
         },
     },
     {
-        // A SEQUENTIAL A/B PAIR IS TWO ROWS THAT NAME EACH OTHER (round 11).
-        // The fixture pairs POS_A7 with POS_A8; POS_A5 is a 1-Robot Swap
+        // A SEQUENTIAL A/B PAIR IS TWO ROWS THAT NAME EACH OTHER. The fixture
+        // pairs POS_A7 with POS_A8; POS_A5 is a 1-Robot Swap
         // row with staging of its own. No mode is spelled: the rows say them.
         title: 'Partner picked again · the old Sequential partner is unpaired, the new one paired both ways; an Index Swap back pairs nothing back',
         run: async page => {
@@ -317,8 +314,8 @@ const BUGS = [
             await page.settle();
             const out = [['POS_A7 set to no partner: POS_A7 names ' + (names('POS_A7') || 'none') + ' · POS_A8 names ' + (names('POS_A8') || 'none'),
                 !names('POS_A7') && names('POS_A8') !== 'POS_A7', 'POS_A8 still names POS_A7']];
-            // ITS PARTNER CELL SAYS THE CHOICE (final brief 2b): a Sequential
-            // A/B row with none is one node, not a gap.
+            // ITS PARTNER CELL SAYS THE CHOICE: a Sequential A/B row with none
+            // is one node, not a gap.
             const cellText = String(page.pd('columnCell')('POS_A7', 'partner')).replace(/<[^>]*>/g, '');
             out.push(['POS_A7\'s partner cell reads ' + JSON.stringify(cellText),
                 cellText === page.pd('M')().NO_PARTNER, 'the cell does not name the choice']);
@@ -336,16 +333,15 @@ const BUGS = [
         },
     },
     {
-        // NO STAGING IS BLANK (brief J J1): a 2-Robot Swap's staging pick
-        // offers NO_STAGING first, storing blank, under the picker's note
-        // line saying what the pick does (pickNote); the row reads it, with
-        // the sentence in its title. The picture's card says the robot waits
-        // at the source and draws no Inbound staging card. Blank needs no
-        // follow: the card names a changed source, and a staging picked as a
-        // node stays a node. The fixture's POS_A3 and POS_A4 are 2-Robot
-        // Swaps from GRP_A (a group), POS_A3 staging at STG_1, POS_A4 at
-        // STG_2; SRC_1 and SRC_2 are one node each. A group source with No
-        // staging is the server's refusal on the bar (claim_leg_writers_test).
+        // NO STAGING IS BLANK: a 2-Robot Swap's staging pick offers
+        // NO_STAGING first, storing blank, under the picker's note line saying
+        // what the pick does (pickNote); the row reads it, the sentence in its
+        // title. The picture's card says the robot waits at the source and
+        // draws no Inbound staging card. Blank needs no follow: the card names
+        // a changed source, and a staging picked as a node stays a node. The
+        // fixture's POS_A3 and POS_A4 are 2-Robot Swaps from GRP_A (a group),
+        // POS_A3 staging at STG_1, POS_A4 at STG_2; SRC_1 and SRC_2 are one
+        // node each.
         title: 'No staging · a 2-Robot Swap may leave its staging blank and wait at its source',
         run: async page => {
             const apply = page.pd('apply'), optionsFor = page.pd('optionsFor'), M = page.pd('M')();
@@ -400,9 +396,9 @@ const BUGS = [
             await page.settle();
             out.push(['POS_A4\'s staging, picked as STG_2, stays when its source moves to SRC_1: ' + row('POS_A4'),
                 now('POS_A4') === 'STG_2', 'it moved']);
-            // From a group, No staging saves (brief M answer 1a): Core sends the
-            // wait to the member its pickup resolves, so the note line is No
-            // staging's own, with Core's node list read.
+            // From a group, No staging saves: Core sends the wait to the member
+            // its pickup resolves, so the note line is No staging's own, with
+            // Core's node list read.
             await page.pd('loadCoreNodes')();
             T.pickChip(page, 'POS_A3', 'source', 'GRP_A');
             await page.settle();
@@ -413,8 +409,8 @@ const BUGS = [
         },
     },
     {
-        // A 1-ROBOT SWAP'S NO STAGING IS BOTH BLANK (brief M answer 2): one
-        // robot takes the old bin out first, then brings the new one from the
+        // A 1-ROBOT SWAP'S NO STAGING IS BOTH BLANK: one robot takes the old
+        // bin out first, then brings the new one from the
         // source. Either staging pick offers NO_STAGING first, and it blanks
         // both; the row reads it with the direct trip in its title, the card
         // says the trip. A staging picked beside a blank is the save's refusal
@@ -472,7 +468,7 @@ const BUGS = [
             // A cell clicked as a dash is drawn as a chip until its popover
             // closes (openAs): at No staging it is one choice, its open chip
             // alone, with no "Outbound —" beside it to read as a gap. Set here
-            // as the click sets it; the shot after Save showed the gap.
+            // as the click sets it.
             page.S.openAs = 'POS_A5:col:staging:staging';
             out.push(['drawn open, the row reads ' + JSON.stringify(cellText('POS_A5')) + ', the open chip alone',
                 cellText('POS_A5') === word && /class="pd-sel"/.test(cellHTML('POS_A5')), cellHTML('POS_A5')]);
@@ -499,7 +495,7 @@ const BUGS = [
         },
     },
     {
-        // A SEQUENTIAL ROW MOVED KEEPS ITS PAIR (round 11): the Position pick
+        // A SEQUENTIAL ROW MOVED KEEPS ITS PAIR: the Position pick
         // moves POS_A7's settings to a free position, and its partner POS_A8
         // must name the new one, not the empty POS_A7 it left.
         title: 'Partner moved · a Sequential A/B row moved to another position is still named by its partner',

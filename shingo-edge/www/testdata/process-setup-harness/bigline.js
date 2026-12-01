@@ -1,22 +1,16 @@
-// bigline.js — the Processes page on a big line: 23 positions on two screens,
-// 108 plant nodes, 46 parts, 13 styles, 3 recipes in 12 versions, 2 light
-// curtains and 1 style setting. Press 6's shape at SPR, every name invented.
+// bigline.js prints the goldens TestBigLinePagePins compares with
+// testdata/process-bigline-page/: the Processes page, unmodified under
+// page-harness.js, on a big line (23 positions on two screens, 108 plant
+// nodes, 46 parts, 13 styles, 3 recipes in 12 versions, 2 light curtains, 1
+// style setting; every name invented). bigline-requests.txt is each view's
+// requests in order with each answer's size, so a view that asks once per
+// position shows it; bigline-settings.txt counts what Settings draws at this
+// size: the per-position rows, each exception list's words and rows, the part
+// chips and the save bar.
 //
-// WHY A SECOND PLANT. fixture.json is a 12-position line, and every pin there
-// was taken on it. The 23-row wall on Settings shipped because nothing was ever
-// looked at on a line the size of a real press. Each slice of the one-process-
-// page build is checked here before and after, and these goldens are where it
-// shows what moved.
-//
-// What it writes, one golden each (TestBigLinePagePins):
-//   - bigline-requests.txt: each view's requests in order, with the size of
-//     each answer, and a total. A view that asks once per position shows it.
-//   - bigline-settings.txt: what Settings draws at this size, counted: the
-//     old one-row-per-position wall (0 since the exception list), what each
-//     exception list says and how many rows it draws, the chips and the save
-//     bar.
-//
-// The page runs unmodified under page-harness.js, as for pins.js.
+// Scar: Settings shipped a 23-row wall, one row per position, because every
+// pin was taken on fixture.json's 12-position line and nothing was looked at
+// on a line the size of a real press. bigline-settings.txt counts those rows.
 'use strict';
 const H = require('./page-harness.js');
 const fs = require('fs');
@@ -41,9 +35,9 @@ const MAIN = ['BPN_008', 'BPN_005', 'BPN_006BCD', 'BPN_006EFG', 'BPN_006HIJ', 'B
 const UNL = ['BUN_002', 'BUN_005'];
 const CURTAINS = ['BPN_006PAL', 'BPN_009PAL'];
 
-// bigMap is a plant-sized map, as Core sends it: plant A's scene has 383
-// points and 635 lanes. Every node of the line is a point; the rest are lane
-// marks (BLM_###), and each lane joins neighbours on a grid, some curved.
+// bigMap is a plant-sized map as Core sends it, 383 points and 635 lanes.
+// Every node of the line is a point; the rest are lane marks (BLM_###), and
+// each lane joins neighbours on a grid, some curved.
 function bigMap(core) {
     const names = core.filter(c => c.node_type !== 'NGRP').map(c => c.name);
     for (let i = 1; names.length < 383; i++) names.push('BLM_' + String(i).padStart(3, '0'));
@@ -69,7 +63,7 @@ function bigLine(o) {
     const positions = MAIN.concat(UNL);
     // A RUNNING PRESS'S SCREENS HAVE BEEN OPENED (last_seen_at, 30 s before
     // page-harness.js's fixed clock): until a screen of a line that can run is
-    // seen, the process opens on Setup (owner ruling 2026-11-15).
+    // seen, the process opens on Setup (setupFacts).
     const seenAt = '2026-11-11T14:05:00';
     const stations = [
         { id: 61, process_id: 1, name: 'BIG-PRESS Operator Screen', code: 'big-press', note: '', area_label: '', sequence: 1, controller_node_id: '', enabled: true, last_seen_at: seenAt },
@@ -205,8 +199,8 @@ function serverFor(FX, log) {
     };
 }
 
-// A position's id in a URL reads as its role, so a per-position request shows
-// as one line with its count.
+// fmtView writes a position's id in a URL as {id}, so a per-position request
+// shows as one line with its count.
 function fmtView(title, log) {
     const lines = ['== ' + title];
     const grouped = [];
@@ -290,7 +284,7 @@ const excRows = (html, id) => count(excList(html, id), '<td class="exc-pos">');
         'Counted at says: ' + excSum(html, 'counted') + ' · rows: ' + excRows(html, 'counted'),
         'Counted at, with one station counter, says: ' + excSum(vc.page.root.innerHTML || '', 'counted'),
         'parts in the part set: ' + (S.partSet || FX.server.partSet).length,
-        // The part set's chips fold past PART_FOLD (slice 5): "+ N more · show all".
+        // The part set's chips fold past PART_FOLD: "+ N more · show all".
         'part set chips drawn: ' + partChips(v.page),
         'recipe versions listed: ' + (html.match(/<tr class="[^"]*" data-preset="/g) || []).length,
         'save bar: ' + (count(html, 'pd-savebar') ? 'yes' : 'no'),

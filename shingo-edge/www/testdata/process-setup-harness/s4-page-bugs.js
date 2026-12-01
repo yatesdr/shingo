@@ -1,12 +1,9 @@
-// s4-page-bugs.js — the Processes page's S4 bugs (page-bugs.txt): LEAD-NOTES
-// B1/B2, census #1-#4, the P0 flat bugs on this page, U5's F20/F21/F22 and
-// ruling 5's chain resume, each on a fresh page with the act that shows it.
-//
-// A BLOCK IS ITS BUG'S PIN. Each check prints "ok <what must hold>" or
-// "BUG <what must hold>: <what the page did>". The pins were written before
-// any fix, so the golden's first commit holds the bugs as BUG lines and each
-// fix turns its own lines to ok: the golden's history is the red, then the
-// green. A BUG line coming back is the bug coming back.
+// s4-page-bugs.js writes page-bugs.txt for TestProcessSetupPagePins: rules of
+// the Processes page that each broke once, one block per rule (BLOCKS), each
+// on a fresh page with the act that shows it. A check prints "ok <what must
+// hold>" or "BUG <what must hold>: <what the page did>", so a BUG line coming
+// back is its bug coming back. The last block (silentRefusals) reads the
+// refusal goldens pins.js hands over (goldensRead).
 
 'use strict';
 
@@ -110,8 +107,8 @@ const UNSORTED_NODES = [
 const BLOCKS = [];
 const block = b => BLOCKS.push(b);
 
-// B1 — a new style that resolves to an existing one (mint answers minted:
-// false), with a CATID typed: the CATID's PUT is that style as it stands.
+// A new style that resolves to an existing one (mint answers minted: false),
+// with a CATID typed: the CATID's PUT is that style as it stands.
 block({
     title: 'B1: + New style resolving to Style A, with a CATID, keeps Style A\'s description (LEAD-NOTES B1)',
     open: () => ({
@@ -126,9 +123,9 @@ block({
     }],
 });
 
-// B2 — the style menu reaches a style the page's /styles list does not hold
-// (its last read failed; the composer's did not): the write starts from the
-// style as the Edge stores it, or is not sent.
+// The style menu reaches a style the page's /styles list does not hold (its
+// last read failed; the composer's did not): the write starts from the style
+// as the Edge stores it, or is not sent.
 const STYLES_WITH_B = () => T.FX.page.styles.filter(s => s.process_id === 1)
     .map(s => Object.assign({}, s, s.id === 2 ? { description: 'back press part' } : {}));
 block({
@@ -158,7 +155,7 @@ block({
     ],
 });
 
-// F20 — Settings' Part identity: Override is the segment that lights.
+// Settings' Part identity: Override is the segment that lights.
 block({
     title: 'F20: Part identity, Override pressed, lights Override (FINDINGS F20)',
     open: () => ({ hash: '#tab=settings' }),
@@ -169,9 +166,9 @@ block({
     }],
 });
 
-// Smoke (browser walk 2026-11-11): the list said "not wired" for a counter
-// with its PLC and tag set and switched off, where Setup and Settings say
-// "off"; and a screen Add process named after its process was said twice.
+// The list says "off" for a counter with its PLC and tag set and switched
+// off, as Setup and Settings do; and a screen Add process names after its
+// process is said once in the title.
 block({
     title: 'smoke: a wired counter switched off reads "off" on the list, not "not wired"',
     open: () => ({ search: '', page: withPage(p => ({ processes: p.processes.map(x => x.id === 1 ? Object.assign({}, x, { counter_enabled: false }) : x) })) }),
@@ -191,9 +188,8 @@ block({
         return ['the title: ' + JSON.stringify(title), title === 'Press A', 'said ' + JSON.stringify(title)];
     }],
 });
-// THE PART SET IS SAID ONCE (round 5, owner 2026-11-15): under the Parts
-// heading, with no field label saying Parts again (which, drawn as a sheet's
-// .pd-fld, was also the wrong grid; slice 4).
+// THE PART SET IS SAID ONCE: under the Parts heading, with no field label
+// saying Parts again.
 block({
     title: 'smoke: Settings\' part set sits under its Parts heading, not labelled Parts a second time',
     open: () => ({ hash: '#tab=settings' }),
@@ -207,11 +203,8 @@ block({
     }],
 });
 
-// The Add process sheet's map went with the sheet's routing set (slice 4):
-// Add asks a name and a group, and the routing set is Settings'. The map
-// itself was removed on main too (2026-11-14, the shared-map brief's tier A1),
-// and with it the composer read the sheet made to draw it: the sheet makes no
-// composer read, and draws no Show on map.
+// Add process asks a name and a group (the routing set is Settings'), so its
+// sheet draws no map: it makes no composer read and draws no Show on map.
 const sheetToggle = page => !!page.scrim.querySelector('[data-act="add-showmap"]') ||
     /Show on map/.test(String((page.scrim.querySelector('.layer-body') || {}).innerHTML || ''));
 block({
@@ -225,7 +218,7 @@ block({
     ],
 });
 
-// F21 — the address bar's #tab= edited in place (a hashchange, no load).
+// The address bar's #tab= edited in place (a hashchange, no load).
 block({
     title: 'F21: #tab= edited in place switches the tab (FINDINGS F21)',
     open: () => ({}),
@@ -243,8 +236,8 @@ block({
         r.seen.join(' | ')]],
 });
 
-// Census #1 — Core's node list cannot be read, and Quality hold's
-// containment destination is opened.
+// Core's node list cannot be read, and Quality hold's containment destination
+// is opened.
 block({
     title: 'census #1: Containment destination on a failed node-list read says so',
     open: () => ({ hash: '#tab=settings', answer: every('GET', /^\/api\/core-nodes$/, { status: 500, raw: '' }) }),
@@ -259,7 +252,7 @@ block({
     ],
 });
 
-// Census #2 and #4 — the order Core's nodes are offered in.
+// The order Core's nodes are offered in.
 block({
     title: 'census #2: Containment destination lists Core\'s nodes in the pickers\' order',
     open: () => ({ hash: '#tab=settings', extra: route([['GET', /^\/api\/core-nodes$/, () => UNSORTED_NODES]]) }),
@@ -293,8 +286,9 @@ block({
 
 // The set pick on Settings sits in #pd-root: a click on a box's title
 // bubbles through the page's onClick, which opens a process from any
-// [data-open] it finds. The title carried one once, and the click opened
-// process NaN.
+// [data-open] it finds, so the title carries none.
+//
+// Scar: the title carried a [data-open], and a click on it opened process NaN.
 block({
     title: 'set pick: a click on a box of Settings\' set pick opens that box and navigates nowhere',
     open: () => ({ hash: '#tab=settings' }),
@@ -312,8 +306,8 @@ block({
     ],
 });
 
-// Census #3 — a routing name added in Settings, then the Styles tab. The save
-// reads the composer back, whose routing is what the Styles pickers offer.
+// A routing name added in Settings, then the Styles tab. The save reads the
+// composer back, whose routing is what the Styles pickers offer.
 block({
     title: 'census #3: a source added in Settings is offered on the Styles tab',
     open: () => {
@@ -347,12 +341,11 @@ block({
     }],
 });
 
-// Settings' set pick's box (the routing set's roles are its boxes now).
+// setPickValue is one box of Settings' set pick (a routing role), as picked.
 const setPickValue = (page, box) => (page.S.setPicks.st ? page.S.setPicks.st.api.value(box) : []);
 
-// The P0 flat bugs on this page (REPORT-v2-stop1-P0, "S4 flat bugs").
-// A refused routing-set save is said on the bar, and its picks stay picked
-// (two P0 bugs, the add and Turn all on, on the one Save now).
+// A refused routing-set save is said on the bar, and its picks stay picked,
+// whether a pick or Turn all on made them.
 const barSays = r => {
     const said = (r.page.S.stShell && r.page.S.stShell.page.state.refusal) || '';
     return ['the bar says ' + JSON.stringify(MSG), said.toLowerCase().indexOf(MSG.toLowerCase()) >= 0, 'refusal ' + JSON.stringify(said)];
@@ -400,8 +393,8 @@ block({
     checks: [r => ['the sheet names "POS_A1 needs a source"', statusText(r.page).indexOf('POS_A1 needs a source') >= 0,
         'status ' + JSON.stringify(statusText(r.page))]],
 });
-// The row's Advanced sheet (round 5) keeps the rule the list kept: a setting
-// switched on and off again is no change (advancedAction).
+// In a row's Advanced sheet, a setting switched on and off again is no change
+// (advancedAction).
 block({
     title: "P0 :4169: a setting switched on and off again in a position's Advanced sheet changes nothing",
     open: () => ({}),
@@ -437,10 +430,12 @@ block({
     }],
 });
 
-// Owner 2026-11-12: parts picked in Setup's Change… reached the Styles tab's
-// part popover as the page first read them — "No parts yet" over Core's
-// catalog. The write is any refreshProcess off the Styles tab; the composer
-// read after the first one names one more part.
+// A part added off the Styles tab reaches its part popover: the write is any
+// refreshProcess off the tab, and the composer read after the first one names
+// one more part.
+//
+// Scar: parts picked in Setup's Change… reached the Styles tab's part popover
+// as the page first read them, "No parts yet" over Core's catalog.
 block({
     title: 'owner 2026-11-12: a part added off the Styles tab is in the Styles part popover, the catalog behind its button',
     open: () => {
@@ -475,7 +470,7 @@ block({
     ],
 });
 
-// Ruling 5 — a refusal midway through a chain; the next press resumes at the
+// resume is a refusal midway through a chain: the next press resumes at the
 // step that failed and makes nothing twice.
 const resume = (title, o) => block({
     title: title,
@@ -535,7 +530,7 @@ resume('ruling 5: + New style from Recipe One, its CATID refused, then pressed a
     drive: page => T.DRIVE.mint.drive(page),
     once: /^POST \/api\/processes\/1\/flow\/mint$/, step: /^PUT \/api\/styles\/9$/,
 });
-// ── F22: no refused write leaves its button silent ──────────────────────────
+// ── no refused write leaves its button silent ───────────────────────────────
 //
 // Read off the refusal goldens (p0-page.js), as goldensRead hands them over:
 // every block of a refused write shows new text, a notice or a status. The one
@@ -559,7 +554,7 @@ function silentRefusals(goldens) {
     return out;
 }
 
-// SLICE 5: A CORE LOADER'S PROCESS (core_boards) has no styles, so no HMI gate
+// A CORE LOADER'S PROCESS (core_boards) has no styles, so no HMI gate
 // line and a Danger line that names only what it has; its windows are Core's,
 // so its screen's positions are chips with no × and no picker.
 block({
@@ -583,7 +578,7 @@ block({
     ],
 });
 
-// SLICE 5: THE MAP IS NOT SENT AGAIN. A composer read after the first quotes
+// THE MAP IS NOT SENT AGAIN. A composer read after the first quotes
 // the revision of the map the page holds (map_rev); a reply that says map_same
 // carries no map, and the page keeps drawing the one it has.
 block({
@@ -616,9 +611,9 @@ block({
     ],
 });
 
-// SLICE 5, ruling 8. A process whose positions are all on no screen is not an
-// empty process: the loader block (made for an empty one, a loader's board
-// being made on it) said "Every loader … has a screen. Nothing to bind." there.
+// A process whose positions are all on no screen is not an empty process, so
+// it gets no loader block (loaderGapsHere): that block is for an empty one, a
+// loader's board being made on it.
 block({
     title: 'slice 5: a process whose positions are all on no screen is not an empty one to a loader',
     open: () => ({ page: withPage(() => ({ stations: [] })) }),
@@ -657,10 +652,12 @@ block({
     ],
 });
 
-// ROUND 6: A TAKEN NAME (owner's walk). The server answers it 409 on the name
-// field (writeNameTaken); before, the page drew SQLite's "constraint failed:
-// UNIQUE constraint failed: processes.name (2067)" on the sheet's status line.
-// It is one plain line on the Name field, and typing takes it away.
+// A TAKEN NAME: the server answers it 409 on the name field (writeNameTaken),
+// and the page says it in one plain line on the Name field, with no database
+// words, which typing takes away.
+//
+// Scar: the page drew SQLite's "UNIQUE constraint failed: processes.name
+// (2067)" on the sheet's status line.
 const TAKEN = name => { const msg = 'another process is already called "' + name + '"'; return { status: 409, body: { error: msg, errors: { name: msg } } }; };
 const DB_WORDS = /constraint|UNIQUE|2067|processes\.name/;
 const nameLine = host => {

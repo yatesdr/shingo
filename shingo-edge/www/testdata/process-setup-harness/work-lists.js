@@ -1,14 +1,12 @@
-// work-lists.js — the robot work lists on the Styles tab (round 4), pinned on
-// the fixture's Style A: a position's row clicked, its robots' steps drawn
-// under it from the preview's steady state (flow/preview?steps=1).
-//
-// The steps are the builders' (steady.json, written by engine's
-// TestSteady_PageHarnessFixture); this pins what the page draws of them: the
-// robots in the order the server lists the orders, each with its words, and
-// each step's glyph, verb, node and the role the node is named in.
-//
-// One position per swap, and an Index Swap on each Next carrier, set as an
-// engineer sets it: the row's Advanced, Next carrier, the answer.
+// work-lists.js writes work-lists.txt for TestProcessSetupPagePins: the robot
+// work lists the Styles tab draws under a clicked position's row on the
+// fixture's Style A, from the preview's steady state (flow/preview?steps=1).
+// The steps are the builders' (steady.json, written by the engine's
+// TestSteady_PageHarnessFixture); the golden holds what the page draws of
+// them: the robots in the server's order with their words, and each step's
+// glyph, verb, node and the role the node is named in. One position per swap,
+// then an Index Swap at each Next carrier, set as an engineer sets it in the
+// row's Advanced sheet.
 'use strict';
 
 let T;
@@ -41,8 +39,8 @@ async function select(page, node) {
     await page.settle();
 }
 
-// nextCarrier sets node's Next carrier to v in node's Advanced sheet (the
-// row's own, round 5), then closes it with Done.
+// nextCarrier sets node's Next carrier to v in the row's own Advanced sheet,
+// then closes it with Done.
 async function nextCarrier(page, node, v) {
     page.click('root', { act: 'adv-open', node: node });
     await page.settle();
@@ -77,9 +75,9 @@ async function run(t) {
     page.pd('apply')({ type: 'setDest', node: 'POS_A3', dest: '' });
     await page.settle();
     L.push('', '## POS_A3 with its Outbound destination cleared (the builder refuses it)', ...workText(page));
-    // A SWAP NOT COMPLETE THE BUILDER TAKES IS NOT DRAWN EITHER (round 10):
-    // Sequential A/B's removal would drop at no node; the preview sends no
-    // legs for it, and the list says what the swap needs.
+    // A SWAP NOT COMPLETE THE BUILDER TAKES IS NOT DRAWN EITHER: Sequential
+    // A/B's removal would drop at no node; the preview sends no legs for it,
+    // and the list says what the swap needs.
     await select(page, 'POS_A3');
     await select(page, 'POS_A7');
     page.pd('apply')({ type: 'setDest', node: 'POS_A7', dest: '' });

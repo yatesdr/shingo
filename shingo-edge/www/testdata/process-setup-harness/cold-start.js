@@ -1,13 +1,10 @@
-// cold-start.js — the Processes page's cold start (brief U2), pinned on
+// cold-start.js writes cold-start.txt for TestProcessSetupPagePins, on
 // pins.js's drivers and plant: the Setup tab at each of its states, the tabs
 // and where #tab= lands, the rail and New style with and without a recipe,
-// Add a position's two menus, and the U2 bugs, each as "ok <what holds>" or
-// "BUG <what holds>: <what happened>" (the golden holds only ok lines; the
-// red run at the base is saved in the unit's report folder).
-//
-// No mode is spelled here (the swap-mode-literal rule reads this file): a
-// mode is found by what the model says about it — the one whose inbound
-// staging is required, say.
+// Add a position's two menus, First style, and the rules a recipe draft
+// keeps, each as "ok <what holds>" or "BUG <what holds>: <what happened>"; the
+// golden holds only ok lines. No mode is spelled here (the repolint's
+// swap-mode-literals rule reads this file): a mode is found by its card's name.
 
 'use strict';
 
@@ -36,10 +33,8 @@ function pressA(edit, pageEdit) {
     };
 }
 
-// The 1-Robot Swap, found by its word: the mode whose two stagings a new row
-// takes from the routing set, both or neither (brief M answer 2). Its
-// stagings were required until a 1-Robot Swap could save with No staging,
-// and this found it by that.
+// stagingMode is the 1-Robot Swap, found by its card's name: the mode whose
+// two stagings a new row takes from the routing set, both or neither.
 function stagingMode(page) {
     const labels = page.pd('M')().modeLabels();
     const m = Object.keys(labels).find(k => labels[k].replace('‑', '-') === '1-Robot Swap');
@@ -75,11 +70,10 @@ const NO_STAGING_NO_BACKS = c => {
 const barText = page => T.text((page.byId('pd-bar') || {}).innerHTML || '');
 const check = (holds, ok, detail) => L.push(ok ? 'ok   ' + holds : 'BUG  ' + holds + ': ' + detail);
 
-// ── the U2 bugs ──────────────────────────────────────────────────────────────
+// ── the rules a recipe draft keeps ───────────────────────────────────────────
 
-// F7: staging is defaulted from the routing set, as source and destination
-// are: a 1-Robot Swap's two, its usual shape, now that neither is required
-// (brief M answer 2).
+// Staging is defaulted from the routing set, as source and destination are:
+// a 1-Robot Swap's two, its usual shape, though neither is required.
 async function bugStagingDefault() {
     L.push('', '## F7: + Add a position on a recipe draft, a 1-Robot Swap: its stagings from the routing set');
     const page = await newRecipe();
@@ -96,7 +90,7 @@ async function bugStagingDefault() {
         'outbound staging=' + JSON.stringify(c.parkOld || ''));
 }
 
-// F5, F33: the recipe draft's bar.
+// The recipe draft's bar.
 async function bugDraftBar() {
     L.push('', '## F5/F33: the recipe draft\'s bar, on a routing set with no staging row');
     const page = await newRecipe(pressA(NO_STAGING));
@@ -106,8 +100,8 @@ async function bugDraftBar() {
     addPosition(page, 'POS_A11', mode);
     await page.settle();
     // With no staging row a 1-Robot Swap is added with neither staging, No
-    // staging, a way to run (brief M answer 2); one staging picked (a back,
-    // which the staging pick offers) leaves the other to fix, both or neither.
+    // staging, a way to run; one staging picked (a back, which the staging
+    // pick offers) leaves the other to fix, both or neither.
     const c0 = page.pd('M')().rowColumns(page.S.model, 'POS_A11', 'staging');
     check('with no staging row, the 1-Robot Swap is added at No staging: neither staging, nothing to fix',
         c0.every(c => !c.value && !c.required) && barText(page).indexOf('to fix') < 0, 'bar=' + JSON.stringify(barText(page)));
@@ -128,7 +122,7 @@ async function bugDraftBar() {
     check('and the bar says "Unsaved changes" now', /Unsaved changes/.test(bar), 'bar=' + JSON.stringify(bar));
 }
 
-// F4: Back on a dirty recipe draft asks first.
+// Back on a dirty recipe draft asks first.
 async function bugDraftBack() {
     L.push('', '## F4: Back on a recipe draft');
     {
@@ -160,7 +154,7 @@ async function bugDraftBack() {
     check('Discard leaves the draft', !page.S.shapeDraft, 'draft kept');
 }
 
-// F4: every other way out of a changed recipe draft asks Back's question:
+// Every other way out of a changed recipe draft asks Back's question:
 // a tab, the address bar's #tab=, the rail's + New style. Keep editing keeps
 // the draft where it was; Discard lands where the click went. A write from the
 // rail's ⋯ (a rename) is not a way out: the draft stays.
@@ -225,9 +219,9 @@ async function bugDraftLeave() {
         'sheet ' + (page.sheetOpen() ? 'open' : 'closed') + ', draft ' + (page.S.shapeDraft ? 'kept' : 'discarded'));
 }
 
-// F3: a required cell with nothing to offer is not a dead end; nor is a
-// 1-Robot Swap's staging, Used since it may save with No staging (brief M
-// answer 2): its usual shape is still offered, beside No staging.
+// A required cell with nothing to offer is not a dead end, nor is a 1-Robot
+// Swap's staging, which may save with No staging: the plant's places are
+// offered to add and use, beside No staging.
 async function bugDeadEnd() {
     L.push('', '## F3: a 1-Robot Swap\'s inbound staging chip, with no staging row and no back position');
     const page = await newRecipe(pressA(NO_STAGING_NO_BACKS));
@@ -258,7 +252,7 @@ async function bugDeadEnd() {
         'staging=' + JSON.stringify((page.S.model.cells.POS_A11 || {}).staging || ''));
 }
 
-// F3's slot: a name the page's node list does not carry is offered to add and
+// The add slot: a name the page's node list does not carry is offered to add and
 // use (Core may have sent it since the page read its list); the Edge checks
 // it on the write, and its refusal is said in the popover, which stays.
 async function bugDeadEndSlot() {
@@ -295,7 +289,7 @@ async function bugDeadEndSlot() {
         'staging=' + JSON.stringify((page.S.model.cells.POS_A11 || {}).staging || ''));
 }
 
-// F36: HMI setup with no recipe says so, and offers New recipe there.
+// HMI setup with no recipe says so, and offers New recipe there.
 async function bugHmiNoRecipe() {
     L.push('', '## F36: Settings › HMI setup on a process with no recipe');
     const o = pressA(c => { c.presets = []; });
@@ -325,7 +319,7 @@ async function bugHmiNoRecipe() {
         /pd-cnt warn/.test(after.slice(0, 600)) === on, 'warn=' + /pd-cnt warn/.test(after.slice(0, 600)));
 }
 
-// ── style first (F2): the rail, the header and New style, with and without a recipe ──
+// ── style first: the rail, the header and New style, with and without a recipe ──
 async function pinStyleFirst() {
     for (const [title, o] of [['Press A with Recipe One', undefined],
         ['Press A with no recipe', pressA(c => { c.presets = []; })],
@@ -358,7 +352,7 @@ async function pinStyleFirst() {
     }
 }
 
-// ── the Setup tab (ruling 2026-11-15): three steps, and when it is finished ──
+// ── the Setup tab: three steps, and when it is finished ──
 //
 // SETUP IS THREE STEPS: Nodes and part (the Add process sheet, opened again by
 // Change…), First style (a part on each position and one way they swap, saved
@@ -551,15 +545,7 @@ async function pinSetup() {
     }
 }
 
-// ── Setup · First style: one position at a time ─────────────────────────────
-//
-// Round 3 (2026-11-15): the positions are a checklist (done, the one open,
-// to do); the open position's part, consume or produce, swap (it starts as the
-// position before it) and picks; "Done · next position" ticks it, "Not in
-// this style" leaves it free; Save style is live once every position is one
-// or the other. + Add a position and Take … off this line are Settings'
-// positions write (savePositions).
-// ── Setup · First style: the partner (round 5) ──────────────────────────────
+// ── Setup · First style: the partner ────────────────────────────────────────
 //
 // Index Swap and Sequential A/B need a Paired core node. The pick is offered
 // only there, from the Styles table's own list, and starts at the map's free
@@ -603,7 +589,7 @@ async function pinFirstStylePartner() {
     L.push('  POS_A2 picked: ' + fields().join(' · ') + ' · POS_A2 ' + item('POS_A2')[1] + ' (' + T.decode(item('POS_A2')[2] || '') + ')');
     check('a row picked as the press\'s partner is its back, off the checklist', page.S.model.cells.POS_A1.paired === 'POS_A2' &&
         item('POS_A2')[1] === 'out' && T.decode(item('POS_A2')[2] || '') === 'back of POS_A1', JSON.stringify(item('POS_A2').slice(1)));
-    // THE BACK'S PART IS NEVER DROPPED SILENTLY (round 10): POS_A2 had a part;
+    // THE BACK'S PART IS NOT DROPPED SILENTLY: POS_A2 had a part;
     // the pick says so in one line, naming it, and the part moves to the next
     // position with none, so no part is left without a position.
     L.push('  POS_A2 had ' + backPart + ': line "' + note() + '" · ' + backPart + ' on ' + (onPos(backPart).join(', ') || 'no position') +
@@ -614,8 +600,8 @@ async function pinFirstStylePartner() {
     page.click('root', { act: 'fs-mode', mode: mode('Sequential A/B') });
     await page.settle();
     check('another swap gives the back its row again', item('POS_A2')[1] !== 'out', JSON.stringify(item('POS_A2').slice(1)));
-    // A PARTNER KEPT THROUGH THE SWAP CHANGE IS PAIRED AS IF PICKED (round 10):
-    // POS_A2, chosen under Index Swap, runs Sequential A/B paired with POS_A1,
+    // A PARTNER KEPT THROUGH THE SWAP CHANGE IS PAIRED AS IF PICKED: POS_A2,
+    // chosen under Index Swap, runs Sequential A/B paired with POS_A1,
     // with its own part again (from where the back's pick moved it).
     const a2 = page.S.firstStyle.own.POS_A2 || {};
     L.push('  Sequential A/B, POS_A2 kept: POS_A2 runs ' + (labels[a2.mode] || '—') + ' paired with ' + ((a2.picks || {}).paired || '—') +
@@ -624,7 +610,7 @@ async function pinFirstStylePartner() {
         (a2.picks || {}).paired === 'POS_A1' && page.S.model.cells.POS_A1.paired === 'POS_A2' && page.S.model.cells.POS_A2.paired === 'POS_A1',
         JSON.stringify({ own: a2, cells: [page.S.model.cells.POS_A1.paired, (page.S.model.cells.POS_A2 || {}).paired] }));
     // The line under the partner pick no longer names the back's part: it says
-    // what the Sequential A/B partner does (pickNote, brief J J1).
+    // what the Sequential A/B partner does (pickNote).
     check('the back given its row again has its part again, and the line under the pick no longer names it',
         page.S.firstStyle.parts.POS_A2 === backPart && onPos(backPart).join() === 'POS_A2' && note().indexOf(backPart) < 0,
         JSON.stringify({ on: onPos(backPart), note: note() }));
@@ -655,7 +641,7 @@ async function pinFirstStylePartner() {
     const fullNote = T.text((/<p class="pd-fsnote">([\s\S]*?)<\/p>/.exec(full.root.innerHTML) || [])[1] || '');
     L.push('  every other position with a part, POS_A2 picked: line "' + fullNote + '"');
     check('with no position free, the line says the back\'s part is on none', fullNote.indexOf(had) >= 0 && /no position/.test(fullNote), JSON.stringify(fullNote));
-    // THE OTHER WAY (round 10): a Sequential partner kept through a change to
+    // THE OTHER WAY: a Sequential partner kept through a change to
     // Index Swap is that press's back, as if picked there, not a row of its own
     // and the press's back at once.
     const back = await T.openPage(pressA(NO_FLOW, NOT_RUN));
@@ -679,13 +665,13 @@ async function pinFirstStylePartner() {
         a3item[1] === 'out' && T.decode(a3item[2] || '') === 'back of POS_A1' && !a3cell.on, JSON.stringify({ item: a3item.slice(1), cell: a3cell.on }));
 }
 
-// ── Setup · First style: a partner picked again (round 11) ──────────────────
+// ── Setup · First style: a partner picked again ─────────────────────────────
 //
 // A Sequential A/B pair is two positions that name each other. Picking another
 // partner unpairs the one picked before: it names no partner of this press,
 // and is a row of its own again with the swap it had before it was paired. A
 // swap with no partner unpairs both. An Index Swap's back picked again hands
-// the old back its row back, with its part (round 10).
+// the old back its row back, with its part.
 async function pinFirstStyleRepick() {
     L.push('', '## Setup › First style on Press A: a partner picked again');
     const open = async () => {
@@ -714,7 +700,7 @@ async function pinFirstStyleRepick() {
         return e ? labels[e.mode] + ((e.picks || {}).paired ? ' paired with ' + e.picks.paired : '') : 'none of its own';
     };
 
-    // INDEX SWAP: the back picked again (round 10 left it so; pinned here).
+    // INDEX SWAP: the back picked again.
     const ix = await open();
     await act(ix, { act: 'fs-mode', mode: mode('Index Swap') });
     const had = ix.S.firstStyle.parts.POS_A2;
@@ -726,8 +712,8 @@ async function pinFirstStyleRepick() {
         ix.S.firstStyle.parts.POS_A2 === had && !ix.S.firstStyle.backOf.POS_A2, JSON.stringify({ item: item(ix, 'POS_A2').slice(1), part: ix.S.firstStyle.parts.POS_A2 }));
     check('and the new one is the press\'s back', ix.S.model.cells.POS_A1.paired === 'POS_A3' && item(ix, 'POS_A3')[1] === 'out' &&
         T.decode(item(ix, 'POS_A3')[2] || '') === 'back of POS_A1', JSON.stringify(item(ix, 'POS_A3').slice(1)));
-    // THE NEW BACK'S PART TAKES THE PLACE THE OLD BACK GIVES BACK (round 11):
-    // the old back is released first, so its part leaves the position it had
+    // THE NEW BACK'S PART TAKES THE PLACE THE OLD BACK GIVES BACK: the old
+    // back is released first, so its part leaves the position it had
     // moved to, and the new back's part can go there; it is on no position
     // only where every position still to do has a part.
     const fs = ix.S.firstStyle;
@@ -759,7 +745,7 @@ async function pinFirstStyleRepick() {
         item(sq, 'POS_A2')[1] !== 'out', 'it runs ' + own(sq, 'POS_A2'));
     // A SWAP WITH NO PARTNER IS NO PARTNER: both are unpaired, and POS_A3,
     // which had no copy of its own, runs as the position before it again. The
-    // pick stays POS_A1's own (round 10), so Sequential A/B pairs it again.
+    // pick stays POS_A1's own, so Sequential A/B pairs it again.
     await act(sq, { act: 'fs-mode', mode: mode('1‑Robot Swap') });
     L.push('  then 1-Robot Swap: POS_A1 runs ' + labels[sq.S.model.cells.POS_A1.mode] + ' · POS_A3 names ' + (names(sq, 'POS_A3') || 'none') + ', runs ' + own(sq, 'POS_A3'));
     check('a swap with no partner unpairs both: POS_A3 no longer names POS_A1', sq.S.model.cells.POS_A1.mode !== mode('Sequential A/B') &&
@@ -769,6 +755,14 @@ async function pinFirstStyleRepick() {
         names(sq, 'POS_A2') !== 'POS_A1', JSON.stringify([names(sq, 'POS_A1'), names(sq, 'POS_A3'), names(sq, 'POS_A2')]));
 }
 
+// ── Setup · First style: one position at a time ─────────────────────────────
+//
+// The positions are a checklist (done, the one open, to do); the open
+// position's part, consume or produce, swap (it starts as the position before
+// it) and picks; "Done · next position" ticks it, "Not in this style" leaves
+// it free; Save style is live once every position is one or the other. + Add
+// a position and Take … off this line are Settings' positions write
+// (savePositions).
 async function pinFirstStyle() {
     L.push('', '## Setup › First style on Press A (a style with no flow yet): one position at a time, then its Save');
     // Once saved, the composer read holds the flow (the fixture's Style A).
@@ -803,14 +797,13 @@ async function pinFirstStyle() {
     check('Save style waits for every position', /data-act="fs-save" disabled/.test(html()), 'enabled');
     const startMode = on(/<button class="pd-fsmode on" data-act="fs-mode" data-mode="([^"]*)"/g)[0];
     // THE ROBOT WORK LISTS ARE THE THIRD COLUMN, for the open position, from
-    // the preview it asks with ?steps=1 (round 4).
+    // the preview it asks with ?steps=1.
     check('the open position\'s robot work lists are drawn beside it', /<div class="pd-fswork"><div class="pd-wl"><div class="pd-wlhd"><h2>Robot work lists · POS_A1<\/h2>/.test(html()),
         (/<div class="pd-fswork">[\s\S]{0,200}/.exec(html()) || ['no work column'])[0]);
-    // A STAGING PICK ONLY WHERE THE TYPE'S OWN SWAP READS IT (the owner's
-    // seventh answers, A1): a 1-Robot Swap both, a 2-Robot Swap its inbound,
-    // an Index Swap and a Sequential A/B none (their hold picks are the
-    // Advanced sheet's Tool change block's, their outbound staging the
-    // carry-over's). Found by each card's name, so no mode is spelled here.
+    // A STAGING PICK ONLY WHERE THE TYPE'S OWN SWAP READS IT: a 1-Robot Swap
+    // both, a 2-Robot Swap its inbound, an Index Swap and a Sequential A/B
+    // none (their hold picks are the Advanced sheet's Tool change block's,
+    // their outbound staging the carry-over's).
     const labels = page.pd('M')().modeLabels();
     const offers = () => ['staging', 'parkOld', 'pairedStaging'].filter(k => new RegExp('data-act="fs-pick" data-pick="' + k + '"').test(html()));
     for (const [name, want] of [['1-Robot Swap', 'staging,parkOld'], ['2-Robot Swap', 'staging'], ['Index Swap', ''], ['Sequential A/B', '']]) {
@@ -947,7 +940,7 @@ async function pinEditProcess() {
     await run('the part set less PART-11, Save', page => T.npk(page, 'scrim', 'parts', 'PART-11', 'drop'));
 }
 
-// ── the Add process sheet: one sheet makes a line (ruling 2026-11-15) ───────
+// ── the Add process sheet: one sheet makes a line ───────────────────────────
 async function pinAddProcess() {
     L.push('', '## Add process');
     const page = await T.openPage();
@@ -972,8 +965,10 @@ async function pinAddProcess() {
     L.push('#    then it opens on ' + page.S.tab + ' · tabs ' + JSON.stringify(tabsOf(page)));
 }
 
-// Smoke (browser walk 2026-11-11): a style opened on a process whose screen
-// has no position said "Add a position below", and nothing was below it.
+// The empty flow bar names a door that is on the screen.
+//
+// Scar: a style opened on a process whose screen had no position said "Add a
+// position below", and nothing was below it.
 async function bugNothingBelow() {
     L.push('', '## the empty flow bar names a door that is on the screen');
     const page = await T.openPage(Object.assign(pressA(c => {
@@ -987,7 +982,7 @@ async function bugNothingBelow() {
         foot || !/below/.test(bar), 'no "+ Add a position" is drawn');
 }
 
-// NO STAGING ON FIRST STYLE (brief J J1): a 2-Robot Swap shows its Inbound
+// NO STAGING ON FIRST STYLE: a 2-Robot Swap shows its Inbound
 // staging pick, NO_STAGING first among its choices, and the line under it
 // says what the pick does (pickNote, the Styles table's words). It defaults to
 // No staging from a one-node source (SRC_1, SRC_2) and to the Staging box's
@@ -1050,17 +1045,16 @@ async function pinFirstStyleNoStaging() {
         'staging=' + JSON.stringify(now()));
 }
 
-// A 1-ROBOT SWAP MAY RUN WITH NO STAGING (brief M answer 2): both its
-// stagings blank, one robot takes the old bin out first, then brings the new
-// one from the source. A new 1-Robot line opens with both stagings, the
-// Staging box's first and next (its usual shape); No staging from either pick
-// blanks both, and the line under the picks says the direct trip once. A
-// staging picked beside a blank is the save's refusal (pairRefusal), on the
-// bar and under the blank pick, Done off. The preview's warning, answered here
-// in the server's words (domain noStagingWarning), is said once on First
-// style, under the picks, as the no-partner warning is (pinFirstStyleNote);
-// the Styles bar's note keeps it. With no source, No staging is the save's
-// refusal by name.
+// A 1-ROBOT SWAP MAY RUN WITH NO STAGING: both stagings blank, one robot
+// takes the old bin out first, then brings the new one from the source. A new
+// 1-Robot line opens with both stagings, the Staging box's first and next; No
+// staging from either pick blanks both, and the line under the picks says the
+// direct trip once. A staging picked beside a blank is the save's refusal
+// (pairRefusal), on the bar and under the blank pick, Done off. The preview's
+// warning, in the server's words (domain noStagingWarning), is said once on
+// First style, under the picks, as the no-partner warning is
+// (pinFirstStyleNote); the Styles bar's note keeps it. With no source, No
+// staging is the save's refusal by name.
 async function pinFirstStyleOneRobot() {
     L.push('', '## Setup › First style on Press A: a 1-Robot Swap with No staging');
     const warned = 'POS_A1 has no staging: one robot takes the old bin out first, then brings the new one, so the line stands bare longer';
@@ -1160,19 +1154,16 @@ async function pinFirstStyleOneRobot() {
         u.bar().indexOf(named) > 0 && u.done() === 'off', u.state());
 }
 
-// THE SERVER'S WARNINGS ARE THE STEP'S NOTE (brief J J4). The Styles bar
-// names a saveable flow's warnings after its line (composer-model bar,
-// "· note:"); First style's ready line names the server's the same way and
-// leaves out the composer's own: the staging spot a fresh draft's positions
-// share is the step's default, not a choice the engineer made. The setup
-// check's note (check "setup_check", the word TestPreviewFlow_TheSetupCheck
-// pins on the engine's side) is drawn apart from that note line, in the bar's
-// warning style (.pd-cnt.warn), on both surfaces (brief J decision 5). The
-// no-partner warning is said once on First style, under the partner pick
-// (pickNote's NO_PARTNER sentence), and not again on the ready line (the
-// owner, brief J decision 4); the Styles bar keeps it. A warning blocks
-// nothing. The preview's warnings are answered here, in the server's words
-// for a one-node Sequential A/B line through one home.
+// THE SERVER'S WARNINGS ARE THE STEP'S NOTE. The Styles bar names a saveable
+// flow's warnings after its line (composer-model bar, "· note:"); First
+// style's ready line names the server's the same way and leaves out the
+// composer's own (the staging spot a fresh draft shares is the step's
+// default). The setup check's note (check "setup_check", as the engine's
+// TestPreviewFlow_TheSetupCheck asserts it) is drawn in the bar's warning
+// style (.pd-cnt.warn), apart from the note line. The no-partner warning is
+// said once on First style, under the partner pick (pickNote), not on the
+// ready line; the Styles bar keeps it. A warning blocks nothing. The answers
+// are the server's words for a one-node Sequential A/B line through one home.
 async function pinFirstStyleNote() {
     L.push('', "## Setup › First style on Press A: a ready flow's warnings on its bar");
     const said = "POS_A1's old bin goes back to SRC_1, which still holds the next bin, and that loader has no " +
@@ -1214,10 +1205,10 @@ async function pinFirstStyleNote() {
         bar().indexOf('· note: ') < 0 && stylesNote().indexOf(said) < 0 &&
         page.pd('M')().setupNotes(page.S.model).join('|') === said,
         JSON.stringify({ step: bar(), warned: warned(), styles: stylesNote() }));
-    // The bar is a flex row that centres its children: a green dot of its own
-    // was drawn halfway down the warning under "Ready" (report J's nit). The
-    // harness draws nothing, so this pins the markup that keeps the dot on its
-    // word: one box, the dot first, then "Ready:".
+    // The bar is a flex row that centres its children, so a dot of its own
+    // sits halfway down a warning under "Ready". The harness draws nothing,
+    // so the check holds the markup that keeps the dot on its word: one box,
+    // the dot first, then "Ready:".
     const barHTML = (/<div id="pd-bar" class="pd-fsbar">([\s\S]*?)<\/div>/.exec(page.root.innerHTML) || [])[1] || '';
     check('the green dot is on the Ready line: the bar holds one box, the dot first in it, then "Ready:"',
         /^<span><i class="pd-cnt ok"><i><\/i><\/i> Ready: /.test(barHTML), barHTML);
@@ -1231,11 +1222,13 @@ async function pinFirstStyleNote() {
         JSON.stringify({ step: bar(), under: under, styles: stylesNote() }));
 }
 
-// ROUND 11'S FINDING: the Styles screen refused saves the server takes. The
-// preview reports two errors SaveFlow does not check, a part with no position
-// and a position the planner cannot plan from the running style, each marked
-// check "start" (domain FindingStartCheck): the bar still counts it, and Save
-// waits only on what the save itself refuses (composer-model saveRefusals).
+// STYLES' SAVE WAITS ONLY ON WHAT THE SAVE REFUSES. The preview reports two
+// errors SaveFlow does not check, a part with no position and a position the
+// planner cannot plan from the running style, each marked check "start"
+// (domain FindingStartCheck): the bar still counts it, and Save waits only on
+// what the save itself refuses (composer-model saveRefusals).
+//
+// Scar: the Styles screen refused saves the server takes.
 async function pinStylesSaveWaitsOnTheSave() {
     L.push('', '## Styles › Save: an error only START refuses is on the bar and blocks no save');
     let finding = null;
