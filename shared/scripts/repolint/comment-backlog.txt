@@ -11,7 +11,6 @@
 # the files hold now, from shared/: go run ./scripts/repolint -root .. -backlog
 #
 #   <file> <rule> <count>
-shared/testdata/js/utils.settings.test.js comment-dates 1
 shingo-core/engine/boot_report_nameless_docker_test.go comment-outside-refs 1
 shingo-core/engine/c1_ladder_pins_docker_test.go comment-outside-refs 7
 shingo-core/engine/core_restart_fleet_outlives_docker_test.go comment-dates 1
