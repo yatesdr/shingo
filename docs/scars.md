@@ -632,3 +632,17 @@ run that hid the position whose outgoing cart was counted twice (17 logged
 rows there; the double count is TestIntentWorker_AStoppedEngineReleasesNothing's
 story). Only a row with no part, which share gives the standing cart, stops it.
 Owes a test: a W6 cell with a pinned-part row logged where a cart is charged twice fails cartsAgainstLine.
+
+### edge-www-station-view-build-pileup
+The station board cleared its refresh timer before it awaited the view build, so
+every event during a build armed another; on the Edge's one SQLite connection they
+queued, and a 22-home loader board at Springfield went from 3.1 s a build to
+25-116 s after a day up. The rule forbids a second concurrent view build (loadView).
+Owes a test: events fired while a slow view GET is out see one GET in flight at a time (operator-refresh.test.js's fake clock).
+
+### edge-www-modal-repaint-under-a-finger
+renderModal replaced every button on each changed view, and at Springfield the view
+changed about 30 times a minute for an hour, so repaints landed between pointerdown
+and click and RELEASE taps were lost. The rule forbids a node-modal repaint during a
+press (held to its end, or PRESS_MAX_MS).
+Owes a test: a view change between pointerdown and pointerup keeps the pressed button, and its click posts.
