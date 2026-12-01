@@ -117,10 +117,10 @@ regenerates it. Durations take Go duration strings (`5s`, `1h0m0s`).
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `backup.enabled` | bool | `false` | automatic backups on the schedule below |
-| `backup.keep_daily` | int | `14` | Retention: how many backups are kept per time bucket (see shingo-edge/docs/backup-restore.md, Retention). |
-| `backup.keep_hourly` | int | `48` | Retention: how many backups are kept per time bucket (see shingo-edge/docs/backup-restore.md, Retention). |
-| `backup.keep_monthly` | int | `12` | Retention: how many backups are kept per time bucket (see shingo-edge/docs/backup-restore.md, Retention). |
-| `backup.keep_weekly` | int | `8` | Retention: how many backups are kept per time bucket (see shingo-edge/docs/backup-restore.md, Retention). |
+| `backup.keep_daily` | int | `14` | Retention: how many backups are kept per time bucket (shingo-edge/docs/backup-restore.md, Retention). |
+| `backup.keep_hourly` | int | `48` | Retention: how many backups are kept per time bucket (shingo-edge/docs/backup-restore.md, Retention). |
+| `backup.keep_monthly` | int | `12` | Retention: how many backups are kept per time bucket (shingo-edge/docs/backup-restore.md, Retention). |
+| `backup.keep_weekly` | int | `8` | Retention: how many backups are kept per time bucket (shingo-edge/docs/backup-restore.md, Retention). |
 | `backup.s3.access_key` | string | _(unset)_ | S3 access key |
 | `backup.s3.bucket` | string | _(empty)_ | the bucket archives go to |
 | `backup.s3.endpoint` | string | _(empty)_ | the S3-compatible endpoint URL |
@@ -132,8 +132,8 @@ regenerates it. Durations take Go duration strings (`5s`, `1h0m0s`).
 | `core_api` | string | _(empty)_ | SimCoreAPI is Core's address for the sim operator's oracle reads (GET /api/nodes, /api/bins/by-node: engine/sim_core_oracle.go), read by sim builds only. The Edge reaches Core by the ask pair and Core's feeds; it has no HTTP client to Core. |
 | `counter.jump_threshold` | int64 | `1000` | JumpThreshold is read by plc.CalculateDelta twice: a delta above it is labelled "jump", and a backward read is taken as a 16/32-bit rollover only when the wrap delta is at or under it (otherwise it is a "reset"). The labels describe how the counter moved; every delta is counted. |
 | `database_path` | string | `shingoedge.db` | the SQLite database file |
-| `demand.hysteresis_percent` | float64 | _(unset)_ | HysteresisPercent is the recovery margin, as a percentage of the claim's reorder_point. A cell episode opens when remaining UOP falls to or below reorder_point and closes only once it climbs back ABOVE reorder_point + margin. |
-| `demand.idle_cancel_after` | duration | `1h0m0s` | IdleCancelAfter is how long a line counts no part before the Edge sends back the robots parked at its station waits and switches those positions' auto-reorder off (engine/idle_cancel.go). The owner's one number. <= 0 uses DefaultIdleCancelAfter. A sim run shortens it in its own config to watch the rule fire. |
+| `demand.hysteresis_percent` | float64 | _(unset)_ | HysteresisPercent is the recovery margin, as a percentage of the claim's reorder_point: a cell episode opens when remaining UOP falls to or below reorder_point and closes only once it climbs back above reorder_point + margin. Unset is 10% (DefaultHysteresisPercent), floored at MinHysteresisUOP; raise it if a plant reports flapping episodes. |
+| `demand.idle_cancel_after` | duration | `1h0m0s` | IdleCancelAfter is how long a line counts no part before the Edge sends back the robots parked at its station waits and switches those positions' auto-reorder off (engine/idle_cancel.go). <= 0 uses DefaultIdleCancelAfter. A sim run shortens it in its own config to watch the rule fire. |
 | `logging.stderr_subsystems` | list of string | `[edge_handler engine heartbeat orders plant_claims plc production_ticks protocol release]` | StderrSubsystems is the allow-list of debuglog subsystems mirrored to stderr (under systemd, the journal). |
 | `messaging.dispatch_topic` | string | `shingo.dispatch` | the topic Core publishes to edges on |
 | `messaging.ephemeral_topic` | string | `shingo.ephemeral` | the live robot feed's short-lived topic (protocol/ephemeral.go): used only while Core names this same topic; empty turns the feed off on this edge |
@@ -162,8 +162,8 @@ regenerates it. Durations take Go duration strings (`5s`, `1h0m0s`).
 | `sim.operators.enabled` | bool | `false` | the sim operator's switch |
 | `sim.operators.lineside_pull_percent` | int | `0` | LinesidePullPercent is how much of a pack the consume operator pulls into the lineside bucket to release a bin empty: at a release with the tracked count at or under this percent of the pack (rounded up), the remainder is captured to the pile and the bin goes empty; above it, a count release. 0 = never (a count release always). Read by simOperator.consumeDisposition. |
 | `sim.operators.loader_auto_load` | duration | `5s` | default 5s |
-| `sim.operators.pair_release` | bool | `false` | PairRelease routes a staged swap through ReleaseStagedOrders — the operator's RELEASE button — instead of releasing each leg on its own. |
-| `sim.operators.swap_release` | duration | `3s` | SwapRelease is the simulated reaction time between a swap reaching its wait (status "staged") and the operator pushing Release. Default 3s. |
+| `sim.operators.pair_release` | bool | `false` | PairRelease routes a staged swap through ReleaseStagedOrders, the operator's RELEASE button, instead of releasing each leg on its own (ReleaseOrderWithLineside, the API door). Off by default. |
+| `sim.operators.swap_release` | duration | `3s` | SwapRelease is the simulated reaction time between a swap reaching its wait (status "staged") and the operator pushing Release; default 3s. |
 | `sim.operators.unloader_auto_clear` | duration | `8s` | default 8s |
 | `sim.operators.unloader_taps` | list | _(empty)_ | UnloaderTaps says what the operator taps at an unloader's windows, per operator station. A station not listed keeps the plain CLEAR, and leaves an empty cart standing. |
 | `sim.operators.unloader_taps[].station` | string | — | an operator station's code |
@@ -178,7 +178,7 @@ regenerates it. Durations take Go duration strings (`5s`, `1h0m0s`).
 | `sim.processes[].uop_per_tick` | int64 | — | default 1 (applied at consumption) |
 | `sim.seed` | int64 | `0` | PRNG seed; 0 = derive from time and log it |
 | `sim.speed` | float64 | `0` | time multiplier: 2.0 = twice as fast. Default 1.0 |
-| `station_uid` | string | _(empty)_ | StationUID is this edge's identity. It is opaque, it never changes, and it is the value that travels as protocol.Address.Station. Empty on a first start: main.ensureIdentity mints a random uid and persists it, and Core holds the station unclaimed until a human names it. |
+| `station_uid` | string | _(empty)_ | StationUID is this edge's identity: opaque, fixed once set, and the value that travels as protocol.Address.Station. Empty on a first start: main.ensureIdentity mints and persists a random uid, and Core holds the station unclaimed until a human names it. |
 | `timezone` | string | _(empty)_ | IANA timezone for shift/hourly bucketing (e.g. "America/Chicago") |
 | `warlink.enabled` | bool | `true` | false: the WarLink poller does not run |
 | `warlink.host` | string | `localhost` | the WarLink service's host |
