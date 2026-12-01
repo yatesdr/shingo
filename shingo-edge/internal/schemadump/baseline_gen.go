@@ -20,8 +20,7 @@ const BaselinePath = "store/schema/baseline.sql"
 // BaselineRegenCommand is what the staleness test tells you to run.
 const BaselineRegenCommand = "make schema-baseline (go run ./cmd/schemabaseline)"
 
-// GenerateBaseline builds the baseline and returns its text. SQLite only: no
-// Docker.
+// GenerateBaseline builds the baseline and returns its text:
 //
 //  1. An empty file is booted by store.RetiredChainRelease's own store.Open,
 //     built from git (BuildRelease): the chain v1..RetiredChain, by the code
@@ -36,10 +35,8 @@ const BaselineRegenCommand = "make schema-baseline (go run ./cmd/schemabaseline)
 //     migrated one (TestKeptSpotRows_ReadsNoHistory).
 //
 // It refuses a result with a row in any other table: the Edge's chain seeds
-// none, and the baseline carries none.
-//
-// moduleRoot is the shingo-edge directory; workDir holds the release build and
-// is the caller's to remove.
+// none, and the baseline carries none. moduleRoot is the shingo-edge
+// directory; workDir holds the release build and is the caller's to remove.
 func GenerateBaseline(ctx context.Context, moduleRoot, workDir string) (string, error) {
 	rel, err := BuildRelease(ctx, moduleRoot, store.RetiredChainRelease, workDir)
 	if err != nil {

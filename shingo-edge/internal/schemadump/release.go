@@ -28,8 +28,8 @@ type Release struct {
 // bootMain is the program BuildRelease writes into the release's tree. It runs
 // what an Edge runs at boot before anything else (store.Open, which migrates),
 // reads the active orders, the processes and their claims, prints BOOT=OK or
-// BOOT=FAIL with the error, and exits 0 or 1. It uses only names
-// store.RetiredChainRelease declares.
+// BOOT=FAIL with the error, and exits 0 or 1. It should use only names
+// store.RetiredChainRelease declares: the release's build fails on any other.
 const bootMain = `package main
 
 import (

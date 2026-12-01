@@ -6,25 +6,20 @@ import (
 	"strings"
 )
 
-// Vintage is one historical baseline to build an "aged" edge database from.
-// Sourced from git — no plant access, nothing to keep in sync, re-runnable in
-// CI. See the Core package for the full rationale.
+// Vintage is one historical baseline to build an aged Edge database from,
+// read from git (BaselineFromGit): no plant access, nothing to keep in sync,
+// and re-runnable in CI. Why says what the vintage can see.
 type Vintage struct {
 	Rev string
 	Why string
 }
 
-// Vintages are the pinned baselines the convergence test builds.
-//
-// THE LIST MUST ALWAYS CONTAIN AT LEAST ONE ENTRY ON THE FAR SIDE OF THE MOST
-// RECENT TABLE REBUILD. A rebuild migration is self-disarming: it decides
-// whether to run by reading the live table's shape, so on a database that has
-// already crossed it, it returns early and everything it does — including any
-// column it adds on the way past — stops happening. Every vintage older than
-// the rebuild exercises the rebuilt path and therefore cannot see that. The
-// 2026-07-25 v33 style_node_claims rebuild is why this rule is written down:
-// both original vintages predate it, so the test passed for two rounds while
-// six columns were reaching fresh installs only.
+// Vintages are the baselines TestSchemaConvergesAcrossVintages builds. The
+// list should hold one on the far side of the most recent table rebuild: a
+// rebuild migration decides whether to run by reading the live table's shape,
+// so a database past it takes its early return and misses any column it adds
+// on the way, which every older vintage, taking the rebuilt path, cannot see.
+// Scar: schemadump-vintage-past-rebuild
 var Vintages = []Vintage{
 	{
 		Rev: "71d1d149",
@@ -67,9 +62,8 @@ func BaselineFromGit(repoRoot, rev string) (string, error) {
 		}
 		return ddl, nil
 	}
-	// A revision that is entirely absent is a DIFFERENT failure from a
-	// revision whose file cannot be parsed, and conflating them is what
-	// made the CI failure opaque.
+	// A revision that is absent is a different failure from one whose file
+	// cannot be parsed, and says so (missingRevisionHint).
 	if !revisionExists(repoRoot, rev) {
 		return "", fmt.Errorf("%s", missingRevisionHint(rev))
 	}
@@ -103,13 +97,9 @@ func extractDDLConst(src string) (string, error) {
 	}
 }
 
-// missingRevisionHint recognises the shallow-clone failure and says what it
-// means.
-//
-// It cost a full local reproduction to work out that "exit status 128" was a
-// CI checkout-depth problem rather than a real convergence failure — the error
-// named the file it could not read and said nothing about why. A test whose
-// failure mode needs an investigation to interpret is only half a test.
+// missingRevisionHint is the error for a revision the clone does not hold: a
+// shallow checkout, what to fetch, and that it is not a convergence failure.
+// PIN: TestBaselineFromGit_AMissingRevisionSaysTheCloneIsShallow
 func missingRevisionHint(rev string) string {
 	return fmt.Sprintf(
 		"revision %s is not present in this clone.\n"+

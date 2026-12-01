@@ -74,21 +74,17 @@ func refusedWhole(t *testing.T, path string) string {
 }
 
 // TestSchemaConvergesAcrossVintages builds databases the ways the plants' were
-// built and asserts each, brought up by this build, has the shape of a
-// database born on the baseline:
+// built and asserts each, brought up by this build, has the shape of one born
+// on the baseline:
 //
 //	fresh   — an empty file, born on the baseline (store.Open)
 //	vintage — an old baseline DDL from git
 //
-// This build refuses a vintage below the retired chain, by design: the test
-// asserts that refusal, and that it wrote nothing, then walks the vintage up
-// with store.RetiredChainRelease, the release that carries the chain, and
-// opens it with this build. That is the upgrade a plant on an older release
-// makes. The two plants' own shapes are store's TestPlantShapes_WhatAStartLeaves.
-//
-// A vintage that fails for a reason you cannot explain is a FINDING, not an
-// obstacle: it means an edge at that vintage genuinely gets a different
-// database from a new one.
+// This build refuses a vintage below the retired chain, naming the release and
+// writing nothing; the test then walks it up with store.RetiredChainRelease
+// and opens it with this build, the upgrade a plant on an older release makes.
+// A vintage that fails for a reason nobody can explain is a finding: an Edge
+// at that vintage gets a different database from a new one.
 func TestSchemaConvergesAcrossVintages(t *testing.T) {
 	root := filepath.Dir(moduleRoot(t)) // repo root — git needs the work tree
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)

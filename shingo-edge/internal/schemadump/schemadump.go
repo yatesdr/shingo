@@ -1,14 +1,10 @@
 // Package schemadump builds shingo-edge's SQLite schema and dumps it, so the
 // shape can be committed and compared: the baseline a new file is born on
-// (baseline_gen.go).
-//
-// The baseline is generated from the retired chain's release and this tree's
-// migrations, so a schema change has one home, a numbered migration. The
-// shapes a plant can hold are held to it by TestSchemaConvergesAcrossVintages.
-//
-// It is Core's arrangement and much cheaper: SQLite is a file, so there is no
-// container and no external tool. The dump is sqlite_master, which is what
-// `.schema` prints.
+// (GenerateBaseline). The baseline is generated from the retired chain's
+// release and this tree's migrations, so a schema change has one home, a
+// numbered migration; TestSchemaConvergesAcrossVintages holds the shapes a
+// plant can hold to it. It is Core's arrangement on a file in place of a
+// container: the dump is sqlite_master, what `.schema` prints.
 package schemadump
 
 import (

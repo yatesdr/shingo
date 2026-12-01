@@ -112,10 +112,9 @@ func TestAHandDroppedTableBelowHead(t *testing.T) {
 // chain does.
 const mainsV60Release = "v0.20.1"
 
-// TestV61_AFileAtMainsV60ReachesV61WithItsRows pins the Edge's numbers after
-// main was merged into the branch that wrote the cancel column (brief I, I2):
-// main's v60 stays v60, and orders.cancel_intent, v60 in the chain that branch
-// carried, is v61 above it.
+// TestV61_AFileAtMainsV60ReachesV61WithItsRows pins the Edge's numbers where
+// main met the branch that wrote the cancel column: main's v60 stays v60, and
+// orders.cancel_intent, v60 in the chain that branch carried, is v61 above it.
 //
 //   - main's: a plant's v59 file started by mainsV60Release is at v60 with no
 //     cancel column; given rows at v60 (in orders, the table both migrations
@@ -138,8 +137,8 @@ func TestV61_AFileAtMainsV60ReachesV61WithItsRows(t *testing.T) {
 	const hasCancel = `SELECT COUNT(*) FROM pragma_table_info('orders') WHERE name = 'cancel_intent'`
 	fresh, err := schemadump.BuildFresh(t.TempDir())
 	testutil.MustNoErr(t, err, "a born database")
-	// This build's head: a born database's newest version (v63 when this was
-	// written; each migration above it moves it).
+	// This build's head: a born database's newest version, which each new
+	// migration moves.
 	top := countOf(t, fresh, head)
 	if top < 63 {
 		t.Errorf("a born database is at v%d, want v63 or above", top)
