@@ -105,3 +105,4 @@ shingo-edge/backup
 shingo-edge/release
 shingo-edge/config
 shingo-edge/plc/simwarlink
+shingo-edge/plc
