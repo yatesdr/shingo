@@ -581,3 +581,10 @@ databases that take the rebuilt path. Both vintages the convergence test built
 predated the v33 style_node_claims rebuild, and it passed while six columns
 reached fresh installs only. The rule forbids a vintage list with none past the newest rebuild.
 Owes a test: the newest table-rebuild migration in edgeMigrations is older than some entry of schemadump.Vintages.
+
+### config-sim-operator-key-without-reader
+Two sim operator keys had no reader: changeover_auto_cutover, defaulted true
+and set in both dev yamls, and cutover_delay, which a dev config set under a
+comment promising a cutover. Two agents in two days waited on the cutover the
+pair described. The rule forbids a SimOperatorsConfig key nothing reads.
+Owes a test: every SimOperatorsConfig field is read by the engine's sim operator (a source census over engine/sim_operator*.go).
