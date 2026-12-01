@@ -84,7 +84,8 @@ type CoreNodeKinds struct {
 	// MemberOf is each member of a node group, by its bare name, to the group.
 	MemberOf map[string]string
 	// Groups is every node group the list holds: an NGRP node and every group
-	// of the group map. No staging is refused on one (NoStagingRefusal).
+	// of the group map (IsGroup). A 2-Robot Swap with No staging may wait at
+	// one; NoStagingRefusal refuses a lane.
 	Groups map[string]bool
 	// Known is every name Core's list holds, as the engine keys it. Nil means
 	// no list heard: a name absent from it refuses nothing then.
