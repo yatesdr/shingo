@@ -1,15 +1,8 @@
 // Package docindex is the index the doc-citation gate reads markdown through:
-// which docs are in scope, how a doc is read, and the stamp under its title.
-//
-// WHY ONE HOME. Three readers (shared/scripts/testcite, deadident and
-// repolint) and shared/scripts/docstamp all read the same docs. If each
-// listed them, a doc another stream adds would be read by some and not
-// others; if each read markdown its own way, a code span one of them sees
-// across a line wrap would be two half-spans to another. The scope is by
-// pattern, so a doc added or moved under one of them is read without an edit
-// here.
-//
-// WHAT A DOC YIELDS, each with its line numbers:
+// which docs are in scope (Scope, by pattern, so a doc added under one is read
+// with no edit here), how a doc is read, and the stamp under its title. It is
+// the one home, so testcite, deadident, repolint and docstamp read the same
+// docs the same way. A doc yields, each with its line numbers:
 //
 //   - prose: the text outside fenced code blocks and HTML comments, a block
 //     at a time (a paragraph, a list item, a heading, a table row), so a
@@ -22,14 +15,9 @@
 //   - HTML comments are not read, except a docgen marker
 //     <!-- generated: <source> ... -->, whose first word is a source path.
 //
-// In the prose text, link destinations, HTML tags, autolinks and comments are
-// blanked to spaces (offsets and lines stay put), so a URL is not read as
-// prose; code spans stay, backticks included, as a Go comment's do.
-//
-// THE STAMP is the first non-blank line after the doc's title (its first ATX
-// heading, any level: the UI style-guide chapters title with ##), exactly
-// "Verified against: <hex sha>". A doc with no heading has nowhere to carry
-// one, and that is a finding of its own.
+// Prose blanks link destinations, HTML tags, autolinks and comments to spaces;
+// code spans stay. The stamp is the first non-blank line after the first ATX
+// heading, "Verified against: <hex sha>"; a doc with no heading is a finding.
 package docindex
 
 import (
