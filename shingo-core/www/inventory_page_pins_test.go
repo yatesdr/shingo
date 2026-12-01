@@ -17,9 +17,7 @@ import (
 	"shingocore/store/nodes"
 )
 
-// Pins for the /inventory redesign (lane D, 2026-10-29), committed green at the
-// base before the page changed. Predictions are in the work folder
-// (PREDICTIONS-inventory-page-pins-2026-10-29.md).
+// Pins for the /inventory page and the reads behind it.
 
 // jsonKeys returns an object's keys, sorted.
 func jsonKeys(m map[string]any) []string {
@@ -49,13 +47,9 @@ func pinLoaderHome(t *testing.T, h *Handlers, db *store.DB, station, nodeName, p
 	return id, home
 }
 
-// TestInventoryPin_ResponseShapes pins every key /inventory reads. At the base
-// (a6fbd09a) that was two Core-computed reads: the per-payload rollup
-// (monitor-totals: bin_uop, bindings{core_node_name, loader_id, station_id,
-// threshold}, bucket_uop, description, ledger_negative, monitored, on_hand,
-// payload_code, swap_contradiction, threshold) and the count ledger
-// (ledger-exceptions). The page now reads one, /api/inventory/loop; the count
-// ledger moved to /inventory/count-history without its daily series.
+// TestInventoryPin_ResponseShapes pins every key /inventory reads, its one read
+// /api/inventory/loop (a loader row and a line row), and the keys of the count
+// ledger /inventory/count-history reads (/api/inventory/ledger-exceptions).
 func TestInventoryPin_ResponseShapes(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
@@ -127,10 +121,9 @@ func TestInventoryPin_ResponseShapes(t *testing.T) {
 
 // TestInventoryPin_ThresholdSave pins the save path the page drives: the
 // set-home door writes bin_loader_homes, the re-derive carries the value into
-// demand_registry, and the save leaves one audit row (I3; none at the base),
-// which the page's provenance reads back. The monitor's immediate evaluation
-// on a changed threshold is pinned by engine
-// TestThresholdEngage_ThresholdChangeEvaluates.
+// demand_registry, and the save leaves one audit row, which the page's
+// provenance reads back. The monitor's immediate evaluation on a changed
+// threshold is pinned by engine TestThresholdEngage_ThresholdChangeEvaluates.
 func TestInventoryPin_ThresholdSave(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)

@@ -8,12 +8,11 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// The report-divergence panel sits in the ledger row beside the
-// delta-integrity panel: the owner ruled the placement. The row moved, as it
-// was, from /inventory to /inventory/count-history on 2026-10-29. The two are read as a
-// pair — one says which counts never landed, the other which carriers the Edge
-// and Core still disagree about — so they share the row and the fetch.
-// Verify-red at the base: there is no container for it.
+// TestInventoryPageHasTheReportDivergencePanel: the report-divergence panel
+// sits in count-history's ledger row beside the delta-integrity panel. The two
+// are read as a pair (one says which counts never landed, the other which
+// carriers the Edge and Core still disagree about), so they share the row and
+// the fetch.
 func TestInventoryPageHasTheReportDivergencePanel(t *testing.T) {
 	body, err := fs.ReadFile(templateFS, "templates/count-history.html")
 	testutil.MustNoErr(t, err, "read count-history.html")

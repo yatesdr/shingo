@@ -7,27 +7,15 @@ import (
 	"testing"
 )
 
-// undeclared_carrier_watcher_drift_test.go — the count history page's half of
-// the carrier-rule watcher, held as source text. (It was /inventory's until
-// 2026-10-29, when the counts moved to /inventory/count-history.)
-//
-// ── WHY THIS IS A TEST AT ALL ───────────────────────────────────────────────
-//
-// The carrier rule stopped refusing a produce finalize. A bin loaded into a
-// carrier its payload does not declare LANDS now, counts as stock on every
-// inventory surface, and is refused by every sourcing reader — so the only
-// thing between "that bin can never be fetched" and nobody knowing is the count
-// on that page and the list on /material-flags. Law 8: a flag nobody sees is
-// error 5, and the refusal it replaced was at least loud.
-//
-// The failure mode that would silently disable it is a JSON key: the Go field
-// tag and the JS property are two spellings of one name, they are in different
-// languages in different directories, and `anomalySummary.undeclared_carrier_bins`
-// evaluating to undefined renders as "no findings" — the reassuring reading and
-// the wrong one. Nothing else in the build relates them.
-//
-// The same shape as the clock-globals and inline-onclick guards on this page:
-// a claim about source text, no database, no browser.
+// TestInventoryPageReadsTheUndeclaredCarrierCount holds, as source text, the
+// count history page's half of the carrier-rule watcher. A bin loaded into a
+// carrier its payload does not declare lands, counts as stock on every
+// inventory surface and is refused by every sourcing reader, so the count on
+// that page and the list on /material-flags are what stand between "that bin
+// can never be fetched" and nobody knowing. A JSON key would disable it
+// silently: the Go field tag and the JS property are two spellings of one name
+// in two languages, and `anomalySummary.undeclared_carrier_bins` evaluating to
+// undefined renders as "no findings". No database, no browser.
 func TestInventoryPageReadsTheUndeclaredCarrierCount(t *testing.T) {
 	t.Parallel()
 

@@ -16,31 +16,16 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// static_assets_served_test.go — every /static asset a served Core page names
-// is an asset the Core server actually serves, compressed. The twin of
-// shingo-edge/www/static_assets_served_test.go, ported 2026-09-26 ("one fact,
-// one owner" stream). Needs no browser: httptest plus http.DefaultTransport
-// against the real router (NewRouter, not a hand-bound handler) and the real
-// embedded templates.
-//
-// TWO BURNS BEHIND IT (both Edge's, and both apply here verbatim — Core's
-// layout.html pins the same tag shapes):
-//
-//  1. A <script src> that 404s is silent. The tag renders, the page renders,
-//     and the only trace is the first call into the global that script was
-//     meant to set — which surfaces as a throw in some unrelated state, a long
-//     way from its cause. That is how Edge's desktop-bodies.js went
-//     undetected (2026-09-13). Core's layout pins /static/app.js,
-//     /static/theme.js and /static/shared/*.css on every page.
-//  2. Compression is decided on Content-Type (the static handler's own
-//     table now, chi's Compress before it), and a file whose type falls
-//     outside it ships every byte uncompressed with nothing said. Core's
-//     www crosses the plant network to a shop-floor display just as Edge's
-//     does to a Pi.
-//
-// /static/shared/* is deliberately in scope: it is served from shingo/shared's
-// embedded FS (static_assets.go), and a stylesheet renamed there without a
-// layout.html update is exactly the silent-404 above.
+// static_assets_served_test.go checks that every /static asset a served Core
+// page names is an asset the Core server serves, compressed: the twin of
+// shingo-edge/www/static_assets_served_test.go, over the real router
+// (NewRouter) and the real embedded templates, with no browser. A <script src>
+// that 404s is silent until the first call into the global it was meant to
+// set throws far from its cause; a file whose Content-Type falls outside the
+// static handler's compression table ships every byte uncompressed. Core's
+// layout pins /static/app.js, /static/theme.js and /static/shared/*.css on
+// every page; /static/shared/* is served from shingo/shared's embedded FS
+// (static_assets.go), so a stylesheet renamed there is in scope.
 
 // assetRefRe reads the /static tags out of a served page.
 var assetRefRe = regexp.MustCompile(`(?:src|href)="(/static/[^"]+)"`)
@@ -49,13 +34,11 @@ func TestStaticAssets_EveryTagThePagesNameIsServedAndCompressed(t *testing.T) {
 	h, _ := testHandlersForPages(t)
 	router := realRouterFor(t, h)
 
-	// THE ADMIN PAGES ARE GATED. NewRouter seeds admin/admin on a fresh DB
-	// (ensureDefaultAdmin, auth.go), so the same login round trip the
-	// Edge twin performs works here: take the session cookie from a real
-	// POST /login against this same router, then carry it on every request so
-	// /diagnostics renders under the real requireAuth middleware instead of
-	// answering the login page — whose asset list is a different and much
-	// shorter one.
+	// The admin pages are gated. NewRouter seeds admin/admin on a fresh DB
+	// (ensureDefaultAdmin, auth.go), so the session cookie from a real POST
+	// /login against this router rides every request, and /diagnostics
+	// renders under the real requireAuth middleware rather than answering the
+	// login page, whose asset list is much shorter.
 	var adminCookie *http.Cookie
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if adminCookie != nil && r.URL.Path != "/login" {

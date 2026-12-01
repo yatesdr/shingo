@@ -31,11 +31,9 @@ import (
 	"shingocore/store/nodes"
 )
 
-// loader_carrier_shots_test.go — Core's Nodes page with a station's Settings
-// open, its "What each window can take" list, and the Nodes page's pop-up of a
-// window, before and after the loader page's list became the window's Allowed
-// Bin Types (owner, sixth answers item 5, 2026-11-28: one list), taken by the
-// same command on both trees.
+// TestLoaderCarrierListShots shoots Core's Nodes page with a station's
+// Settings open, its "What each window can take" list (each window's Allowed
+// Bin Types: one list), and the Nodes page's pop-up of a window:
 //
 //	core-loader-carriers-1360.png       the list as seeded: SYN-W2's Allowed
 //	                                    Bin Types are SYN-CART-B (the Nodes
@@ -48,11 +46,10 @@ import (
 //	core-loader-carrier-refusal.txt     the save's answer for a node that is
 //	                                    no window of the loader
 //
-// The tree is told by the folder (LOADER_SHOTS_OUT); LOADER_SHOTS_TAG names
-// it in the log ("shot" when unset). THE PAGES AND
-// EVERY ANSWER ARE THE REAL ONES: NewRouter over an engine on a database of the
-// test's own (docker), as Core serves them, signed in through a cookie of the
-// router's own session store. Only synthetic rows (SYN- names). Run:
+// The tree is told by the folder (LOADER_SHOTS_OUT; LOADER_SHOTS_TAG names it
+// in the log). The pages and every answer are the real ones: NewRouter over an
+// engine on the test's own database, signed in through the router's own
+// session store, with synthetic rows (SYN- names) only. Run:
 //
 //	cd shingo-core && LOADER_SHOTS_OUT=<dir> LOADER_SHOTS_TAG=after go test -tags shots,docker -count=1 \
 //	    -run '^TestLoaderCarrierListShots$' -v ./www/
@@ -115,10 +112,8 @@ func TestLoaderCarrierListShots(t *testing.T) {
 
 // TestNodesPageFreshCoreShots is the Nodes page on a fresh Core, no Edge
 // enrolled: a node's pop-up, opened by a click on its tile
-// (core-node-fresh-core-1360.png). The handler hands nodes-detail.js a null
-// list of Edges there, and the script stopped at load on it, so no tile
-// opened its pop-up (the owner's eighth answers). Run as
-// TestLoaderCarrierListShots is.
+// (core-node-fresh-core-1360.png), over the empty list of Edges the handler
+// hands nodes-detail.js. Run as TestLoaderCarrierListShots is.
 func TestNodesPageFreshCoreShots(t *testing.T) {
 	out := os.Getenv("LOADER_SHOTS_OUT")
 	if out == "" {
@@ -179,9 +174,8 @@ func seedLoaderCarrierShots(t *testing.T, db *store.DB) loaderCarrierShotsFixtur
 	for i, w := range []*nodes.Node{f.w1, f.w2} {
 		testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: f.loader, PositionNodeID: w.ID, SortOrder: i}), "window "+w.Name)
 	}
-	// One enrolled Edge, as a plant has. Before the owner's eighth answers a
-	// Core with none could not open a tile's pop-up (nodes-detail.js stopped at
-	// load on the null list; TestNodesPageFreshCoreShots shows it now opens).
+	// One enrolled Edge, as a plant has; a Core with none is
+	// TestNodesPageFreshCoreShots.
 	_, err = db.EnrollEdge("syn.shots-edge", "SYN Edge")
 	testutil.MustNoErr(t, err, "an Edge")
 	testutil.MustNoErr(t, db.SetNodeBinTypes(f.w2.ID, []int64{f.b.ID}), "SYN-W2's Allowed Bin Types")
@@ -404,11 +398,10 @@ func loaderShotsWords(dom string) string {
 }
 
 // TestLoaderGroupLeftOutShots is the Nodes page's station box of a dedicated
-// loader made before v193, before and after its first save (owner, R289 and
-// R290): SYN-DEDICATED's two homes stand in no group, its buffer SYN-B1 in
-// SYN-SUPERMARKET, a group the plant made. The save goes through; after it the
-// box names SYN-B1 and says what to do next, and the homes stand in the group
-// the save made.
+// loader made before v193, before and after its first save: SYN-DEDICATED's
+// two homes stand in no group, its buffer SYN-B1 in SYN-SUPERMARKET, a group
+// the plant made. The save goes through; after it the box names SYN-B1 and
+// says what to do next, and the homes stand in the group the save made.
 //
 //	core-loader-left-out-before-save-1360.png  the box before the save
 //	core-loader-left-out-after-save-1360.png   the box after it
@@ -469,11 +462,10 @@ func TestLoaderGroupLeftOutShots(t *testing.T) {
 	shot("core-loader-left-out-after-save-1360.png")
 }
 
-// TestNodeDeleteShots is what the Nodes page's delete answers (census F-80
-// and the deploy rig's class of 2026-11-29), shot on the page the browser
-// lands on after the delete's form: SYN-GRP-KIDS, a group with a slot, and
-// SYN-GRP-HISTORY, a group with a slot that the bin ledger names (as SPR's SNF2
-// Loader is).
+// TestNodeDeleteShots is what the Nodes page's delete answers, shot on the
+// page the browser lands on after the delete's form: SYN-GRP-KIDS, a group
+// with a slot, and SYN-GRP-HISTORY, a group with a slot that the bin ledger
+// names.
 //
 //	core-node-delete-group-with-child-1360.png    the delete of SYN-GRP-KIDS
 //	core-node-delete-group-with-history-1360.png  the delete of SYN-GRP-HISTORY

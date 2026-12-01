@@ -13,19 +13,13 @@ import (
 	"shingocore/store/nodes"
 )
 
-// handlers_test_orders_staging_docker_test.go — the behaviour half of unit 2d,
-// pinning what the fence (handlers_test_orders_staging_test.go) checks at the
-// source level, on the PERSISTED steps of a real submission.
-//
-// The fence walks the builders; this drives the handler. Both matter for the
-// reason the operator-door test's own doc records: the fix's first pass was
-// written against one author (the Edge builders) while a second author (the
-// operator door) kept the whole bug. A fence that walks builders and a test
-// that drives the door together say the plan that reached the DATABASE is the
-// plan the fence approved.
-//
-// steps_json is the view that counts: slotNeeds reads the persisted steps on
-// every scanner replay, not the struct the handler built.
+// handlers_test_orders_staging_docker_test.go pins what the fence
+// (handlers_test_orders_staging_test.go) checks at the source level, on the
+// PERSISTED steps of a real submission: the fence walks the builders, this
+// drives the handler, and together they say the plan that reached the database
+// is the plan the fence approved. steps_json is the view that counts: slotNeeds
+// reads the persisted steps on every scanner replay, not the struct the
+// handler built.
 
 // submitDirectTwoRobotSwap drives apiDirectComplexOrderSubmit in two_robot
 // mode and returns the two created orders.
@@ -104,9 +98,9 @@ func TestDirectSwap_ResupplyLegDeclaresItsStagingDropoff(t *testing.T) {
 					"robot arrives to a full node holding a bin", o.ID, i, staging.Name)
 			}
 		}
-		// AND THE CELL DROPOFF ON THE SAME LEG MUST NOT BE DECLARED — the
-		// location field is the cell the swap happens at; gating it re-creates
-		// the 2b05dce deadlock.
+		// AND THE CELL DROPOFF ON THE SAME LEG MUST NOT BE DECLARED: the
+		// location field is the cell the swap happens at, and gating a
+		// line/cell dropoff deadlocks the swap.
 		for i, s := range steps {
 			if s.Action == "dropoff" && s.Node == sd.LineNode.Name && s.ExclusiveSlot {
 				t.Errorf("order %d step %d: the CELL dropoff at %s is declared exclusive — gating a "+

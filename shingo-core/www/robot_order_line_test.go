@@ -7,9 +7,10 @@ import (
 	"shingocore/fleet"
 )
 
-// The fault alarm is the alarm that began with the fault, never background:
-// faultAlarm and the onsets that feed it. (HOP, 2026-11-12: the robot map's
-// activity line names why a robot faulted.)
+// TestFaultAlarmIsTheOneThatBeganWithTheFault: the fault alarm is the alarm
+// that began with the fault, not background: faultAlarm and the onsets that
+// feed it, which the robot map's activity line reads to name why a robot
+// faulted.
 func TestFaultAlarmIsTheOneThatBeganWithTheFault(t *testing.T) {
 	t.Parallel()
 	since := time.Date(2026, 11, 12, 13, 0, 0, 0, time.UTC)

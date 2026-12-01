@@ -201,9 +201,8 @@ func TestGetNodesPageData_TransitNode(t *testing.T) {
 
 // TestGetNodesPageData_NoEdgeAndNoBinTypeAreEmptyLists: a fresh Core with no
 // Edge enrolled and no bin type made hands the page two empty lists, never
-// nil, so data-edges and data-bin-types marshal as [] and not null (census
-// F-13's server half; the page's reader copes with null since c773724a, and
-// the server now sends what it means).
+// nil, so data-edges and data-bin-types marshal as [] and not null (the
+// page's reader also copes with null).
 func TestGetNodesPageData_NoEdgeAndNoBinTypeAreEmptyLists(t *testing.T) {
 	t.Parallel()
 	pd, err := getNodesPageData(&stubNodesPageDataStore{nodes: []*nodes.Node{{ID: 1, Name: "SLOT-A"}}})

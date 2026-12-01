@@ -13,21 +13,17 @@ import (
 
 // TestPinSSE_RobotFeedBuilds counts, per fleet tick and by who is connected,
 // what the robot feed builds: its order lines, and the frame itself (a
-// robotJSON per robot, marshalled and handed to the hub).
+// robotJSON per robot, marshalled and handed to the hub). The whole build runs
+// only when a client would receive robot-update: 0 / 0 / 1 / 1 for both.
 //
-// Before LC8 the order-line build ran whenever ClientCount() > 0, so a tab
-// filtered to other topics paid for a payload it was never sent: 0 / 1 / 1 / 1.
-// After, it runs only when a client would receive robot-update: 0 / 0 / 1 / 1.
+// A frame is counted where it lands, on the unstarted hub's broadcast queue.
+// In the listener the robotJSON loop, the marshal (sseJSON, Broadcast's
+// argument) and the hand-off are one straight line with no return between
+// them, so a frame on the queue is one built, and none on the queue is none.
 //
-// LC8 guarded only the order lines. The frame was still built, marshalled and
-// handed to the hub on every tick with nobody to send it to: 1 / 1 / 1 / 1.
-// Since 2026-11-14 the whole build sits behind the same question: 0 / 0 / 1 / 1.
-//
-// A frame is counted where it lands, on the hub's broadcast queue; the hub is
-// not started, so nothing drains it. In the listener the robotJSON loop, the
-// marshal (sseJSON, evaluated as Broadcast's argument) and the hand-off are one
-// straight line with no return between them, so a frame on the queue is one
-// built and marshalled, and none on the queue is none built.
+// Scar: the order lines and the frame were built whenever ClientCount() > 0
+// (then for every tick with nobody to send to), so a tab filtered to other
+// topics paid for a payload it was never sent.
 func TestPinSSE_RobotFeedBuilds(t *testing.T) {
 	builds := 0
 	orig := buildRobotOrderLines
@@ -57,8 +53,8 @@ func TestPinSSE_RobotFeedBuilds(t *testing.T) {
 		lines  int
 		frames int
 	}{
-		{"no client", nil, 0, 0}, // frames before 2026-11-14: 1
-		{"one client not subscribed", func() *sseClient { return hub.AddClientFiltered([]string{"system-status"}) }, 0, 0}, // lines before LC8: 1; frames before 2026-11-14: 1
+		{"no client", nil, 0, 0},
+		{"one client not subscribed", func() *sseClient { return hub.AddClientFiltered([]string{"system-status"}) }, 0, 0},
 		{"one client subscribed", func() *sseClient { return hub.AddClientFiltered([]string{"robot-update"}) }, 1, 1},
 		{"one unfiltered client", hub.AddClient, 1, 1},
 	}
@@ -138,7 +134,8 @@ func drainBroadcast(h *EventHub) []SSEEvent {
 	}
 }
 
-// TestHasSubscriber covers the hub question LC8 asks before building.
+// TestHasSubscriber covers the hub question the robot feed asks before
+// building.
 func TestHasSubscriber(t *testing.T) {
 	hub := NewEventHub()
 	if hub.HasSubscriber("robot-update") {

@@ -12,37 +12,33 @@ import (
 	"shingo/shared/assets/assetcheck"
 )
 
-// page_static_set_test.go — every page's static set, loaded as a browser
-// loads it, from every page template.
-//
-// THE GATES. For each page: every module it can reach (static imports and
-// import()) is in its import map, so a browser with maps fetches every module
-// by its hashed URL, cached for good; a browser without import maps (Chromium
-// before 89) loads the same modules, each by its plain URL, revalidated by
-// ETag to a 304; neither loads one module under two URLs; no *.test.js is
-// reached; and the cold boot stays inside the page's budget below.
-// assetcheck.Skeleton renders the page as router.go builds it (layout and
-// partials, the page cloned over them) with no data and every branch taken,
-// so no database is needed to check a page that needs one to render.
-//
-// A BUDGET IS A CEILING, NOT A GOLDEN. Each row is the boot measured when it
-// was set — requests, then body bytes as sent (gzip where held) — with two
+// page_static_set_test.go checks every page's static set, loaded as a browser
+// loads it, from every page template: every module a page can reach (static
+// imports and import()) is in its import map, so a browser with maps fetches
+// each by its hashed URL; a browser without (Chromium before 89) loads the
+// same modules by plain URL, revalidated by ETag; neither loads one module
+// under two URLs; no *.test.js is reached; and the cold boot stays inside the
+// page's budget. assetcheck.Skeleton renders the page as router.go builds it
+// with no data and every branch taken, so no database is needed.
+
+// corePageBudgets is a ceiling per page, not a golden: the boot measured when
+// the row was set (requests, then body bytes as sent, gzip where held) with two
 // requests and about a tenth in bytes of room, so a JS change elsewhere does
-// not fail here and a page that gains a module or a library does. Raise a
-// row in the commit that grows the page, and say why there.
+// not fail here and a page that gains a module or a library does. Raise a row
+// in the commit that grows the page, and say why there.
 var corePageBudgets = map[string]struct {
 	requests int
 	bytes    int64
 }{
-	// measured 2026-11-11 at 810a435e (requests, bytes); the skeleton counts sim-speed-strip.js,
-	// which only a sim build loads
-	"bins.html":                  {28, 125 << 10}, // 26, 115627 at the live table: bins-live.js, the feed that keeps the rows current (+ the deviceconfig tab's ~1.4KB tokens.css growth rides inside this row); 23, 102252 at s3-adapters: the shared picker and its adapters
+	// each row's trailing comment is its boot as measured (requests, bytes); the
+	// skeleton counts sim-speed-strip.js, which only a sim build loads
+	"bins.html":                  {28, 125 << 10}, // 26, 115627: bins-live.js, the feed that keeps the rows current, and the shared picker and its adapters
 	"config.html":                {20, 83 << 10},  // 18, 76960
 	"count-history.html":         {20, 83 << 10},  // 18, 76713
 	"cycle-time.html":            {18, 72 << 10},  // 16, 66151
 	"dashboard-display.html":     {11, 27 << 10},  // 9, 24489
 	"dashboard-frame.html":       {18, 72 << 10},  // 16, 66151
-	"dashboard-map.html":         {18, 87 << 10},  // 16, 79801 at the shared-map rebase of sm/u10-panel: scene-rows.js (U6), scene-view.css and robot-motion.js (U10); 13, 77071 at sm/u5-shared: the scene machinery in four shared modules
+	"dashboard-map.html":         {18, 87 << 10},  // 16, 79801: the scene machinery in four shared modules, scene-rows.js, scene-view.css and robot-motion.js
 	"dashboard-node-report.html": {10, 42 << 10},  // 8, 38352
 	"dashboard.html":             {19, 81 << 10},  // 17, 75297
 	"demand-episode.html":        {18, 72 << 10},  // 16, 66151
@@ -55,15 +51,15 @@ var corePageBudgets = map[string]struct {
 	"material-flags.html":        {18, 72 << 10},  // 16, 66151
 	"mission-detail.html":        {21, 84 << 10},  // 19, 77762
 	"missions.html":              {24, 174 << 10}, // 22, 161320
-	"nodes.html":                 {26, 151 << 10}, // 24, 140189 at s3-adapters: the shared picker and its adapters
-	"orders.html":                {25, 110 << 10}, // 23, 101651 at s3-adapters: the shared picker and its adapters
+	"nodes.html":                 {26, 151 << 10}, // 24, 140189: the shared picker and its adapters
+	"orders.html":                {25, 110 << 10}, // 23, 101651: the shared picker and its adapters
 	"orphans.html":               {18, 72 << 10},  // 16, 66151
 	"overview.html":              {32, 186 << 10}, // 30, 172290
 	"payloads.html":              {19, 83 << 10},  // 17, 76726
 	"rds_explorer.html":          {19, 85 << 10},  // 17, 78632
-	"robots.html":                {28, 125 << 10}, // 26, 115848 at sm/u6-consumers: the localization board on the robot map's lanes (scene-net.js, components/scene-rows.js; +2 requests, +7028 B gz); 24, 108820
+	"robots.html":                {28, 125 << 10}, // 26, 115848: the localization board on the robot map's lanes (scene-net.js, components/scene-rows.js)
 	"sourcing.html":              {19, 78 << 10},  // 17, 72428
-	"test-orders.html":           {22, 91 << 10},  // 20, 84246 at s3-adapters: the shared picker and its adapters
+	"test-orders.html":           {22, 91 << 10},  // 20, 84246: the shared picker and its adapters
 }
 
 func TestPages_StaticSetLoadsInEveryBrowser(t *testing.T) {

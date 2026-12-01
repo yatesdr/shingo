@@ -355,10 +355,10 @@ func TestApiBinClear_UnknownBinTypeCode_Returns400(t *testing.T) {
 
 // TestApiBinClear_BinTypeCodeKnownNotInNodeSet_Returns200 verifies that a
 // bin_type_code that exists globally but is not in the node's node_bin_types
-// set is now accepted (200). The node-membership check was dropped in the
-// dunnage redesign: the picker derives options from payload→dunnage mappings,
-// not node_bin_types, so node-membership is no longer the gate. Blast radius
-// of a mis-pick is "starves out, repair via re-type" (R3), not data corruption.
+// set is accepted (200): the picker derives options from payload→dunnage
+// mappings, not node_bin_types, so node membership is not the gate. A
+// mis-pick's blast radius is "starves out, repair via re-type", not data
+// corruption.
 func TestApiBinClear_BinTypeCodeKnownNotInNodeSet_Returns200(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
@@ -642,8 +642,8 @@ func TestBinClearDoor_Arms(t *testing.T) {
 	}
 	clearCols := []string{"delta_epoch", "loaded_at", "manifest", "manifest_confirmed", "payload_code", "uop_remaining", "updated_at"}
 	// The default is taken into a local: the returned func runs on every
-	// parallel arm that shares it, and writing the captured cols there was a
-	// data race (the laptop probe's first cert run, 2026-11-21, race step).
+	// parallel arm that shares it, and writing the captured cols there is a
+	// data race.
 	wroteClear := func(label string, cols ...string) func(*doorFix) (map[int64][]string, map[string]int) {
 		return func(f *doorFix) (map[int64][]string, map[string]int) {
 			want := cols
@@ -711,14 +711,10 @@ func TestBinClearDoor_Arms(t *testing.T) {
 			answer: refusedAt(storage, http.StatusConflict, "bin CL-HELD holds 7 of CL-PPH, unfinished and held here to be called "+
 				"back to its line; UNLOAD to clear it anyway")},
 		// A cart a robot is coming for is not cleared: its claimant is an order
-		// the fleet holds whose plan lifts it here (robotComingRefusal). Staged
-		// at the node to lift it next, H3's sentence (brief H H3, 2026-11-25:
-		// "a robot staging should not invite loader interaction"); on its way or
-		// staged elsewhere, the other (brief I I1, the owner 2026-11-25 18:02:
-		// "shouldnt it not allow a clear because active in transit order?").
-		// A cart its claimant set down here and does not lift again, a claim the
-		// fleet has not taken yet, a queued order's reservation, a claim an
-		// ended order left and a claimant that cannot be read clear.
+		// the fleet holds whose plan lifts it here (robotComingRefusal), one
+		// sentence for a robot staged at the node, one for on its way. These
+		// clear: a cart set down here and not lifted again, a claim the fleet
+		// has not taken, a reservation, an ended order's claim, an unreadable one.
 		{name: "a cart a robot staged at the node is to lift is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := onStorage(t, f, "CL-STAGED")
@@ -983,12 +979,11 @@ func TestClearHomeDoor_AdapterArms(t *testing.T) {
 				return http.StatusOK, doorJSON(t, protocol.ClearHomeResponse{Status: "ok", Arm: protocol.ClearArmSpot,
 					BinID: e.ID, DeltaEpoch: e.DeltaEpoch, ParentUUID: parent})
 			},
-			// The carrier is zeroed and claimed by the empty's move, which is
-			// dispatched at once; the partial is held by reservation, not on its
-			// row. Three orders (the parent, the partial's move, the empty's
-			// move), each projected to the station, the dispatched move's ack, and
-			// two status tells, each queued by its write: the parent's move into
-			// reshuffling and the empty's move's dispatched.
+			// The carrier is zeroed and claimed by the empty's move, dispatched at
+			// once; the partial is held by reservation, not on its row. Outbox:
+			// the three orders each projected to the station, the dispatched
+			// move's ack, and two status tells (the parent into reshuffling, the
+			// empty's move dispatched).
 			wrote: func(f *doorFix) (map[int64][]string, map[string]int) {
 				return map[int64][]string{binIDOf(f, "CHW-E"): {"claimed_by", "delta_epoch", "loaded_at", "manifest",
 						"manifest_confirmed", "payload_code", "uop_remaining", "updated_at"}},

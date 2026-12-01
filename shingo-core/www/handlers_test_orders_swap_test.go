@@ -16,18 +16,11 @@ import (
 // (Sequential A/B's Order A here) carries the line as its process node, as the
 // Edge sends every leg it builds: the park vectors' process_node is LINE on
 // every case (shared/parkvectors, from the Edge's builders, whose callers pass
-// claim.CoreNodeName), and the page sends their legs.
-//
-// FLIPPED 2026-11-28. This test pinned the blank, on the reasoning that the
-// allocator reads legPlacesLineBin(steps, order.ProcessNode) to decide what an
-// order whose source turned out empty means (with a process node, demand that
-// waits for material; with none, moot work skipped) and that filling it in
-// would re-home sequential and single-robot traffic. The blank was this
-// page's alone: the Edge names the process node on these legs
-// (shingo-edge/engine/swap_dispatch.go buildSwapDispatch, ProcessNode:
-// claim.CoreNodeName; sent by orders/manager_create.go), so Core's answer for
-// a plant's sequential and single-robot orders is the one with it. A page
-// that leaves it blank tests a reading no plant order gets.
+// claim.CoreNodeName), and the page sends their legs. The allocator reads
+// legPlacesLineBin(steps, order.ProcessNode) to decide what an order whose
+// source turned out empty means (with a process node, demand that waits for
+// material; with none, moot work skipped), so a page that left it blank would
+// test a reading no plant order gets.
 func TestDirectSingleLegSwap_NamesTheProcessNode(t *testing.T) {
 	t.Parallel()
 	sim := simulator.New()
@@ -58,20 +51,16 @@ func TestDirectSingleLegSwap_NamesTheProcessNode(t *testing.T) {
 }
 
 // TestDirectTwoRobotSwap_LegsAreLinked pins that the engineers' page builds a
-// swap PAIR rather than two unrelated orders that happen to be about the same
-// node.
+// swap PAIR, siblings by uuid and each naming the process node, rather than two
+// unrelated orders about the same node. Every protection that keys off the
+// pair needs both: the starvation hold (else the removal leg pulls the line's
+// bin with nothing committed to replace it), the peer-death unwind and the
+// cascade of a cancel to the partner. The hold reads a leg's role by comparing
+// its steps against the process node; with it blank, both role tests say "not
+// a swap leg" and the gate returns not-held however the pair is linked.
 //
-// Only the Edge ever set a sibling uuid. This page minted two complex orders
-// and linked neither, which silently switched off every protection that keys
-// off the pair: the starvation hold (so the removal leg pulls the line's bin
-// with nothing committed to replace it — the ALN_003 strand), the peer-death
-// unwind (one leg dies, the other keeps flying), and the cascade of a cancel
-// to the partner.
-//
-// The process node matters just as much and is the easier half to forget:
-// the hold reads the leg's role by comparing its steps against that node, and
-// with it blank both role tests short-circuit to "not a swap leg" and the gate
-// returns not-held no matter how well the pair is linked.
+// Scar: the page minted two complex orders and linked neither, and a removal
+// leg stranded ALN_003's bin with nothing coming to replace it.
 func TestDirectTwoRobotSwap_LegsAreLinked(t *testing.T) {
 	t.Parallel()
 	sim := simulator.New()

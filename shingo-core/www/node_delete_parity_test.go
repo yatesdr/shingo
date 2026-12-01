@@ -15,7 +15,7 @@ import (
 )
 
 // node_delete_parity_test.go — the nodes page's delete door answers like the
-// node-group door (I4): an NGRP that active orders still source from is
+// node-group door: an NGRP that active orders still source from is
 // refused, and deleting an NGRP tells the Edge its node structure changed.
 //
 // The form door has no force option, so the group door's force cascade is not

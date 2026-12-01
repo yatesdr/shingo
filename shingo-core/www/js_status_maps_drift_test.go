@@ -51,9 +51,11 @@ func knownStatuses() map[string]bool {
 	return known
 }
 
-// objectKeys pulls `key:` and `'key':` object keys out of a JS object body.
+// objectKeyRe is one `key:` or `'key':` object key, at a line start or after
+// a brace, a comma or a space.
 var objectKeyRe = regexp.MustCompile(`(?m)(?:^|[{,\s])'?([a-z_]*)'?\s*:`)
 
+// objectKeys pulls `key:` and `'key':` object keys out of a JS object body.
 func objectKeys(body string) []string {
 	var out []string
 	for _, m := range objectKeyRe.FindAllStringSubmatch(body, -1) {
@@ -109,17 +111,13 @@ func TestJSStatusTablesAreKeyedOnRealStatuses(t *testing.T) {
 	}
 }
 
-// isActiveKnownGap is the part of the non-terminal set test-orders.js's isActive
-// does NOT list today. It gates the Cancel button on the test-orders page, so an
-// order in any of these statuses shows no Cancel although Core would cancel it.
-//
-// Pinned as a known gap rather than fixed because the rule-copy work is
-// no-semantic-change: closing it changes which orders offer Cancel, and that is
-// a decision, not a copy. Shrinking this list is how the fix lands; growing it
-// is how this test is meant to fail.
-//
-// sourcing is listed here, not in isActive: since C1 it names history rows
-// only, and no live order is in it.
+// isActiveKnownGap is the part of the non-terminal set test-orders.js's
+// isActive does NOT list. It gates the Cancel button on the test-orders page,
+// so an order in any of these statuses shows no Cancel although Core would
+// cancel it. Closing the gap changes which orders offer Cancel, a decision this
+// list leaves open: shrinking it is how the fix lands; growing it fails the
+// test. sourcing names history rows only (no live order is in it), so it is
+// here, not in isActive.
 var isActiveKnownGap = []string{"acknowledged", "faulted", "reshuffling", "sourcing", "staged", "submitted"}
 
 func TestTestOrdersIsActiveIsTheNonTerminalSet(t *testing.T) {

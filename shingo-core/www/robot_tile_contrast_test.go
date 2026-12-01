@@ -11,24 +11,13 @@ import (
 	"shingo/shared"
 )
 
-// robot_tile_contrast_test.go — the robots page measured, not eyeballed.
-//
-// WHY THIS FILE EXISTS. shared/chip_contrast_test.go measures every health
-// chip against `--surface` and `--bg`, and passes. It cannot see this page,
-// because a robot tile is a THIRD kind of backdrop it was never told about: an
-// opaque, saturated fill that changes with robot state. Dropping a translucent
-// chip onto one let the tile colour bleed through the wash and destroyed the
-// ink contrast — 26 of 30 theme x state x band combinations below AA, worst
-// 2.92:1 — while every existing guard stayed green.
-//
-// That is the invisible-chip incident arriving through an unwatched door, and
-// the lesson the style guide already draws from it applies here verbatim: a
-// check named for contrast has to compute contrast, on the surface the pixel
-// actually lands on. So this measures the composite as the browser paints it.
-//
-// The exhaustiveness assertions matter as much as the ratios: an unmeasured
-// tile state is the whole failure mode, so a new `.robot-<state>` rule with no
-// entry in the table below fails here rather than shipping unmeasured.
+// robot_tile_contrast_test.go measures the robots page, not eyeballs it.
+// shared/chip_contrast_test.go measures every health chip against `--surface`
+// and `--bg`, and cannot see a robot tile: an opaque, saturated fill that
+// changes with robot state. A check named for contrast computes contrast on the
+// surface the pixel lands on, so this measures the composite as the browser
+// paints it, and an unmeasured tile state (a `.robot-<state>` rule with no
+// entry in the table below) fails here rather than shipping unmeasured.
 
 // robotTileSpec is one tile state's painted colours, per theme.
 type robotTileSpec struct {
@@ -194,13 +183,15 @@ func TestRobotTileTextContrast(t *testing.T) {
 	}
 }
 
-// THE ONE THAT WOULD HAVE CAUGHT THE BUG. The confidence chip sits on a tile,
-// so it is measured on a tile — every band against every state, both themes.
+// TestConfidenceChipContrastOnEveryTile measures the confidence chip on a
+// tile, every band against every state, both themes. The pill is painted
+// opaque, so the backdrop is constant and all thirty combinations reduce to six
+// distinct ratios: a robot changing state cannot change whether its own
+// confidence figure is readable.
 //
-// Because the pill is painted opaque the backdrop is constant, so all thirty
-// combinations reduce to six distinct ratios. That reduction IS the fix: it is
-// what stops a robot changing state from changing whether its own confidence
-// figure is readable.
+// Scar: a translucent chip on the tile let the tile colour bleed through the
+// wash: 26 of 30 theme x state x band combinations fell below AA (worst
+// 2.92:1) while shared/chip_contrast_test.go stayed green.
 func TestConfidenceChipContrastOnEveryTile(t *testing.T) {
 	light, dark := themeTokens(t)
 
@@ -237,21 +228,13 @@ func TestConfidenceChipContrastOnEveryTile(t *testing.T) {
 	t.Logf("worst confidence-chip contrast: %.2f:1 at %s", worst, worstAt)
 }
 
-// The absent marker — the em-dash a disconnected robot shows instead of a
-// number — carries .robot-confidence too, so it rides the SAME opaque backdrop
-// as the value chip and is measured against that, not against the tile.
-//
-// The first version of this test measured it against the tile fill and failed
-// on seven of ten combinations. That was the test being wrong rather than the
-// CSS, but it is worth keeping the memory: the reason it was plausible is that
-// this element started life as plain muted text directly on the tile, which
-// WOULD have failed. The assertion below pins the backdrop, so if the opaque
-// rule is ever dropped the ratios stop being meaningful and this catches it.
-//
-// This marker matters more than its size suggests: it is the one reading on
-// the page whose entire job is to say "no measurement exists". If it is hard
-// to read it gets mistaken for a value, and the value it most resembles is
-// zero — which means a robot with no signal reading as a robot that is lost.
+// TestConfidenceAbsentMarkerContrast: the absent marker, the em-dash a
+// disconnected robot shows instead of a number, carries .robot-confidence too,
+// so it rides the SAME opaque backdrop as the value chip and is measured
+// against that, not the tile; the backdrop is asserted, so dropping the opaque
+// rule fails here. It is the one reading whose job is to say "no measurement
+// exists": hard to read, it is taken for a value, most likely zero, and a robot
+// with no signal reads as a robot that is lost.
 func TestConfidenceAbsentMarkerContrast(t *testing.T) {
 	light, dark := themeTokens(t)
 

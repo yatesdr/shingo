@@ -14,25 +14,22 @@ import (
 	"shingocore/store"
 )
 
-// payload_doors_round_trip_docker_test.go — a payload update through each door
-// that writes one, read back column by column.
-//
-// THE ROW IS READ WHOLE (to_jsonb), NOT BY A COLUMN LIST, so a column added to
-// payloads later is in every comparison: on an update the expected row is the
-// row before the save with exactly the door's own fields laid over it, so a
-// door that does not carry a new column must leave it standing with no edit
-// here. The importer's created row is spelled out literally, so a new column
-// fails it until its value from the importer is written down beside the rest.
-//
-// The doors: the payloads page's form (handlePayloadUpdate), the template API
-// (apiUpdatePayloadTemplate) and the importer (importPayloadGroups), which only
-// creates and skips a code that exists.
-//
-// THE TOTE NUMBERS (tote_layers, uop_per_tote) are seeded away from NULL, so a
-// door that does not carry them is seen leaving them standing; the doors that
-// carry them are run setting one and blanking the other. A save that does not
-// send a tote field leaves it standing; a blank box or a null is unknown.
+// payload_doors_round_trip_docker_test.go puts a payload update through each
+// door that writes one and reads it back column by column: the payloads page's
+// form (handlePayloadUpdate), the template API (apiUpdatePayloadTemplate) and
+// the importer (importPayloadGroups), which only creates and skips a code that
+// exists. The tote numbers (tote_layers, uop_per_tote) are seeded away from
+// NULL, so a door that does not carry them is seen leaving them standing; the
+// doors that carry them are run setting one and blanking the other. A save
+// that does not send a tote field leaves it standing; a blank box or a null is
+// unknown.
 
+// payloadRowJSON reads a payload row WHOLE (to_jsonb), not by a column list,
+// so a column added to payloads is in every comparison: an update's expected
+// row is the row before the save with the door's own fields laid over it, so a
+// door that does not carry a new column must leave it standing. The importer's
+// created row is spelled out literally, so a new column fails it until its
+// value from the importer is written down beside the rest.
 func payloadRowJSON(t *testing.T, db *store.DB, id int64) map[string]any {
 	t.Helper()
 	var raw []byte

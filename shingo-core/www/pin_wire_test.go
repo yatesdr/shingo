@@ -10,12 +10,8 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// pin_wire_test.go — lane W pins (ui-cleanup, 2026-10-07), Core side.
-//
-// P0 pinned each control AS DEAD at 5c0beb74 (built and one connection
-// short). The W unit wired them and flipped each pin to the wired state, under
-// its label (W1, W4, W5); the before and after of every case is in the
-// evidence folder (predictions/p0-wrm.md).
+// pin_wire_test.go pins that each of Core's page controls below is wired:
+// built, and connected to the code it calls.
 
 // pinDelegateActionsKeys returns the keys of every `delegateActions(document.body,
 // { … })` map in a page script, in source order, one slice per call. A key is the
@@ -82,9 +78,10 @@ func pinContains(keys []string, k string) bool {
 	return false
 }
 
-// W1 (Core). test-orders.js imports hideModal (layer.js's) and maps it, so the four
-// data-action="hideModal:<id>" buttons in test-orders.html (history and
-// receipt modals: × and Close/Cancel) close their modal.
+// TestPinWire_W1_CoreTestOrdersHideModalMapped: test-orders.js imports
+// hideModal (layer.js's) and maps it, so the four data-action="hideModal:<id>"
+// buttons in test-orders.html (history and receipt modals: × and
+// Close/Cancel) close their modal.
 func TestPinWire_W1_CoreTestOrdersHideModalMapped(t *testing.T) {
 	js := pinReadFile(t, "static/pages/test-orders.js")
 	maps := pinDelegateActionsKeys(js)
@@ -107,16 +104,15 @@ func TestPinWire_W1_CoreTestOrdersHideModalMapped(t *testing.T) {
 	}
 }
 
-// W4. The Dashboard's Active Orders card is live: the card is one partial,
-// rendered by the page and by GET /dashboard-active-orders (public, beside
-// "/"), and dashboard-landing.js swaps it in on order-update on a 1500 ms
-// debounce, never in a hidden tab, with one catch-up when the tab is shown,
-// re-arming the wait clocks after each swap and setting the strip's count
-// from the same answer. app.js (on every page) still subscribes to one
-// server topic, system-status: RM4 empties that handler's body and keeps the
-// subscription. Its other subscriptions are the bus's own frames (no topic):
-// build-changed, which it turns into the refresh banner, and disconnected and
-// connected, which put up and take down the lost-connection banner (S5).
+// TestPinWire_W4_DashboardActiveOrdersLive: the Dashboard's Active Orders card
+// is live. The card is one partial, rendered by the page and by GET
+// /dashboard-active-orders (public, beside "/"), and dashboard-landing.js swaps
+// it in on order-update on a 1500 ms debounce, not in a hidden tab, with one
+// catch-up when the tab is shown, re-arming the wait clocks after each swap and
+// setting the strip's count from the same answer. app.js (on every page)
+// subscribes to one server topic, system-status, with an empty handler, and to
+// the bus's own frames: build-changed (the refresh banner), and disconnected
+// and connected (the lost-connection banner).
 func TestPinWire_W4_DashboardActiveOrdersLive(t *testing.T) {
 	page := pinReadFile(t, "templates/dashboard.html")
 	if !strings.Contains(page, `<script type="module">import "/static/pages/dashboard-landing.js";</script>`) {
@@ -182,10 +178,11 @@ func TestPinWire_W4_DashboardActiveOrdersLive(t *testing.T) {
 	}
 }
 
-// W5. Enter in "New Node Group" (nodes.html ngrp-name) and "Add Lane"
-// (lane-name) submits: nodes-supermarket.js maps enterSubmits, and enterSubmits
-// finds its target in the page's delegateActions map instead of on window,
-// where no module function lives. The behaviour is run by
+// TestPinWire_W5_EnterSubmitsMappedAndMapResolved: Enter in "New Node Group"
+// (nodes.html ngrp-name) and "Add Lane" (lane-name) submits:
+// nodes-supermarket.js maps enterSubmits, and enterSubmits finds its target in
+// the page's delegateActions map instead of on window, where no module
+// function lives. The behaviour is run by
 // testdata/static/app.entersubmits.test.js (a case of TestJSUnits).
 func TestPinWire_W5_EnterSubmitsMappedAndMapResolved(t *testing.T) {
 	tmpl := pinReadFile(t, "templates/nodes.html")

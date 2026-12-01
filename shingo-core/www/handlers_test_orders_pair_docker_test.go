@@ -13,17 +13,15 @@ import (
 	"shingocore/store/nodes"
 )
 
-// TestDirectTwoRobotSwap_SupplyWaitsForItsRemoval is the D7 door of census 6:
-// the engineers' /test-orders page, two_robot. Both uuids are minted before
-// either order, so the supply reaches intake as half of a pair and waits for its
-// removal, instead of going to the fleet alone and leaving the removal to follow
-// as a second, unrelated dispatch.
+// TestDirectTwoRobotSwap_SupplyWaitsForItsRemoval pins the engineers'
+// /test-orders page's two_robot swap: both uuids are minted before either
+// order, so the supply reaches intake as half of a pair and waits for its
+// removal, instead of going to the fleet alone and leaving the removal to
+// follow as a second, unrelated dispatch. The order of events is read from
+// order_history row ids, one sequence, not from two processes' clocks.
 //
-// Order of events is read from order_history row ids, not timestamps: the ids
-// are one sequence, and the database's clock and this process's are not.
-//
-// DEFECT PIN. Fails at bcbde0d2: the supply went to intake naming no sibling, so
-// its own intake pass dispatched it before the removal's row existed.
+// Scar: the supply went to intake naming no sibling, so its own intake pass
+// dispatched it before the removal's row existed.
 func TestDirectTwoRobotSwap_SupplyWaitsForItsRemoval(t *testing.T) {
 	t.Parallel()
 	sim := simulator.New()

@@ -10,13 +10,14 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// WHERE THE NODE TESTS LIVE. A *.test.js that pins page code sits in
-// testdata/static/, a mirror of static/, never beside its page: //go:embed
+// WHERE THE NODE TESTS LIVE. A *.test.js of page code sits in
+// testdata/static/, a mirror of static/, not beside its page: //go:embed
 // static/* takes every file under static/ into the binary, the static handler
 // serves the whole tree, and go:embed has no exclude pattern. A test beside
-// its page ships in every Core and answers at /static/<path>. The two pins
-// below hold that line: one reads what the binary carries, the other the tree
-// a new test would be committed into.
+// its page ships in every Core and answers at /static/<path>. One test below
+// reads what the binary carries, the other the tree a new test would be
+// committed into.
+// PIN: TestEmbeddedStatic_HoldsNoTestJS, TestStaticTree_HoldsNoTestJS
 
 // TestEmbeddedStatic_HoldsNoTestJS walks the embedded static tree and fails
 // on any *.test.js in it. The static handler serves only what is embedded, so

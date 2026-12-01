@@ -54,22 +54,18 @@ func TestNoInlineEventHandlersInTemplates(t *testing.T) {
 }
 
 // TestNoMalformedDataActionInJS refuses a stray ")" or a literal
-// backslash-quote \' inside a data-action attribute value built by string
-// concatenation in the page JS, the two shapes an onclick="fn(arg)" ->
-// data-action="fn:arg" rewrite leaves. delegateActions splits the value on
-// ":", so a trailing ")" rides into the argument ("5)" instead of "5") and a
-// literal \' is never evaluated — both silently break the button. The
-// template drift test above only scans templates/*.html.
-//
-// Signatures (scoped to lines that build a data-action attribute):
+// backslash-quote \' inside a data-action value built by string concatenation
+// in the page JS, the two shapes an onclick="fn(arg)" -> data-action="fn:arg"
+// rewrite leaves: delegateActions splits the value on ":", so a trailing ")"
+// rides into the argument ("5)" for "5") and a literal \' is never evaluated.
+// Signatures, on lines that build a data-action attribute:
 //   - ')"   a JS string literal that opens with ")" right where the
 //     attribute should close — the stray-paren shape.
 //   - \'    a backslash-escaped apostrophe used where a real string
 //     delimiter belongs — the literal-quote shape.
 //
-// Note escapeHtml(x)'s parens are code, not string content, and are
-// always followed by " + " rather than the attribute-closing quote, so
-// they do not match.
+// escapeHtml(x)'s parens are code, followed by " + " rather than the
+// attribute-closing quote, so they do not match.
 func TestNoMalformedDataActionInJS(t *testing.T) {
 	strayParen := regexp.MustCompile(`'\)"`)
 	literalQuote := regexp.MustCompile(`\\'`)

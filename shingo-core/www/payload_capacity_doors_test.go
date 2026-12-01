@@ -19,27 +19,17 @@ import (
 	"shingocore/store/payloads"
 )
 
-// payload_capacity_doors_test.go — a payload's UoP capacity is required at
-// every door that writes it (I1).
+// TestPayloadCapacityIsRequiredAtEveryDoor pins that a payload's UoP capacity
+// is required at every door that writes it. uop_capacity is the standard pack
+// (a kit's: cycles); zero is not "unknown" but a bin that holds nothing: the
+// standard-pack fallback hands the line a carrier with 0 in it, and the
+// near-empty and over-capacity arithmetic divide by it. A stored 0 stays until
+// edited; a new one is refused. The bulk importer is not covered: it creates
+// through PayloadService.Create (no checks) and admits 0 with a warning. The
+// code is held the same way (TestPayloadCodeIsRequiredAtEveryDoor).
 //
-// uop_capacity is the standard pack: how many pieces a full bin of a part holds
-// (a kit's: cycles). A zero there is not "unknown", it is a bin that holds
-// nothing — the standard-pack fallback hands the line a carrier with 0 in it,
-// and the near-empty and over-capacity arithmetic divide by it. The form doors
-// used to discard the Atoi error, so a blank or mistyped box saved 0 with no
-// word to the person typing.
-//
-// EXISTING rows are untouched until edited (the parts_per_cycle precedent):
-// nothing here rewrites a stored 0, it refuses to write a new one.
-//
-// NOT covered: the bulk importer. It creates through PayloadService.Create and
-// still admits 0 with a warning, and PayloadService.Create does not carry the
-// check for that reason; see the lane report.
-//
-// The code is held the same way (TestPayloadCodeIsRequiredAtEveryDoor): the
-// service trims it and refuses it blank at every door but the importer, which
-// trims and refuses its own.
-
+// Scar: the form doors discarded the Atoi error, so a blank or mistyped box
+// saved 0 with no word to the person typing.
 func TestPayloadCapacityIsRequiredAtEveryDoor(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
