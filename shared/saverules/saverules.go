@@ -1,44 +1,15 @@
-// Package saverules is the one case table that pins the two answers to what a
-// line's claim must carry for its swap type: Core's plant-spec checker
-// (shingo-core plantspec Validate, its per-type arm and the claim rules beside
-// it) and the Edge's claim save (shingo-edge domain ValidateNodeClaim at the
-// API, then the store's guard, store/processes UpsertClaim). Brief M, M7. Both
-// read a type's field rules from one table (shared/claimrules) and add checks
-// of their own, so this is the agreement test over the whole of each answer.
-//
-// golden.json holds the cases' plant (nodes), the cases (claims, each with why
-// it is there) and one row per swap type and case: every protocol.AllSwapModes
-// value and a name no type has (Modes), against every case, with each side's
-// answer beside the other's:
-//
-//   - core: Core's checker (shingo-core/plantspec TestSaveRules_CoresColumn);
-//   - edge_api, edge_store: the Edge's save at its two doors
-//     (shingo-edge/store TestSaveRules_TheEdgesColumns).
-//
-// An answer is "ok" or "refused: " and the claim fields the refusal names, in
-// their wire spelling, sorted (Answer). The two sides word a refusal
-// differently by design, so the golden holds the verdict and the fields, never
-// the sentence. Where they disagree the file records it as it is: it pins
-// today's answers, it does not resolve them.
-//
-// Each side's test renders its own columns for every row and fails when the
-// file does not hold them, so either side changing a rule fails its own test,
-// and the file shows the other side's answer beside the new one. Neither side
-// writes the other's column (Golden.Rendered carries it over).
-//
-// ADDING A CASE: add it to golden.json's cases, then regenerate both sides'
-// columns. A NEW SWAP TYPE joins protocol.AllSwapModes and so Modes, and both
-// tests fail until both columns carry its rows: a type cannot join with no
-// answer from either checker. TestGolden_IsWhole fails on a row either side
-// has left blank.
+// Package saverules is the case table that holds Core's plant-spec checker
+// and the Edge's claim save (domain ValidateNodeClaim, store/processes
+// UpsertClaim) side by side on what a line's claim must carry for its swap
+// type. golden.json holds a plant, the cases and one row per type (Modes) and
+// case: each side's verdict and the fields it names (Answer), never its
+// sentence. Each side's test renders its own columns and fails when the file
+// differs; after adding a case, regenerate both. Only those tests import it.
 //
 //	cd shingo-core && go test ./plantspec/ -run TestSaveRules_CoresColumn -update-save-rules
 //	cd shingo-edge && go test ./store/ -run TestSaveRules_TheEdgesColumns -update-save-rules
 //
-// It lives in shared/ for the reason fedshape does: the one module both
-// shingo-core and shingo-edge import, embedded so a missing file is a compile
-// error. It is a test fixture: only the two tests import it, so no binary
-// carries it.
+// PIN: TestGolden_IsWhole
 package saverules
 
 import (
@@ -94,7 +65,7 @@ type Node struct {
 	// LoaderHome marks a node that is one of a loader's positions (a window,
 	// home or buffer): Core's side puts a loader claim on it. The Edge's side
 	// needs nothing for it: where Core picks, no member is an exception
-	// (claimrules.CorePicks). Never a group.
+	// (claimrules.CorePicks). A group is not one (TestGolden_IsWhole).
 	LoaderHome bool `json:"loader_home,omitempty"`
 }
 
