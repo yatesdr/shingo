@@ -68,3 +68,4 @@ shingo-edge/uop
 shingo-edge/orders/...
 shingo-edge/service
 shared/claimrules
+shared/saverules

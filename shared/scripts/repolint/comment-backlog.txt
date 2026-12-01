@@ -33,9 +33,6 @@ integration/scenarios/two_robot_home_test.go comment-length 42
 integration/scenarios/two_robot_home_test.go comment-outside-refs 9
 shared/parkvectors/parkvectors.go comment-length 10
 shared/parkvectors/parkvectors.go pin-claims 1
-shared/saverules/saverules.go comment-length 26
-shared/saverules/saverules.go comment-outside-refs 1
-shared/saverules/saverules.go pin-claims 2
 shared/scripts/repolint/doors.go comment-length 30
 shared/scripts/repolint/doors.go comment-outside-refs 2
 shared/scripts/repolint/serialtests.go comment-dates 1
