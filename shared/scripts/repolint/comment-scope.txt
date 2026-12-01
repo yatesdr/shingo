@@ -107,3 +107,4 @@ shingo-edge/config
 shingo-edge/plc/simwarlink
 shingo-edge/plc
 shingo-edge/messaging
+shingo-edge/cmd/shingoedge
