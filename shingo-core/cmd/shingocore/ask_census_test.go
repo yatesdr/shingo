@@ -15,18 +15,13 @@ import (
 )
 
 // TestCensus_AskKinds fences the kinds Core answers on the ask pair
-// (protocol/ask.go), the order census's precedent (TestCensus_Issuers): the ask pair
-// must not regrow a surface one undocumented kind at a time.
-//
-// The server is built as main builds it (buildAskServer, over
-// www.Doors.AskDoors); it answers exactly protocol.AskKinds, each kind over the
-// www.Doors body named beside it. The home clear and the part create replay a
-// repeat. No machine door is routed over HTTP any more: each retired route is
-// absent from www/router.go, so Core's unauthenticated machine-write surface
-// stays gone.
-//
-// A nil *www.Doors is enough: registration takes method values and nothing is
-// invoked.
+// (protocol/ask.go), as TestCensus_Issuers fences order issuers, so the pair
+// does not regrow a surface one undocumented kind at a time. The server is
+// built as main builds it (buildAskServer over www.Doors.AskDoors) and answers
+// exactly protocol.AskKinds, each over the www.Doors body named beside it; the
+// home clear and the part create replay a repeat. Each retired machine route
+// is absent from www/router.go, so no unauthenticated machine write returns.
+// A nil *www.Doors is enough: registration takes method values.
 func TestCensus_AskKinds(t *testing.T) {
 	t.Parallel()
 	var d *www.Doors

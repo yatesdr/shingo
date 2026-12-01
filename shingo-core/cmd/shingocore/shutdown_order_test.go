@@ -9,16 +9,16 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// TestShutdown_TheConsumerClosesBeforeTheEngineStops (docket B11): main()
-// cannot run in a test, so this reads Core's shutdown off main.go. main's
-// deferred calls run last-registered first; in that order the inbound
-// consumer's Close must come before the engine's Stop, and both before the
-// database's Close. The consumer's Close waits for the message in hand
-// (messaging.Client.Close, pinned by
-// TestCoreHandler_AnOrderCutInHalfIsCreatedOnceAfterRedelivery), so that
-// message is handled with the engine and the database still up. Run after
-// them, the stop cut the handler and the redelivery was dropped as a
-// duplicate.
+// TestShutdown_TheConsumerClosesBeforeTheEngineStops reads Core's shutdown off
+// main.go, as main() cannot run in a test: main's deferred calls run
+// last-registered first, and in that order the inbound consumer's Close comes
+// before the engine's Stop, and both before the database's Close. The Close
+// waits for the message in hand (messaging.Client.Close), so that message is
+// handled with the engine and the database still up.
+// PIN: TestCoreHandler_AnOrderCutInHalfIsCreatedOnceAfterRedelivery
+//
+// Scar: closed after the engine and the database, the consumer's stop cut the
+// handler mid-message, and the redelivery was dropped as a duplicate.
 func TestShutdown_TheConsumerClosesBeforeTheEngineStops(t *testing.T) {
 	f, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
 	testutil.MustNoErr(t, err, "parse main.go")

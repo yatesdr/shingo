@@ -11,19 +11,12 @@ import (
 	"shingocore/service"
 )
 
-// These two tests ARE the boot assertions, moved to where they can fail
-// cheaply. Before the extraction the same checks lived as log.Fatalf inside
-// main() over routers built inside main(), so the only way to discover a
-// subject or envelope type without a handler was to start Core — which, at a
-// plant, means the line is already down.
-//
-// NIL DEPENDENCIES ARE DELIBERATE AND SUFFICIENT. Registration takes method
-// VALUES; nothing is invoked, so the services never touch their nil *store.DB.
-// That is the whole reason this is testable at all: the table's completeness is
-// a property of the WIRING, not of anything the wiring points at. If a future
-// builder starts calling into its dependencies at registration time, these
-// tests will panic and say so — which is itself the right signal, because a
-// composition root that does work while composing cannot be asserted early.
+// The two router tests are the boot assertions, where they fail cheaply (the
+// routers.go header says why). Nil dependencies are deliberate: registration
+// takes method values and invokes nothing, so the services never touch their
+// nil *store.DB, and a table's completeness is a property of the wiring. A
+// builder that calls into its dependencies while registering makes these
+// panic, which is the right signal.
 
 func testSubjectRouter(t *testing.T) *router.SubjectRouter {
 	t.Helper()
@@ -48,8 +41,8 @@ func TestSubjectRouter_CoversEveryInboundSubject(t *testing.T) {
 
 // TestSubjectRouter_BucketLevelReplacesTheDelta: the pile level has a handler
 // and the retired bucket delta has none, so an older Edge's delta is logged as
-// unhandled instead of applied (brief v7: deploy Core first; the new Core
-// counts no piles from that Edge until it updates).
+// unhandled instead of applied (Core deploys first, and counts no piles from
+// that Edge until it updates).
 func TestSubjectRouter_BucketLevelReplacesTheDelta(t *testing.T) {
 	t.Parallel()
 	r := testSubjectRouter(t)

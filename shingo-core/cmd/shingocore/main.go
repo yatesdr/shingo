@@ -1,17 +1,12 @@
-// main.go — ShinGo Core composition root.
+// main.go is ShinGo Core's composition root: where every subsystem is
+// created, configured and wired together. The startup sequence (main):
 //
-// This is the single place where all subsystems are created, configured,
-// and wired together. Nothing runs until main() stitches the pieces.
+//	flags → debug log → config → DB → fleet adapter → messaging →
+//	engine → protocol ingestor → outbox drainer → web server → shutdown
 //
-// Startup sequence (main):
-//   flags → debug log → config → DB → fleet adapter → messaging →
-//   engine → protocol ingestor → outbox drainer → web server → shutdown
-//
-// Helper functions are ordered to match that sequence.
-// Each helper is prefixed must*/maybe* to signal whether it can fail.
-//
-// To find where a subsystem is created, search for its constructor name
-// (e.g. engine.New, protocol.NewIngestor, messaging.NewOutboxDrainer).
+// The helpers follow that order; a must* helper exits the process when it
+// fails. To find where a subsystem is created, search for its constructor
+// (engine.New, protocol.NewIngestor, messaging.NewOutboxDrainer).
 
 package main
 
@@ -51,8 +46,8 @@ import (
 
 // Build stamp, fed by -ldflags at build time from the shingo-core Makefile
 // and install-core.sh (git describe / git rev-parse). Left at these defaults
-// a binary cannot say which commit it is, which is what made the five boots
-// on 2026-07-24 impossible to tie to a deploy.
+// a binary cannot say which commit it is, and its boots cannot be tied to a
+// deploy.
 var (
 	Version = "dev"
 	Commit  = "unknown"
@@ -88,9 +83,9 @@ func parseFlags() coreFlags {
 		os.Exit(0)
 	}
 	// Core takes flags only, and flag.Parse stops at the first argument that
-	// is not one. Left unread, `shingocore -config X migrate down 185` (the
-	// migrate command after a flag instead of first) started a live Core
-	// (TestMain_AnArgumentAfterTheFlagsIsUsage).
+	// is not one: left unread, `shingocore -config X migrate down 185` (the
+	// command after a flag) would start a live Core.
+	// PIN: TestMain_AnArgumentAfterTheFlagsIsUsage
 	if flag.NArg() > 0 {
 		fmt.Fprintf(os.Stderr, "shingocore: %q is not a flag, and Core takes flags only: a migrate command goes "+
 			"first (shingocore migrate -config PATH check), and a debug filter is one word (--log-debug=rds)\n\n", flag.Arg(0))
@@ -226,9 +221,9 @@ func refuseUnmarkedLanes(db *store.DB) {
 }
 
 // auditLaneGeometry logs any single-file lane geometry the mouth-gate's one-hop
-// parent walk cannot see (§8), and any lane child holding a bin with no depth —
-// inventory the reachability predicate ignores by design. Scene-config
-// diagnostics, never fatal. A clean scene logs nothing.
+// parent walk cannot see, and any lane child holding a bin with no depth
+// (inventory the reachability predicate ignores by design), then the gate
+// census. Scene-config diagnostics, not fatal.
 func auditLaneGeometry(db *store.DB) {
 	warnings, err := db.AuditLaneGeometry()
 	if err != nil {
@@ -247,11 +242,9 @@ func auditLaneGeometry(db *store.DB) {
 		log.Printf("shingocore: lane-depth audit: %s", w)
 	}
 
-	// THE GATE CENSUS, and unlike the two audits above it prints on a CLEAN
-	// scene too. "No plant sets a gate mark" was true for a year and was
-	// discovered by reading code — an enablement fact that only appears when
-	// something is wrong is an enablement fact nobody can check. See
-	// dispatch.CensusGateConfig for the three jobs the line does.
+	// The gate census prints on a clean scene too, unlike the audits above:
+	// an enablement fact that appears only when something is wrong cannot be
+	// checked. dispatch.CensusGateConfig says what the line does.
 	census, err := dispatch.CensusGateConfig(db)
 	if err != nil {
 		log.Printf("shingocore: gate census failed: %v", err)
@@ -321,10 +314,9 @@ func main() {
 	}
 	flags := parseFlags()
 
-	// Build stamp first, before anything that can fatal. Deliberately not
-	// beside the "ready" line: a boot that dies during config or DB open
-	// never reaches ready, and those are exactly the boots worth attributing
-	// to a commit (five restarts in fifteen minutes, 2026-07-24).
+	// Build stamp first, before anything that can fatal, not beside the
+	// "ready" line: a boot that dies during config or DB open never reaches
+	// ready, and those are the boots worth attributing to a commit.
 	log.Printf("shingocore: starting version=%s commit=%s config=%s", Version, Commit, flags.configPath)
 	// Before config and DB open, so a boot that hangs can be profiled too.
 	startPprof(pprofAddr(flags.pprofPort))
@@ -349,9 +341,8 @@ func main() {
 
 	// ── Fleet backend ───────────────────────────────────────────────────
 	// Sim mode swaps the SEER RDS adapter for the in-memory simulator
-	// (newSimBackend lives in sim_enabled.go; the !sim build returns an
-	// error and is never reached because simGuard already fatals above).
-	// Production builds always use the seerrds adapter.
+	// (newSimBackend, sim_enabled.go). The !sim build's newSimBackend returns
+	// an error and is not reached: simGuard has already exited.
 	var fleetAdapter fleet.TrackingBackend
 	if cfg.Sim.Enabled {
 		sb, err := newSimBackend(context.Background(), cfg)
@@ -375,10 +366,10 @@ func main() {
 	}
 
 	// ── Messaging (Kafka) ───────────────────────────────────────────────
-	// The freeze alarm (plant build): the inbound consumer's handler, the
-	// scan lock and the after-emit queue's drain each mark their turns; a turn past 30 s logs one entry with the
-	// goroutine dump and shows on the Core Health strip, and so does the scan
-	// worker stopped or one pass running long (Engine.WatchScanWorker). Alarm only.
+	// The freeze alarm, alarm only: the inbound consumer, the scan lock and
+	// the after-emit queue mark their turns; a turn past liveness.Limit logs
+	// the goroutine dump and shows on the Core Health strip, as does a
+	// stopped or long-running scan (Engine.WatchScanWorker).
 	watch := liveness.New(log.Printf)
 	watchStop := make(chan struct{})
 	defer close(watchStop)
@@ -412,12 +403,11 @@ func main() {
 	})
 
 	eng.Start()
-	// THE CONSUMER CLOSES BEFORE THE ENGINE STOPS (docket B11). Close waits for
-	// the message in hand, so a stop finishes it with the engine and the
-	// database still up and commits its offset; closed after them, the stop cut
-	// the handler and the redelivery was dropped as a duplicate. Deferred here,
-	// it runs after the defers below and before db.Close above. Pinned by
-	// TestShutdown_TheConsumerClosesBeforeTheEngineStops.
+	// The consumer closes before the engine stops: Close waits for the
+	// message in hand, so it finishes with the engine and database up and
+	// commits its offset. Deferred here, it runs after the defers below and
+	// before db.Close above.
+	// PIN: TestShutdown_TheConsumerClosesBeforeTheEngineStops
 	defer func() {
 		msgClient.Close()
 		eng.Stop()
@@ -432,15 +422,11 @@ func main() {
 
 	eng.Dispatcher().DebugLog = dbg.Func("dispatch")
 
-	// Futility detector (observe-only), installed unconditionally. Logs through
-	// the DEFAULT logger, not debuglog: when this fires it is the loudest thing
-	// in the journal by design, and the debug stream is gated by
-	// logging.stderr_subsystems.
-	//
-	// It used to sit behind cfg.Dispatch.Futility.Enabled, default off. Nothing
-	// it does is worth a switch — it records and never brakes — and the switch
-	// cost the measurement everywhere, because opting in requires knowing the
-	// detector is there.
+	// The futility detector, observe-only, installed unconditionally: it
+	// records and does not brake, so nothing it does is worth a switch. It
+	// logs through the default logger, not debuglog, whose stream is gated by
+	// logging.stderr_subsystems: when it fires it should be the loudest thing
+	// in the journal.
 	fd := cfg.Dispatch.Futility
 	eng.Dispatcher().InstallFutilityDetector(dispatch.FutilityConfig{
 		Threshold:     fd.Threshold,
@@ -472,20 +458,18 @@ func main() {
 		CoreStation: cfg.Messaging.StationID,
 	})
 	// Wire the UOP-threshold monitor so loader-config threshold changes
-	// reset debounce timers and bucket-applied events drive
-	// re-evaluation. Engine.Start() has already constructed the monitor
-	// and kicked its startup-sweep goroutine.
+	// reset debounce timers and bucket-applied events drive re-evaluation.
+	// engine.New built the monitor, and Engine.Start already runs it,
+	// startup sweep first.
 	coreDataService.SetThresholdMonitor(eng.ThresholdMonitor())
 	if sm := eng.SourceabilityMonitor(); sm != nil {
 		coreDataService.SetSourcingReport(sm.StationReport)
 		sm.SetSentFunc(coreDataService.SourcingSent)
 	}
-	// The plant clock, configured once here and inherited by every edge at this
-	// site rather than typed into each box's yaml. The zone Core was explicitly
-	// told (PLANT_TIMEZONE, else the yaml), the same one Core's screens use, but
-	// never the default: empty must propagate as empty, so an unconfigured Core
-	// tells its edges nothing instead of broadcasting its own default as an
-	// answer. Read once at boot: a change reaches Edges after a restart.
+	// The plant clock every Edge inherits: the zone Core was told
+	// (PLANT_TIMEZONE, else the yaml), never its default, so an unconfigured
+	// Core offers nothing rather than its default as an answer. Read once at
+	// boot; a change reaches Edges after a restart.
 	coreDataService.SetPlantTimezone(www.OfferedPlantTimezone(cfg.Timezone))
 	// So a reconciling Edge can render a faulted order's sentence and clock
 	// instead of a badge with nothing under it. Read once at boot: a live
@@ -530,11 +514,9 @@ func main() {
 	})
 
 	// The ask pair (protocol/ask.go): Core answers an Edge's asks through the
-	// outbox as replies, advertises the kinds it answers on every heartbeat
-	// ack, and answers an ask that arrives expired instead of dropping it.
-	// Each kind is answered by its door body (www.Doors.AskDoors, the kinds
-	// and their replay). The same Doors goes to the router below, whose event
-	// hub it carries.
+	// outbox, advertises the kinds it answers on every heartbeat ack, and
+	// answers an expired ask instead of dropping it. Each kind is answered by
+	// its door body (www.Doors.AskDoors); the same Doors goes to the router.
 	doors := www.NewDoors(eng)
 	askServer, err := buildAskServer(db, coreHandler.ReplyAnswer, doors)
 	if err != nil {
@@ -551,14 +533,14 @@ func main() {
 		log.Fatalf("shingocore: %v — composition root is incomplete", err)
 	}
 	// Fan projected ticks out to the engine event bus so the SSE layer can
-	// rebroadcast them as cell-heartbeat (Phase E). Set before the ingestor
+	// rebroadcast them as cell-heartbeat. Set before the ingestor
 	// subscribes, so every handler call reads it race-free.
 	coreDataService.SetCellTickEmitter(eng.EmitCellTick)
 	// A station's count tick moves a bin's count with no EventBinUpdated, so the
 	// screens hear it as EventBinRowChanged (the Bins page's live UoP).
 	coreDataService.SetBinCountEmitter(eng.EmitBinRowChanged)
 	// cell_part_events partitions now and daily, plus the daily retention
-	// passes (plan §12). The tick handlers project synchronously and need this
+	// passes. The tick handlers project synchronously and need this
 	// month's partition before the first message.
 	coreDataService.StartHeartbeatMaintenance()
 
@@ -571,12 +553,10 @@ func main() {
 	}
 
 	// ── The live robot feed (protocol/ephemeral.go) ────────────────────
-	// The registration and every heartbeat ack name the ephemeral topic only
-	// once Connect has created and verified it; the robot poll answers each
-	// live watch straight onto it; the watches arrive on its own reader (no
-	// group, last offset), never through the ingestor above. An unverified
-	// topic names nothing and starts no reader, so no Edge watches and the
-	// poll does no feed work.
+	// The registration and heartbeat acks name the ephemeral topic once
+	// Connect has verified it; the robot poll answers each live watch onto
+	// it, and watches arrive on its own reader (no group, last offset). An
+	// unverified topic starts no reader, so the poll does no feed work.
 	coreDataService.SetEphemeralTopic(msgClient.EphemeralTopic)
 	eng.SetRobotPositionsPublisher(msgClient.PublishEphemeral)
 	msgClient.SubscribeEphemeral(buildEphemeralReader(ingestor.SigningKey, eng))
@@ -624,11 +604,9 @@ func main() {
 	defer drainer.Stop()
 
 	// ── Inbox retention ────────────────────────────────────────────────
-	// The outbox's purge rides Drainer.run() every hundredth cycle; the
-	// inbox had none at all, which is the only reason this loop exists. It
-	// is a symmetry fix, not a capacity fix: 5,525 rows and 1.2 MB after
-	// 123 days is roughly 3.5 MB a year and will never be a problem. Daily
-	// is far more often than the volume needs and costs nothing.
+	// The outbox's purge rides its drainer (outbox.PurgeCycleInterval); the
+	// inbox's rides this daily loop. The inbox grows by a few megabytes a
+	// year, so this is symmetry, not capacity.
 	inboxStop := make(chan struct{})
 	defer close(inboxStop)
 	go func() {
@@ -645,12 +623,10 @@ func main() {
 				} else if n > 0 {
 					log.Printf("shingocore: purged %d inbox record(s) older than %s", n, store.InboxRetentionPeriod)
 				}
-				// Rides this ticker rather than getting its own: both are daily
-				// housekeeping over a handful of rows, and a second goroutine
-				// for a DELETE that removes two rows a month is not worth the
-				// lifecycle. Latest-wins (529dbe1a) cannot clear a row nothing
-				// will ever update again, which is what a decommissioned or
-				// renamed station leaves behind.
+				// Rides this ticker: daily housekeeping over a handful of rows.
+				// A report's latest-wins update cannot clear a row nothing will
+				// update again, which a decommissioned or renamed station
+				// leaves behind.
 				ln, err := db.PurgeStaleLinesideReports(store.LinesideReportRetentionPeriod)
 				if err != nil {
 					log.Printf("shingocore: purge stale lineside reports: %v", err)
@@ -663,36 +639,24 @@ func main() {
 	}()
 
 	// ── Robot localization confidence ──────────────────────────────────
-	// Collection itself rides the engine's existing 2-second robot poll (see
-	// engine_robot_confidence.go). What lives here is the housekeeping the
-	// write path depends on: today's partitions must exist before anything
-	// tries to insert into them, and the aggregates have to be computed while
+	// Collection rides the engine's robot poll (engine_robot_confidence.go).
+	// Here is the housekeeping the write path depends on: today's partitions
+	// exist before anything inserts, and the aggregates are computed while
 	// the raw rows they read are still present.
 	if cfg.RobotConfidence.Enabled {
 		if err := db.EnsureRobotConfidencePartitions(time.Now().UTC()); err != nil {
-			// Not fatal. A missing partition costs the confidence samples for
-			// the day and nothing else; taking the whole of Core down over a
-			// telemetry side-table would be wildly out of proportion.
+			// Not fatal: a missing partition costs the day's confidence
+			// samples, no reason to take Core down over a telemetry table.
 			log.Printf("shingocore: robot confidence: ensure partitions: %v", err)
 		}
 		rcStop := make(chan struct{})
 		defer close(rcStop)
 		go func() {
-			// NOT A 24-HOUR TICKER, AND THIS IS THE WHOLE POINT. The first
-			// version of this loop was one, matching the inbox-retention loop
-			// beside it. It would never have fired: Springfield's Core
-			// restarted fifteen times in seven days — a mean process life of
-			// about eleven hours — and a 24-hour ticker on an 11-hour process
-			// never reaches its first tick. The aggregates would have stayed
-			// empty forever while the raw rows they derive from expired at 14
-			// days, on a collector that otherwise looked perfectly healthy.
-			//
-			// So the schedule is driven by the DATABASE's state, not by this
-			// process's uptime: "is there a completed day with samples and no
-			// aggregates" is a question a restart cannot reset. The hourly
-			// tick just decides how soon after UTC midnight the answer gets
-			// acted on; the boot pass below covers everything missed while
-			// Core was down or between ticks.
+			// Not a 24-hour ticker: the schedule is the database's state (a
+			// completed day with samples and no aggregates), which a restart
+			// cannot reset. The hourly tick decides how soon after UTC
+			// midnight it is acted on; the boot pass covers the rest.
+			// PIN: TestCatchUp_RollsUpADayNoTickerWouldHaveReached
 			const rcInterval = time.Hour
 			t := time.NewTicker(rcInterval)
 			defer t.Stop()
@@ -703,11 +667,8 @@ func main() {
 					log.Printf("shingocore: robot confidence: ensure partitions: %v", err)
 				}
 
-				// ROLL UP BEFORE DROPPING, and note that the order is
-				// explicit rather than merely lucky. The aggregates are
-				// permanent and the raw rows behind them are not: once a
-				// partition is gone its day can never be recomputed, so a
-				// drop that ran first would silently publish a hole.
+				// Roll up before dropping: the aggregates are permanent, and
+				// a day whose raw partition is gone cannot be recomputed.
 				results, err := db.CatchUpRobotConfidence(now,
 					cfg.RobotConfidence.RawRetentionDays, robotconfidence.RollUpConfig{
 						SnapTolerance: cfg.RobotConfidence.SnapToleranceMetres,
@@ -746,9 +707,8 @@ func main() {
 				}
 			}
 
-			// The boot pass is what actually makes this restart-proof. It is
-			// also cheap when there is nothing to do: PendingDays answers with
-			// two indexed existence checks per day of retention and stops.
+			// The boot pass makes this restart-proof, and is cheap with
+			// nothing to do (robotconfidence.PendingDays).
 			pass()
 			for {
 				select {

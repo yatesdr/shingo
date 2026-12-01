@@ -16,8 +16,8 @@ import (
 )
 
 // simGuard enforces the SHINGO_ALLOW_SIM env gate and prints the loud
-// not-for-production banner (brief D6). Called from main right after config
-// load when cfg.Sim.Enabled. This file is compiled only into -tags sim builds.
+// not-for-production banner. Called from main right after config load when
+// cfg.Sim.Enabled. This file is compiled only into -tags sim builds.
 func simGuard() {
 	if os.Getenv("SHINGO_ALLOW_SIM") != "1" {
 		log.Fatal("[sim] sim.enabled=true but SHINGO_ALLOW_SIM=1 is not set; refusing to start")
@@ -25,11 +25,11 @@ func simGuard() {
 	log.Printf("[sim] ================ SIMULATION MODE — NOT FOR PRODUCTION ================")
 }
 
-// newSimBackend constructs the in-memory fleet simulator and starts the driver
-// goroutine that advances orders on a clock in place of the SEER RDS poller
-// (brief T1.1 + T2.3). The driver runs until ctx is done; core main currently
-// passes context.Background(), so it lives for the process — fine for a dev sim
-// (graceful driver shutdown can be wired later if needed).
+// newSimBackend constructs the in-memory fleet simulator and its driver, which
+// advances orders on the sim clock in place of the SEER RDS poller. It does
+// not start the driver (ctx is unused): Engine.Start does, through
+// fleet.DriverStarter, once the event handlers are wired, with a background
+// context, so the driver lives for the process.
 //
 // The PRNG is seeded from cfg.Sim.Seed for reproducible runs; a 0 seed is
 // derived from the clock and logged so any run can be replayed by pinning it.
@@ -39,16 +39,10 @@ func newSimBackend(ctx context.Context, cfg *config.Config) (fleet.TrackingBacke
 		seed = time.Now().UnixNano()
 		log.Printf("[sim] no sim.seed set; derived seed %d (set sim.seed to reproduce this run)", seed)
 	}
-	// Build the sim clock via the shared builder so Core and Edge construct it
-	// IDENTICALLY — they must agree on epoch/anchor/cap or their fast-forward clocks
-	// drift apart (clock.BuildSimClock owns that logic + the default cap,
-	// clock.DefaultSimMaxSpeed). SetDefault wires clock.Now() to sim time.
-	// The anchor belongs to the RUN, not to the config file — a hardcoded
-	// epoch drifts (speed-1)x further from wall time every day it sits in the
-	// tree. clock.ResolveAnchor prefers the run's shared env anchor and is the
-	// same function on both binaries, so they cannot read it differently. See
-	// its doc comment for the arithmetic and for why re-anchoring is tied to
-	// fresh volumes.
+	// The shared builders, so Core and Edge build the same clock: they must
+	// agree on epoch, anchor and cap (clock.BuildSimClock). The anchor is the
+	// run's, not the config's; clock.ResolveAnchor says why and is the same
+	// function on both binaries. SetDefault wires clock.Now() to sim time.
 	simEpoch, simAnchor, anchorSrc, err := clock.ResolveAnchor(cfg.Sim.Epoch, cfg.Sim.AnchorWall)
 	if err != nil {
 		log.Fatalf("[sim] %v", err)
@@ -63,17 +57,15 @@ func newSimBackend(ctx context.Context, cfg *config.Config) (fleet.TrackingBacke
 		log.Printf("[sim] live clock: running %.1f× wall, per-process anchor (set sim.anchor_wall in BOTH "+
 			"core+edge to stop clock drift; set sim.speed in every process's config, never via POST /api/sim/speed)", clk.Speed())
 	case clock.SimSyncedRunning:
-		// THE ONE THAT GENUINELY SUSTAINS THE MULTIPLIER. No clamp, so Now() and
-		// the tickers agree, and a shared anchor, so Core and Edge do too.
+		// The mode that sustains the multiplier: no clamp, so Now() and the
+		// tickers agree, and a shared anchor, so Core and Edge do too.
 		log.Printf("[sim] synced running clock: %.0f× wall, sustained (epoch=%s anchor=%s; no wall clamp, "+
 			"so Now() and every ticker run at the same speed) — Core/Edge in lockstep",
 			clk.Speed(), simEpoch.Format(time.RFC3339), simAnchor.Format(time.RFC3339))
 	case clock.SimSyncedFastForward:
-		// THE BANNER NAMES THE CATCH-UP, because that is the only window in which
-		// this clock is faster than wall. Once simulated time passes the wall it
-		// clamps and Now() tracks real time at 1× — while tickers keep dividing by
-		// speed. Saying "speed=N×" alone is what made a two-speed run look like a
-		// tuned one.
+		// The banner names the catch-up, the one window this clock outruns the
+		// wall: past it, Now() clamps to 1× while tickers keep dividing by
+		// speed, so "speed=N×" alone would make a two-speed run look tuned.
 		log.Printf("[sim] fast-forward clock (synced): epoch=%s anchor=%s speed=%.0f× while catching up "+
 			"to wall, then Now() clamps to 1× (tickers stay at %.0f×) — Core/Edge in lockstep",
 			simEpoch.Format(time.RFC3339), simAnchor.Format(time.RFC3339), clk.Speed(), clk.Speed())
@@ -99,10 +91,9 @@ func newSimBackend(ctx context.Context, cfg *config.Config) (fleet.TrackingBacke
 
 	log.Printf("[sim] fleet simulator ready (seed=%d transit=%s jitter=%.0f%% fail_rate=%.2f) — driver starts after engine wiring",
 		seed, cfg.Sim.TransitTime, cfg.Sim.JitterPct*100, cfg.Sim.FailRate)
-	// The simulator implements RobotLister (T2.4). Scene-sync is intentionally
-	// unimplemented — SceneSync treats the backend scene as authoritative and
-	// would delete seeded nodes — so the robot-map stays empty. These other
-	// optional fleet capabilities also have no sim equivalent.
+	// Scene-sync is not implemented on purpose: SceneSync treats the backend's
+	// scene as authoritative and would delete the seeded nodes, so the robot
+	// map stays empty. The capabilities the line names have no sim twin.
 	log.Printf("[sim] fleet capabilities unavailable: scene-sync, vendor-proxy, vendor-commander, fire-alarm, node-occupancy")
 	return sim, nil
 }

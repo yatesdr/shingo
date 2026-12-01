@@ -2,18 +2,15 @@
 
 package main
 
-// bus_order_docker_test.go — the order Core's bus subscribers run in, heard on
-// a real engine whose three subscriber sets are made as main makes them: the
+// bus_order_docker_test.go pins the order Core's bus subscribers run in, on a
+// real engine whose three subscriber sets are made as main makes them: the
 // engine's own at Start, the bins feed's after it, the web layer's when the
-// router is built. TestSubscriberCensus (engine) holds where each subscription
-// is made; this holds what that order does on one cancel and one delivery.
-//
-// One ordered stream: the bins feed's hooks write to the debug log the router
-// is built with, and the router hands each entry to its event hub as a
-// debug-log frame (www.NewRouter: dbg.SetOnEntry), on the emitter's goroutine,
-// as each screen's subscriber hands the hub its frame. So for one event the
-// hook calls and the frames land on the hub's one queue in the order their
-// subscribers ran, and a browser tab reads them in that order.
+// router is built. TestSubscriberCensus (engine) holds where each is made;
+// this holds what that order does on one cancel and one delivery. The bins
+// feed's hooks write to the router's debug log, which www.NewRouter hands to
+// the event hub as frames on the emitter's goroutine, so for one event the
+// hook calls and the screens' frames land on the hub's one queue in the order
+// their subscribers ran, the order a browser tab reads.
 
 import (
 	"bufio"

@@ -13,7 +13,7 @@ import (
 
 // simWatch starts the engine's scan-lock probe and dumps every goroutine to
 // /tmp/core-goroutines.txt on SIGUSR1, without stopping: the rig's watchdog
-// sends it when Core goes quiet (STANDARD rev 3), copies the file out, then
+// sends it when Core goes quiet, copies the file out, then
 // reads Postgres's locks while Core is still in the state that froze it.
 func simWatch(eng *engine.Engine) {
 	eng.StartSimWatch()
