@@ -87,3 +87,4 @@ shared/scripts/anonymiserobotsstatus
 shared/scripts/gatetime
 shared/scripts/internal/...
 shared/scripts/deadident
+shared/scripts/testcite
