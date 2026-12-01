@@ -234,6 +234,12 @@ func TestStatusMirrorPin_ACoreSideReleaseLeavesTheRowStaged(t *testing.T) {
 // later confirmed changes nothing either. EventOrderDelivered and
 // EventOrderCompleted each fire once, its history is the two rows it made, and
 // Core's confirm is not answered with a second receipt.
+//
+// Scar: the reconcile once forced each arm's status over an ended row. A
+// snapshot taken before Core had the operator's receipt moved a confirmed row
+// back to delivered, so EventOrderDelivered and EventOrderCompleted fired a
+// second time for one order, and a snapshot still saying in_transit set a
+// cancelled row live again.
 func TestStatusMirrorPin_TheReconcileLeavesAConfirmedRowConfirmed(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
