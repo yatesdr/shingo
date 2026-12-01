@@ -33,9 +33,9 @@ func TestRetainedKeysKeepsLatestAndBuckets(t *testing.T) {
 }
 
 // TestRetainedKeys_AWeekIsItsCalendarAndISOYearAndWeek pins the weekly bucket:
-// one snapshot per calendar year, ISO year and ISO week. 2026-12-29 and -30 fall
-// in one bucket; 2027-01-01 is the same ISO week (2026-W53) in another calendar
-// year, so it is a bucket of its own.
+// one snapshot per calendar year, ISO year and ISO week. December 29 and 30,
+// 2026 fall in one bucket; January 1, 2027 is the same ISO week (2026-W53) in
+// another calendar year, so it is a bucket of its own.
 func TestRetainedKeys_AWeekIsItsCalendarAndISOYearAndWeek(t *testing.T) {
 	t.Parallel()
 	at := func(m time.Month, d, y int) *time.Time { return timePtr(time.Date(y, m, d, 12, 0, 0, 0, time.UTC)) }

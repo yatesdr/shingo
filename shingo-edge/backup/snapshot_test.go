@@ -18,15 +18,6 @@ import (
 	"shingoedge/internal/testdb"
 )
 
-// The archive is what a disaster recovery restores from, and nothing in this
-// package ever built one in a test: the two existing test functions cover the
-// restore MARKER and the retention policy, and neither produces or opens a
-// .tar.gz. So the entry list, the entry order, the manifest and -- most
-// importantly -- whether the recorded SHA256s describe the bytes actually
-// written were all unverified.
-//
-// This opens the real artifact and checks it end to end.
-
 func snapshotFixture(t *testing.T) (cfg *config.Config, configPath string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -37,6 +28,10 @@ func snapshotFixture(t *testing.T) (cfg *config.Config, configPath string) {
 	return cfg, configPath
 }
 
+// TestCreateSnapshotArchive_RoundTrip opens the real archive a disaster
+// recovery restores from and checks it end to end: the entry list and order,
+// the manifest, and above all that the recorded SHA256s describe the bytes
+// written.
 func TestCreateSnapshotArchive_RoundTrip(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -120,13 +115,11 @@ func TestCreateSnapshotArchive_RoundTrip(t *testing.T) {
 	}
 }
 
-// The SUCCESS path's cleanup contract: the archive survives until the caller
-// runs cleanup, and cleanup then removes the directory.
-//
-// This does NOT cover the open-handle defect -- by the time a test can call
-// cleanup, createSnapshotArchive has returned and its defers have already
-// closed everything. The failure path is where that went wrong, and it is
-// pinned by TestPackArchive_LeavesNothingOpenOnFailure.
+// TestCreateSnapshotArchive_CleanupRemovesTheTempDir is the success path's
+// cleanup: the archive survives until the caller runs cleanup, which then
+// removes the directory. It cannot see a handle left open (by then
+// createSnapshotArchive's defers have closed everything); the error path's
+// test is TestPackArchive_LeavesNothingOpenOnFailure.
 func TestCreateSnapshotArchive_CleanupRemovesTheTempDir(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -174,16 +167,16 @@ func readArchive(t *testing.T, raw []byte) (map[string][]byte, []string) {
 	return out, order
 }
 
-// THE WINDOWS PIN. packArchive must leave nothing open behind it, because the
-// archive it creates lives inside the temp dir its caller then deletes.
+// TestPackArchive_LeavesNothingOpenOnFailure: packArchive leaves nothing open
+// behind it, so its caller can delete the temp dir the archive lives in. It is
+// driven through the error path, where a handle was left open, and it bites on
+// Windows, which refuses to remove an open file; Linux unlinks one.
 //
-// Driven through the ERROR path on purpose: that is where the old code called
-// os.RemoveAll while the archive handle was still open, since a deferred Close
-// inside createSnapshotArchive did not run until that whole function returned.
-// Linux unlinks an open file without complaint, so this always passed there and
-// the defect was invisible on the Pi and in CI. On Windows RemoveAll returns
-// "The process cannot access the file because it is being used by another
-// process", gives up rather than retrying, and the caller discards the error.
+// Scar: a deferred Close inside createSnapshotArchive ran only when that whole
+// function returned, so its error path removed a directory holding the open
+// archive. The Pi and CI never saw it; on Windows RemoveAll gave up and the
+// caller discarded the error, leaking the config and a full copy of the
+// database.
 func TestPackArchive_LeavesNothingOpenOnFailure(t *testing.T) {
 	t.Parallel()
 	tmpDir := t.TempDir()

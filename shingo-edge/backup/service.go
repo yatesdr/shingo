@@ -1,3 +1,9 @@
+// Package backup backs the Edge up and restores it. A backup is an archive of
+// the config and a consistent copy of the database (createSnapshotArchive),
+// stored in S3 on a schedule and after edits, and pruned by retention
+// (Service). A restore is staged for the next start (StageRestoreArchive,
+// ApplyPendingRestore) or applied at once (RestoreArchiveNow), and a backup
+// this build would not start on is refused before anything is written.
 package backup
 
 import (
@@ -37,7 +43,7 @@ type Service struct {
 	s3Attempts int
 	runFlag    atomic.Bool
 	// debounceDelay is how long triggered requests wait for siblings before
-	// running. A field only so tests can shorten it; production value is 10s.
+	// running: 10 s from NewService; a field so tests can shorten it.
 	debounceDelay time.Duration
 }
 
@@ -358,11 +364,11 @@ func (s *Service) prune(ctx context.Context, storage Storage, backupCfg config.B
 	return nil
 }
 
-// backupsConfigured reports whether a backup run could actually store its
-// archive. Mirrors the same fields the config handler validates when enabling
-// automatic backups (handlers_backup.go): Enabled plus a complete S3 target.
-// RunNow (the admin "run now" button) deliberately does NOT consult this —
-// an explicit operator request should surface its real error.
+// backupsConfigured reports whether a backup run could store its archive:
+// Enabled plus a complete S3 target, the fields the config save requires to
+// enable automatic backups (www's applyBackups). RunNow (the admin "run now"
+// button) does not consult it: an operator's explicit request surfaces its
+// real error.
 func (s *Service) backupsConfigured() bool {
 	s.cfg.RLock()
 	defer s.cfg.RUnlock()
@@ -383,8 +389,9 @@ func storageComplete(s3 config.BackupS3Config) bool {
 }
 
 func (s *Service) storageFromConfig() (Storage, string, config.BackupConfig, error) {
-	// StationID takes the config's read lock itself; taken again inside this
-	// one, a config write arriving between the two left both waiting for ever.
+	// StationID takes the config's read lock itself, so it is read outside
+	// this one: a write between two read locks waits both forever.
+	// PIN: TestConfigLockPin_BackupNeverReadLocksTheConfigTwice
 	stationID := s.cfg.StationID()
 	s.cfg.RLock()
 	backupCfg := s.cfg.Backup
@@ -429,7 +436,7 @@ func (s *Service) refreshStaticStatus() {
 			s.status.StaleReason = ""
 		}
 	}
-	// No next run when automatic backups are off: there is none (E7).
+	// No next run when automatic backups are off: there is none.
 	if enabled {
 		s.status.NextScheduledAt = &next
 	} else {

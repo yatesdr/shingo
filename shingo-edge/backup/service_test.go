@@ -31,8 +31,8 @@ func (l *logBuffer) String() string {
 }
 
 // newTestService wires a Service against a real temp sqlite, with the trigger
-// debounce shortened. Configuration knobs (debounceDelay, storageFactory) are
-// set BEFORE Start so the loop goroutine never observes a torn write.
+// debounce shortened. Its knobs (debounceDelay, storageFactory) are set before
+// Start, so the loop goroutine does not see a torn write.
 func newTestService(t *testing.T, b config.BackupConfig) (*Service, *logBuffer) {
 	t.Helper()
 	db := testdb.Open(t)
@@ -48,8 +48,8 @@ func newTestService(t *testing.T, b config.BackupConfig) (*Service, *logBuffer) 
 }
 
 // completeS3 returns an S3 config that passes backupsConfigured. The storage
-// FACTORY decides what a run actually does, so tests that need a run to be
-// attempted (or to fail) swap the factory, not the config.
+// factory decides what a run does, so a test that needs a run attempted (or
+// failed) swaps the factory, not the config.
 func completeS3() config.BackupS3Config {
 	return config.BackupS3Config{
 		Endpoint:  "http://minio.local:9000",
@@ -59,10 +59,12 @@ func completeS3() config.BackupS3Config {
 	}
 }
 
-// The SPR shape: backups never configured. An admin save fires a trigger; the
-// service must drop it silently (one notice), never attempt a run, and never
-// report pending. Regression for the per-edit "triggered run failed: backup
-// endpoint is required" spam (2026-09-01 monitor).
+// TestTriggerDropsWhenUnconfigured: with backups never configured, an admin
+// save's trigger is dropped with one notice: no run is attempted and nothing
+// is pending.
+//
+// Scar: an Edge with backups never configured logged "triggered run failed:
+// backup endpoint is required" on every admin edit.
 func TestTriggerDropsWhenUnconfigured(t *testing.T) {
 	svc, logs := newTestService(t, config.BackupConfig{Enabled: false})
 	ran := false
@@ -97,9 +99,8 @@ func TestTriggerDropsWhenUnconfigured(t *testing.T) {
 	}
 }
 
-// Enabled with a complete S3 target: the trigger must flow through to an
-// actual run attempt (which fails against the fake factory, proving the gate
-// opened) — the old binary failed this the other way.
+// TestTriggerRunsWhenConfigured: enabled with a complete S3 target, a trigger
+// reaches a run attempt (the fake factory's failure shows the gate opened).
 func TestTriggerRunsWhenConfigured(t *testing.T) {
 	svc, _ := newTestService(t, config.BackupConfig{Enabled: true, S3: completeS3()})
 	attempts := make(chan struct{}, 1)
@@ -120,10 +121,10 @@ func TestTriggerRunsWhenConfigured(t *testing.T) {
 	}
 }
 
-// A trigger that arrives while configured must not be stranded when the state
-// later flips to unconfigured — the debounce fires the run, and runBackup
-// (not the gate) reports the failure. Pins the boundary: the gate is about
-// NOT STARTING work that cannot succeed; once started, errors surface.
+// TestConfiguredThenDisabledMidDebounce: a trigger that arrives while
+// configured, with backups switched off inside the debounce window, leaves
+// nothing pending once the window passes, whether the run was attempted or
+// dropped (the flip races the timer).
 func TestConfiguredThenDisabledMidDebounce(t *testing.T) {
 	svc, logs := newTestService(t, config.BackupConfig{Enabled: true, S3: completeS3()})
 	svc.RequestBackup("style-updated")

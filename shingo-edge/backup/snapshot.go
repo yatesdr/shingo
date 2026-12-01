@@ -112,9 +112,9 @@ func copyFile(src, dst string) error {
 	return nil
 }
 
-// vacuumInto writes the consistent copy. THROUGH SnapshotTo, which opens its
-// own connection: the store is pinned to one, and a whole-database copy onto
-// an SD card is not something every station's poll should be queued behind.
+// vacuumInto writes the consistent copy through store.DB.SnapshotTo, on a
+// connection of its own: the store's pool holds one, and every station's read
+// should not queue behind a whole-database copy onto an SD card.
 func vacuumInto(db *store.DB, dest string) error {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return fmt.Errorf("mkdir %s: %w", filepath.Dir(dest), err)
@@ -176,17 +176,10 @@ func writeTarFile(tw *tar.Writer, srcPath, entryName string, modTime time.Time) 
 }
 
 // packArchive writes manifest + config + database into a gzipped tar at
-// archivePath and returns its size.
-//
-// It is a separate function for a reason beyond length: the writer stack has to
-// be CLOSED before the caller's cleanup runs, and a deferred Close inside
-// createSnapshotArchive does not run until that whole function returns. The
-// archive lives inside the temp dir cleanup deletes, so on an error path the
-// old code called os.RemoveAll on a directory holding an open handle. Linux
-// unlinks an open file happily, so the Pi and CI never saw it; Windows refuses,
-// RemoveAll gives up rather than retrying, and cleanup discards its error --
-// leaking the config and a full copy of the database, silently. Closing here
-// fixes it structurally rather than as a special case.
+// archivePath and returns its size. It is its own function so its writers are
+// closed when it returns, error or not, before the caller's cleanup deletes
+// the temp dir the archive lives in: Windows refuses to remove an open file.
+// PIN: TestPackArchive_LeavesNothingOpenOnFailure
 func packArchive(archivePath, tmpDir string, manifestBytes []byte, createdAt time.Time) (int64, error) {
 	f, err := os.Create(archivePath)
 	if err != nil {
