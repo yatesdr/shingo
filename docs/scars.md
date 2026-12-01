@@ -646,3 +646,10 @@ changed about 30 times a minute for an hour, so repaints landed between pointerd
 and click and RELEASE taps were lost. The rule forbids a node-modal repaint during a
 press (held to its end, or PRESS_MAX_MS).
 Owes a test: a view change between pointerdown and pointerup keeps the pressed button, and its click posts.
+
+### edge-www-orders-release-assumed-empty
+The Orders page's release posted capture_lineside with empty captures whatever the
+bin held, and operators used it as an HMI workaround: at a plant a partial bin of
+3600 parts reached the supermarket recorded empty. The rule forbids a release there
+that does not ask the remaining count (empty or 0 clears; N sends the partial back).
+Owes a test: the Orders page's release with a typed count posts send_partial_back with that count.
