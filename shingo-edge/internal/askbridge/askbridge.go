@@ -1,10 +1,10 @@
-// Package askbridge is the one table the Edge's test bridges carry asks
-// with: the kinds a test's stub Core answers over HTTP, and the machine
-// door's path each is posted to (Core answers each act through that door's
-// one body, so the stub's answer to the path is Core's answer to the ask).
-// The engine's and www's bridges (core_bridge_test.go in each) both read it;
-// they kept two copies before. engine's TestAskKinds_EveryKindIsSentAndDeclared
-// pins its keys inside protocol.AskKinds.
+// Package askbridge is the table the Edge's test bridges carry asks with: the
+// kinds a test's stub Core answers over HTTP, and the path of the machine door
+// each is posted to (Core answers each act through that door's one body,
+// www.Doors, so the stub's answer to the path is Core's answer to the ask).
+// The engine's and www's bridges (core_bridge_test.go in each) read it. Its
+// keys are kinds in protocol.AskKinds.
+// PIN: TestAskKinds_EveryKindIsSentAndDeclared
 package askbridge
 
 import "shingo/protocol"
