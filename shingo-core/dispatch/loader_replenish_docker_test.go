@@ -231,6 +231,11 @@ func TestReplenishLoader_QuietRunsSayWhy(t *testing.T) {
 // TestReplenishLoader_BrokenLedgerStillOrders pins end to end that a negative
 // reading is sized from zero and ordering continues: a broken count neither sizes
 // the order nor cancels it.
+//
+// Scar: a negative ledger once stopped replenishment. Material gone missing is
+// when the loop most needs stock, and the refusal let the payload run dry and a
+// changeover arm on a dry source; Springfield's negative showed on no surface,
+// so nobody could act on it.
 func TestReplenishLoader_BrokenLedgerStillOrders(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
