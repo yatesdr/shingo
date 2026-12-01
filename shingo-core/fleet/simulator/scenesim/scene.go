@@ -1,21 +1,12 @@
-// Package scenesim is the Level-2 scene-physics harness for the lane seam. Where
-// the lifecycle simulator (fleet/simulator) hand-drives order state, this layer
-// moves robot tokens over a real plant scene and completes an order's blocks only
-// when the robot has physically earned them — so single-file lanes, occupancy,
-// and the deadlocks the lane seam exists to kill become representable.
-//
-// S0 (this slice) is the skeleton: scene loader from Core's real node model,
-// robot tokens with coarse travel, a tick loop, node/lane occupancy, single-file
-// lanes as ordered stacks (no passing, mouth-only entry, robots CAN be trapped),
-// and the first two invariant checkers (mode purity, no deadlock).
-//
-// It consumes the REAL wire types (fleet.CreateOrderRequest / OrderBlock) and the
-// REAL node model (domain.Node), so a scene is a plant's actual geometry, not a
-// toy. It never modifies production code.
-//
-// Fidelity note: travel time is deliberately COARSE — a fixed number of ticks per
-// hop, not distance-in-seconds. The harness is trustworthy for ORDERING and
-// OCCUPANCY (which robot is where, in what sequence), never for wall-clock timing.
+// Package scenesim is the scene-physics harness for the lane seam. Where the
+// lifecycle simulator (fleet/simulator) drives order state by hand, this moves
+// robot tokens over a plant scene built from Core's node model (domain.Node)
+// and completes a block only when the robot has reached it, so single-file
+// lanes, occupancy and the deadlocks the lane seam exists to prevent can be
+// played. Orders arrive as fleet.CreateOrderRequest. After each tick its
+// invariant checkers run (checkers.go). Travel is coarse, a fixed number of
+// ticks per hop: the harness speaks to ordering and occupancy (which robot is
+// where, in what sequence), not to wall-clock time.
 package scenesim
 
 import (
@@ -132,9 +123,9 @@ func kindOf(n *domain.Node) Kind {
 // Node returns the scene node by name, or nil.
 func (s *Scene) Node(name string) *Node { return s.nodes[name] }
 
-// LaneForNode returns the lane a node belongs to — the owning lane if the node is
-// a slot, the lane itself if the node is a lane, else "". This mirrors Core's
-// one-hop laneForNode walk (a slot's parent is its lane).
+// LaneForNode returns the lane a node belongs to: the owning lane for a slot,
+// the lane itself for a lane, else "". Core's nodes.LaneForNode walks the same
+// one hop (a slot's parent is its lane) but answers nothing for a lane node.
 func (s *Scene) LaneForNode(name string) string {
 	if _, ok := s.lanes[name]; ok {
 		return name

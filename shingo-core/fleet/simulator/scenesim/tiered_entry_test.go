@@ -7,14 +7,13 @@ import (
 	"testing"
 )
 
-// Stage-3 proof (harness): the tiered-entry FIX turns the wall green, and the
-// press pair still co-dispatches with zero added latency. Crucially this models
-// the REAL production mechanism — a dispatch-time SUBMISSION gate — under the real
-// production physics (SetPriorityOnly: mode mouth gate + priority hint, NO
-// deepest-first mouth hold). It does NOT lean on the harness's own deepest-first
-// admission (that was the Stage-1 proxy). A cross-origin store is not SUBMITTED
-// until the deeper cross-origin store it waits on has COMPLETED (the shipped
-// classifier's release signal); same-origin partners are exempt and co-dispatch.
+// The tiered entry gate at dispatch time, played as a submission gate under the
+// mouth as production has it (SetPriorityOnly, no deepest-first mouth hold): a
+// cross-origin store is not submitted until the deeper cross-origin store it
+// waits on has completed, and same-origin partners co-dispatch. Production's
+// classifier releases on placement (gate_controller_test.go plays that), so
+// this completion gate is the later, coarser bound: it turns the wall clean and
+// leaves the press pair's latency untouched.
 
 // runTieredGated drives cross-origin stores under the production physics with the
 // tiered SUBMISSION gate: submit deepest-first, and do not submit the next
@@ -26,7 +25,7 @@ func runTieredGated(t *testing.T, slots int, preFill []string, specs []storeSpec
 	sc := wideLaneScene(t, slots)
 	sim := New(sc, Options{Watchdog: 80})
 	sim.SetMouthGate(true)
-	sim.SetPriorityOnly(true) // real production physics — no deepest-first mouth hold
+	sim.SetPriorityOnly(true) // production's mouth: no deepest-first hold
 	for _, s := range preFill {
 		sim.PlaceBin(s)
 	}
@@ -64,9 +63,10 @@ func runTieredGated(t *testing.T, slots int, preFill []string, specs []storeSpec
 	return sim.BusyCount(), true, vios
 }
 
-// TestTieredEntry_OwnerScenario_Green: the owner scenario that walls under
-// priority-only (Stage 1) is CLEAN under the tiered submission gate — the shallow
-// store B is not submitted until the deeper A has completed, so B can never wall A.
+// TestTieredEntry_OwnerScenario_Green: the two-store scenario that walls under
+// priority-only (TestWall_OwnerScenario_PriorityOnly) is clean under the
+// submission gate: the shallow store B is not submitted until the deeper A has
+// completed, so B cannot wall A.
 func TestTieredEntry_OwnerScenario_Green(t *testing.T) {
 	specs := []storeSpec{
 		{id: "A-deep", slot: "S1", approach: 6},
@@ -121,9 +121,9 @@ func TestTieredEntry_PressPairZeroLatency(t *testing.T) {
 		coTicks, gatedTicks, gatedTicks-coTicks)
 }
 
-// TestTieredEntry_SoakZeroWalls re-runs the Stage-1 soak configs as cross-origin
-// stores under the tiered submission gate: every seed must be wall-free with all
-// checkers green.
+// TestTieredEntry_SoakZeroWalls runs TestWall_SoakRate's shapes (random
+// pre-fill, approach 1..8 hops) as cross-origin stores under the submission
+// gate: every seed is wall-free with all checkers green.
 func TestTieredEntry_SoakZeroWalls(t *testing.T) {
 	const seeds = 200
 	const slots = 4

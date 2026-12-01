@@ -10,23 +10,13 @@ import (
 	"shingocore/fleet"
 )
 
-// dig_test.go — INCREMENT 0 (dig mechanics): the retrieve path with contention.
-//
-// Now that outbound pickup physics + robot-carrying state + the wall exemption for
-// a pickup target are in the harness, a DIG — a reshuffle that extracts a bin
-// BURIED behind shallower blockers — is expressible. These scenarios prove the
-// three properties the dig's ModeDig mouth row exists to guarantee, modeled over
-// real single-file lane physics.
-//
-// HOW A DIG IS MODELED HERE vs IN PRODUCTION. Production runs a dig as a COMPOUND
-// of separate 2-block child orders (unbury the blocker to a shuffle slot, then
-// retrieve the target to the line), held lane-exclusive for the whole compound by
-// a durable 'dig' mouth reservation. The harness models the same work as ONE
-// multi-leg order flagged Dig=true: [pickup@blocker, dropoff@shuffle, pickup@target,
-// dropoff@line]. The PHYSICS under test — single-file unbury, mode-exclusive hold
-// across the out-and-back legs, release on completion — is identical; the harness
-// collapses the compound into one order because it is testing the lane physics, not
-// the child-dispatch machinery (that is asserted in the dispatch docker battery).
+// The dig: a reshuffle that extracts a bin buried behind shallower blockers,
+// held lane-exclusive by its dig mouth row. Production runs it as a compound of
+// two-block child orders (unbury the blocker, then retrieve the target), held
+// for the whole compound; the harness plays the same work as one multi-leg
+// order with Dig=true (digReq). The lane physics (single-file unbury, the hold
+// across the out-and-back legs, release on completion) is the same; the child
+// dispatch is asserted by dispatch's docker tests.
 
 // digReq builds a two-leg dig: lift the shallow blocker out to the line (clearing
 // the path), return for the buried target, deliver it to the line. Submitted with
@@ -76,19 +66,12 @@ func TestDig_LiftsBlockerThenTarget(t *testing.T) {
 	t.Logf("2-bin dig settled in %d ticks, both bins extracted, zero violations", ticks)
 }
 
-// TestDig_ExcludesStoreAcrossLegs is the safety property the dig hold exists for.
-//
-// A dig is a multi-leg order: it leaves the lane to park a blocker, then RETURNS for
-// the buried target. During that out-and-back leg the lane is momentarily empty of
-// the dig robot. A store submitted to a shallow slot must NOT slip in then — the dig
-// has not finished, its ModeDig hold spans the whole compound, and if the store
-// enters the two will collide when the dig returns. This is the failure the dig-hold
-// block in admitToLane prevents: an active dig claims its lane for its order's
-// lifetime, not just the ticks its robot is physically inside.
-//
-// Asserted twice: no mode-purity violation ever (the store never shares the dig's
-// lane), and the store is never inside the lane while the dig is still active. The
-// store completes cleanly AFTER the dig finishes.
+// TestDig_ExcludesStoreAcrossLegs: a store bound for a shallow slot does not
+// slip in while the dig is out on a leg (parking its blocker, the lane empty of
+// the dig robot), since the dig's hold spans the whole reshuffle and the two
+// would collide when it returns (admitToLane's dig claim). Asserted twice: no
+// mode-purity violation, and the store never inside while the dig is active.
+// The store then completes, and places, after the dig finishes.
 func TestDig_ExcludesStoreAcrossLegs(t *testing.T) {
 	sim := newGatedSim(t, 3, 0)
 	sim.PlaceBin("S0") // blocker
@@ -131,17 +114,10 @@ func TestDig_ExcludesStoreAcrossLegs(t *testing.T) {
 	if storeRobot == nil || !storeRobot.idle {
 		t.Error("store did not reach idle")
 	}
-	// And it must have PLACED, not merely finished. The dig empties both S0 and
-	// S1 (blocker and target both unload at LINE), so the store refills the
-	// now-free shallow slot from LINE — an empty S0 here means the store ran to
-	// completion without ever depositing its bin.
-	//
-	// This assertion existed as a comment inside a body-less `if` in the tick
-	// loop (staticcheck SA9003) until 2026-08-04. It was reaching for exactly
-	// this property and could not state it there: mid-loop, !OrderActive("store-1")
-	// is also true BEFORE the store starts, so the predicate fired spuriously on
-	// the early ticks. After settling it is sound — which is where its sibling
-	// TestDig_ReleasesLaneOnCompletion already states the same thing.
+	// Placed, not merely finished: the dig empties S0 and S1 (both unload at
+	// LINE), so an empty S0 means the store ran without depositing its bin.
+	// Asserted after settling: mid-loop, !OrderActive is also true before the
+	// store starts.
 	if !sim.HasBin("S0") {
 		t.Error("the store completed but S0 is empty — it never placed the bin the dig freed room for")
 	}
@@ -182,11 +158,10 @@ func TestDig_ReleasesLaneOnCompletion(t *testing.T) {
 	t.Logf("dig released the lane on completion; follow-on store settled in %d ticks", ticks)
 }
 
-// TestDig_HoldIsArmAgnostic confirms the dig hold excludes a store under BOTH gate
-// arms, not only the priority-only arm the other dig tests default to (newGatedSim
-// sets priorityOnly=true). The production pilot gates with deepest-first admission
-// (priorityOnly=false) — the arm where the deepest-first hold is ACTIVE — so the dig
-// hold must keep the store out there too. Same property, other arm.
+// TestDig_HoldIsArmAgnostic: the dig hold excludes a store under both gate
+// arms, not only the priority-only arm the other dig tests use (newGatedSim):
+// with the deepest-first hold active too. A hold that works on one arm only is
+// not a hold.
 func TestDig_HoldIsArmAgnostic(t *testing.T) {
 	for _, arm := range []struct {
 		name         string
@@ -229,16 +204,12 @@ func TestDig_HoldIsArmAgnostic(t *testing.T) {
 	}
 }
 
-// TestDig_Soak_HoldIsRobust is the seeded soak: across randomized lane depth,
-// blocker counts, and a concurrent store trying to enter DURING the dig, every
-// seed must settle with zero violations, the target extracted, and the store never
-// having shared the lane with the active dig. A dig hold that only works on one
-// hand-built geometry would fail here; this is the standing property the dig
-// mechanics must hold across the geometry space the plants actually present.
-//
-// The store targets a slot the dig will FREE (so it has a reason to race in), at a
-// random tick during the dig. The dig targets the deepest slot, behind 1..depth-1
-// blockers. Geometry is bounded so the dig always has a reachable target.
+// TestDig_Soak_HoldIsRobust is the seeded soak: across random lane depth,
+// blocker count, and a store racing in at a random tick during the dig, every
+// seed settles with zero violations, the target extracted, and the store never
+// in the lane with the active dig. The store targets a slot the dig frees (a
+// reason to race); the dig targets the deepest slot behind 1..depth-1
+// blockers, so it always has a reachable target.
 func TestDig_Soak_HoldIsRobust(t *testing.T) {
 	const seeds = 200
 	var failures []int
@@ -286,11 +257,9 @@ func TestDig_Soak_HoldIsRobust(t *testing.T) {
 			t.Fatalf("seed %d Submit dig: %v", seed, err)
 		}
 
-		// A store races for the SHALLOWEST blocker slot — the first one the dig frees,
-		// so once the dig hold releases the slot is genuinely reachable (a store bound
-		// for a deeper still-buried slot would be walled by a blocker the dig hasn't
-		// lifted yet, and the reachability checker would rightly fire — that is a bad
-		// bind, not a dig-mechanics failure). Submitted at a random tick during the dig.
+		// The store races for the shallowest blocker slot, the first the dig
+		// frees: a deeper still-buried one would be walled and rightly trip
+		// reachability. Submitted at a random tick during the dig.
 		storeSlotIdx := sortedBlockers[0]
 		storeSubmitted := false
 		storeEnterDuringDig := false

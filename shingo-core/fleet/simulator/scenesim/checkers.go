@@ -14,8 +14,8 @@ type Violation struct {
 	Detail  string
 }
 
-// check runs the live S0 checkers: mode purity and no-deadlock. Later stages add
-// reachability, packing, contract sweep, starvation, digger purity.
+// check runs the four checkers after a tick: mode purity, no deadlock,
+// reachability and dig occupancy.
 func (s *Sim) check() []Violation {
 	var v []Violation
 	v = append(v, s.checkModePurity()...)
@@ -26,9 +26,9 @@ func (s *Sim) check() []Violation {
 }
 
 // checkReachability (checker 3): an in-flight order still heading to a lane slot
-// must be able to physically reach it — no bin may sit in a SHALLOWER slot of the
+// must be able to physically reach it: no bin may sit in a shallower slot of the
 // same lane, which single-file would wall the target off. This is the entry-order
-// air bubble (§13.4): a shallow store drops first and walls a deeper bind.
+// air bubble: a shallow store drops first and walls a deeper bind.
 func (s *Sim) checkReachability() []Violation {
 	var v []Violation
 	for _, id := range s.order {
@@ -61,26 +61,11 @@ func (s *Sim) checkReachability() []Violation {
 		for i := start; i < depth; i++ {
 			slot := s.scene.lanes[lane].Slots[i]
 			if s.bins[slot] {
-				// A wall a SIBLING LEG OF THE SAME DIG is on its way to remove is
-				// not a wall — it is the dig working. This checker guards the
-				// entry-order air bubble: a bin DROPPED shallow walls a deeper
-				// bind permanently, because nothing is scheduled to move it. A
-				// blocker that another leg of my own group is bound to pick up is
-				// scheduled to move, by construction, and the mouth gate keeps me
-				// out of the lane until it has.
-				//
-				// The exemption is deliberately narrow: the walling slot must be
-				// the CURRENT PICKUP TARGET of a live sibling leg. Not "a dig is
-				// running" and not "someone in my group is busy" — either of those
-				// would excuse a genuine bubble sitting in a lane a dig happens to
-				// be working. Cross-order bubbles, which is what the checker exists
-				// for, are untouched.
-				//
-				// Found by the group matrix: the single-order dig never tripped
-				// this because its blocks are SEQUENCED, so its own target is
-				// always clear by the time it becomes current. Concurrent legs
-				// break that assumption, and they are what production is about to
-				// start doing.
+				// A bin a live sibling leg of my dig is bound to pick up (its
+				// current pickup target) is scheduled to move, and the mouth
+				// gate keeps me out until it has: the dig working, not a wall.
+				// Narrowly that, so a real bubble in a lane a dig works still
+				// fires. PIN: TestDigGroup_ThreeLegsNoStarvation
 				if s.siblingLegIsClearing(r, slot) {
 					continue
 				}
@@ -97,9 +82,9 @@ func (s *Sim) checkReachability() []Violation {
 	return v
 }
 
-// checkModePurity (checker 1): every robot committed into one lane shares one
-// work kind, and a dig never shares. "Committed" = physically in the lane or on
-// a path heading into it. Mode is derived from what the robot's order DOES in the
+// checkModePurity (checker 1): every robot committed to one lane (physically
+// inside it, committedTo) shares one work kind, and no two dig groups share a
+// lane; two legs of one dig may. Mode is what the robot's order does in the
 // lane (dropoff → inbound, pickup → outbound, dig order → dig).
 func (s *Sim) checkModePurity() []Violation {
 	var v []Violation
@@ -122,15 +107,8 @@ func (s *Sim) checkModePurity() []Violation {
 				digGroups[r.order.DigGroup] = true
 			}
 		}
-		// The second clause used to read `digs > 0 && len(modes) > 1`, and its
-		// spelling hid what it meant. Any NON-dig robot committed alongside a dig
-		// already trips len(distinct) > 1, because "dig" differs from "inbound"
-		// and "outbound" — so the only property that clause carried on its own was
-		// NO TWO DIGS SHARE A LANE. Keyed on groups it carries the same property
-		// one level looser: two legs of ONE dig are legal (that is the whole point
-		// of groups), two DIFFERENT digs are not. It is also strictly stronger in
-		// the axis that matters, since the old form caught two different digs only
-		// incidentally, via the robot count.
+		// A non-dig robot beside a dig already trips len(distinct) > 1, so
+		// the group clause carries "no two different digs share a lane".
 		if len(distinct) > 1 || len(digGroups) > 1 {
 			v = append(v, Violation{
 				Checker: "mode-purity",
@@ -258,26 +236,14 @@ func fmtModes(m map[string]string) string {
 	return "[" + strings.Join(parts, ", ") + "]"
 }
 
-// checkDigOccupancy (checker 4) is the acceptance gate for relaxing compound
-// serialization: ON A LANE A DIG GROUP HOLDS, EXACTLY ONE ROBOT IS INSIDE, AND IT
-// BELONGS TO THAT GROUP.
-//
-// It is deliberately NOT "at most one robot inside any lane". That is not an
-// invariant of this system and a checker asserting it would fail most of the
-// suite: same-KIND co-occupancy is the mouth gate's designed behaviour (see
-// admitToLane), and SetLaneCapacity1 exists precisely as the comparison arm that
-// turns co-occupancy off. One-robot-per-lane is a baseline being measured
-// against, not a rule. Scoped to dig-held lanes, the statement is true every
-// tick and does not contradict mode share.
-//
-// The two halves are the two holds. "A group holds the lane" is Hold A, which
-// spans the whole reshuffle including the gaps between legs. "Exactly one robot
-// inside" is Hold B, which belongs to one leg and ends when that leg places its
-// bin. Several legs of one dig may be in flight; only one may be in the lane.
-//
-// The detail string names both robots AND their groups, because the interesting
-// failure is SAME GROUP, BOTH INSIDE — that is Hold B failing, and to anyone
-// reading only mode purity it looks fine: one group, one mode, no impurity.
+// checkDigOccupancy (checker 4): on a lane a dig group holds, exactly one robot
+// is inside, and it belongs to that group. Not "at most one robot in any lane":
+// same-kind co-occupancy is the mouth gate's design (admitToLane), and
+// SetLaneCapacity1 is only the comparison arm. The group's claim spans the whole
+// reshuffle, gaps included; the one robot inside is one leg's, until it places
+// its bin. Several legs may be in flight, one inside. The detail names robots
+// and groups, since the telling failure is one group with two robots inside,
+// which mode purity passes.
 func (s *Sim) checkDigOccupancy() []Violation {
 	var v []Violation
 	for _, lane := range s.scene.LaneNames() {

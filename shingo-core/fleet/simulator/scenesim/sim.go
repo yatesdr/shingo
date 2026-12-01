@@ -35,11 +35,9 @@ func blockAction(b fleet.OrderBlock) Action {
 	}
 }
 
-// Flags model the RDS vendor behaviors the bench has not yet pinned. Every
-// unknown is a FLAG with a CONSERVATIVE default, never an assumption baked in;
-// the soak matrix (later stages) sweeps both settings. S1 does not yet act on
-// them beyond wiring — they are here so the reproductions and later arms read
-// one honest place for "we don't know this yet."
+// Flags name the RDS vendor behaviours the bench does not know yet, each with
+// a conservative default rather than an assumption baked in. Nothing reads
+// them yet: they keep the unknowns in one place.
 type Flags struct {
 	// ZoneCapacity: robots allowed inside a zone at once (1 = binary; conservative).
 	ZoneCapacity int
@@ -76,62 +74,39 @@ type Block struct {
 	done     bool
 }
 
-// Order is a robot's work: a block sequence. Dig marks a reshuffle compound that
-// works a lane in BOTH directions and is therefore mode-exclusive (§2).
+// Order is a robot's work: a block sequence. Dig marks a reshuffle compound,
+// which works a lane in both directions and is therefore mode-exclusive.
 type Order struct {
 	ID     string
 	Blocks []Block
 	Dig    bool
 
-	// DigGroup names the reshuffle this order is a LEG of. Several robots can
-	// carry legs of one dig, and a sibling leg is not a foreign dig.
-	//
-	// A dig submitted without a group becomes a group of ONE named after its
-	// order — which is both what every pre-existing dig test means and the
-	// harness's spelling of retrieve = dig(N=1). Nothing about those tests
-	// changes.
+	// DigGroup names the reshuffle this order is a leg of. Several robots can
+	// carry legs of one dig, and a sibling leg is not a foreign dig. A dig
+	// submitted without a group is a group of one named after its order: the
+	// harness's retrieve = dig(N=1).
 	DigGroup string
 }
 
-// digGroup is a reshuffle's CLAIM on the lanes it works — the sim's spelling of
-// the durable dig mouth row, and the reason this is not a one-line change.
-//
-// The claim used to be DERIVED: a dig held its lane while its order was active.
-// With one order that is sound, because there is no gap. With several legs there
-// is a gap between leg 1 completing and leg 2 being submitted, and a derived
-// claim EVAPORATES in that gap and lets a store in — which is bit-for-bit the
-// production bug fixed by exempting dig rows from the per-block early release. A
-// harness that derives the claim from active legs reproduces that bug and is
-// then structurally unable to catch a regression of it.
-//
-// So the claim has its own lifetime, owned by the group:
+// digGroup is a reshuffle's claim on the lanes it works, the sim's dig mouth
+// row. The claim has its own lifetime, owned by the group: one derived from
+// active legs would lapse between a leg finishing and the next being
+// submitted and let a store in, the production bug that
+// reservations.ReleaseLaneHandoff's dig exemption fixes.
 //
 //	held(lane, G) == G claims lane AND (G is unsealed OR G has an active leg)
 //
-// ONE writer, one predicate, two inputs. A group of one is born SEALED, so its
-// claim is exactly "has an active leg" — today's behaviour, unchanged. A
-// multi-leg group stays claimed across the inter-leg gap until it is both sealed
-// and finished.
-//
-// SEALEDNESS IS NOT req.Complete, though brief 2 §2 recommended it. Submit never
-// read that field, so it carries no meaning today — and carryStoreWait
-// (s1_test.go) omits it entirely while mode_share_test.go and s2_test.go
-// submit it AS A DIG. Keying the close on it would silently give those two
-// digs a claim that never closes. Sealedness is stated explicitly instead, by
-// the constructor that knows: Submit seals a group of one at birth,
-// SubmitDigLeg leaves a group open, SealDigGroup closes it.
+// A group of one (Submit) is born sealed. Sealedness is set by the door that
+// knows (Submit seals, SubmitDigLeg leaves open, SealDigGroup closes), not read
+// from req.Complete, which Submit ignores and the dig fixtures leave unset.
 type digGroup struct {
 	sealed bool
 	lanes  map[string]bool
-	// seq orders claims so a lane has at most ONE holder. Two groups wanting the
-	// same lane both record a claim; the lower seq HOLDS it and the other WAITS.
-	//
-	// Without this the two claims are symmetric and each group sees the other's,
-	// so neither may enter and the lane deadlocks — which is exactly what the
-	// two-different-digs case surfaced. Production never had the problem because
-	// its claim is ACQUIRED, not recorded: AcquireLanes refuses a second dig
-	// outright and the planner queues it. seq is the sim's spelling of
-	// first-acquirer-wins.
+	// seq orders claims so a lane has one holder: of two groups claiming a
+	// lane the lower seq holds it and the other waits at the mouth (two
+	// symmetric claims would each block the other). Production's claim is
+	// acquired, first acquirer wins (reservations.AcquireLanes refuses a
+	// second dig); seq is the sim's spelling of that.
 	seq int
 }
 
@@ -185,9 +160,9 @@ type Sim struct {
 	scene        *Scene
 	opts         Options
 	flags        Flags
-	mouthGate    bool // when true, lane entry is gated by mode + deepest-first discipline (§2)
+	mouthGate    bool // when true, lane entry is gated by mode + deepest-first discipline
 	capacity1    bool // with mouthGate: one robot per lane (the baseline the soak compares against)
-	priorityOnly bool // with mouthGate: model production-as-landed — mode gate only, NO deepest-first hold
+	priorityOnly bool // with mouthGate: production's mouth, the mode gate with no deepest-first hold
 	robots       map[string]*Robot
 	order        []string             // robot ids, stable order for deterministic ticking
 	occ          map[string]string    // cell key → robot id (lane cells only)
@@ -219,13 +194,11 @@ func New(scene *Scene, opts Options) *Sim {
 }
 
 // SetMouthGate turns the lane mouth gate on (the arm under test). Off (the
-// default) the sim reproduces today's ungated physics — the S1 wounds. On, the
-// sim models the real mode-share mouth: same-kind robots co-occupy a single-file
-// lane (no pass-through), mixed kind and dig are excluded, entrants stack
-// deepest-first, and a departing robot waits until co-occupants have parked so it
-// never crosses one on the way out. That turns the head-on deadlock and the
-// entry-order air bubble green while exercising same-kind sharing. (See
-// admitToLane + laneClearToExit.)
+// default) the sim plays ungated physics, which the S1 tests reproduce. On, it
+// models the mode-share mouth: same-kind robots co-occupy a single-file lane
+// (no pass-through), mixed kind and dig are excluded, entrants stack
+// deepest-first, and a departing robot waits until co-occupants have parked so
+// it does not cross one on the way out (admitToLane, laneClearToExit).
 func (s *Sim) SetMouthGate(on bool) { s.mouthGate = on }
 
 // SetLaneCapacity1 restricts a mouth-gated lane to ONE robot at a time — the
@@ -233,14 +206,14 @@ func (s *Sim) SetMouthGate(on bool) { s.mouthGate = on }
 // measure what mode-share concurrency buys over capacity-1.
 func (s *Sim) SetLaneCapacity1(on bool) { s.capacity1 = on }
 
-// SetPriorityOnly models the CURRENT production arms as landed: the mode-based
-// mouth gate (same-kind co-occupy, mixed/dig excluded) and single-file physics,
-// but WITHOUT the deepest-first admission hold. In production the deepest-first
-// ordering is only the RDS priority HINT — which influences the START/assignment
-// order of orders (modeled here by submit order), NOT the arrival of an already-
-// moving robot — not a hard mouth hold. That hold is exactly what tiered entry
-// would add; leaving it OFF is how the wall experiment tests whether priority
-// alone prevents the wall. Requires the mouth gate on; no effect otherwise.
+// SetPriorityOnly models the mouth as production has it: the mode-based gate
+// (same-kind co-occupy, mixed and dig excluded) and single-file physics, with
+// no deepest-first hold at the mouth. Production orders entry before a robot
+// is sent on, at Core's lane gate (dispatch's classifyLaneEntry, which the
+// tests' gateController plays), and by the RDS priority hint, which orders
+// starts (here, submit order) but cannot hold a moving robot. The wall
+// experiment leaves the hold off to ask whether priority alone prevents the
+// wall. Needs the mouth gate on.
 func (s *Sim) SetPriorityOnly(on bool) { s.priorityOnly = on }
 
 // SetRobotApproach sets a robot's coarse travel distance — extra aisle hops it
@@ -263,11 +236,10 @@ func (s *Sim) PlaceBin(slot string) { s.bins[slot] = true }
 // FINISHED, and therefore the moment a store stops blocking the lane behind it.
 func (s *Sim) HasBin(slot string) bool { return s.bins[slot] }
 
-// OrderActive reports whether an order is still being executed by some robot —
-// the harness's COMPLETION signal, and the counterpart to HasBin. The gap between
-// the two is the whole point of the A′ predicate: a store's bin is down (HasBin)
-// well before its robot has backed out of the lane and gone idle (OrderActive), and
-// releasing on the former rather than the latter is what placement-release means.
+// OrderActive reports whether an order is still being executed by some robot:
+// the harness's completion signal, the counterpart to HasBin. A store's bin is
+// down (HasBin) well before its robot has backed out of the lane and gone idle
+// (OrderActive); releasing a lane on the first is placement-release.
 func (s *Sim) OrderActive(orderID string) bool {
 	for _, id := range s.order {
 		if r := s.robots[id]; r.order != nil && r.order.ID == orderID && !r.idle {
@@ -292,19 +264,12 @@ func (s *Sim) ReleaseWait(orderID string) bool {
 	return false
 }
 
-// AppendBlocks adds blocks to a robot's in-flight order — the harness's /addBlocks,
-// and the half of the lane-gate valve that Submit alone could not express.
-//
-// Submit takes the whole block list up front, so before this a DEFERRED TAIL was
-// unmodellable and a gated order could only be faked as a pre-known plan behind a
-// flag. That tests a mock of the design rather than the design: the real waybill
-// genuinely does not contain its dropoff block until Core appends one.
-//
-// If the robot is already parked on the wait, appending satisfies it and the robot
-// resumes — the same effect ReleaseWait has, because in production they are the
-// same event (the append IS the release). If the robot has not reached the wait
-// yet, the tail is simply there when it arrives and it never dwells at all: that
-// is the open valve, and it is why an early append makes the gate invisible.
+// AppendBlocks adds blocks to a robot's in-flight order: the harness's
+// /addBlocks, the half of the lane-gate valve Submit cannot express, since a
+// gated order's waybill holds no dropoff until Core appends one. A robot
+// parked on its wait resumes, as ReleaseWait does: in production the append
+// is the release. A robot short of the wait finds the tail there and does not
+// dwell, the open valve. An order no robot runs is an error.
 func (s *Sim) AppendBlocks(orderID string, blocks []fleet.OrderBlock) error {
 	for _, id := range s.order {
 		r := s.robots[id]
@@ -328,10 +293,10 @@ func (s *Sim) AppendBlocks(orderID string, blocks []fleet.OrderBlock) error {
 	return fmt.Errorf("scenesim: no robot is running order %q", orderID)
 }
 
-// WaitingOrders returns the ids of orders whose robot is currently parked on a
-// Wait block, sorted. The observable the lane-gate scenarios assert on: an OPEN
-// valve must never produce one (the robot rolls through), a CONTENDED valve must
-// produce exactly the dwelling order.
+// WaitingOrders returns the ids of orders whose robot is parked on a Wait
+// block, sorted: what the lane-gate scenarios assert on. An open valve should
+// produce none (PIN: TestGateChoreo_OpenValveIsInvisible); a contended one, the
+// dwelling order (PIN: TestGateChoreo_ContendedStagesThenReleases).
 func (s *Sim) WaitingOrders() []string {
 	var out []string
 	for _, id := range s.order {
@@ -370,11 +335,9 @@ func (s *Sim) Submit(robotID string, req fleet.CreateOrderRequest, dig bool) err
 	}
 	ord := &Order{ID: req.OrderID, Dig: dig}
 	if dig {
-		// A dig submitted through Submit is a group of ONE, named after its order
-		// and sealed at birth. Its claim is therefore exactly "has an active leg",
-		// which is what the derived claim has always meant — so every dig test
-		// that predates groups keeps its behaviour with no edit. Multi-leg groups
-		// come in through SubmitDigLeg.
+		// A dig through Submit is a group of one, named after its order and
+		// sealed at birth, so its claim is "has an active leg". Multi-leg
+		// groups come in through SubmitDigLeg.
 		ord.DigGroup = req.OrderID
 	}
 	for _, b := range req.Blocks {
@@ -432,18 +395,11 @@ func (s *Sim) Tick() []Violation {
 			if r.block < len(r.order.Blocks) {
 				b := &r.order.Blocks[r.block]
 				if b.Action == ActionWait && r.block+1 >= len(r.order.Blocks) {
-					// Nothing follows the wait, so the order is still UNSEALED and
-					// there is no work to go to: hold here until the tail arrives
-					// (AppendBlocks) or ReleaseWait fires.
-					//
-					// The test is structural — "is there a block after this one" —
-					// not a flag. A wait with work already behind it is satisfied on
-					// arrival and the robot rolls straight through, which is exactly
-					// the open lane gate: Core appended the tail before the robot got
-					// here, so the wait costs nothing. A wait that is last is the
-					// contended gate, or the operator-release dwell the swap fixtures
-					// model (their Wait is always the final block, so they park
-					// exactly as before).
+					// A wait with nothing after it holds the robot until the tail
+					// arrives (AppendBlocks) or ReleaseWait fires: the contended
+					// gate, or a swap fixture's operator dwell. The test is
+					// structural: a wait with work behind it is satisfied on
+					// arrival, the open gate, and costs nothing.
 					r.waiting = true
 					continue
 				}
@@ -484,17 +440,11 @@ func (s *Sim) Tick() []Violation {
 				continue
 			}
 			if slot := s.cellSlot(next); slot != "" && s.bins[slot] {
-				// A bin walls a robot still heading to its target — it cannot reach or
-				// place behind a bin in a single-file lane (the air bubble;
-				// reachability reports it). But a robot that has FINISHED its in-lane
-				// work transits the aisle out past parked bins, so co-occupying
-				// same-kind robots (leader deep, follower shallow) can both leave.
-				//
-				// The ONE bin a robot may always step onto is its own current pickup
-				// target: that bin is the destination, not an obstacle, and the robot
-				// must reach it to pick it up. (A retrieve's first block is the lane
-				// slot it pulls from; without this exemption a buried bin could never
-				// be picked at all.)
+				// A bin walls a robot still heading to its target (the air
+				// bubble, which reachability reports); a robot done in the lane
+				// transits out past parked bins. The one bin a robot steps onto
+				// is its own current pickup target, its destination, or a buried
+				// bin could not be picked at all.
 				if r.order != nil && r.block < len(r.order.Blocks) && !s.pickingTarget(r, slot) {
 					continue
 				}
@@ -602,13 +552,9 @@ func (s *Sim) SubmitDigLeg(robotID string, req fleet.CreateOrderRequest, group s
 }
 
 // SealDigGroup declares that a dig group will take no further legs. Its claim
-// then ends when its last active leg finishes — not before, and not on any other
-// signal. Sealing a group that does not exist is a no-op.
-//
-// This is the ONLY closer. There is deliberately no second path that also
-// releases a claim (an explicit close mixed with an auto-close on
-// last-leg-completion would be two writers for one fact, which is the mistake
-// this whole line of work has twice paid to undo).
+// then ends when its last active leg finishes, on no other signal. Sealing a
+// group that does not exist is a no-op. It is the one closer: an auto-close on
+// last-leg completion beside it would be a second writer for one fact.
 func (s *Sim) SealDigGroup(group string) {
 	if g := s.digClaims[group]; g != nil {
 		g.sealed = true
@@ -627,34 +573,20 @@ func (s *Sim) digGroupHasActiveLeg(group string) bool {
 	return false
 }
 
-// laneClaimedByOtherDigGroup reports whether a dig group OTHER than myGroup holds
-// lane — the dig's mode-exclusive hold, spanning its legs AND the gaps between
-// them.
-//
-// It replaces laneHasActiveDig, and the difference is the point. The old form
-// keyed on the ROBOT and derived the claim from "some order is active", so it
-// could not tell a sibling leg of my own dig from a foreign one, and it dropped
-// the claim the instant a leg finished. This keys on the GROUP and reads the
-// group's own claim, which outlives any single leg.
-//
-// A group of one behaves exactly as before: born sealed, so its claim is live
-// precisely while its one leg is.
+// laneClaimedByOtherDigGroup reports whether a dig group other than myGroup
+// holds lane: the dig's mode-exclusive hold, spanning its legs and the gaps
+// between them. It keys on the group and reads the group's own claim, which
+// outlives any one leg, so a sibling leg of my own dig is not a foreign one.
+// A group of one is born sealed, so its claim is live while its one leg is.
 func (s *Sim) laneClaimedByOtherDigGroup(lane, myGroup string) bool {
 	holder := s.digClaimHolder(lane)
 	return holder != "" && holder != myGroup
 }
 
-// digClaimHolder returns the ONE dig group holding lane, or "" if none.
-//
-// At most one, by claim order: several groups may want a lane, and the earliest
-// live claim holds it while the rest wait at the mouth. Symmetric claims would
-// deadlock the lane — each group seeing the other's and neither entering — which
-// is what the two-different-digs case found. Production is a first-acquirer-wins
-// row (AcquireLanes refuses the second dig and the planner queues it); this is
-// the same rule.
-//
-// A claim is live while its group is unsealed OR has a leg running, so it spans
-// the gaps between legs and ends when a sealed group finishes.
+// digClaimHolder returns the one dig group holding lane, or "" if none: of the
+// live claims on it, the earliest (digGroup.seq), while the rest wait at the
+// mouth. A claim is live while its group is unsealed or has a leg running, so
+// it spans the gaps between legs and ends when a sealed group finishes.
 func (s *Sim) digClaimHolder(lane string) string {
 	holder, best := "", 0
 	for name, g := range s.digClaims {
@@ -695,15 +627,12 @@ func (s *Sim) cellSlot(c cell) string {
 }
 
 // admitToLane decides whether robot r may enter lane next.Lane now (called only
-// on a fresh entry from a plain node). Returns true when the gate is off.
-//
-// With the gate on it models the REAL mode-share mouth (§1–§2): same-KIND robots
-// legally co-occupy a single-file lane (press left+right, store-behind-store),
-// mixed kind and dig are excluded, and there is NO pass-through — an entrant must
-// stack SHALLOWER than every occupant's current cell (it can never pass one), so
-// the leader parks deepest and followers line up toward the mouth. Among same-mode
-// waiters the DEEPEST target enters first, so bins pack back-to-front (no
-// entry-order air bubble). Exit crossing is prevented separately (laneClearToExit).
+// on a fresh entry from a plain node); true when the gate is off. With it on it
+// models the mode-share mouth: same-kind robots co-occupy a single-file lane
+// (press left and right, store behind store), mixed kind and dig are excluded,
+// and an entrant stacks shallower than every occupant (no passing), so the
+// leader parks deepest. Among same-mode waiters the deepest target enters
+// first, so bins pack back to front. laneClearToExit keeps exits from crossing.
 func (s *Sim) admitToLane(r *Robot, next cell) bool {
 	if !s.mouthGate {
 		return true
@@ -726,22 +655,11 @@ func (s *Sim) admitToLane(r *Robot, next cell) bool {
 		}
 	}
 
-	// Dig hold (the sim's ModeDig mouth row). A dig works a lane across MULTIPLE
-	// legs — it leaves to relocate a blocker to a shuffle slot, then returns for
-	// the buried target. Production holds the lane exclusive for the whole compound
-	// via a durable 'dig' mouth reservation (ModeDig is always-exclusive: it admits
-	// no other holder and no other holder admits it). The occupant scan below only
-	// sees robots currently IN the lane, so during a dig's out-and-back leg the lane
-	// would read empty and a store would slip in — then the dig returns and the two
-	// collide. So an active dig claims its lane for the lifetime of the order, not
-	// just the ticks its robot is physically inside. (The dig itself is admitted by
-	// the same-origin/mode logic below; only OTHERS are kept out here.)
-	// NO myMode != "dig" GUARD. There used to be one, and it left a hole: a
-	// FOREIGN dig skipped the claim check entirely and was caught only by the
-	// occupant loop below — which sees nothing while the holding dig is out on a
-	// parking leg. Two digs could interleave on one lane. It was latent only
-	// because nothing submitted two digs to one lane; groups make it reachable,
-	// so the claim check now applies to dig entrants of a different group too.
+	// A dig claims its lane for the whole reshuffle, out-and-back legs
+	// included, as production's dig mouth row does (reservations.ModeDig):
+	// the occupant scan below sees only robots inside. A dig of another group
+	// is held here too. PIN: TestDig_ExcludesStoreAcrossLegs
+	// PIN: TestDigGroup_TwoDifferentDigsExcludeEachOther
 	myGroup := ""
 	if r.order != nil {
 		myGroup = r.order.DigGroup
@@ -766,17 +684,10 @@ func (s *Sim) admitToLane(r *Robot, next cell) bool {
 		}
 	}
 
-	// Deepest-first among same-mode waiters still outside: a robot whose order is
-	// bound DEEPER into this lane enters first, so the stack builds leader-deepest
-	// (no entry-order air bubble). This looks at the order's eventual in-lane target
-	// (currentTargetDepth scans forward), not just its current block — else a fast
-	// shallow store could reach the mouth and drop before a slower deep store, still
-	// picking, has even declared its lane target.
-	//
-	// SKIPPED under priorityOnly: production has no such hold — the deepest-first
-	// ordering there is only the RDS priority start-hint (modeled via submit order),
-	// which cannot hold an already-moving shallower robot. This is the arm the wall
-	// experiment leaves out to test whether priority alone suffices.
+	// Deepest-first among same-mode waiters outside: the order bound deepest
+	// (its eventual in-lane target, so a slow deep store still picking is
+	// counted) enters first. Skipped under priorityOnly: production holds no
+	// robot at the mouth (SetPriorityOnly).
 	if !s.priorityOnly {
 		for _, id := range s.order {
 			o := s.robots[id]
@@ -851,16 +762,10 @@ func (s *Sim) ensurePath(r *Robot, dst cell) {
 		return
 	}
 	r.path = s.planPath(r.pos, dst)
-	// Coarse travel distance: burn `approach` aisle hops (self-steps on the robot's
-	// current node) before it reaches its work, so a later-but-closer robot can still
-	// win the race to the mouth. One-shot — consumed the first time the robot burns it.
-	//
-	// Two destination kinds trigger it:
-	//   - a fresh LANE entry (an inbound store's first real leg is the drive to the
-	//     mouth) — the original case; and
-	//   - a drive to the order's GATE/wait point (an outbound retrieve's pre-positioning
-	//     leg is plain→gate). Without this, a gated retrieve's approach lands AFTER the
-	//     dig it was meant to overlap, and pre-positioning buys nothing.
+	// Burn approach aisle hops (self-steps) before a fresh lane entry or a
+	// retrieve's drive to its gate (headingToGate), once, so a later but closer
+	// robot can still win the mouth and a gated retrieve's approach overlaps
+	// the dig ahead of it.
 	if r.approach > 0 && !r.pos.inLane() && (dst.inLane() || s.headingToGate(r, dst)) {
 		lead := make([]cell, r.approach)
 		for i := range lead {
@@ -951,5 +856,5 @@ func (s *Sim) RunUntilIdle(maxTicks int) (ticks int, violations []Violation, set
 	return s.tick, violations, false
 }
 
-// Tick returns the current tick count.
+// TickCount returns the current tick count.
 func (s *Sim) TickCount() int { return s.tick }

@@ -9,20 +9,15 @@ import (
 	"shingocore/fleet"
 )
 
-// Harness for the UNIFORM gated shape (increment 3).
-//
-// Production ships EVERY lane-bound store on a gated group as an
-// unsealed waybill ending at the lane's wait point, and appends the dropoff tail
-// when the lane is safe — immediately, back to back with the create, when it
-// already is. There is no bypass class, so the open and contended cases differ
-// only in WHEN the tail is appended, never in the shape of what was created.
-//
-// These scenarios model exactly that, using the real deferred tail (Submit the
-// unsealed pair, then AppendBlocks) rather than a pre-known plan behind a flag —
-// so what is under test is the design, not a mock of it.
+// The uniform gated shape. Production ships every lane-bound store on a gated
+// group as an unsealed waybill ending at the lane's wait point, and appends the
+// dropoff tail when the lane is safe: at once, back to back with the create,
+// when it already is. The open and contended cases differ only in when the tail
+// is appended, never in what was created. These scenarios play the real
+// deferred tail (Submit the unsealed pair, then AppendBlocks).
 
-// gatedStoreReq is what the valve CREATES: [pickup@source, wait@gate], unsealed.
-// The dropoff does not exist yet — that is the whole point.
+// gatedStoreReq is what the valve creates: [pickup@source, wait@gate],
+// unsealed, with no dropoff yet.
 func gatedStoreReq(id, source, gate string) fleet.CreateOrderRequest {
 	return fleet.CreateOrderRequest{
 		OrderID: id,
@@ -51,7 +46,7 @@ func newGatedSim(t *testing.T, slots, hopTicks int) *Sim {
 	return sim
 }
 
-// runPressPair settles a same-origin pair either through the sealed pre-change
+// runPressPair settles a same-origin pair either through the sealed
 // shape or through the valve (create unsealed, append the tail immediately, back
 // to back, before any tick — exactly what the scanner pass does when the
 // classifier admits). Returns the settle tick count. Fails the test if any robot
@@ -99,35 +94,24 @@ func runPressPair(t *testing.T, hopTicks int, gated bool) int {
 	return 0
 }
 
-// TestGateChoreo_OpenValveIsInvisible is the increment-3 gate: with the lane clear,
-// a press pair dispatched through the valve never dwells.
-//
-// The byte-identity assertion the tiered arm used is RETIRED by the uniform shape —
-// a gated store's create genuinely differs from a sealed one (it carries a wait
-// block instead of a dropoff), by ruling. Tick-identity replaces it: what must not
-// regress is the press pair's time to settle, and the mechanism that guarantees it
-// is that the tail is appended before the robot reaches the gate, so the wait is
-// satisfied on arrival and costs zero ticks of dwell.
-//
-// Two things are asserted separately, because they can fail independently:
-//   - NO DWELL: WaitingOrders() is empty at every tick. This is the real invariant.
-//   - TICK PARITY vs the sealed baseline, reported exactly. Any delta here is
-//     travel to the wait point, not gate latency.
+// TestGateChoreo_OpenValveIsInvisible: with the lane clear, a press pair sent
+// through the valve does not dwell. A gated store's create differs from a
+// sealed one (a wait block where the dropoff would be), so what must hold is
+// the pair's time to settle: the tail is appended before the robot reaches the
+// gate, so the wait is satisfied on arrival. Asserted apart, since they fail
+// apart:
+//   - no dwell: WaitingOrders() is empty at every tick (runPressPair);
+//   - tick parity with the sealed baseline, exactly: a delta is travel to the
+//     wait point, not gate latency.
 func TestGateChoreo_OpenValveIsInvisible(t *testing.T) {
-	// The gated run costs exactly two structural extras over the sealed shape, and
-	// NEITHER is gate latency:
+	// The gated run costs hopTicks+1 over the sealed one, neither gate latency:
 	//
-	//   +hopTicks — one coarse cell-step, because the harness models the wait point
-	//               as its own plain node. In the plant it sits on the aisle the
-	//               robot already drives through to reach the mouth, so this hop is
-	//               a scene-modeling artifact, not travel the robot really adds.
-	//   +1        — the sim charges one tick to resolve each block, and the gated
-	//               order has three blocks where the sealed one has two.
+	//   +hopTicks — one cell-step to the wait point, its own plain node here
+	//               (in the plant it sits on the aisle the robot drives anyway);
+	//   +1        — one tick per block resolved, and the gated order has three.
 	//
-	// So the honest parity statement is delta == hopTicks+1 EXACTLY. Asserting the
-	// exact value at two different hop costs is what proves it: a delta that tracks
-	// hopTicks is structural, whereas any real dwell would add ticks that do not
-	// move with it. A bare "delta <= something" would have hidden that.
+	// Exact at two hop costs: a delta that tracks hopTicks is structural, and a
+	// real dwell would add ticks that do not move with it.
 	for _, hop := range []int{3, 5} {
 		sealed := runPressPair(t, hop, false)
 		gated := runPressPair(t, hop, true)
@@ -142,25 +126,18 @@ func TestGateChoreo_OpenValveIsInvisible(t *testing.T) {
 	}
 }
 
-// TestGateChoreo_ContendedStagesThenReleases pins the contended path from the
-// dwell through to its release.
-//
-// When the classifier says the lane is contended, the valve creates the unsealed
-// waybill and appends nothing — the robot drives to the wait point and holds. The
-// release evaluator then appends its tail the moment the lane becomes safe, and
-// the store completes wall-free.
-//
-// Increment 3 asserted only the first half (the dwell), because nothing could
-// release it yet. This is the flip: the same dwell now ENDS, and it ends because
-// of the blocker's PLACEMENT rather than its completion — the blocker is still in
-// the lane driving out when the dwelling robot is let in.
+// TestGateChoreo_ContendedStagesThenReleases: on a contended lane the valve
+// creates the unsealed waybill and appends nothing, so the robot drives to the
+// wait point and holds; the release evaluator appends its tail the moment the
+// lane is safe, and the store completes wall-free. The dwell ends on the
+// blocker's placement, not its completion: the blocker is still in the lane
+// driving out when the dwelling robot is let in.
 func TestGateChoreo_ContendedStagesThenReleases(t *testing.T) {
 	sim := newGatedSim(t, 4, 0) // 0 → the sim's default hop cost
 	gc := newGateController(sim, "LANE")
 
-	// Deep blocker and a shallower entrant, different origins. The shallow one is
-	// closer, so without the gate it would reach the mouth first and wall the deep
-	// one — the owner scenario.
+	// Deep blocker and a shallower entrant, different origins. The shallow one
+	// is closer, so ungated it would reach the mouth first and wall the deep one.
 	gc.submit(t, "DEEP", "deep-1", "S1", "", 6)
 	gc.submit(t, "SHALLOW", "shallow-1", "S0", "", 1)
 
@@ -331,15 +308,10 @@ func pressPairPlacementGap(t *testing.T) (gap, ticks int) {
 }
 
 // TestGateChoreo_DoubleFireIdempotent: evaluating the same lane many times per
-// tick must not append a tail twice.
-//
-// The authoritative guard lives in production (releaseGatedOrder reloads the
-// order and re-checks IsGateStaged under the per-lane mutex, asserted in the
-// dispatch battery). What this pins is the PHYSICS consequence: a duplicated tail
-// would give a robot two dropoff blocks and it would try to place twice, which
-// the harness would show as extra work and a bin count that does not match. So
-// this runs the evaluator 5× per tick and asserts the outcome is bit-identical to
-// running it once.
+// tick appends a tail once. Production's guard is the append claim (the
+// store's ClaimAppend; a second pass gets dispatch's ErrAppendNotOwed). This
+// pins the physical consequence: a duplicated tail gives a robot two dropoffs,
+// so five evaluator runs per tick must match one run exactly.
 func TestGateChoreo_DoubleFireIdempotent(t *testing.T) {
 	run := func(firesPerTick int) (ticks int, appends map[string]int, bins int) {
 		sim := newGatedSim(t, 4, 0)
@@ -382,12 +354,10 @@ func TestGateChoreo_DoubleFireIdempotent(t *testing.T) {
 }
 
 // TestGateChoreo_SoakZeroWalls is the 200-seed soak with the gate armed: random
-// pre-fill, random approach distances, cross-origin stores filling whatever the
-// lane has left. Every seed must settle wall-free with every checker green.
-//
-// It is the direct counterpart of TestTieredEntry_SoakZeroWalls, which soaks the
-// fallback arm over the same configurations — so the two arms are held to the
-// same bar on the same shapes.
+// pre-fill, random approach distances, cross-origin stores filling what the
+// lane has left. Every seed settles wall-free with every checker green, the bar
+// TestTieredEntry_SoakZeroWalls holds the submission-gate arm to on the same
+// shapes.
 func TestGateChoreo_SoakZeroWalls(t *testing.T) {
 	const seeds = 200
 	const slots = 4

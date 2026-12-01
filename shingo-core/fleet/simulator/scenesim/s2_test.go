@@ -9,9 +9,9 @@ import (
 	"shingocore/domain"
 )
 
-// S2 — the mouth gate under test. The two S1 wounds are reproduced RED with the
-// gate off (s1_test.go); here, with the gate ON, each turns GREEN — the measuring
-// stick the seam exists to hit. Plus a mixed-mode exclusion and a seeded soak.
+// S2: the mouth gate under test. The two S1 wounds reproduce with the gate off
+// (s1_test.go); here, with it on, each is clean. Plus a mixed-mode exclusion
+// and a seeded soak.
 
 // wideLaneScene builds a single group + one lane of slotCount depth-ordered slots
 // (S0..S{n-1}), a lineside source, and an aisle — for the soak's random streams.
@@ -22,11 +22,11 @@ func wideLaneScene(t *testing.T, slotCount int) *Scene {
 		{ID: 2, Name: "LANE", NodeTypeCode: "LANE", ParentID: idPtr(1)},
 		{ID: 100, Name: "LINE", NodeTypeCode: "STOR"},
 		{ID: 101, Name: "AISLE"},
-		// GATE is the lane's wait point — the map position a robot bound for a
-		// MARKED lane dwells at while Core decides whether it may enter. It is a plain
-		// position, never a lane child, mirroring production where the wait point
-		// is a node PROPERTY on the lane (dispatch.PropLaneGatePoint) and not part
-		// of the lane's geometry. Inert for every non-gate scenario.
+		// GATE is the lane's wait point, where a robot bound for a marked
+		// lane dwells while Core decides whether it may enter: a plain
+		// position, never a lane child, as production's is a property of the
+		// lane's group (dispatch.PropGroupWaitPoints). Inert for every
+		// non-gate scenario.
 		{ID: 102, Name: "GATE"},
 	}
 	for i := range slotCount {
@@ -39,16 +39,13 @@ func wideLaneScene(t *testing.T, slotCount int) *Scene {
 	return sc
 }
 
-// TestS2_HeadOnGreenWithMouthGate: the Hopkinsville head-on — a swap parked in
-// the lane and a store driving in — can no longer deadlock. The gate holds the
-// store at the boundary while the swap is inside (capacity-1), so when the swap
-// releases and exits, the store enters an empty lane and both complete. No
-// mutual-block cycle ever forms.
-//
-// The swap works the DEEP slot and the store the SHALLOW one, so the swap's
-// dropped bin never walls the store — the leader-walls-follower case is the
-// separate §13.4 stale-binding wound (fixed by late binding, banked in P4), not
-// the deadlock this test measures.
+// TestS2_HeadOnGreenWithMouthGate: the Hopkinsville head-on (a swap parked in
+// the lane, a store driving in) no longer deadlocks. Both are inbound, so the
+// gate admits the store behind the parked swap, shallower (no passing), and
+// exits wait until occupants have parked; no mutual-block cycle forms, and
+// once the swap is released both complete. The swap works the deep slot and
+// the store the shallow one, so the swap's bin does not wall the store: a
+// leader walling its follower is the stale-binding wound, not this deadlock.
 func TestS2_HeadOnGreenWithMouthGate(t *testing.T) {
 	sc := plantScene(t)
 	sim := New(sc, Options{Watchdog: 40})
@@ -76,9 +73,9 @@ func TestS2_HeadOnGreenWithMouthGate(t *testing.T) {
 	}
 }
 
-// TestS2_AirBubbleGreenWithDeepestFirst: two stores bind slots at sourcing; with
-// the gate the deep bind ENTERS FIRST (deepest-first admission), so the shallow
-// store never walls it off — the §13.4 entry-order air bubble is gone.
+// TestS2_AirBubbleGreenWithDeepestFirst: two stores bind slots at sourcing;
+// with the gate the deep bind enters first (deepest-first admission), so the
+// shallow store does not wall it off: no entry-order air bubble.
 func TestS2_AirBubbleGreenWithDeepestFirst(t *testing.T) {
 	sc := plantScene(t)
 	sim := New(sc, Options{Watchdog: 400})
@@ -133,11 +130,10 @@ func TestS2_MixedModeExcluded(t *testing.T) {
 	}
 }
 
-// TestS2_Soak_DeepestFirstNoBubble is the seeded soak: for each seed, a random
+// TestS2_Soak_DeepestFirstNoBubble is the seeded soak: for each seed a random
 // number of stores bind a random distinct set of slots and are submitted in a
-// random order by fresh robots. Under the mouth gate every seed must settle with
-// ZERO invariant violations — the standing pre-trial property (D73). A failing
-// seed is reported for deterministic replay.
+// random order by fresh robots. Under the mouth gate every seed settles with
+// zero invariant violations; a failing seed is reported for replay.
 func TestS2_Soak_DeepestFirstNoBubble(t *testing.T) {
 	const seeds = 200
 	const slots = 4

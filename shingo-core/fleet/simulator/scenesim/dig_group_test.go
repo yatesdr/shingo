@@ -10,26 +10,14 @@ import (
 	"shingocore/fleet"
 )
 
-// The dig-GROUP matrix: several robots working one reshuffle.
-//
-// A dig used to be one multi-leg order bound to one robot, so "one robot inside
-// the lane" and "one dig working the lane" were the same statement and neither
-// could be tested apart from the other. Groups separate them, and these cases
-// are what the separation has to survive before production is allowed to
-// dispatch reshuffle legs concurrently.
-//
-// EVERY CASE RECORDS THE MUTATION THAT PROVES IT NON-VACUOUS. Four checkers now
-// run every tick and fire early and hard, so a green case may be green because a
-// checker held rather than because the case asserted anything — that is not
-// hypothetical, it is what happened when TestDig_ExcludesStoreAcrossLegs' first inversion was
-// caught by the reachability checker before the assertion under test ran. Each
-// doc comment below names the mutation used and what failed under it.
+// The dig-group matrix: several robots working one reshuffle, which separates
+// "one robot inside the lane" from "one dig working the lane". Four checkers
+// run every tick and fire early, so a case can be green because a checker held
+// rather than because it asserted anything: each case's MUTATION names the
+// break it was seen red against and what failed.
 
-// digLegReq builds ONE leg of a group dig: a pickup and a dropoff.
-//
-// Deliberately not a mutation of digReq. digReq builds the whole four-block
-// single-order dig, and every group-of-one test depends on it exactly as it is;
-// touching it would put those tests' meaning at risk to save a helper.
+// digLegReq builds one leg of a group dig: a pickup and a dropoff. Not built
+// from digReq, the four-block single-order dig every group-of-one test reads.
 func digLegReq(id, from, to string) fleet.CreateOrderRequest {
 	return fleet.CreateOrderRequest{
 		OrderID: id,
@@ -41,9 +29,8 @@ func digLegReq(id, from, to string) fleet.CreateOrderRequest {
 	}
 }
 
-// groupArms runs a case under both gate arms. The pilot gates with
-// deepest-first (priorityOnly=false); the dig tests default to priority-only. A
-// hold that works on one arm only is not a hold.
+// groupArms runs a case under both gate arms, priority-only (the dig tests'
+// default) and deepest-first: a hold that works on one arm only is not a hold.
 func groupArms(t *testing.T, run func(t *testing.T, priorityOnly bool)) {
 	t.Helper()
 	for _, arm := range []struct {
@@ -95,39 +82,19 @@ func runGroup(t *testing.T, sim *Sim, budget int, each func(tick int)) (maxInsid
 
 // ── A: two legs of one dig ──────────────────────────────────────────────────
 
-// TestDigGroup_TwoLegsOneInsideAtATime is case A: two robots carrying two legs
-// of ONE dig. Both legs run; never both in the lane.
-//
-// The lane holds a blocker at S0 and the target at S1. Leg one lifts the
-// blocker, leg two takes the target — the same work the single-order dig does,
-// split across two robots, which is the whole point of groups.
-//
-// MUTATION (verified): relax admitToLane's occupant loop so a same-group dig
-// entrant is admitted while a sibling is inside. dig-occupancy then fires from
-// tick 8 with "lane LANE is held by dig group \"g1\" but 2 robots are inside:
-// [LEG-A=g1, LEG-B=g1]" — same group, both inside, which is the Hold B failure
-// mode purity cannot see (one group, one mode, no impurity).
-//
-// A FIRST ATTEMPT AT THIS CASE WAS VACUOUS and is worth recording. It had leg
-// one take the mouth slot and leg two a deeper one; single-file, leg two would
-// have had to pass through leg one's cell, so two-inside was impossible whatever
-// the gate said, and the mutation produced no failure at all. The geometry above
-// is the fix.
+// TestDigGroup_TwoLegsOneInsideAtATime is case A: two robots carry two legs of
+// one dig, both run, and never both inside the lane. Leg one picks deep (S1)
+// and leg two drops shallow (S0) behind it, the stacking the mouth gate allows
+// same-kind robots and forbids digs; with leg one at the mouth instead, leg two
+// could never get in whatever the gate said.
+// MUTATION: admit a same-group dig entrant while a sibling is inside;
+// dig-occupancy fires ("held by dig group \"g1\" but 2 robots are inside"),
+// which mode purity cannot see (one group, one mode).
 func TestDigGroup_TwoLegsOneInsideAtATime(t *testing.T) {
 	groupArms(t, func(t *testing.T, priorityOnly bool) {
 		sim := groupSim(t, 3, priorityOnly)
-		// GEOMETRY CHOSEN SO CO-OCCUPANCY IS PHYSICALLY POSSIBLE. An earlier
-		// version had leg one take the MOUTH slot and leg two a deeper one, and
-		// it was structurally vacuous: single-file, leg two would have to pass
-		// through the cell leg one is standing in, so two-inside could never
-		// happen whatever the gate rules said. Its mutation duly produced no
-		// failure.
-		//
-		// Here leg one goes DEEP (picks S1) and leg two works the SHALLOW slot
-		// behind it (drops into S0). That is the stacking shape the mouth gate
-		// permits for same-KIND robots and forbids for digs — so if the dig rule
-		// stopped holding, leg two would legally line up behind leg one and the
-		// lane would have two robots in it.
+		// Leg one deep, leg two shallow behind it: co-occupancy is physically
+		// possible, so only the dig rule keeps it out (see the doc).
 		sim.PlaceBin("S1") // leg one's target, deep; S0 left clear so it is reachable
 		for _, id := range []string{"LEG-A", "LEG-B"} {
 			if err := sim.AddRobot(id, "AISLE"); err != nil {
@@ -136,9 +103,8 @@ func TestDigGroup_TwoLegsOneInsideAtATime(t *testing.T) {
 		}
 
 		testutil.MustNoErr(t, sim.SubmitDigLeg("LEG-A", digLegReq("g1-l1", "S1", "LINE"), "g1"), "submit leg 1")
-		// Leg two is submitted while leg one is still working: both legs of the
-		// group are in flight at once, which is exactly what production is about
-		// to start doing.
+		// Leg two is submitted while leg one is still working: both legs in
+		// flight at once.
 		testutil.MustNoErr(t, sim.SubmitDigLeg("LEG-B", digLegReq("g1-l2", "LINE", "S0"), "g1"), "submit leg 2")
 		sim.SealDigGroup("g1")
 
@@ -160,18 +126,13 @@ func TestDigGroup_TwoLegsOneInsideAtATime(t *testing.T) {
 
 // ── B: three legs ───────────────────────────────────────────────────────────
 
-// TestDigGroup_ThreeLegsNoStarvation is case B: three legs, three robots. Leg
-// three does not enter while leg two is inside, and no leg is starved out.
-//
-// Starvation is the failure B exists for that A cannot show: with two legs a
-// "one inside" rule is satisfied by running them in either order, but with three
-// a hold that forgets a waiter leaves one leg parked forever. The settle
-// assertion is what catches that, not the occupancy count.
-//
-// MUTATION (verified): drop leg three's submission. "S2 still holds a bin — its
-// leg never completed" fires on both arms, while occupancy and settling stay
-// green. That separation is the point: a case that asserted only the discipline
-// would have passed a run in which a third of the work never happened.
+// TestDigGroup_ThreeLegsNoStarvation is case B: three legs, three robots; leg
+// three does not enter while leg two is inside, and no leg is starved. With
+// three legs a hold that forgets a waiter parks one forever, which the settle
+// and bins-cleared assertions catch, not the occupancy count. It also holds
+// checkReachability's sibling-leg exemption (red with it removed).
+// MUTATION: drop leg three's submission; "S2 still holds a bin" fires on both
+// arms while occupancy and settling stay green.
 func TestDigGroup_ThreeLegsNoStarvation(t *testing.T) {
 	groupArms(t, func(t *testing.T, priorityOnly bool) {
 		sim := groupSim(t, 4, priorityOnly)
@@ -212,27 +173,15 @@ func TestDigGroup_ThreeLegsNoStarvation(t *testing.T) {
 
 // ── C: the group claim spans the inter-leg gap ──────────────────────────────
 
-// TestDigGroup_ForeignStoreHeldForWholeGroup is case C, and it is the case that
-// justifies giving the claim its own lifetime.
-//
-// A foreign store wants a slot the dig frees. It must be held out for the WHOLE
-// GROUP — including the gap between leg one finishing and leg two starting. A
-// claim derived from "some leg is active" evaporates in that gap and lets the
-// store in, which is bit-for-bit the production bug where Hold A died at the
-// first leg's completion. The legs here are submitted with a real gap between
-// them: leg two goes in only after leg one has gone idle.
-//
-// MUTATION (verified): seal the group at leg one's submission, so the claim
-// closes the moment leg one goes idle. This case's OWN assertion then fires on
-// both arms — "the foreign store entered the lane while the dig GROUP was still
-// working" — and no checker fires first, because the store is alone in the lane
-// and nothing about that is impure or unreachable. The case carries its own
-// weight.
-//
-// THE GAP HAD TO BE WIDENED TO GET THERE. The first version submitted leg two on
-// the same tick leg one went idle, so the claim lapsed and was restored inside
-// one tick and the store never had time to move — the mutation produced no
-// failure and the case was vacuous.
+// TestDigGroup_ForeignStoreHeldForWholeGroup is case C: a foreign store wanting
+// a slot the dig frees is held out for the whole group, the gap between leg
+// one finishing and leg two starting included. A claim derived from "some leg
+// is active" lapses in that gap, as production's did when the dig row died at
+// the first leg's completion. Leg two goes in only gapTicks after leg one is
+// idle, wider than the store's travel, so a lapsed claim shows as a store in
+// the lane; a same-tick resubmit would hide it.
+// MUTATION: seal the group at leg one's submission; this case's own assertion
+// fires on both arms, and no checker does (the store is alone in the lane).
 func TestDigGroup_ForeignStoreHeldForWholeGroup(t *testing.T) {
 	groupArms(t, func(t *testing.T, priorityOnly bool) {
 		sim := groupSim(t, 3, priorityOnly)
@@ -254,13 +203,8 @@ func TestDigGroup_ForeignStoreHeldForWholeGroup(t *testing.T) {
 		groupWorking := func() bool { return sim.OrderActive("g3-l1") || sim.OrderActive("g3-l2") || !legTwoSubmitted }
 
 		_, settled := runGroup(t, sim, 900, func(tick int) {
-			// THE GAP MUST BE WIDE ENOUGH TO DRIVE THROUGH. Submitting leg two on
-			// the same tick leg one goes idle leaves no gap at all: the claim
-			// lapses and is re-established within one tick, and the store never
-			// gets a chance to move. That made an earlier version of this case
-			// VACUOUS — its mutation produced no failure. gapTicks is sized past
-			// the store's travel time (HopTicks=3) so a lapsed claim is
-			// immediately visible as a store in the lane.
+			// gapTicks is sized past the store's travel (HopTicks=3), so a
+			// lapsed claim shows as a store in the lane (see the doc).
 			const gapTicks = 30
 			if legOneDone < 0 && !sim.OrderActive("g3-l1") {
 				legOneDone = tick
@@ -289,29 +233,15 @@ func TestDigGroup_ForeignStoreHeldForWholeGroup(t *testing.T) {
 
 // ── D: foreign retrieve, the outbound side ─────────────────────────────────
 
-// TestDigGroup_GatedRetrieveDwellsForWholeGroup is case D: the outbound side of
-// C. A retrieve wanting a bin the dig will expose must be held for the WHOLE
-// group, including the gap between legs.
-//
-// IT USES THE GATE SHAPE, and that is precedent rather than convenience. An
-// outbound order on a dig-held lane is buried by construction — the bin it wants
-// is behind the ones the dig is lifting — so binding it to a lane slot up front
-// makes checkReachability fire, correctly: it genuinely cannot reach that slot
-// yet. Production solves this with gate choreography (the order ships bound to a
-// wait point and Core appends its tail when the lane opens), and
-// TestBuriedRetrieve_PrePositionsDuringDig already models exactly that for a
-// group-of-one dig. This is that scenario against a GROUP.
-//
-// The tail is appended DURING THE INTER-LEG GAP, deliberately. From that moment
-// the retrieve is able to enter and only the group's claim is stopping it — so
-// if the claim evaporated between legs, the retrieve would go in and the dwell
-// assertion would fail. That is what makes this a test of the claim and not of
-// the test's own scheduling.
-//
-// MUTATION (proves non-vacuous): sealing the group at leg one's submission, so
-// the claim closes when leg one goes idle. The retrieve then enters during the
-// gap and "entered while the group was still working" fires. No checker catches
-// it — the retrieve is alone in the lane — so this case carries its own weight.
+// TestDigGroup_GatedRetrieveDwellsForWholeGroup is case D, the outbound side of
+// C: a retrieve wanting a bin the dig will expose dwells for the whole group,
+// gap included. It ships in the gate shape (bound to a wait point, tail
+// appended when the lane opens), as production does and as
+// TestBuriedRetrieve_PrePositionsDuringDig models for a group of one: bound to
+// its buried slot up front, checkReachability would rightly fire. The tail goes
+// on at the start of the gap, so from then on only the claim stops it.
+// MUTATION: seal the group at leg one's submission; the retrieve enters in the
+// gap and "entered while the group was still working" fires, no checker first.
 func TestDigGroup_GatedRetrieveDwellsForWholeGroup(t *testing.T) {
 	groupArms(t, func(t *testing.T, priorityOnly bool) {
 		requireOutboundPhysics(t)
@@ -324,7 +254,7 @@ func TestDigGroup_GatedRetrieveDwellsForWholeGroup(t *testing.T) {
 			}
 		}
 		testutil.MustNoErr(t, sim.SubmitDigLeg("LEG-A", digLegReq("g4-l1", "S0", "LINE"), "g4"), "submit leg 1")
-		// Ships now, bound only to the wait point — the pre-positioning increment.
+		// Ships now, bound only to the wait point: pre-positioning.
 		testutil.MustNoErr(t, sim.Submit("RETR", gatedRetrieveReq("retr-1", "GATE"), false), "submit gated retrieve")
 
 		var (
@@ -346,12 +276,8 @@ func TestDigGroup_GatedRetrieveDwellsForWholeGroup(t *testing.T) {
 			if legOneDone < 0 && !sim.OrderActive("g4-l1") {
 				legOneDone = tickNow
 			}
-			// THE TAIL GOES ON AT THE START OF THE GAP, leg two only at its end.
-			// Appending both at the same instant leaves no window in which the
-			// retrieve is able to move and only the CLAIM is stopping it — which
-			// made an earlier version of this case vacuous: its mutation produced
-			// no failure at all, because the tail arrived exactly as the claim was
-			// re-established. Now the retrieve is armed for ~30 ticks of gap.
+			// The tail goes on at the start of the gap, leg two only at its
+			// end: ~30 ticks in which only the claim holds the retrieve.
 			if !tailAppended && legOneDone >= 0 && tickNow >= legOneDone+1 {
 				testutil.MustNoErr(t, sim.AppendBlocks("retr-1", []fleet.OrderBlock{
 					{BlockID: "retr-1-p", Location: "S1", BinTask: "JackLoad", Action: protocol.ActionPickup},
@@ -384,24 +310,20 @@ func TestDigGroup_GatedRetrieveDwellsForWholeGroup(t *testing.T) {
 
 // ── E: two different digs on one lane ──────────────────────────────────────
 
-// TestDigGroup_TwoDifferentDigsExcludeEachOther is case E, and it is a DEFECT
-// FIXED rather than a property preserved.
+// TestDigGroup_TwoDifferentDigsExcludeEachOther is case E: two different digs
+// on one lane exclude each other, including while the holder is outside on a
+// parking leg, where the occupant loop sees nothing. Dig 2 is inbound to the
+// mouth slot so it is reachable from tick zero: an outbound second dig would be
+// buried behind dig 1's bins and trip checkReachability before the exclusion
+// could be observed.
+// MUTATION: skip the claim check for a dig entrant (myMode != "dig"); DIG-2
+// walks into the lane g5a holds, dig-occupancy fires, and the pair deadlocks.
 //
-// admitToLane's dig-hold block, since replaced, read `if myMode != "dig" && laneHasActiveDig(...)`.
-// A foreign DIG therefore skipped the claim check entirely and was caught only by
-// the occupant loop — which sees nothing while the holding dig is out on its
-// parking leg. Two digs on one lane could interleave. It was latent only because
-// nothing in the suite submitted two digs to one lane; groups make it reachable,
-// so the guard is gone and the claim check applies to dig entrants of a different
-// group too.
-//
-// RED AT 6fa583c2 (verified): restore the `myMode != "dig"` guard and DIG-2
-// walks into a lane group g5a holds. Two things then fail, and the second is the
-// more telling: dig-occupancy reports 'lane LANE is held by dig group "g5a" but
-// the robot inside is [DIG-2=g5b]', and this case's own settle assertion fails
-// because DIG-2 drops its bin at the mouth, which walls DIG-1's target and
-// deadlocks the pair. A hole that lets two reshuffles interleave does not just
-// break a rule; it strands both of them.
+// Scar: admitToLane once checked the dig claim only for a non-dig entrant, so a
+// foreign dig was caught only by the occupant loop and two reshuffles could
+// interleave on one lane. Latent while nothing submitted two digs to one lane;
+// with the hole open, DIG-2 drops its bin at the mouth, walls DIG-1's target,
+// and strands both.
 func TestDigGroup_TwoDifferentDigsExcludeEachOther(t *testing.T) {
 	groupArms(t, func(t *testing.T, priorityOnly bool) {
 		sim := groupSim(t, 4, priorityOnly)
@@ -413,14 +335,8 @@ func TestDigGroup_TwoDifferentDigsExcludeEachOther(t *testing.T) {
 				t.Fatalf("AddRobot %s: %v", id, err)
 			}
 		}
-		// Two SEPARATE reshuffles, each a group of one, both wanting this lane.
-		//
-		// Dig 2 is INBOUND to the mouth slot, which keeps it genuinely REACHABLE
-		// from tick zero. That matters: an outbound second dig would be buried
-		// behind dig 1's bins and checkReachability would fire — correctly, and
-		// before the exclusion property under test could be observed. The
-		// contention being measured is for the LANE, so both actors must be able
-		// to reach their work.
+		// Two separate reshuffles, each a group of one, both wanting this
+		// lane; dig 2 inbound to the mouth slot (see the doc).
 		testutil.MustNoErr(t, sim.Submit("DIG-1", digReq("g5a", "S0", "S1", "LINE"), true), "submit dig 1")
 		testutil.MustNoErr(t, sim.Submit("DIG-2", digLegReq("g5b", "LINE", "S0"), true), "submit dig 2")
 
@@ -451,19 +367,12 @@ func TestDigGroup_TwoDifferentDigsExcludeEachOther(t *testing.T) {
 // ── F: soak across the geometry space ──────────────────────────────────────
 
 // TestDigGroup_Soak is case F, in the shape of TestDig_Soak_HoldIsRobust: the
-// group properties across depth 3–6 rather than one hand-built scene.
-//
-// wideLaneScene is parameterised by slot count, so depth 6 needs no fixture
-// change — checked rather than assumed.
-//
-// Each seed splits a dig into per-slot legs across two robots, submits them with
-// real gaps, and runs a foreign store at the lane throughout. The four live
-// checkers (including dig-occupancy) run every tick for every seed; a violation
-// anywhere fails the seed.
-//
-// MUTATION (proves non-vacuous): sealing each group at submission of its first
-// leg. Seeds then fail on the store entering mid-group, and on the
-// dig-occupancy checker once a later leg and the store are inside together.
+// group properties across depths 3 to 6 (wideLaneScene takes the slot count).
+// Each seed splits a dig into per-slot legs across two robots, submitted with
+// real gaps, and runs a foreign store at the lane throughout; the four checkers
+// run every tick, and a violation anywhere fails the seed.
+// MUTATION: seal each group at its first leg's submission; seeds fail on the
+// store entering mid-group and on dig-occupancy.
 func TestDigGroup_Soak(t *testing.T) {
 	const seeds = 120
 	var failures []int

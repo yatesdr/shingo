@@ -9,48 +9,13 @@ import (
 	"shingocore/fleet"
 )
 
-// buried_retrieve_test.go — INCREMENT 6: buried-retrieve pre-positioning.
-//
-// THE CLAIM UNDER TEST, stated so a failure means something. A retrieve whose bin
-// is buried cannot enter the lane while a dig holds it. Today it waits in Core
-// with no robot committed, so its drive to the lane happens AFTER the dig
-// finishes. The increment sends it out immediately as an unsealed waybill that
-// dwells at the lane's gate point, so the drive overlaps the dig and the robot is
-// already standing there when the lane opens.
-//
-// WHAT THIS DOES NOT CLAIM, and the harness must not accidentally prove: entry at
-// exposure. The bin is physically reachable as soon as the last blocker is lifted,
-// but the dig's ModeDig mouth row excludes all comers until the dig COMPLETES, and
-// v1 does not touch that. Releasing the dig row early is its own increment and its
-// own owner decision. So the retrieve here is released on dig COMPLETION, and the
-// gain is travel overlap only.
-//
-// The bound on that gain is structural and worth stating: robots cannot pass each
-// other in a lane, so nothing about the in-lane work parallelizes. Only the
-// approach does. A scenario that showed a large win would mean the model had
-// stopped respecting single-file physics.
-//
-// ────────────────────────────────────────────────────────────────────────────
-// THESE SCENARIOS DO NOT RUN YET, AND THE REASON IS NOT ABOUT THIS INCREMENT.
-//
-// scenesim has no OUTBOUND physics. Every scenario in this package — the S1
-// wounds, S2, tiered entry, gate choreography, mode share, the wall experiments —
-// is a STORE going INTO a lane. Measured 2026-07-31: a lone robot, no gate, no
-// dig, nothing in its way, asked to pick a bin out of a lane slot and carry it to
-// the line, never moves. The bin is still in its slot 200 ticks later and the
-// no-deadlock checker fires.
-//
-// A buried retrieve is therefore not expressible in the harness, which means
-// increment 6 cannot be sim-gated the way SYNTH-round2 requires every increment to
-// be. Building the harness's outbound/digger physics is README item 10 ("Digger
-// flows (sim-only) + harness digger checks"), and it is a hard PREREQUISITE for
-// increment 6 rather than the parallel nice-to-have the plan currently implies.
-//
-// So this file is the SPEC, parked. It states what increment 6 has to prove, and
-// requireOutboundPhysics below is SELF-CLEARING: it re-runs that measurement on
-// every test run and these scenarios begin executing the day outbound physics
-// lands. Nobody has to remember to un-skip them.
-// ────────────────────────────────────────────────────────────────────────────
+// Buried-retrieve pre-positioning, the sim half of dispatch's gated retrieve
+// (TestGateChoreo_RetrieveContendedHoldsThenEvaluatorReleases): a retrieve
+// whose bin is buried ships as an unsealed waybill that dwells at the lane's
+// gate point while a dig holds the lane, so its drive overlaps the dig. It
+// enters on the dig's completion, when the dig row goes, not on exposure, so
+// the gain is travel overlap only: robots cannot pass in a lane, and a large
+// win would mean the model had stopped respecting single-file physics.
 
 // requireOutboundPhysics skips the caller unless the harness can model the
 // simplest possible retrieve: one robot, one bin, no gate, no dig, no contention.
@@ -72,15 +37,11 @@ func requireOutboundPhysics(t *testing.T) {
 	}
 }
 
-// gatedRetrieveReq is the buried-retrieve create: a dwell at the lane's gate point
-// and NOTHING ELSE.
-//
-// This is the shape difference from a gated STORE, and it is the reason the
-// increment buys less than the store case does. A store's create carries
-// [pickup@source, wait@gate] — its pickup is outside the lane, so the robot does
-// real work before it dwells. A retrieve's pickup IS the lane slot, so there is no
-// legal work available before the lane opens. Every block that does anything
-// arrives in the appended tail.
+// gatedRetrieveReq is the buried-retrieve create: a dwell at the lane's gate
+// point and nothing else. A gated store's create carries [pickup@source,
+// wait@gate], work outside the lane before it dwells; a retrieve's pickup is
+// the lane slot, so every block that does anything arrives in the tail, and
+// the retrieve gains less than the store.
 func gatedRetrieveReq(id, gate string) fleet.CreateOrderRequest {
 	return fleet.CreateOrderRequest{
 		OrderID:  id,
@@ -89,14 +50,10 @@ func gatedRetrieveReq(id, gate string) fleet.CreateOrderRequest {
 	}
 }
 
-// retrieveTail is what Core appends when the dig's mouth row clears.
-//
-// THE SLOT IS AN ARGUMENT BECAUSE IT IS RESOLVED HERE, at append time. A dig moves
-// bins — in target-node mode it can relocate the wanted bin entirely — so the slot
-// the order was born wanting is not necessarily the slot the bin occupies when the
-// lane finally opens. Production must re-resolve at release for the same reason
-// rebindGatedDropoff re-resolves a store's destination; binding this at create
-// time would be the same defect pointed the other way.
+// retrieveTail is what Core appends when the dig's mouth row clears. The slot
+// is an argument because it is resolved at append time: a dig moves bins, so
+// the slot the order was born wanting need not hold the bin when the lane
+// opens, and production re-resolves it then (dispatch's rebindGatedPickup).
 func retrieveTail(id, slot, dest string) []fleet.OrderBlock {
 	return []fleet.OrderBlock{
 		{BlockID: id + "-t1", Location: slot, BinTask: "JackLoad", Action: protocol.ActionPickup},
@@ -105,23 +62,18 @@ func retrieveTail(id, slot, dest string) []fleet.OrderBlock {
 }
 
 // unburyReq is an unbury-only dig: lift the shallow blocker out of the lane and
-// carry it away (production's PlanReshuffleUnburyOnly shape). It does NOT retrieve
-// the buried target — a separate retriever robot does that once the lane opens.
-// Submitted with dig=true so it holds the lane mode-exclusive (ModeDig), which is
-// what the mode-purity checker + the dig hold enforce exclusion against.
+// carry it away (production's PlanLaneMouthClear shape), leaving the buried
+// target to a separate retriever once the lane opens. Submitted with dig=true,
+// so it holds the lane mode-exclusive.
 func unburyReq(id, slot, dest string) fleet.CreateOrderRequest {
 	return storeReq(id, slot, dest)
 }
 
-// TestBuriedRetrieve_PrePositionsDuringDig is the behavioural assertion: the
-// retrieve's robot is standing at the gate point WHILE the dig still owns the
-// lane, and does not enter until the dig is done.
-//
-// Both halves matter. Dwelling during the dig is the whole gain. Not entering
-// during the dig is the safety property the mode checker would otherwise catch as
-// a violation — asserted explicitly as well, so a future model change that
-// silently allowed co-occupancy fails here with a sentence rather than as a
-// checker firing somewhere downstream.
+// TestBuriedRetrieve_PrePositionsDuringDig: the retrieve's robot stands at the
+// gate point while the dig still owns the lane, and does not enter until the
+// dig is done. Dwelling during the dig is the gain; not entering is asserted
+// too, so a model change that allowed co-occupancy fails here by name and not
+// as a checker downstream.
 func TestBuriedRetrieve_PrePositionsDuringDig(t *testing.T) {
 	requireOutboundPhysics(t)
 	sim := newGatedSim(t, 3, 0)
@@ -130,17 +82,13 @@ func TestBuriedRetrieve_PrePositionsDuringDig(t *testing.T) {
 
 	testutil.MustNoErr(t, sim.AddRobot("DIGGER", "AISLE"), "AddRobot DIGGER")
 	testutil.MustNoErr(t, sim.AddRobot("RETRIEVER", "AISLE"), "AddRobot RETRIEVER")
-	// Parked far enough that "did the drive overlap the dig" has a visible answer,
-	// but NOT so far the retriever arrives after the dig already cleared (then there
-	// is no dwell window by construction and the pre-positioning is invisible). A
-	// one-bin dig settles in ~9 ticks; at the default HopTicks=3, approach=1 cell is
-	// ~3 ticks of travel, landing the retriever at the gate at ~tick 7 — mid-dig,
-	// with a 2-tick dwell before the lane opens.
+	// Far enough out that the overlap shows, near enough to reach the gate
+	// before the dig clears: a one-bin dig settles in ~9 ticks, and one cell
+	// at HopTicks=3 lands the retriever at the gate at ~tick 7, a 2-tick dwell.
 	sim.SetRobotApproach("RETRIEVER", 1)
 
 	testutil.MustNoErr(t, sim.Submit("DIGGER", unburyReq("dig-1", "S0", "LINE"), true), "Submit dig")
-	// The increment: the retrieve goes out NOW, unsealed, rather than waiting in
-	// Core for the dig to finish.
+	// The retrieve goes out now, unsealed, not after the dig.
 	testutil.MustNoErr(t, sim.Submit("RETRIEVER", gatedRetrieveReq("buried-1", "GATE"), false), "Submit staged retrieve")
 
 	var (
@@ -188,17 +136,12 @@ func TestBuriedRetrieve_PrePositionsDuringDig(t *testing.T) {
 		appendTick, settleTick)
 }
 
-// TestBuriedRetrieve_PrePositioningBeatsSerialDispatch is the VALUE claim, and it
-// is the one that can honestly fail.
-//
-// Baseline is today's behaviour: the retrieve is not dispatched at all until the
-// dig completes, so its full approach is serial with the dig. Gated is the
-// increment. The measure is total settle ticks from one clock, and the difference
-// should be the approach that got overlapped — no more, because in-lane work
-// cannot parallelize.
-//
-// If this ever reports parity, the increment is not worth its complexity on this
-// geometry and that is a real finding, not a broken test.
+// TestBuriedRetrieve_PrePositioningBeatsSerialDispatch is the value claim, the
+// one that can honestly fail: settle ticks on one clock, serial (the retrieve
+// dispatched only once the dig completes) against gated (sent unsealed up
+// front). The difference should be the overlapped approach and no more, since
+// in-lane work cannot parallelize. Parity would be a finding about this
+// geometry, not a broken test.
 func TestBuriedRetrieve_PrePositioningBeatsSerialDispatch(t *testing.T) {
 	requireOutboundPhysics(t)
 	// approach is in COARSE CELLS (each costs Options.HopTicks ticks), and it must
@@ -234,8 +177,8 @@ func TestBuriedRetrieve_PrePositioningBeatsSerialDispatch(t *testing.T) {
 }
 
 // runBuriedRetrieve settles one dig + one buried retrieve and returns the tick it
-// settled on. gated=false is today's shape (dispatch the retrieve only once the
-// dig is done); gated=true is the increment (dispatch it unsealed up front).
+// settled on. gated=false dispatches the retrieve only once the dig is done;
+// gated=true dispatches it unsealed up front.
 func runBuriedRetrieve(t *testing.T, approach int, gated bool) int {
 	t.Helper()
 	sim := newGatedSim(t, 3, 0)
@@ -260,7 +203,7 @@ func runBuriedRetrieve(t *testing.T, approach int, gated bool) int {
 				testutil.MustNoErr(t, sim.AppendBlocks("buried-1", retrieveTail("buried-1", "S1", "LINE")), "AppendBlocks")
 				sim.ReleaseWait("buried-1")
 			} else {
-				// Today: the order is only created once the lane is free, so the
+				// Serial: the order is created only once the lane is free, so the
 				// robot starts its approach from cold.
 				testutil.MustNoErr(t, sim.Submit("RETRIEVER", storeReq("buried-1", "S1", "LINE"), false), "Submit serial retrieve")
 			}

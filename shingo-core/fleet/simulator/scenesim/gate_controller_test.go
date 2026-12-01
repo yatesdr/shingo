@@ -5,27 +5,17 @@ import (
 	"testing"
 )
 
-// gateController is the harness-side stand-in for Core's lane-gate release
-// evaluator (dispatch/lane_gate_release.go EvaluateLaneReleases).
-//
-// WHAT IT IS AND IS NOT. Core's evaluator is asserted directly, against a real
-// database and a recording fleet backend, in the dispatch docker battery — that
-// is where "does the production code implement this policy" is answered. What the
-// physics harness answers is the other half: "does this policy, executed over real
-// single-file lane physics, actually keep the lane wall-free and deadlock-free."
-// Those are different questions and only the second one needs a scene.
-//
-// The policy below is therefore a deliberate restatement of classifyLaneEntry
-// (dispatch/lane_entry.go), kept structurally parallel to it so a reader can diff
-// the two by eye:
+// gateController is the harness's stand-in for Core's lane-gate release
+// evaluator (dispatch's EvaluateLaneReleases, asserted by dispatch's docker
+// tests): it asks whether the policy, played over single-file physics, keeps
+// the lane wall-free and deadlock-free. Its classifier restates
+// classifyLaneEntry (docs/lanes.md, "The entry tiers"), parallel by eye:
 //
 //	same origin      → never gate each other        (Tier 1, co-release)
 //	deeper pending   → hold                         (Tier 2, deepest-first)
 //	active group     → hold                         (Tier 3, group wait)
 //
-// and the blocker set is the A′ predicate — an order blocks until it PLACES, not
-// until it completes — which in the sim is exactly "its bin is not yet in its
-// slot".
+// An order blocks until it places (its bin is in its slot): placement-release.
 type gateController struct {
 	sim  *Sim
 	lane string
@@ -127,8 +117,8 @@ func (g *gateController) evaluate(t *testing.T) {
 
 // holds applies the classifier to one staged order against live occupancy.
 func (g *gateController) holds(self *gateOrder) bool {
-	// Blockers: orders that are working this lane and have NOT yet placed. The A′
-	// predicate — a store stops blocking when its bin is DOWN, not when its whole
+	// Blockers: orders that are working this lane and have not yet placed: a
+	// store stops blocking when its bin is down, not when its whole
 	// order finishes.
 	originCount := map[string]int{}
 	var others []*gateOrder
@@ -185,8 +175,8 @@ func (g *gateController) run(t *testing.T, maxTicks int, each func()) (int, []Vi
 // recordPlacements stamps the tick each order's bin landed (placement) and the
 // tick its robot went idle (completion), in order. Keeping both is what lets a
 // scenario assert that a release happened on the FORMER while the blocker was
-// still working — the difference between placement-release and the coarse
-// completion-release the fallback arm has.
+// still working: placement-release, against the completion-release of the
+// tiered submission gate (runTieredGated).
 func (g *gateController) recordPlacements() {
 	for _, o := range g.staged {
 		if !g.seen[o.id] && g.sim.HasBin(o.slot) {

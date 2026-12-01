@@ -9,13 +9,13 @@ import (
 	"shingocore/fleet"
 )
 
-// depthPtr / idPtr keep the fixture readable.
+// idPtr and depthPtr keep the fixture readable.
 func idPtr(v int64) *int64 { return &v }
 func depthPtr(v int) *int  { return &v }
 
 // plantScene is a small but faithful slice of real plant geometry: a group with a
 // depth-3 single-file lane, a lineside source, and an aisle the robot starts on.
-// Built from the same domain.Node model laneForNode walks — not a toy.
+// Built from the same domain.Node model nodes.LaneForNode walks.
 func plantScene(t *testing.T) *Scene {
 	t.Helper()
 	nodes := []domain.Node{
@@ -66,10 +66,9 @@ func storeReq(id, source, slot string) fleet.CreateOrderRequest {
 	}
 }
 
-// TestS0Gate_PlainStoreEndToEnd is the S0 gate: the tick loop runs a plain store
-// to completion on a real plant scene — robot travels to the source, picks up,
-// enters the lane single-file, drops at the deepest slot, exits — with the mode-
-// purity and no-deadlock checkers live and clean throughout.
+// TestS0Gate_PlainStoreEndToEnd: the tick loop runs a plain store to completion
+// on a plant scene (the robot travels to the source, picks up, enters the lane
+// single-file, drops at the deepest slot, exits) with every checker clean.
 func TestS0Gate_PlainStoreEndToEnd(t *testing.T) {
 	sc := plantScene(t)
 	sim := New(sc, Options{})
@@ -88,10 +87,9 @@ func TestS0Gate_PlainStoreEndToEnd(t *testing.T) {
 	}
 }
 
-// TestS0_TwoSameModeStoresShareLane: two stores into the same lane are same-mode
-// (both inbound); entered deepest-first (correct §5 discipline), both complete
-// single-file with no violation — the concurrency the plants rely on. (Entered
-// shallow-first they would air-bubble; that wound is the S1 reproduction.)
+// TestS0_TwoSameModeStoresShareLane: two stores into one lane are the same
+// mode (both inbound); entered deepest-first, both complete single-file with no
+// violation. Entered shallow-first they would air-bubble (TestS1_EntryOrderAirBubble).
 func TestS0_TwoSameModeStoresShareLane(t *testing.T) {
 	sc := plantScene(t)
 	sim := New(sc, Options{})
