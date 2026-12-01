@@ -58,7 +58,7 @@ func (h *tickHarness) tick(station string, ev protocol.ProductionTickEvent) {
 	h.svc.HandleProductionTicks(env, &protocol.ProductionTicks{Ticks: []protocol.ProductionTickEvent{ev}})
 }
 
-// rows counts cell_part_events rows for (cell, edge_snapshot_id).
+// rows counts cell_part_events rows for (station, edge_snapshot_id).
 func (h *tickHarness) rows(cell string, edgeID int64) int {
 	var n int
 	if err := h.db.QueryRow(`SELECT count(*) FROM cell_part_events WHERE station_uid=$1 AND edge_snapshot_id=$2`,
@@ -68,9 +68,9 @@ func (h *tickHarness) rows(cell string, edgeID int64) int {
 	return n
 }
 
-// waitRow waits until (cell, edgeID) has at least one row. The projection may
-// be asynchronous; a barrier tick sent after the one under test is how the
-// tests know everything before it has been handled.
+// waitRow waits until (station, edgeID) has at least one row. The projection
+// is synchronous, so it returns at once; a barrier tick sent after the one
+// under test still marks everything before it as handled.
 func (h *tickHarness) waitRow(cell string, edgeID int64) {
 	h.t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -101,7 +101,7 @@ func msTime(sec int, ms int) time.Time {
 	return time.Now().UTC().Truncate(time.Hour).Add(time.Duration(sec)*time.Second + time.Duration(ms)*time.Millisecond)
 }
 
-// TestProductionTick_ProjectsEveryColumn (P4): one tick becomes one
+// TestProductionTick_ProjectsEveryColumn pins that one tick becomes one
 // cell_part_events row with every column mapped, and exactly one cell-tick emit
 // carrying {station, process_id, style_id, recorded_at}.
 func TestProductionTick_ProjectsEveryColumn(t *testing.T) {
@@ -138,8 +138,8 @@ func TestProductionTick_ProjectsEveryColumn(t *testing.T) {
 	}
 }
 
-// TestProductionTick_SameTickTwiceIsOneRow (P5): a redelivered tick (same
-// station, same edge_snapshot_id, same recorded_at — an outbox re-send) is one
+// TestProductionTick_SameTickTwiceIsOneRow pins that a redelivered tick (same
+// station, same edge_snapshot_id, same recorded_at: an outbox re-send) is one
 // row and one emit.
 func TestProductionTick_SameTickTwiceIsOneRow(t *testing.T) {
 	t.Parallel()
@@ -158,9 +158,9 @@ func TestProductionTick_SameTickTwiceIsOneRow(t *testing.T) {
 	}
 }
 
-// TestProductionTick_SameIDTwoStationsIsTwoRows (P6): Edge-local snapshot ids
-// collide across stations (§8 #22), so the same edge_snapshot_id from two
-// stations is two rows.
+// TestProductionTick_SameIDTwoStationsIsTwoRows pins that the same
+// edge_snapshot_id from two stations is two rows: Edge-local snapshot ids
+// collide across stations.
 func TestProductionTick_SameIDTwoStationsIsTwoRows(t *testing.T) {
 	t.Parallel()
 	h := newTickHarness(t)
@@ -174,17 +174,15 @@ func TestProductionTick_SameIDTwoStationsIsTwoRows(t *testing.T) {
 	}
 }
 
-// TestProductionTick_ReusedIDAfterRestore (P9) pins what happens when an Edge's
-// SQLite is restored from a backup: counter_snapshots ids rewind, and a NEW
+// TestProductionTick_ReusedIDAfterRestore pins what happens when an Edge's
+// SQLite is restored from a backup: counter_snapshots ids rewind, and a new
 // tick arrives carrying an edge_snapshot_id Core has already seen, with a new
-// recorded_at.
+// recorded_at. It is projected; a true re-send (same recorded_at, read back
+// from the row) still is not.
 //
-// INVERTED by the move of the dedup key onto cell_part_events as
-// (cell_id, edge_snapshot_id, recorded_at). It used to pin the drop: TryDedup
-// keyed on (station, edge_snapshot_id) alone, so the new tick was discarded as a
-// "replay" — a silent gap, which ComputeStops turned into a fake stop, until the
-// Edge's ids passed the old high-water mark. The new tick is projected; a true
-// re-send (same recorded_at, read back from the row) still is not.
+// Scar: the dedup keyed on (station, edge_snapshot_id) alone, so the new tick
+// was discarded as a replay: a silent gap, which ComputeStops turned into a
+// fake stop, until the Edge's ids passed the old high-water mark.
 func TestProductionTick_ReusedIDAfterRestore(t *testing.T) {
 	t.Parallel()
 	h := newTickHarness(t)

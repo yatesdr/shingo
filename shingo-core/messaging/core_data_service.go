@@ -731,6 +731,7 @@ func (s *CoreDataService) HandlePlantClaims(env *protocol.Envelope, report *prot
 // station owns the loader and every station holds it. Every station, not only
 // the publisher: the row a position moves AWAY from is another station's.
 // A station whose rows changed is re-engaged in the threshold monitor.
+// PIN: TestPlantClaims_ALoaderPositionMovesItsRegistryRowsToItsStation
 func (s *CoreDataService) rederiveLoaderOwners() {
 	stations := map[string]bool{}
 	if sts, err := s.db.DemandRegistryStations(); err == nil {

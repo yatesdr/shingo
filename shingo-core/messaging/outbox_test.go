@@ -295,7 +295,7 @@ func TestNewOutboxDrainer_DrainIsNoOpWhenPublisherNotConnected(t *testing.T) {
 	// drain() should short-circuit without touching the table.
 	drainer := NewOutboxDrainer(db, client, 2*time.Millisecond)
 	drainer.Start()
-	// KEEP: negative assertion — drainer must not touch the table while client is disconnected.
+	// The drainer must not touch the table while the client is disconnected.
 	time.Sleep(20 * time.Millisecond)
 	drainer.Stop()
 

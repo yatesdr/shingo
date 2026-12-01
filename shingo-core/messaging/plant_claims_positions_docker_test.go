@@ -15,11 +15,10 @@ import (
 	"shingocore/store/plantclaims"
 )
 
-// Lane 0 item 6 (BRIEF-unification-D1; C2c DECISIONS D9, D30; DESIGN-H §4 S1).
-// A loader / FG seat is in no style claim, so before the positions the mirror
-// named no station for it: a landing there with no order station fell to the
-// last arm (every Edge). A position the Edge publishes is mirrored and the
-// landing's address read finds the publishing station.
+// A loader or FG seat is in no style claim, so without the positions the
+// mirror names no station for it, and a landing there with no order station
+// falls to the last arm (every Edge). A position the Edge publishes is
+// mirrored, and the landing's address read finds the publishing station.
 
 // positionsReport decodes a report from the wire, so the pin reads the same at
 // a base whose report type has no positions field.
@@ -72,11 +71,11 @@ func TestPlantClaims_ALoaderPositionResolvesToItsStation(t *testing.T) {
 	}
 }
 
-// A loader's registry rows move to the station that owns its position as soon
-// as that station's plant.claims names it.
-// Before it arrives both registered stations hold the loader (no owner yet, as
-// before); after it, only the owner. RED at 7a341f92: the other station keeps
-// the row until something else re-derives it.
+// TestPlantClaims_ALoaderPositionMovesItsRegistryRowsToItsStation pins that a
+// loader's registry rows move to the station that owns its position as soon as
+// that station's plant.claims names it (rederiveLoaderOwners): before it
+// arrives both registered stations hold the loader, after it only the owner.
+// Red when the other station keeps the row until something else re-derives it.
 func TestPlantClaims_ALoaderPositionMovesItsRegistryRowsToItsStation(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

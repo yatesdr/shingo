@@ -15,9 +15,9 @@ import (
 	"shingocore/store/nodes"
 )
 
-// node_claimed_twice_docker_test.go — what Core says of a node two stations
-// name (owner ruling 2026-11-22): to a person on the Edges page (the flags),
-// and to the other Edge (the node list).
+// What Core says of a node two stations name: to a person on the Edges page
+// (the flags), and to the other Edge (the node list). It refuses and
+// arbitrates nothing.
 
 const (
 	ctA, ctB         = "edge.ct-a", "edge.ct-b"
@@ -65,10 +65,10 @@ func reportNames(svc *CoreDataService, station, process string, claims []string,
 	svc.HandlePlantClaims(feedsPinEnv(station), r)
 }
 
-// TestEdgeFeedFlags_ANodeTwoStationsName: what the Edges page flags for a node
-// two stations name. The states the ruling flags have at least one side that
-// is a claim (its own position or a paired one) and are a physical node; the
-// others never are. Each flagged state is one line, the same on both rows.
+// TestEdgeFeedFlags_ANodeTwoStationsName pins what the Edges page flags for a
+// node two stations name: a physical node where at least one side is a claim
+// (its own position or a paired one) is flagged, the other states are not, and
+// each flagged state is one line, the same on both rows.
 func TestEdgeFeedFlags_ANodeTwoStationsName(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

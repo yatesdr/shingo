@@ -69,11 +69,11 @@ func containmentFeedFixture(t *testing.T, db *store.DB) (b11, b12 int64) {
 	return b11, b12
 }
 
-// One build is three statements whatever the number of destinations (three
-// here), and its content is what the Edge's page used to read over HTTP per
-// destination: a group's non-group, non-synthetic children by dotted name and
-// the newest non-retired bin at each member, a concrete node's own bin, and an
-// unresolved name with nothing.
+// TestBuildContainmentSnapshot_ThreeStatements pins that one build is three
+// statements whatever the number of destinations (three here), and what it
+// holds per destination: a group's non-group, non-synthetic children by dotted
+// name and the newest non-retired bin at each member, a concrete node's own
+// bin, and an unresolved name with nothing.
 func TestBuildContainmentSnapshot_ThreeStatements(t *testing.T) {
 	t.Parallel()
 	db, cfg := testdb.OpenWithConfig(t)

@@ -418,13 +418,10 @@ func (r *syncSends) count(station string) int {
 	return r.sends[station]
 }
 
-// settle waits out every armed push: well past the delay, and until no Edge is
-// pending.
 // settle waits until no push is armed and none is running: every push a change
-// armed has built its snapshot and sent it (or found it unchanged). It used to
-// sleep 4x the delay once nothing was pending, on the belief that a push that
-// had started was done by then; under a loaded run (coverage, -p 4 beside
-// integration) the build outlasted it and a count read 0 sends.
+// armed has built its snapshot and sent it (or found it unchanged). It reads
+// the pushes' own book rather than sleeping: under load a build outlasts any
+// fixed sleep, and a count read then is 0 sends.
 func settle(t *testing.T, svc *CoreDataService) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -818,8 +815,7 @@ func TestBuildNodeBins_AWatchedGroupsMembers(t *testing.T) {
 // A row carries the live orders the dropoff gate counts as on their way to its
 // node, whichever name the order gives it (bare or "parent.child"), in order
 // id order; an order holding no claimed bin is not on its way. Such an order
-// starting moves the digest, so its push goes out (before the row carried
-// orders the digest stayed and the push was suppressed).
+// starting moves the digest, so its push goes out.
 func TestBuildNodeBins_InboundOrders(t *testing.T) {
 	t.Parallel()
 	svc, resp, _, _ := pushFixture(t)

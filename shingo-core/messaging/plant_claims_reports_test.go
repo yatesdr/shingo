@@ -174,11 +174,13 @@ func TestHandleEdgeHeartbeat_Claims(t *testing.T) {
 	}
 }
 
-// A mirrored process with no report row is quoted with an empty digest, so the
-// Edge answers it: rows written before the station was recorded (NULL station)
-// and rows naming this station. Without the quote such a mirror was never
-// reconciled — a process deleted on its Edge kept its claims in Core for good
-// (SPR "Test Route"). Another station's mirror is not quoted here.
+// TestReportDigests_QuotesAnUnreportedMirror pins that a mirrored process with
+// no report row is quoted with an empty digest, so the Edge answers it: rows
+// written before the station was recorded (NULL station) and rows naming this
+// station. Another station's mirror is not quoted here.
+//
+// Scar: such a mirror was never reconciled, so a process deleted on its Edge
+// kept its claims in Core for good (Springfield's "Test Route").
 func TestReportDigests_QuotesAnUnreportedMirror(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

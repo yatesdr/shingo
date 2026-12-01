@@ -11,17 +11,10 @@ import (
 	"testing"
 )
 
-// feed_doors_census_test.go — every write of what the node list, the scene and
-// the catalog are built from reaches a change door, or is named here as one
-// that does not.
-//
-// WHY. The doors (service.FeedDoors: FeedsChangedPlantWide, FeedsChangedAt,
-// wired to CoreDataService.FeedsChanged) forget the memos a write made stale
-// and push each Edge its new copies a moment later. A write that reaches no
-// door is caught by the heartbeat compare once the memo ages out (two minutes
-// for a station's node list): that is the backstop, not the promise.
-//
-// HOW, on the walker TestBumpEpoch_EverySiteReachesABinsPushOrIsNamed uses
+// Every write of what the node list, the scene and the catalog are built from
+// reaches a change door (service.FeedDoors, wired to FeedsChanged), or is named
+// here as one that does not, healed only by the heartbeat compare once the
+// memo ages out. The walk is TestBumpEpoch_EverySiteReachesABinsPushOrIsNamed's
 // (parseCoreCallGraph):
 //   - a SITE is a function whose string literals insert into, update or delete
 //     from a table a feed build reads (feedWriteSQL). Each is named in
@@ -36,10 +29,10 @@ import (
 //     helper whose production callers are listed (each its own entry), or one
 //     with no production caller.
 //
-// What it cannot see: a store reached through a receiver of another name; the
-// columns an UPDATE sets (a site that writes only columns no feed reads is
-// named so, by reading); SQL keywords not in upper case; and whether the door
-// is called after the write in the body.
+// It cannot see a store reached through a receiver of another name, the
+// columns an UPDATE sets (a site writing only columns no feed reads is named
+// so, by reading), SQL keywords not in upper case, or whether the door is
+// called after the write in the body.
 
 // feedWriteSQL is a statement writing a table one of the three builds reads
 // (buildNodeList, buildScene, buildCatalog and the reads they make).

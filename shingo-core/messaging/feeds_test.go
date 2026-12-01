@@ -49,11 +49,14 @@ func TestFeedState_CompareGuardAndFlag(t *testing.T) {
 	}
 }
 
-// A value that moves on every heartbeat, sent each time to an Edge that applied
-// the last send, is converging: no streak, no flag. Found by the versioned-feeds
-// proof (containment: destination added, bin moved in, bin moved out, on three
-// heartbeats in a row, flagged both stations). An Edge that keeps quoting an
-// older digest is still flagged on the third send.
+// TestFeedState_StreakEndsWhenTheLastSendIsHeld pins that a value that moves on
+// every heartbeat, sent each time to an Edge that applied the last send, is
+// converging: no streak, no flag. An Edge that keeps quoting an older digest is
+// still flagged on the third send.
+//
+// Scar: containment moved on three heartbeats in a row (a destination added, a
+// bin moved in, the bin moved out), and both stations were flagged not
+// converging though each had applied every send.
 func TestFeedState_StreakEndsWhenTheLastSendIsHeld(t *testing.T) {
 	t.Parallel()
 	f := newFeedState()
@@ -256,10 +259,9 @@ func TestAnswerFeeds_BinsWithNoListIsUnknown(t *testing.T) {
 // TestFeedMemo_ScopeAndTTLCharacterised pins each feed's memo scope and
 // lifetime, read from its coreFeeds row: one station's slot apart from
 // another's for a per-station feed, one slot for the plant otherwise. Sourcing
-// is never memoised. The last row is the hazard the table removed: a key with
-// no row was memoised plant-wide for feedMemoPlant, so a per-station feed left
-// out would have answered station B with station A's build. It now has no
-// lifetime (never memoised), and feedCurrent does not serve it
+// is never memoised. The last row is a key with no row: it has no lifetime
+// (never memoised), so a feed left out of the table is never answered with
+// another station's build, and feedCurrent does not serve it
 // (TestAnswerFeeds_NoScopeRowIsAbsent).
 func TestFeedMemo_ScopeAndTTLCharacterised(t *testing.T) {
 	t.Parallel()

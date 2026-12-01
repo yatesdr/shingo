@@ -11,11 +11,10 @@ import (
 	"shingocore/service"
 )
 
-// Mixed versions on the heartbeat, Core side. An older Edge (no Feeds) gets
-// the ack it always got plus an empty feeds map and nil claims, and nothing is
-// sent to it. A newer Edge naming a key this Core does not serve gets that key
-// left out of the answer, nothing sent, and its plant-claims digests — {} when
-// Core holds none.
+// TestHandleEdgeHeartbeat_FeedsByEdgeVersion pins mixed versions on the
+// heartbeat, Core side: an older Edge (no Feeds) and a newer Edge naming a key
+// this Core does not serve each get the ack alone, with an empty, non-nil
+// feeds map: nothing is sent, and the unknown key is left out of the answer.
 func TestHandleEdgeHeartbeat_FeedsByEdgeVersion(t *testing.T) {
 	t.Parallel()
 	const st = "edge.test"

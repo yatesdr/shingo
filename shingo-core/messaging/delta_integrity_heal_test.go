@@ -14,15 +14,15 @@ import (
 	"shingocore/store/audit"
 )
 
-// delta_integrity_heal_test.go — the delta-integrity panel against the running
-// net (memory close-out §3, 2026-09-24). It lives here for the divergence rig,
-// which applies deltas through the real applier.
+// The delta-integrity panel against the running net. It lives here for the
+// divergence rig, which applies deltas through the real applier.
 
-// A REFUSED-THEN-LANDED DELTA IS RECOVERED, NOT LOST. Seq 1 (-10) names the
-// wrong part and is refused: a payload_mismatch_dropped row of -10. Seq 2 (-5)
-// names the right part and carries the scope's net -15; nothing was applied
-// before, so Core applies all -15 and its ledger row says healed -10. The panel
-// shows the -10 as recovered, and 0 lost. Inverts the pin that counted it lost.
+// TestCloseout_3_RefusedThenLandedDeltaIsRecovered pins that a refused, then
+// landed delta is recovered, not lost. Seq 1 (-10) names the wrong part and is
+// refused: a payload_mismatch_dropped row of -10. Seq 2 (-5) names the right
+// part and carries the scope's net -15; nothing was applied before, so Core
+// applies all -15 and its ledger row says healed -10. The panel shows the -10
+// as recovered, and 0 lost.
 func TestCloseout_3_RefusedThenLandedDeltaIsRecovered(t *testing.T) {
 	t.Parallel()
 	r := newDivergenceRig(t, "HEALDROP")
@@ -68,14 +68,9 @@ func TestCloseout_3_RefusedThenLandedDeltaIsRecovered(t *testing.T) {
 // page attributes each applied tick to (audit.ListCycleEvents, the read
 // AuditService makes, keyed by domain.BuildCycleSeries): the station on the
 // count message's envelope, taken through the real door (HandleBinUOPDelta);
-// the body names no station. Two Edges tick two carriers at one
-// seat. Ticks come only from an Edge's counts, never from an order, so the
-// five order kinds of the actor split do not apply: no Core actor and no
-// Core-born path sends a BinUOPDelta.
-//
-// Red when a tick is attributed to anything but its envelope's station (the
-// read taking a column the station has left), or when a station's ticks are
-// lost.
+// the body names no station. Two Edges tick two carriers at one seat. Red
+// when a tick is attributed to anything but its envelope's station (the read
+// taking a column the station has left), or when a station's ticks are lost.
 func TestCycleTime_PinACycleIsTheSendingStations(t *testing.T) {
 	t.Parallel()
 	r := newDivergenceRig(t, "CYCLE")

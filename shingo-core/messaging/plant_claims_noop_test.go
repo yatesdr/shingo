@@ -11,20 +11,16 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// TestPlantClaims_MixedVersionNoOp pins the mixed-version no-op gate: an older
-// Core that has not registered SubjectPlantClaims logs-and-ignores a plant.claims
-// message rather than crashing or mis-dispatching. This is the SubjectRouter's
-// unknown-subject path (the same one types.go documents as the
-// forward-compatibility mechanism).
+// TestPlantClaims_MixedVersionNoOp pins the mixed-version no-op: a Core that
+// has not registered SubjectPlantClaims logs and ignores a plant.claims message
+// (the SubjectRouter's unknown-subject path) rather than crashing or
+// mis-dispatching, and the message still round-trips the envelope codec so a
+// Core that registers it decodes it. Not parallel: it points the
+// process-global logger at a local buffer, and a non-parallel top-level test
+// runs before every parallel one, so nothing else logs meanwhile.
 //
-// The message must still round-trip the envelope codec (a new subject on the
-// existing shingo.orders topic, a data envelope) so a future Core that DOES
-// register it decodes it cleanly — but the old Core's router just drops it.
-// NOT PARALLEL, deliberately: it points the process-global logger at a local
-// buffer, so any parallel test's goroutine that logs meanwhile writes into that
-// buffer while this reads it — CI's docker+race job caught readLoop's
-// handler-panic log doing exactly that. A non-parallel top-level test runs
-// before every parallel one, so nothing else can be logging.
+// Scar: run beside parallel tests, CI's docker and race job caught readLoop's
+// handler-panic log writing into this buffer while the test read it.
 func TestPlantClaims_MixedVersionNoOp(t *testing.T) {
 
 	// An "old Core" router: nothing registered for plant.claims.

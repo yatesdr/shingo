@@ -14,18 +14,11 @@ import (
 	"testing"
 )
 
-// bins_epoch_push_census_test.go — every generation bump reaches a bins push,
-// or is named here as one that does not.
-//
-// WHY. The bins row carries the resident carrier's epoch (bins.delta_epoch).
-// A bump that reaches no push leaves every watching Edge on the old epoch until
-// its next heartbeat compare, and a write that carries that epoch as its
-// assumption is refused for a change the Edge was never told about. So each
-// bump is followed from its site up the call graph to the push that tells the
-// Edges, or to the entry point where the act ends with no push.
-//
-// WHAT COUNTS AS A PUSH, each wired to the feed in cmd/shingocore (pinned by
-// TestSubscribeBinsFeed_EventsReachTheHooks and SetBinChangedFunc):
+// Every generation bump reaches a bins push, or is named here as one that does
+// not. The bins row carries the resident carrier's epoch (bins.delta_epoch), so
+// a bump that reaches no push leaves every watching Edge on the old epoch until
+// its next heartbeat compare, and a write assuming it is refused. A push is one
+// of these, wired in cmd/shingocore (TestSubscribeBinsFeed_EventsReachTheHooks):
 //   - EventBinUpdated emitted on the bus (BinsChanged by bin and nodes);
 //   - the bin manifest service's notifyBinChanged, or NotifyBinChanged for a
 //     writer outside it (BinsChanged by bin);
@@ -34,13 +27,10 @@ import (
 //   - EmitOrderDispatched (EventOrderDispatched -> BinsOrderStarted by the
 //     order's source and delivery names: the claimed bin stands at the source).
 //
-// HOW. The module's non-test sources are parsed; a call or a method value is
-// resolved by name: pkg.F to that package's F, a bare F to the same package's
-// F, x.M to every method named M (so an interface call reaches every
-// implementation, an over-approximation that can only add callers). Every
-// non-terminal node's production callers must be exactly the ones named. A new
-// bump site, a new caller on a path, or a door that stops pushing fails here.
-// What it cannot see: the order of the push and the bump inside one door body.
+// Calls resolve by name over the module's non-test sources (pkg.F, a bare F in
+// its package, x.M to every method M); a new bump site, a new caller on a path,
+// or a door that stops pushing fails. It cannot see the order of the push and
+// the bump inside one door body.
 
 // bumpSites is every function that bumps a bin's generation, with how many
 // times: the s.bumpEpoch call sites in service/bin_manifest.go, and the lift,

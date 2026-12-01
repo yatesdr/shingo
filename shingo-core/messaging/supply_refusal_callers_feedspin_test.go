@@ -15,15 +15,12 @@ import (
 // TestFeedsPin_ListOpenSupplyRefusalsCallers pins who calls Core's open-refusal
 // read (store.DB.ListOpenSupplyRefusals): exactly one non-test caller,
 // buildRefusalsFeed in messaging/feeds.go, the FeedRefusals build whose digest
-// the heartbeat ack quotes and whose snapshot goes to an Edge that differs.
+// the heartbeat ack quotes and whose snapshot goes to an Edge that differs. A
+// source-shape pin, because "who calls it" has no behaviour to drive; a second
+// caller turns it red, and goes in want once it is meant to read the same set.
 //
-// Until "fix(core,edge): a lost supply refusal message heals from Core's open
-// set" nothing in shingo-core called it, so a lost refusal message was never
-// repaired from Core's record.
-//
-// A source-shape pin, because "who calls it" has no behaviour to drive. A
-// second caller turns it red: add it to want once it is meant to read the
-// same open set.
+// Scar: nothing in shingo-core called the read, so a lost refusal message was
+// never repaired from Core's record.
 func TestFeedsPin_ListOpenSupplyRefusalsCallers(t *testing.T) {
 	call := regexp.MustCompile(`\.ListOpenSupplyRefusals\(`)
 	var callers []string

@@ -163,9 +163,8 @@ func TestHandlePlantClaims_EmptyProcessClearsMirror(t *testing.T) {
 	}
 }
 
-// TestPlantClaimsMirror_MigrationTablesExist pins the migration created both
-// mirror tables (the "migrations up" gate). A clean template DB must have them
-// after the migration stack runs.
+// TestPlantClaimsMirror_MigrationTablesExist pins that a fresh database has both
+// mirror tables.
 func TestPlantClaimsMirror_MigrationTablesExist(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -182,10 +181,9 @@ func TestPlantClaimsMirror_MigrationTablesExist(t *testing.T) {
 	}
 }
 
-// TestPlantClaimsMirror_MigrationIdempotent pins the "migrations down/up" gate:
-// dropping both tables and re-running ReplaceProcess (the migration's CREATE
-// TABLE IF NOT EXISTS re-creates them on the next migrate) restores the mirror.
-// This models the down-then-up cycle: the cache is rebuildable from the feed.
+// TestPlantClaimsMirror_MigrationIdempotent pins that the mirror is rebuildable
+// from the feed: with both tables dropped and re-created in their baseline
+// shape (reseedMirrorTables), re-applying the snapshot restores it.
 func TestPlantClaimsMirror_MigrationIdempotent(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -286,11 +284,10 @@ func payloadTargets(idx map[string][]plantclaims.ProcessKey, payload string) []s
 const baselinePath = "../store/schema/baseline.sql"
 
 // reseedMirrorTables recreates the two mirror tables, with their constraints
-// and indexes, from the baseline — the migrated shape, whatever
-// migrations have since added to it. Hand-written DDL here fell a column
-// behind once (v133's containment_destination), and ReplaceProcess's INSERT
-// then failed inside a transaction HandlePlantClaims only logs, which reads
-// as an empty mirror rather than a schema error.
+// and indexes, from the baseline: the migrated shape, whatever migrations have
+// since added to it. Hand-written DDL here falls a column behind, and
+// ReplaceProcess's INSERT then fails inside a transaction HandlePlantClaims
+// only logs, which reads as an empty mirror rather than a schema error.
 func reseedMirrorTables(db *sql.DB) error {
 	stmts, err := snapshotStatementsFor("process_styles", "style_claims")
 	if err != nil {
@@ -342,9 +339,8 @@ func snapshotStatementsFor(tables ...string) ([]string, error) {
 
 // TestHandlePlantClaims_MirrorsTheRunningStyle pins the running-style signal end
 // to end: Edge marks one style active on the feed, Core persists it, and the
-// sourcing read returns it. Core had no notion of a running style before this —
-// the feed carried a process's styles and claims but no active flag, so the
-// sourcing page could only say what a process COULD change over to.
+// sourcing read returns it, so the sourcing page can say what a process runs,
+// not only what it could change over to.
 func TestHandlePlantClaims_MirrorsTheRunningStyle(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -529,10 +525,10 @@ func TestHandlePlantClaims_LegsDoNotDirtyTheRecompute(t *testing.T) {
 }
 
 // plantClaimsDirtyIndex is payload_code → the (process, style) pairs whose
-// claims require it: a claim's primary payload plus every allowed payload. It
-// was plantclaims.DirtyIndex (removed), which no production code read — the sourceability
-// monitor keeps its own index — so the query lives here, with the only tests
-// that ask it, as their view of what the ingest wrote.
+// claims require it: a claim's primary payload plus every allowed payload. No
+// production code reads it (the sourceability monitor keeps its own index), so
+// the query lives here, with the only tests that ask it, as their view of what
+// the ingest wrote.
 func plantClaimsDirtyIndex(db *sql.DB) (map[string][]plantclaims.ProcessKey, error) {
 	rows, err := db.Query(
 		`SELECT process_id, style_id, payload_code, allowed_payload_codes

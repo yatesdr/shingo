@@ -52,13 +52,10 @@ func TestAttemptEphemeral_ASilentBrokerDoesNotHoldIt(t *testing.T) {
 	}
 }
 
-// THE RETRY PINS ARE STEPPED, NEVER TIMED. They used to stand in a broker that
-// slept out a 100 ms deadline and a retry interval of 20 or 50 ms of real time,
-// and to judge "at once" and "one per interval" by the wall clock, so a loaded
-// machine failed them ("waited 77.316ms on an attempt, want at once",
-// 2026-11-14). Now the pin answers each attempt itself (steppedBroker) and moves
-// a manual clock itself (steppedClock): nothing sleeps, and the only wall-clock
-// figure left is the 5 s a correct loop never comes near (within).
+// The retry pins are stepped, never timed: each pin answers every attempt
+// itself (steppedBroker) and moves a manual clock itself (steppedClock), so
+// nothing sleeps, and the only wall-clock figure left is the 5 s a correct loop
+// never comes near (within).
 
 // steppedBroker stands in for the broker's answers to the topic's attempts, one
 // at a time: an attempt says it has begun on started (its number) and waits for
@@ -236,12 +233,16 @@ func runLoop(c *Client) <-chan struct{} {
 	return ended
 }
 
-// A broker that is silent at Core's connect and answers later ends with the
-// topic advertised, read and written, and nothing waited on it: Connect is not
-// held, and while an attempt is waiting on the broker the robot poll's publish
-// and the ack's read of the topic answer. It costs one attempt at once, then
-// one each time the 60 s interval passes while unverified, and none once
-// verified.
+// TestEnsureEphemeral_ASilentThenAnsweringBrokerEndsAdvertised pins that a
+// broker silent at Core's connect and answering later ends with the topic
+// advertised, read and written, and nothing waited on it: Connect is not held,
+// and while an attempt waits on the broker the robot poll's publish and the
+// ack's read of the topic answer. It costs one attempt at once, then one each
+// time the 60 s interval passes while unverified, and none once verified.
+//
+// Scar: the retry pins slept out real deadlines and judged "at once" and "one
+// per interval" by the wall clock, so a loaded machine failed them ("waited
+// 77.316ms on an attempt, want at once").
 func TestEnsureEphemeral_ASilentThenAnsweringBrokerEndsAdvertised(t *testing.T) {
 	t.Parallel()
 	env, err := protocol.NewEnvelope(protocol.TypeRobotPositions, protocol.Address{Role: protocol.RoleCore},

@@ -231,12 +231,9 @@ func TestCoreHandlerDeduplicatesReceiptAcrossHandlerRestart(t *testing.T) {
 	if got.CompletedAt == nil {
 		t.Fatalf("expected completed_at to be set")
 	}
-	// ONE COMPLETION ROW, not one row. The claim here is about the DEDUP: a
-	// replayed receipt must not complete the order twice. Counting every row
-	// answered that question by accident and stopped doing so when orders.Create
-	// began writing a birth row — the order is now born `delivered`, with an
-	// entry saying so, and its completion is the second. Counting the completions
-	// asks the question the test is named for.
+	// One completion row, not one row: the claim is that a replayed receipt
+	// does not complete the order twice, and orders.Create writes a birth row
+	// (born delivered) before the completion.
 	history, err := db.ListOrderHistory(order.ID)
 	testutil.MustNoErr(t, err, "list order history")
 	completions := 0
@@ -258,21 +255,23 @@ func (noopEmitter) EmitOrderFaulted(orderID int64, edgeUUID, stationID, reason s
 func (noopEmitter) EmitOrderFaultedRecovered(orderID int64, edgeUUID, stationID, robotID string) {}
 func (noopEmitter) EmitBinHeld(int64)                                                            {}
 
-// TestCoreHandler_AnOrderCutInHalfIsCreatedOnceAfterRedelivery (docket B11).
-// Core reads an inbound message's inbox row, runs its handler, writes the row,
-// then commits its offset (middleware.NewInboxDedup, Client.readLoop). A message
-// cut inside the handler is delivered again, because its offset never moved.
-// Until 2026-11-25 the row was written before the handler and the dedup dropped
-// that redelivery as a duplicate: the order the station sent never existed at
-// Core. Each case cuts a first Core there, then hands a second Core (the
-// restart) what the first did not commit.
+// TestCoreHandler_AnOrderCutInHalfIsCreatedOnceAfterRedelivery pins that Core
+// reads an inbound message's inbox row, runs its handler, writes the row, then
+// commits its offset (middleware.NewInboxDedup, Client.readLoop), so a message
+// cut inside the handler is delivered again and handled. Each case cuts a
+// first Core there, then hands a second Core (the restart) what the first did
+// not commit:
 //
-//   - A stop with the message in hand. main stopped the engine, then closed the
-//     consumer, whose Close waited for no handler, then closed the database
-//     under the handler.
-//   - A crash before the order's INSERT. The cut run leaves no inbox row, so the
-//     redelivery is handled. A crash after the INSERT is the order request's own
-//     repeat (dispatch's TestRunTwice_OrderRequest).
+//   - a stop with the message in hand: the consumer's Close waits for the
+//     handler before main closes the database;
+//   - a crash before the order's INSERT: the cut run leaves no inbox row. A
+//     crash after it is the order request's own repeat (dispatch's
+//     TestRunTwice_OrderRequest).
+//
+// Scar: the row was written before the handler, so the dedup dropped the
+// redelivery of a message a stop or a crash had cut as a duplicate, and the
+// order the station sent never existed at Core. Close also waited for no
+// handler, and main closed the database under it.
 func TestCoreHandler_AnOrderCutInHalfIsCreatedOnceAfterRedelivery(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

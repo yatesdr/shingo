@@ -35,15 +35,13 @@ func (r *captureResponder) replyData(env *protocol.Envelope, subject string, pay
 }
 func (r *captureResponder) sendData(subject, stationID string, payload any) {}
 
-// TestNodeListResponse_IncludesNodeGroups verifies that NGRP node groups are
-// included in the node list sync response when their children are assigned to
-// the requesting station.
+// TestNodeListResponse_IncludesNodeGroups pins that NGRP node groups are in
+// the node list sync response when their children are assigned to the
+// requesting station, with each child named "Group.Child".
 //
-// Bug: handleNodeListRequest and ListNodesForStation filter out synthetic/NGRP
-// nodes, so edge stations never receive node group information. Edge has UI
-// support for NGRP (shows "(group)" suffix, expands children), but core never
-// sends them. When the operator hits "Sync Nodes" on edge, NGRP nodes are
-// missing from the dropdown, even though edge can display them.
+// Scar: the station-scoped node list filtered out synthetic and NGRP nodes, so
+// an Edge's "Sync Nodes" never received its groups, though the Edge could show
+// them.
 func TestNodeListResponse_IncludesNodeGroups(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -176,10 +174,10 @@ func TestNodeListResponse_GlobalPath_IncludesNodeGroups(t *testing.T) {
 // BuildLoaderInfos failure suppresses the node list response entirely.
 //
 // The Loaders field is omitempty, so a loaders-less NodeListResponse is
-// indistinguishable on the Edge from "no loaders configured" — the Edge would
-// call ReplaceCoreLoaders(nil) and truncate all five loader cache tables in a
-// committed transaction. The handler must send NOTHING and let the Edge keep
-// its last-known-good cache until the next tick.
+// indistinguishable on the Edge from "no loaders configured": the Edge would
+// call ReplaceCoreLoaders(nil) and empty every loader cache table in one
+// committed transaction. The handler sends nothing, and the Edge keeps its
+// last-known-good cache until the next tick.
 func TestNodeListResponse_LoaderBuildFailure_SendsNothing(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -488,8 +486,8 @@ func TestHandleEdgeCells_TheCatalogIsTheStationsWholeSet(t *testing.T) {
 	want("stn-cells-b", "PLC-9")
 }
 
-// TestRegistrationAndAck_NameOnlyAVerifiedEphemeralTopic pins D2's advertising
-// half: the registration reply and every heartbeat ack name the ephemeral
+// TestRegistrationAndAck_NameOnlyAVerifiedEphemeralTopic pins the ephemeral
+// topic's advertising: the registration reply and every heartbeat ack name the
 // topic the messaging client verified, read at send time, and name nothing
 // when it verified none or none is wired. Nothing named is no key at all on
 // the wire, so an ack to an older Edge is the ack it always got.
