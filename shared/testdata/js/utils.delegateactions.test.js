@@ -187,6 +187,22 @@ function makeTimeNode(utc, text) {
     assert(root.dataset.delegated === '1', 'sentinel flag set after first bind');
 })();
 
+// Sibling modules on one root each register their own verbs: the maps merge.
+// Scar: the sentinel once dropped every map after the first, which left half
+// the buttons on the Nodes page, where three modules register, unwired.
+(function testSecondMapOnOneRootFires() {
+    const ctx = loadUtils();
+    const root = makeNode({});
+    const btn = makeNode({ tag: 'button', dataset: { action: 'bar' } });
+    root.appendChild(btn);
+
+    let calls = 0;
+    ctx.delegateActions(root, { foo: () => {} });
+    ctx.delegateActions(root, { bar: () => { calls++; } });
+    fireClick(root, btn);
+    assert(calls === 1, 'two calls on one root: the second map\'s verbs fire too');
+})();
+
 (function testCustomSentinel() {
     const ctx = loadUtils();
     const root = makeNode({});

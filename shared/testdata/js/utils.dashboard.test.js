@@ -272,6 +272,24 @@ function loadUtils() {
     await sleep(1050);
     assert(lastES !== es && !lastES.closed, 'onSSE: the watchdog\'s drop reconnects after the backoff');
     ctx.closeSSEBus();
+}).then(async () => {
+    // setSSEWatchdog(0) disarms the timer already running on the live stream.
+    // Scar: left running, that timer dropped the stream once more after the
+    // page had turned the watchdog off.
+    const ctx = loadUtils();
+    const flush = () => new Promise((r) => setTimeout(r, 0));
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    ctx.setSSEWatchdog(40);
+    let drops = 0;
+    ctx.onSSE('bins', () => {});
+    ctx.onSSE('disconnected', () => { drops++; });
+    await flush();
+    const es = lastES;
+    es.fire('connected', { build: 'b1' });
+    ctx.setSSEWatchdog(0);
+    await sleep(80);
+    assert(drops === 0 && !es.closed, 'onSSE: setSSEWatchdog(0) disarms the running timer');
+    ctx.closeSSEBus();
 }).then(() => {
     console.log('dashboard primitives: ' + passed + ' passed, ' + failed + ' failed');
     process.exit(failed ? 1 : 0);
