@@ -1,30 +1,27 @@
-// processes-desktop.js — the Edge Processes page: P0 (the list) and D1 (Flows).
+// processes-desktop.js: the Edge Processes page, the process list and the
+// process's Flows.
 //
-// Ported from desktop/REFERENCE-press400-desktop-U9-2026-09-10.html against
-// SPEC-desktop-ux-2026-09-10.md. Sizes, copy, order and colours are theirs.
+// One thing, two screens: the draft is composer-model.js, the pure model the
+// station HMI runs (characterization-tested against Go's own Collapse), and
+// the picture is renderFlowPicture, which the station draws read-only and its
+// composer edits. Nothing here re-implements either, so an engineer and an
+// operator looking at one part look at one flow.
 //
-// ONE THING, TWO SCREENS (SPEC §0.1). The draft is composer-model.js — the same
-// pure model the station HMI runs, characterization-tested against Go's own
-// Collapse — and the picture is renderFlowPicture, the same function U4 opens
-// read-only and U8 edits. Nothing here re-implements either. An engineer and an
-// operator looking at one part are looking at one flow, and that is only true
-// while there is one model and one drawing behind both.
-//
-// THE DESKTOP VERB IS SAVE (SPEC §0.5). The flow editor never calls
-// changeover/start; the one start on this page is the health strip's, the
-// changeover a wrong part offers (catidStartChangeover).
+// The desktop verb is Save: the flow editor does not call changeover/start;
+// the page's one start is the health strip's, the changeover a wrong part
+// offers (catidStartChangeover).
 
 import { esc } from '/static/shared/esc.js';
 import { typedNote } from '/static/shared/count-words.js';
 import { uopRatio } from '/static/shared/count.js';
 import { formatClock, formatTime } from '/static/shared/clock.js';
-// THE ONE OVERLAY STACK (style guide §10). Every sheet, popover and question
+// THE ONE OVERLAY STACK (docs/ui-style-guide). Every sheet, popover and question
 // this page puts up is an entry on it — see pageSheet, showSheet and showPop.
 import { openLayer, closeLayer, layerDepth, openSheet, showModal, confirm as layerConfirm } from '/static/shared/layer.js';
-// THE ONE HTTP DOOR (style guide §17). Every request this page sends goes
+// THE ONE HTTP DOOR (docs/ui-style-guide). Every request this page sends goes
 // through send: it never throws, it answers {ok, status, body, error,
 // fieldErrors} with status 0 when nothing answered and 401 for a lapsed
-// session (ruling 3), and it puts a failure on the notice once. The page
+// session, and it puts a failure on the notice once. The page
 // still says a refusal where it is about (a sheet's status line, the bar).
 //
 // WHICH CALLS KEEP THE NOTICE. Every write, and every read whose refusal
@@ -35,14 +32,14 @@ import { openLayer, closeLayer, layerDepth, openSheet, showModal, confirm as lay
 // the notice has Sign in), and the page draws nothing more for it (said).
 // The re-reads on a timer pass NO_NOTICE too (the ten-second rail and health
 // strip, Setup's five-second wait for a screen, startSetupPoll): a dead Edge
-// is the lost-connection banner's to say (brief S5), not a toast per tick. A read
+// is the lost-connection banner's to say, not a toast per tick. A read
 // the page draws no reason for keeps the notice, which is then its one place.
 //
 // `cache: 'no-store'` went with the bare fetches: the Edge's JSON answers
 // carry no validator (writeJSON sets none), so the browser never held one.
 import { send } from '/static/shared/http.js';
 import { toast } from '/static/shared/notice.js';
-// THE PICKERS ARE THE SHARED ADAPTERS' (style guide §34): every node and part
+// THE PICKERS ARE THE SHARED ADAPTERS' (docs/ui-style-guide): every node and part
 // picker on this page draws from the page's one node list and one part list,
 // each field with its own rule (pickerInit, drawPicker).
 import { mountPicker, nodePicker, nodeRows, nodeSource } from '/static/shared/node-picker.js';
@@ -205,7 +202,7 @@ function boot() {
     const q = new URLSearchParams(window.location.search);
     if (!q.get('process')) S.processID = 0;
 
-    // THE FLOWS TAB IS APP-SHAPED (owner ruling Q6): the site nav stays, and
+    // THE FLOWS TAB IS APP-SHAPED: the site nav stays, and
     // everything under it is one viewport-tall app — the rail and the main
     // column scroll inside it and the bottom bar pins to the column's foot.
     // The class goes on <body> because the shell it has to reshape (body >
@@ -562,7 +559,7 @@ function appbar() {
     // reading "Processes" before a › and the process name, and an engineer who
     // had opened a process could not find their way back to the list — the one
     // word that returns them was drawn in the same value as the separator
-    // beside it. Same ruling as the positions footer and the station card's
+    // beside it. The same rule as the positions footer and the station card's
     // chips: if it is the way out, it looks like a button.
     // A SCREEN NAMED AFTER ITS PROCESS IS NOT SAID TWICE. Add process names
     // the screen after the process when its box is left blank, so every new
@@ -574,7 +571,7 @@ function appbar() {
         (screen && screen.name !== p.name ? ' · ' + esc(screen.name) : '') + '</b></div>' +
         // NO ROUTING TAB. The routing set is REVIEWED, and review is Settings'
         // job — it sits there beside the gate it is the precondition for
-        // (owner ruling 2026-09-16). Creation is the Add-process sheet's.
+        // Creation is the Add-process sheet's.
         // SETUP IS FIRST, AND ONLY WHILE THE PROCESS CANNOT RUN (U2).
         '<div class="pd-tabs">' + (needsSetup() ? tab('setup', 'Setup') : '') + (coreBoards(p) ? '' : tab('flows', 'Styles')) +
         // NO RECIPES TAB (F36): recipes are HMI setup's, and sit beside it
@@ -680,7 +677,7 @@ function setupHidden() {
 
 // coreBoards: Core runs this process's boards (process.core_boards: every
 // position is a Core loader's window). Its page is Line, its screens and a
-// pointer to Core: no Setup, no Styles, no flow picture (owner, 2026-11-14).
+// pointer to Core: no Setup, no Styles, no flow picture.
 function coreBoards(p) { return !!(p && p.core_boards); }
 
 // hmiSetupFacts is HMI setup's value and its action (F36): one of HMI setup
@@ -920,7 +917,7 @@ const FIRST_ROLES = [['consume', 'Consume'], ['produce', 'Produce']];
 // key, the claim field, its word, its role's colour, the routing box its
 // choices come from, and the model's action with its argument.
 //
-// THE PARTNER (round 5): Index Swap needs a Paired core node (flowspec
+// THE PARTNER: Index Swap needs a Paired core node (flowspec
 // Required), and without one the step dead-ended on a line whose map marks no
 // back position; Sequential A/B may name one (flowspec Used since final brief
 // 2b: with none, the position is a one-node line). It is offered where the
@@ -932,8 +929,7 @@ const FIRST_PICKS = [
     { key: 'source', field: 'inbound_source', label: 'Comes from', role: 'inbound', box: 'source', act: 'setSource', arg: 'source' },
     { key: 'staging', field: 'inbound_staging', label: 'Inbound staging', role: 'staging', box: 'staging', act: 'setStaging', arg: 'staging' },
     { key: 'parkOld', field: 'outbound_staging', label: 'Outbound staging', role: 'staging', box: 'staging', act: 'setParkOld', arg: 'staging' },
-    // An Index Swap's paired position's hold pick (the owner's sixth answers,
-    // item 1), its word flowspec's.
+    // An Index Swap's paired position's hold pick, its word flowspec's.
     { key: 'pairedStaging', field: 'changeover_paired_staging', label: '', role: 'staging', box: 'staging', act: 'setPairedStaging', arg: 'staging' },
     { key: 'dest', field: 'outbound_destination', label: 'Goes to', role: 'outbound', box: 'destination', act: 'setDest', arg: 'dest' },
 ];
@@ -1152,7 +1148,7 @@ function firstPositionHTML(n, rows) {
     const roleSeg = '<div class="pd-seg">' + FIRST_ROLES.map(r => '<button class="' + (e.role === r[0] ? 'on' : '') +
         '" data-act="fs-role" data-role="' + r[0] + '">' + esc(r[1]) + '</button>').join('') + '</div>';
     // The position's own Sequential A/B with no partner draws its card's
-    // one-slot glyph: the shape it runs is one node (final brief 2b).
+    // one-slot glyph: the shape it runs is one node.
     const one = e.mode === 'sequential' && !firstValue(S.model, n, FIRST_PICKS[0]);
     const cards = order.map(m => '<button class="pd-fsmode' + (e.mode === m ? ' on' : '') + '" data-act="fs-mode" data-mode="' + esc(m) + '">' +
         gl(m, 26, { one: one && m === 'sequential' }) + '<span><b>' + esc(labels[m]) + '</b><small>' + esc(MODE_WORDS[m]) + '</small></span></button>').join('');
@@ -1262,7 +1258,7 @@ function firstStyleBar() {
     }
     if (!pv.fingerprint) return '<span class="pd-dim">Checking…</span>';
     const n = Object.keys(S.model.cells).filter(k => S.model.cells[k].on).length;
-    // THE SERVER'S WARNINGS ARE THE STYLES BAR'S NOTES HERE TOO (brief J J4),
+    // THE SERVER'S WARNINGS ARE THE STYLES BAR'S NOTES HERE TOO,
     // the setup check's in the bar's warning style (setupWarnHTML). Not the
     // composer's own: the staging spot a fresh draft's positions share is
     // this step's default, not a choice made. Not the no-partner warning:
@@ -1285,7 +1281,7 @@ function firstStyleBar() {
 
 // setupWarnHTML is the setup check's note in the bar's warning style, the
 // amber mark of a state that needs someone (.pd-cnt.warn): each swap waits
-// for a person (brief J decision 5; composer-model setupNotes).
+// for a person.
 function setupWarnHTML() {
     return M().setupNotes(S.model).map(m => ' <span class="pd-cnt warn"><i></i>' + esc(m) + '</span>').join('');
 }
@@ -1422,7 +1418,7 @@ function openFirstPick(btn) {
 // back by pairPartner (firstRows): v starts as n's swap with n as its partner,
 // unless it is done, and the partner n had before is unpaired.
 //
-// A BACK'S PART IS NEVER DROPPED SILENTLY (round 10). A press's back takes no
+// A BACK'S PART IS NEVER DROPPED SILENTLY. A press's back takes no
 // part of its own, so the part v had moves to the next position with none
 // (firstPartFor), and the pick says so in one line (firstBackNote); with no
 // such position it is on none, and the line says that. backPart remembers
@@ -1431,7 +1427,7 @@ function firstPartnered(n, v) {
     const d = S.firstStyle;
     pairPartner(firstRows(), n);
     if (!v || firstStyleRows().indexOf(v) < 0 || firstEff(n).mode !== 'two_robot_press_index') return;
-    // The press's back before this one is released FIRST (round 11), so the
+    // The press's back before this one is released FIRST, so the
     // place its part had moved to is free again for v's part; released after,
     // v's part went to no position with that place standing empty.
     for (const old of Object.keys(d.backOf)) {
@@ -1489,12 +1485,12 @@ function firstRows() {
 }
 
 // setFirstMode is the open position's swap card. A PARTNER KEPT THROUGH THE
-// CHANGE IS PAIRED AS IF PICKED (round 10): the pick stays the position's own
+// CHANGE IS PAIRED AS IF PICKED: the pick stays the position's own
 // across swaps, so a row chosen under Index Swap is paired back on Sequential
 // A/B, and one chosen under Sequential A/B is the press's back on Index Swap.
 // Before, only an explicit pick did either, so a kept partner was left
 // unpaired, or was a row of its own and the press's back at once. A swap that
-// takes no partner unpairs the one n had (round 11, pairPartner); the pick is
+// takes no partner unpairs the one n had; the pick is
 // still kept, and a swap that takes one pairs it again.
 function setFirstMode(mode) {
     const d = S.firstStyle;
@@ -2149,7 +2145,7 @@ function styleRow(st, isRunning) {
 // engineer builds a recipe here — open one to change it, or + New recipe —
 // and the styles under it are what the floor changes over to.
 //
-// A RECIPE IS OPTIONAL (owner ruling 5), so Recipes and + New recipe are not
+// A RECIPE IS OPTIONAL, so Recipes and + New recipe are not
 // drawn until the process has one: the first is made beside HMI setup
 // (hmiRecipes), or from a saved style's Save as recipe….
 function rail() {
@@ -2296,7 +2292,7 @@ function freeLine() {
 }
 
 // draftCell is the cell a draft is drawn over: the process's whole cell, or —
-// in a recipe draft — the recipe's own station's (SYNTH round 2 row 23).
+// in a recipe draft — the recipe's own station's.
 //
 // A RECIPE IS ONE STATION'S. The composer read's cell is process-wide, so a
 // press whose process also holds an unloader station carries that station's
@@ -2455,7 +2451,7 @@ function drawPicture(pass) {
 // The empty state says the one thing that is true — a press runs parts, and
 // this one has none yet — and points at the button that adds one, which is
 // already in the rail beside it.
-// STYLE FIRST (F2, owner ruling 5): a recipe is optional, so the empty state
+// STYLE FIRST (F2): a recipe is optional, so the empty state
 // asks for the first style and draws nothing about recipes.
 function noStyleYet() {
     return '<div class="pd-main"><div class="pd-head"><div class="t"><h1>No style yet</h1>' +
@@ -2492,7 +2488,7 @@ function main() {
         // are the second item on a row that does not wrap.
         '<div class="pd-head"><div class="t"><h1>' + esc(st.name) + '</h1>' +
         '<div class="sub">' + esc(sub) +
-        // RUNNING IS A STATE, NOT A SENTENCE (owner ruling F4, 2026-09-12). The
+        // RUNNING IS A STATE, NOT A SENTENCE. The
         // sub line carried `· running — a saved change applies at the next
         // changeover` and the header is not wide enough for it: on the running
         // part it ellipsised to `…applies at the next cha…`, which is a
@@ -2553,12 +2549,12 @@ function shapeDraftMain() {
         '<div class="pd-bar" id="pd-bar"></div><div class="pd-pop" id="pd-pop" hidden></div></div>';
 }
 
-// ── recipe groups: the engineer's editor (SYNTH-round2 rows 2-4, 9, 10, 18) ──
+// ── recipe groups: the engineer's editor ──
 //
 // AN ENGINEER SETS GROUPS ON A RECIPE: Left Hand and Right Hand on a two-off,
 // the press spots each part may run on, the on-deck spots allowed for each,
 // and what is set for each group; the floor's Spots step then offers that and
-// nothing else (owner, 2026-10-22). The editor is this draft, not a screen of
+// nothing else. The editor is this draft, not a screen of
 // its own: the positions table above stays the ★ cells' editor and the plain
 // path's (O-11), and the cards under it are the groups.
 //
@@ -2813,7 +2809,7 @@ function groupPairs() {
     return out;
 }
 
-// groupPicture is the draft's picture once it has groups (SYNTH row 18):
+// groupPicture is the draft's picture once it has groups:
 //
 //   - every spot a group lists is drawn as the floor could run it: the ★
 //     cell's claim laid on it, with the first node of each of its lists;
@@ -3116,7 +3112,7 @@ function onGroupName(e) {
     drawPicture();
 }
 
-// ── "On the floor" (SYNTH row 10) ──
+// ── "On the floor" ──
 //
 // WHAT THE FLOOR CAN PICK, FROM THE SAVED CARD: the spots, at and carry Go
 // computed for the version the floor has, never the draft's own guess — the
@@ -3289,7 +3285,7 @@ function rowlessRoles(used) {
 // THE FREE LIST IS THE PROCESS'S, every station's positions in it: the
 // desktop's cell is the whole process (processCellPicture, station 0), so a
 // position another station of this process owns is offered here too. That is
-// right and stays (owner, 2026-10-26): a press's outbound is the unloader's
+// right and stays: a press's outbound is the unloader's
 // position, which the unloader's own station owns.
 function freePositions() {
     if (!S.model) return [];
@@ -3362,7 +3358,7 @@ function positionsTable() {
         //
         // `Position` is not a claim field: it is the press's word for a
         // node, and the set chip's column has no heading. `Part` stays
-        // the floor's word for payload_code (owner-accepted). `Staging` is a
+        // the floor's word for payload_code. `Staging` is a
         // group of two, and its chips carry the two names.
         '<table>' + cols + '<thead><tr>' + columns.map(col => '<th>' + esc(col.head) + '</th>').join('') +
         '</tr></thead></table></div>' +
@@ -3513,14 +3509,14 @@ function W(field) { return M().fieldLabel(S.model, field); }
 function columnCell(node, column) {
     const chips = M().rowColumns(S.model, node, column);
     if (!chips.length) return '';
-    // NO HOLD PICK IS DRAWN HERE (the owner's seventh answers, A1): the Staging
+    // NO HOLD PICK IS DRAWN HERE: the Staging
     // column is the type's own swap's (rowColumns); a tool change's picks are
     // the Advanced sheet's Tool change block's (holdPicks).
     const live = chips.some(c => c.required || c.value) ||
         chips.some(c => isOpen(node, 'col:' + column + ':' + c.key));
     if (!live) {
-        // A SEQUENTIAL A/B ROW WITH NO PARTNER SAYS SO (final brief 2b), and a
-        // 2‑Robot Swap with no staging (brief J J1), or a 1‑Robot with neither:
+        // A SEQUENTIAL A/B ROW WITH NO PARTNER SAYS SO, and a
+        // 2‑Robot Swap with no staging, or a 1‑Robot with neither:
         // its blank is a way to run, not a gap to fill. Its sentence is the title (pickNote).
         const said = pickNoteAt(S.model.cells[node], chips[0].key);
         const none = !said ? '' : M().pickNone(S.model.cells[node], chips[0].key);
@@ -3600,7 +3596,7 @@ function viaCell(node) {
 // AUTO REORDER IS ON THE ROW (U3): `off`, or the reorder point the position
 // asks at. It is what an engineer sets on every position before a style runs,
 // so it is not one of Set for this style's lists. A new position starts off, consume
-// and produce alike (owner ruling 8); a mode that does not read it draws an
+// and produce alike; a mode that does not read it draws an
 // empty cell (R2).
 function reorderCell(node) {
     if (!M().advancedShows(S.model, node, 'auto_reorder')) return '';
@@ -3897,7 +3893,7 @@ async function runPreview() {
 }
 
 // ── save ─────────────────────────────────────────────────────────────────────
-// SPEC §3: flow/save on the last preview's fingerprint; 409 stale re-previews
+// flow/save on the last preview's fingerprint; 409 stale re-previews
 // and says so; 422 puts the server's findings on the rows.
 async function saveFlow() {
     const pv = S.model.preview || {};
@@ -4050,7 +4046,7 @@ function pairInTable(m, node) {
     return m;
 }
 
-// NO STAGING IS BLANK (brief J J1): a 2‑Robot Swap's staging left blank, and
+// NO STAGING IS BLANK: a 2‑Robot Swap's staging left blank, and
 // the robot waits under the new cart at its source (engine rule 6, normalWaitsAt).
 // Its words are the model's (NO_STAGING, pickNote, beside NO_PARTNER); the
 // save refuses it from a lane (a group is a place to wait, brief M answer 1a), in the server's words
@@ -4062,7 +4058,7 @@ function pairInTable(m, node) {
 // (firstValue).
 // pickNoteAt is the model's pickNote for c's pick, told what c's source is
 // when Core's node list says no robot can wait there (a lane). A group is a
-// place to wait (brief M answer 1a).
+// place to wait.
 function pickNoteAt(c, key) {
     const n = c && c.source && (S.coreNodes || []).find(x => x.name === c.source);
     const is = n && n.node_type === 'LANE' ? 'a lane' : '';
@@ -4096,7 +4092,7 @@ function optionsFor(node, kind) {
         case 'mode': {
             const labels = M().modeLabels();
             // The row's own Sequential A/B with no partner draws the one-slot
-            // glyph: the shape it runs is one node (final brief 2b).
+            // glyph: the shape it runs is one node.
             const one = c.mode === 'sequential' && !c.paired;
             return Object.keys(labels).map(m => ({
                 value: m, label: labels[m], icon: gl(m, 22, { rest: c.mode !== m, one: one && m === 'sequential' }), on: c.mode === m,
@@ -4135,7 +4131,7 @@ function optionsFor(node, kind) {
             // simply lacked one gave no reason why; the first line names the
             // mode that needs the field. A Sequential A/B partner's none is
             // the choice of one node (NO_PARTNER, final brief 2b), and a
-            // 2‑Robot Swap's staging's none is NO_STAGING (brief J J1), and a
+            // 2‑Robot Swap's staging's none is NO_STAGING, and a
             // hold pick's AT_SOURCE (the owner's sixth answers, item 1; the
             // model's pickNone), each offered first, under the line saying what
             // the pick does (pickNote): the picker's note line. A 1‑Robot Swap's chips each
@@ -4321,7 +4317,7 @@ function openPicker(btn) {
     // A chip clicked while the part popover is open reuses the element.
     pop.classList.remove('pd-partpop');
     S.partPop = null;
-    // NEVER AN EMPTY LIST WITH NO REASON (owner ruling, Amendment A). A source,
+    // NEVER AN EMPTY LIST WITH NO REASON. A source,
     // destination or staging picker with nothing in it is a routing set with
     // nothing in that role, and "Nothing to choose here yet" said the symptom
     // while the cause and the next action sat one tab away. The sentence is
@@ -4500,7 +4496,7 @@ function drawPartList() {
             '</div>';
     }
 
-    // CORE'S CATALOG IS FOR THE PART SOMEBODY FORGOT (owner, 2026-11-12). The
+    // CORE'S CATALOG IS FOR THE PART SOMEBODY FORGOT. The
     // parts were dialled in at Setup, so the list is those, and a few hundred
     // catalog rows under them buried it. The catalog opens on its own button,
     // on a search, or when the process has no parts to offer yet.
@@ -4641,7 +4637,7 @@ async function dropFromPartSet(code) {
 }
 
 // Every picker applies instantly to the DRAFT; nothing is written until Save
-// flow (SPEC §3).
+// flow.
 //
 // A LIST OF ACTIONS IS FOLDED, which is what a reducer is for and is not a new
 // protocol: the part picker sends `addPart` (the part joins this style) and
@@ -4913,7 +4909,7 @@ function screensDraft(names, onto) {
     return d;
 }
 
-// WHAT BACKFILL MEANS, IN WORDS, ON THE ROW (owner ruling 2026-09-10, Q5).
+// WHAT BACKFILL MEANS, IN WORDS, ON THE ROW.
 //
 // The row used to carry an origin PILL reading "backfill" and, when it was
 // off, an "Adopt" button beside it. Neither said anything: "backfill" is a
@@ -4935,9 +4931,9 @@ const ROLE_EVIDENCE = {
 // unadopted name with its role and how many live styles route through it, at
 // the moment an engineer is deciding whether to pick it. The row renderer that
 // used to carry it — with a switch, a provenance line and a members line per
-// name — went with the per-row switches (owner, 2026-09-16 second pass).
+// name — went with the per-row switches.
 
-// ── the routing set, in Settings (owner ruling 2026-09-16) ───────────────────
+// ── the routing set, in Settings ───────────────────
 //
 // THE ROUTING SET HAD A TAB, AND CREATION IS NOT REVIEW. That tab was built to
 // read backfilled rows on a migrated process — the derive endpoint, the amber
@@ -4951,7 +4947,7 @@ const ROLE_EVIDENCE = {
 // staging and destination are different questions. On Settings each is its
 // own picker (routingSection).
 
-// MEMBERSHIP IS THE SWITCH (owner ruling 2026-09-16, second pass).
+// MEMBERSHIP IS THE SWITCH.
 //
 // This was three lists of rows, each row carrying its own on/off switch, a
 // provenance sub-line and a members line, with a picker under each list. The
@@ -5003,7 +4999,7 @@ function switchedOffIn(role) {
 // allOffLine is one role's names the process has and has not switched on,
 // with the one button that switches them all on.
 //
-// TURN ALL ON, PER ROLE (SYNTH §3 B6). The backfill landed derived names
+// TURN ALL ON, PER ROLE. The backfill landed derived names
 // DISABLED until 2026-09-16, and nothing re-derives now (migration v25 runs
 // once, only for a process with no rows): a row nobody switched on stays off
 // forever, and the only way back is one PATCH per row by hand. The 4x2 arrived
@@ -5415,7 +5411,7 @@ function setNumber(key, p, d, row) {
 }
 
 // COUNT_SETTINGS are the settings typed as a count of the position's part, in
-// parts, as the count they are held against is (owner, 2026-11-19): each shows
+// parts, as the count they are held against is: each shows
 // the UoP it makes as typed, above a ratio of 1 only.
 const COUNT_SETTINGS = ['reorder_point', 'lineside_soft_threshold', 'hold_limit'];
 
@@ -5576,7 +5572,7 @@ function setCells(key, p, d) {
             // OUT AND BACK NEEDS AN OUTBOUND STAGING A SCREEN PICKS: the 1‑Robot
             // Swap's is its Staging column's, so without one it is off; every
             // other swap type picks it here, beside the carry-over
-            // (carryOverOut; the owner's seventh answers, A2: Out and back on
+            // (carryOverOut, A2: Out and back on
             // every swap type), the one place it shows.
             const disp = d.a.changeover_carryover_disposition || 'replace';
             const cell = S.model.cells[p.node] || {};
@@ -5713,7 +5709,7 @@ function openSetPick(btn, key, p) {
 // ── a position's Advanced sheet ──────────────────────────────────────────────
 //
 // ONE POSITION, ITS OWN SETTINGS, IN THE SHARED SHEET. The row's "Advanced"
-// opens it (owner, 2026-11-15). It lists every setting flowspec offers this
+// opens it. It lists every setting flowspec offers this
 // position (advShows, as the list did), each with its value control, under
 // SET_SECTIONS' headings. Every control is a draft edit through setWrite, as
 // the list's were, saved with Save style: there is no second writer and no
@@ -6165,7 +6161,7 @@ async function bindLoaderBoard(key) {
 
 // ── Settings · Screens and positions ─────────────────────────────────────────
 //
-// THE OPERATOR SCREENS TAB, FOLDED IN (owner ruling 2026-11-14). Each screen
+// THE OPERATOR SCREENS TAB, FOLDED IN. Each screen
 // that works this process is one row: its name, how many positions it claims
 // and when it last answered, and its positions as the shared picker's chips.
 // A position is one screen's: picking one that is on a sibling screen moves it
@@ -6173,7 +6169,7 @@ async function bindLoaderBoard(key) {
 // and note); Open the screen is the screen itself (screenField). A draft,
 // saved by the one Save (SETTINGS_SECTIONS.positions).
 //
-// POSITIONS COME BEFORE THE SCREEN (owner's setup order, 2026-11-14): a
+// POSITIONS COME BEFORE THE SCREEN: a
 // process's positions are its own, and the ones no screen has taken yet are a
 // row of their own, "On no screen" (looseRow), drawn while the process has no
 // screen or has positions on none. A screen picked later takes them onto it
@@ -6189,7 +6185,7 @@ function screensSection() {
         loaderWindows();
 }
 
-// WHAT CORE CHANGED ON A LOADER'S PROCESS'S LOADERS, ONE LINE EACH (round 8).
+// WHAT CORE CHANGED ON A LOADER'S PROCESS'S LOADERS, ONE LINE EACH.
 // The board draws its screen's positions, not the loader's windows, so a
 // window Core adds has no tile until a screen takes it, and one Core removes
 // is off the board already but still a position here. The process row says
@@ -6387,7 +6383,7 @@ function loaderWindows() {
 //
 // THE SAME PICK AS ADD PROCESS, on the page's one Save (owner, 2026-11-15:
 // "that pick for the nodes was really good the plants like it"). A line has
-// one screen (owner: "lines shouldnt have two screens"), made with the
+// one screen, made with the
 // process, and a position picked here goes on it. A line with none offers
 // "+ Add a screen", which takes the positions on no screen. A line that has
 // two from before (two at SPR) shows each with its positions as they are; a
@@ -6704,7 +6700,7 @@ async function saveRouting(d) {
     return doorOut(out);
 }
 
-// ── D5 · Settings (SPEC §2 D5) ───────────────────────────────────────────────
+// ── D5 · Settings ───────────────────────────────────────────────
 //
 // R3: THE GATE LIVES HERE. Everywhere else it is a read-only pill, because a
 // switch drawn twice is a decision made in two places.
@@ -6724,7 +6720,7 @@ const AUTO_ARM = [
 // not stamping anything — it is running the new part, which is the fact this
 // sentence is actually about.
 //
-// ONE LINE (owner, 2026-11-14): a note is 68ch wide (style guide). It went on
+// ONE LINE: a note is 68ch wide (style guide). It went on
 // to say when (the field's own words: a confirmed part change) and why:
 // starting moves robots, and only a person knows the material is there.
 const AUTO_ARM_NOTE = 'Cut over automatically finishes a started changeover; it never starts one.';
@@ -7030,7 +7026,7 @@ function settingsShell() {
     S.settings = settingsDraft();
     S.curtain = curtainDraft();
     S.counted = countedDraft();
-    // A REFUSAL STOPS THE WRITES AFTER IT (ruling 3): the parts after it are
+    // A REFUSAL STOPS THE WRITES AFTER IT: the parts after it are
     // not sent and stay unsaved, and the bar says which.
     const page = settingsPage(sheet, { sections: SETTINGS_SECTIONS, stopOnFailure: true, afterSave: afterSettingsSave });
     if (edits.settings) S.settings = edits.settings;
@@ -7195,7 +7191,7 @@ function countingView(p) {
 
 // PRESS_INDEX_COUNTING is what the Counting switch also decides for a
 // process with a press-index position, said only where one exists. ONE LINE
-// (owner, 2026-11-14; a note is 68ch wide): it went on to say a sequential
+//: it went on to say a sequential
 // press reuses its parked empty either way.
 const PRESS_INDEX_COUNTING = 'Index Swap keeps a drained same-part bin at changeover only while counted.';
 
@@ -7288,7 +7284,7 @@ function openStationCounter(id, bindNode) {
             const body = { label: $('sc-label').value, tag_name: $('sc-tag').value, tag_name_2: $('sc-tag2').value };
             const url = id ? '/api/station-counters/' + id : '/api/processes/' + S.processID + '/station-counters';
             // A new counter is made once per sheet: its binding refused is
-            // resumed, not a second counter (ruling 5).
+            // resumed, not a second counter.
             const out = await send(id ? 'PUT' : 'POST', url, body, NO_NOTICE);
             if (!out.ok) { sheetStatus(said(out), true); return; }
             // From a Counted at row's "New station counter…": the counter is
@@ -7360,7 +7356,7 @@ function openCountedPick(btn, nodeID) {
 // ── Settings · the per-position short lists ──────────────────────────────────
 //
 // A SETTING KEPT PER POSITION IS SAID AS ITS RULE AND THE POSITIONS THAT DIFFER
-// (shared/exceptions.js; owner ruling 2026-11-14), not as one row per position
+// (shared/exceptions.js;-11-14), not as one row per position
 // saying the default: a 23-position press drew 23 rows of "light curtain off ·
 // counted at the production counter". Each sits with its subject: Counted
 // somewhere else with the production counter, Light curtain at the station.
@@ -7602,7 +7598,7 @@ async function loadPLCs() {
     S._plcList = res.ok && Array.isArray(res.body) ? res.body : null;
 }
 
-// AUTO-REORDER, THE LINE'S SWITCH (owner, 2026-11-13). Off is a person's off
+// AUTO-REORDER, THE LINE'S SWITCH. Off is a person's off
 // at every position: nothing asks on its own until someone turns it back on,
 // here or on the station where it is shown. On needs the line's counter,
 // configured and reading; the server refuses it otherwise and says why.
@@ -7798,7 +7794,7 @@ function drawSettings() {
             : '<div class="pd-partsbox">' + pickerBox(PART_SET_PICKER) + '</div>') +
         '<p class="pd-note">' + esc(PART_SET_HELP.charAt(0).toUpperCase() + PART_SET_HELP.slice(1) + '. ' + PART_SET_NOTE) + '</p>';
 
-    // EVERY SECTION IS OPEN (owner, 2026-11-14): Operator setup and Quality
+    // EVERY SECTION IS OPEN: Operator setup and Quality
     // hold show their controls in place, in the page's one draft.
     // OPERATOR SETUP: the switch and the recipes it sets styles up from, one
     // feature (F36). THE SWITCH LOCKS THE FLOOR'S ONE EDIT (owner ruling R-K,
@@ -8082,7 +8078,7 @@ function sheetEl() {
 
 // ── the node picker ──────────────────────────────────────────────────────────
 //
-// NODES ARE PICKED FROM LISTS, BY NAME (owner ruling 2026-09-16). An engineer
+// NODES ARE PICKED FROM LISTS, BY NAME. An engineer
 // identifies a node by its name — SMN_029, PLK_H1 — because that is how the
 // fleet, the PLC and the floor refer to it. Finding that name as a dot on a
 // 383-point plant is the wrong way round, and it is why the routing set was
@@ -8391,7 +8387,7 @@ function closeSheet() {
     else sheetGone(null, 'close');
 }
 
-// ── a chain of writes behind one OK (ruling 5) ───────────────────────────────
+// ── a chain of writes behind one OK ───────────────────────────────
 //
 // A SHEET WHOSE OK IS SEVERAL WRITES (Add process, Add operator screen, a new
 // station counter bound to its position, New style's mint and CATID) used to
@@ -8856,8 +8852,7 @@ function pickNewRecipe(id) {
 
 // newSlotsHTML is a recipe's slots, each a part picker over the process's part
 // set (the one Name's is); the hidden field beside it is what Create reads.
-// A GROUPED RECIPE ASKS FOR EACH PART BY ITS GROUP'S NAME, as the floor does
-// (SYNTH row 11).
+// A GROUPED RECIPE ASKS FOR EACH PART BY ITS GROUP'S NAME, as the floor does.
 function newSlotsHTML(p) {
     for (const k of Object.keys(S.pickers)) if (/^nslot\d+$/.test(k)) dropPicker(k);
     if (!p) return '';
@@ -9050,7 +9045,7 @@ async function mintNewStyle(recipe) {
         picks.push({ code: code, node: moves[head] || head });
     }
     // The mint once per sheet: a CATID refused after it is resumed, not minted
-    // again (ruling 5).
+    // again.
     const chain = chainMade();
     const made = chain.mint || await send('POST', '/api/processes/' + S.processID + '/flow/mint',
         B().flowMint(recipe, picks, stationIDForSave(), moves), NO_NOTICE);
@@ -9196,7 +9191,7 @@ function addFreeAs(node, mode) {
     apply(acts);
 }
 
-// ── Add and use: no dead ends (F3, owner ruling 2) ───────────────────────────
+// ── Add and use: no dead ends (F3) ───────────────────────────
 //
 // A REQUIRED CELL WITH NOTHING TO OFFER OFFERS THE PLANT. Its picker drew the
 // reason (no row in that role of the routing set) and the fix sat on another
@@ -9289,7 +9284,7 @@ async function addAndUse(node, field, name) {
 
 // ── Add process, and its Change… (the same sheet, filled in) ────────────────
 //
-// ONE SHEET MAKES A LINE (owner, 2026-11-15): its name, its group, its
+// ONE SHEET MAKES A LINE: its name, its group, its
 // operator screen, its positions and routing set on the set pick, and its
 // parts. Only the name is needed: Setup walks through the rest, and its
 // Change… opens this sheet again, filled in (HOP, 2026-11-12: correcting a
@@ -9358,7 +9353,7 @@ function processSheet(edit) {
     pickerInit(PART_SET_PICKER, { source: 'payloads', selected: edit && edit.parts ? edit.parts : [], fold: PART_FOLD,
         placeholder: 'find a part by name' });
     const group = S.groups.find(g => g.id === S.add.groupID);
-    // A LINE HAS ONE SCREEN (owner, 2026-11-15). One made before that with
+    // A LINE HAS ONE SCREEN. One made before that with
     // two is named here, and each of its screens is its own on Settings.
     let screenField = sheetField('Operator screen', 'blank: named after the process', 'screen', '');
     if (edit && edit.screens.length === 1) screenField = sheetField('Operator screen', 'its HMI', 'screen', edit.screens[0].name);
@@ -9430,13 +9425,13 @@ function drawStill() {
 }
 
 // submitAddProcess is Create: a chain of writes, each once per sheet, that
-// stops at the first refusal and resumes there on the next press (ruling 5),
+// stops at the first refusal and resumes there on the next press,
 // saying what already landed:
 //   1. the process; 2. its screen, named as typed or after the process (a
 //   line with no screen cannot be run); 3. the positions on that screen;
 //   4. the routing set, inbound, staging and outbound, each in picked order
 //   (the lowest of a role is a new position's default), in one write;
-//   5. the part set. The flow-composer gate stays shut (brief U0).
+//   5. the part set. The flow-composer gate stays shut.
 async function submitAddProcess() {
     const name = String(sheetValue('name') || '').trim();
     if (!name) { S.add.refused = true; sheetStatus('A process needs a name.', true); return; }
@@ -9614,7 +9609,7 @@ function keptPositionsSentence(names) {
 // A NEW SCREEN TAKES THE POSITIONS ON NO SCREEN (the setup inventory's trap:
 // a screen added after its positions took none of them, and its row had no
 // picker until a Save, so the same three were picked twice). It is offered
-// only on a line with no screen (owner, 2026-11-15: a line has one), and it
+// only on a line with no screen, and it
 // takes every position the Positions box holds, saved or not yet.
 async function openScreenSheet(stationID) {
     const st = stationsOf(S.processID).find(s => s.id === Number(stationID)) || {};
@@ -9776,7 +9771,7 @@ async function syncCatalog() {
 
 // ── D6 · Presets (U10) ───────────────────────────────────────────────────────
 //
-// A PRESET IS A SHAPE, NEVER A PART (SYNTH R-L1, locked). This tab names
+// A PRESET IS A SHAPE, NEVER A PART. This tab names
 // shapes, shows which parts run each one, and says which of them have since
 // drifted away from it. Naming is an engineer's act and it is only here — the
 // floor taps a card and never names one.
@@ -9823,7 +9818,7 @@ async function loadPresets() {
 // order — the order of the picture, not of whichever list the shape arrived
 // in, so two shapes over the same positions read as the same positions.
 //
-// DRAWN FROM THE SHAPE, ALWAYS (owner ruling R5, 2026-09-12). A preset's NAME
+// DRAWN FROM THE SHAPE, ALWAYS. A preset's NAME
 // is whatever the engineer typed — the suggestion is the mode word alone now —
 // so the positions are never in it, and every surface that shows a preset
 // draws them itself: the recipes' Spots column, the strip card's second line
@@ -9884,7 +9879,7 @@ function presetRow(p) {
         '<td class="pd-dim">' + members + ' part' + (members === 1 ? '' : 's') +
             (drifted ? ' · <span class="pd-warn">' + drifted + ' drifted</span>' : '') + '</td>' +
         '<td class="pd-dim pd-saved">' + esc(savedWord(p)) + '</td>' +
-        // APPLY IS A BUTTON, NOT A MENU ITEM (§3 C5). It is the only thing on
+        // APPLY IS A BUTTON, NOT A MENU ITEM. It is the only thing on
         // this row anybody comes here to DO — Rename and Archive are
         // housekeeping, which is what a ⋯ is for. A control that is the point
         // of the row belongs on the row: this one was a menu item for long
@@ -9917,7 +9912,7 @@ function presetRow(p) {
 function candidateRow(c) {
     const names = c.member_names || [];
     const sub = names.slice(0, 4).join(', ') + (names.length > 4 ? ' and ' + (names.length - 4) + ' more' : '');
-    // THE MODE AND THE POSITIONS (owner ruling R5, 2026-09-12): a shape not
+    // THE MODE AND THE POSITIONS: a shape not
     // named yet has nothing else to tell it by. The suggested name is the mode
     // word alone, so a line that drew only the name would offer `2‑Robot Swap`
     // with nothing to say WHICH swap — and two candidate shapes of one mode
@@ -9972,7 +9967,7 @@ function recipesHTML() {
     // needs and the spots less than their list. THE ACTIONS COLUMN HOLDS A
     // BUTTON, not just a ⋯, so it gets the room for one: the table is
     // `table-layout: fixed`, so a cell does not grow to its contents, it cuts
-    // them. AT 1280 (round 10) the table is 692 px, beside the section list:
+    // them. AT 1280 the table is 692 px, beside the section list:
     // 18% was 125 px for the 149 px Apply to parts… and its ⋯ need, so it has
     // 24% now, from Recipe and Applied to.
     const presetCols = '<colgroup><col style="width:28%"><col style="width:20%">' +
@@ -9993,7 +9988,7 @@ function recipesHTML() {
     // name it is finished — and a row over nothing would read as a thing
     // still to do.
     //
-    // THREE, THEN THE REST ON ASK (owner, 2026-11-14), as the recipes fold
+    // THREE, THEN THE REST ON ASK, as the recipes fold
     // their older versions: ten found shapes on a big line were ten rows over
     // Auto-reorder, the wall this page exists to take down.
     if (cands.length) {
@@ -10047,7 +10042,7 @@ function openUsePreset(btn) {
 // on is the pick step: every spot is a picker, and nothing is written until
 // Save style.
 //
-// THE SHEET DRAWS THE SHAPE ON THE RELATION PICTURE (SYNTH-round2 row 17),
+// THE SHEET DRAWS THE SHAPE ON THE RELATION PICTURE,
 // where the pre-fill puts it, before the lines that say what changes.
 function usePreset(id) {
     const card = (S.composer.presets || []).find(x => String(x.id) === String(id));
@@ -10110,7 +10105,7 @@ function draftDirty() { return !!S.shapeDraft && !!S.model && draftKey() !== S.s
 // draftHold puts the question before anything that leaves a changed recipe
 // draft (F4), and answers true when it asked. On Discard the act runs again,
 // the draft counted clean, so it leaves; Keep editing leaves it as it was.
-// The question is the layer's own for typed work (style guide §10).
+// The question is the layer's own for typed work (docs/ui-style-guide).
 function draftHold(again) {
     if (!draftDirty()) return false;
     void layerConfirm('Discard the changes?', { ok: 'Discard', cancel: 'Keep editing' }).then(yes => {
@@ -10161,7 +10156,7 @@ async function leaveShapeDraft(to) {
 function presetByID(id) { return (presetsView() ? presetsView().presets : []).find(p => p.id === id) || null; }
 function candidateByKey(k) { return (presetsView() ? presetsView().candidates : []).find(c => c.shape_key === k) || null; }
 
-// TWO ITEMS. `Apply to parts…` left this menu for the row itself (§3 C5): it is
+// TWO ITEMS. `Apply to parts…` is the row's own button, not this menu's: it is
 // the only thing on the row anybody comes to do. What is left is housekeeping,
 // which is what a ⋯ is for.
 //
@@ -10283,7 +10278,7 @@ async function refreshPresets() {
 
 // ── the apply modal (640) ────────────────────────────────────────────────────
 //
-// NEVER A SAVE WITHOUT ITS PREVIEW ON SCREEN (SYNTH R-L1). Ticking a part
+// NEVER A SAVE WITHOUT ITS PREVIEW ON SCREEN. Ticking a part
 // previews it and shows the diff; `Save to N parts` then saves the previews
 // that are on screen, on their own fingerprints, one row at a time. There is
 // no bulk endpoint and no path here that reaches flow/save without having
@@ -10354,7 +10349,7 @@ function orderLine(r) {
         ' after the change</div>';
 }
 
-// THE ONE QUESTION A PRESET CANNOT ANSWER (owner ruling F1, 2026-09-12).
+// THE ONE QUESTION A PRESET CANNOT ANSWER.
 //
 // A preset is a shape and carries no part, so a shape that brings in a position
 // the part was not running has nobody to put on it. The modal used to preview
@@ -10515,7 +10510,7 @@ function drawPresetApply() {
 // style's own flow and the preset's shape; the order count and any refusal are
 // the server's, from the same flow/preview the Flows tab uses.
 //
-// THE ROW KEEPS ITS MODEL (owner ruling F1): a pick writes to this model and
+// THE ROW KEEPS ITS MODEL: a pick writes to this model and
 // the row previews again, so the state the modal edits is a composer model
 // like any other, and `applyPreset` then `setPart` comes out the same as a
 // hand-placed cell.
@@ -10596,7 +10591,7 @@ async function previewApplyRow(styleID) {
     // `2 orders after the change` over `Save to 1 part`, and the engineer
     // learned the rest from a 422 AFTER pressing it.
     //
-    // A ROW WITH FINDINGS IS NOT SAVED (owner ruling F1, 2026-09-12).
+    // A ROW WITH FINDINGS IS NOT SAVED.
     // R8's "an apply that leaves parts unplaced saves" stands — it is the
     // PART with no position that saves, and the row says so. What may not
     // happen is the modal offering a save the server refuses, so a row
