@@ -536,3 +536,40 @@ Springfield the loader window that had just refused a part matched its own
 refusal and its operator was asked to wait or change over. A tile skips a
 refusal whose loader node is its own (StationService.buildNodeTile).
 Owes a test: a window that refused a part, with a live order for it, carries no SupplyRefusedForMe.
+
+### repolint-js-undeclared-defaults-saved
+The node pop-up read openNodeModal's opts inside loadNodeDetail, which was never
+passed them: the ReferenceError stopped the pop-up before any stored setting
+reached the form, so every Save on a group wrote the defaults back, at both
+plants, for a month, with nothing on screen. The js-undeclared rule forbids a
+page script reading a name nothing declares.
+PIN: TestRules (its js-undeclared cases)
+
+### repolint-js-imports-dead-import
+Deleting the station's showToast with one unused import of it left in
+operator-modal.js would have blanked every station with every gate green: one
+import of a name its module does not export fails the whole module graph at
+link time. The js-imports rule forbids an import its module does not export.
+PIN: TestRules (its js-imports cases)
+
+### repolint-text-files-nul-in-gate
+gate.sh once carried literal CR and NUL bytes inside a `tr -d` argument, in on
+an editor round-trip. Git indexed it -text and ripgrep skipped the whole file,
+so every search over scripts/ missed gate.sh until someone saw grep fail on a
+string visibly in it. The text-files rule forbids a text-attributed file
+indexed -text.
+PIN: TestRules (its text-files cases)
+
+### repolint-conflict-marker-in-changelog
+A stray diff3 marker line rode 71 commits of one rebase in CHANGELOG.md before
+anyone saw it: Go fails to build on one, Markdown carries it silently. The
+conflict-markers rule forbids a marker line in any tracked text file.
+PIN: TestRules (its conflict-markers cases)
+
+### repolint-part-numbers-in-fixtures
+The anonymiser once invented part codes in the real ones' shape, and hundreds
+sat in committed fixtures, test literals and shots reading like a customer's
+drawing numbers; a second family, not invented at all, had come off a plant.
+A later scrub found codes disguised by a dropped dot or a prefix. The
+synthetic-part-numbers rule forbids every shape it lists.
+PIN: TestRules (its synthetic-part-numbers cases)
