@@ -16,6 +16,8 @@ binary is built from has changed since the last tag, the section opens with
 
 ## Unreleased
 
+## v0.21.1 — 2026-12-01
+
 Deploy: no migration. Core only; the Edge is unchanged and needs no install.
 
 - Core's boards name an order's process by its line position alone: an order at a position no process names shows no process, where it showed whoever owns the drop-off (a press's changeover evacuating to an unloader window another press's leftover setup still names read as that other press)
