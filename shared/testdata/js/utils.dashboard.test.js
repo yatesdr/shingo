@@ -1,7 +1,7 @@
 // Unit tests for the dashboard primitives — reconcileList and createStore
-// (/static/shared/list.js), and the onSSE event bus (/static/shared/bus.js)
-// (mission-telemetry plan §6). Run by TestJSUnits (jsunits_test.go). Exit 0 on pass, 1 on
-// any assertion failure.
+// (/static/shared/list.js), and the onSSE event bus (/static/shared/bus.js).
+// Run by TestJSUnits (jsunits_test.go). Exit 0 on pass, 1 on any assertion
+// failure.
 //
 // Self-contained: brings its own linked-list DOM stub (so insertBefore /
 // firstChild / nextSibling ordering is exercised the way reconcileList uses
@@ -226,7 +226,7 @@ function loadUtils() {
     lastES.fire('robot-update', { n: 2 });
     assert(a.length === 1 && b.length === 2, 'onSSE: unsubscribe removes only that handler');
 
-    // synthetic connected fan-out for snapshot re-fetch on reconnect (§13)
+    // synthetic connected fan-out, for a snapshot refetch on reconnect
     let connects = 0;
     ctx.onSSE('connected', () => { connects++; });
     await flush();
@@ -274,6 +274,7 @@ function loadUtils() {
     ctx.closeSSEBus();
 }).then(async () => {
     // setSSEWatchdog(0) disarms the timer already running on the live stream.
+    //
     // Scar: left running, that timer dropped the stream once more after the
     // page had turned the watchdog off.
     const ctx = loadUtils();

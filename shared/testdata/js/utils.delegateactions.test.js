@@ -188,6 +188,7 @@ function makeTimeNode(utc, text) {
 })();
 
 // Sibling modules on one root each register their own verbs: the maps merge.
+//
 // Scar: the sentinel once dropped every map after the first, which left half
 // the buttons on the Nodes page, where three modules register, unwired.
 (function testSecondMapOnOneRootFires() {
@@ -272,7 +273,7 @@ function makeTimeNode(utc, text) {
         'repeated install calls register only one listener');
 })();
 
-// A tab bar for the shared switchTab (§22): nodes with a class list, so
+// A tab bar for the shared switchTab (docs/ui-style-guide/22-tabs.md): nodes with a class list, so
 // closest('.tabs') and querySelectorAll('.tab') resolve the way the page's do.
 function makeTabNode(cls, opts) {
     const n = makeNode(opts);

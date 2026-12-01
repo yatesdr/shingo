@@ -1,23 +1,15 @@
 // scene-net.test.js — the scene network and the route model (shared/scene-net.js)
-// on the synthetic route scene (route-scene.json, beside this file).
+// on the synthetic route scene (route-scene.json, beside this file), run by
+// TestSceneNetRoutesAsTheDesktopDoes. The route model's vectors are the Edge
+// desktop process map's router's (a directed, arc-weighed travelGraph /
+// graphNodeFor / route; that map's drawing is gone): its adjacency, its arc
+// weight, its seven routes and its three graphNodeFor ends, each with the
+// same answer but the one named below. The lanes are Core's aisles: each
+// physical lane once, in the robot map's vertex order, from its earlier
+// vertex, as Core's scene golden (dashboard-map.scene.golden.txt) holds them.
 //
-// THE ROUTE MODEL's VECTORS ARE THE DESKTOP's (lead decision D9). The Edge's
-// desktop process map routed with a directed, arc-weighed travelGraph /
-// graphNodeFor / route, and its answers on this scene were pinned by
-// TestProcessesDesktopRouteJS. That map's drawing was removed (2026-11-14, the
-// shared-map brief's tier A1) and its pin with it; every one of its vectors is
-// here with the same answer (its adjacency vertex by vertex, its arc weight,
-// its seven routes and its three graphNodeFor ends), so the model agrees with
-// the desktop, except the one case named below: the desktop snapped a
-// destination over the vertices with a row LEAVING them, so a dead end, which
-// rows only arrive at, snapped away from itself.
-//
-// THE LANES ARE CORE's AISLES. Core's robot map drew every physical lane once,
-// in buildGraph's vertex order, each from its earlier vertex, and its
-// scene golden (dashboard-map.scene.golden.txt) holds that drawing. The lane
-// list pinned here is that order and orientation.
-//
-// Run under plain Node via the Go wrapper scene_geom_test.go. Exit 0 on pass.
+// Scar: the desktop snapped a destination over the vertices with a row LEAVING
+// them, so a dead end, which rows only arrive at, snapped away from itself.
 
 'use strict';
 
@@ -35,7 +27,7 @@ function check(name, cond, detail) {
 const load = realm();
 const { sceneNet, sceneRoute, nearestVertex } = load('scene-net.js');
 
-// The route scene as the D11 shape (ComposerMap): points by name, one edge per
+// The route scene as ComposerMap's shape: points by name, one edge per
 // stored row with its handles in its own direction.
 const SCENE = JSON.parse(fs.readFileSync(path.join(__dirname, 'route-scene.json'), 'utf8'));
 function d11(scene, more) {

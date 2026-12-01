@@ -150,15 +150,12 @@ function mk(tag, cls, data, children) {
     return n;
 }
 
-// THE PAGE'S TIMERS ARE THE HARNESS'S. Each context gets these in place of the
-// real setTimeout and clearTimeout, so the harness knows what the page left
-// pending. A success, info or warning toast lives 10 s (notice.js,
-// LIFETIME_MS), and the drop timers of the four this file raises kept node up
-// for ten seconds after the last assertion (measured 2026-11-23: the PASS line
-// at 37 ms, the exit at 10,022 ms), doing nothing a test reads. runPageTimers
-// runs whatever is still pending, soonest first, the moment the assertions are
-// done: the same callbacks node would have run, without the wait, and before
-// the verdict, so one that throws still fails the run.
+// The page's timers are the harness's: each context gets these in place of
+// setTimeout and clearTimeout. A toast lives 10 s (notice.js LIFETIME_MS), and
+// the drop timers of the four toasts this file raises kept node up ten seconds
+// past the last assertion (the PASS line at 37 ms, the exit at 10,022 ms).
+// runPageTimers runs what is still pending, soonest first, once the
+// assertions are done and before the verdict, so one that throws still fails.
 const pageTimers = new Map(); // handle -> { fn, args, due, seq }
 let pageTimerSeq = 0;
 function pageSetTimeout(fn, ms, ...args) {
@@ -551,13 +548,10 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
     }
 
     // ─── the default save door: http.js's send, the notice off ────────────
-    // Core's settings page (shingo-core/www/static/pages/config.js) and the
-    // Edge's (shingo-edge/www/static/js/pages/config.js) both save through
-    // settingsPage's default door, PUT /api/config. Each server's answers, as
-    // it writes them: Core configRefusal (handlers_config.go) and requireAuth's
-    // 401 (auth.go); the Edge's writeConfigRefusal (handlers_config_save.go)
-    // and its admin routes' 303 to /login, which fetch follows to the login
-    // page (router.go). A lapsed session is not a save (ruling 3).
+    // Both servers' config pages save through settingsPage's default door, PUT
+    // /api/config. Each answer is as its server writes it: Core configRefusal
+    // and requireAuth's 401; the Edge's writeConfigRefusal and its admin
+    // routes' 303 to /login, which fetch follows. A lapsed session is no save.
     {
         const reply = (status, text, extra) => Object.assign({
             ok: status >= 200 && status < 300, status, redirected: false, url: '',

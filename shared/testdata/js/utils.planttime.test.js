@@ -54,9 +54,9 @@ function loadUtils(windowObj) {
 
 // ── formatTime / formatClock honor window.PLANT_TZ ─────────────────────────
 //
-// 2026-09-05T14:23:01Z is 09:23 CDT in America/Chicago. Node's Intl carries
-// full tzdata on every platform this test runs on (CI docker image and dev
-// boxes), so the zone conversion is exercised for real.
+// The fixture's 14:23:01 UTC is 09:23 CDT in America/Chicago. Node's Intl
+// carries full tzdata on every platform this test runs on (CI docker image
+// and dev boxes), so the zone conversion is exercised for real.
 
 function tzTests() {
     const ctx = loadUtils({ PLANT_TZ: 'America/Chicago' });
