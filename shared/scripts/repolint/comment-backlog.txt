@@ -37,17 +37,3 @@ shingo-core/www/loader_carrier_shots_test.go comment-dates 2
 shingo-core/www/loader_carrier_shots_test.go comment-length 3
 shingo-core/www/loader_carrier_shots_test.go comment-outside-refs 2
 shingo-core/www/nodes_page_data_test.go comment-outside-refs 1
-shingo-edge/engine/claim_leg_writers_test.go comment-outside-refs 1
-shingo-edge/engine/consume_plan_test.go comment-dates 1
-shingo-edge/engine/consume_plan_test.go comment-outside-refs 1
-shingo-edge/engine/core_node_groups_test.go comment-outside-refs 1
-shingo-edge/engine/core_word_test.go comment-dates 2
-shingo-edge/engine/flow_mint_test.go comment-outside-refs 1
-shingo-edge/engine/keep_staged_decide_test.go comment-outside-refs 1
-shingo-edge/engine/loader_window_change_test.go comment-outside-refs 6
-shingo-edge/engine/operator_bin_ops_test.go comment-outside-refs 1
-shingo-edge/engine/park_vectors_test.go pin-claims 1
-shingo-edge/engine/release_act.go comment-dates 1
-shingo-edge/engine/release_act.go comment-outside-refs 6
-shingo-edge/engine/release_s5_test.go comment-outside-refs 1
-shingo-edge/engine/robot_watch_test.go comment-dates 1
