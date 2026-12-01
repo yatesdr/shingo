@@ -184,6 +184,32 @@ The hubs re-export none of these; a page imports each from its file.
   `build-changed` and `hookHtmxErrors`, so a failed htmx request is on the
   notice.
 
+### The scene modules
+
+A scene map is drawn from the plant's stored rows by shared modules, so Core's
+robot map and localization board and the Edge station's robot panel draw one
+floor one way: an operator and an engineer looking at one aisle from two
+surfaces see the same aisle. The Edge station's cell picture
+(`operator-flow.js`) draws a schematic from point coordinates and imports none
+of them.
+
+- `scene-geom.js`: the world→screen projection, the cubic arithmetic that makes
+  a drawn aisle the driven one, the orientation rule, the lane key and a lane's
+  shape; numbers in and out, no DOM, no module state. It is held to the vectors
+  recorded in `shared/scene-geom.vectors.json`
+  (`TestSceneGeomAgreesWithTheRecordedVectors`): a change that moves one is a
+  behaviour change on every surface.
+- `scene-net.js`: a scene's network, read once per scene, and the route model
+  that draws Core's intent lines and walks the Edge desktop's key route
+  (`TestSceneNetRoutesAsTheDesktopDoes`).
+- `scene-path.js`: a driving robot's route, RDS's path drawn along the stored
+  rows (`TestScenePathDrawsRDSPath`).
+- `scene-view.js`, the retained `<svg>`; `comet-layer.js`, the route comets over
+  it; `robot-motion.js`, the two thresholds the comets read. One sheet,
+  `scene-view.css`, styles what both surfaces draw
+  (`TestSceneLook_OneSheetForBothSurfaces`), and both read the thresholds from
+  one file (`TestRobotMotion_OneDefinitionForBothSurfaces`).
+
 ### The HTTP door
 
 `shared/http.js` is the one HTTP door, and it never throws. `send(method, url,
