@@ -455,13 +455,15 @@ EOF
     { [ -n "$INNER" ] && alive "$INNER"; } || { fail "case 13: no live mirror gate (inner.pid '${INNER:-}')"; return 1; }
   }
   # end_orphan DIR — releases the waiting test and waits for what ran it: the
-  # mirror's gate (INNER), and the module job that writes its rc (after a TERM
-  # it outlives the gate that started it).
+  # mirror's gate (INNER), the module job that writes its rc (after a TERM it
+  # outlives the gate that started it), and the mirror's gate record, so the
+  # case after the last subcase does not start into a mirror still held.
   end_orphan() {
     rm -f "$M/.gate/test-protocol.rc"
     touch "$1/release"
     [ -z "${INNER:-}" ] || wait_until 30 eval '! alive "$INNER"' || fail "case 13: the mirror's gate did not end after its test was released"
     wait_until 30 test -e "$M/.gate/test-protocol.rc" || fail "case 13: the released test's module job never wrote its rc"
+    wait_until 60 eval '! mirror_busy' || fail "case 13: a gate still holds the mirror $M after its test was released"
   }
   dsig=""; env --default-signal=INT true 2>/dev/null && dsig=--default-signal=INT
   # 13a. SIGKILL. The second gate's timeout is past the stale window (4 s)
