@@ -70,3 +70,4 @@ shingo-edge/service
 shared/claimrules
 shared/saverules
 shared/planttime
+shared/windoworder
