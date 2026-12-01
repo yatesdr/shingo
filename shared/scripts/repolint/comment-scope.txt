@@ -90,3 +90,4 @@ shared/scripts/deadident
 shared/scripts/testcite
 shared/scripts/testcost
 shared/scripts/release
+shared/scripts/docgen
