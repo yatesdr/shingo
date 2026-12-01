@@ -66,6 +66,8 @@ func openSeededPlant(t *testing.T, plant *plantspec.Plant) (*store.DB, *config.D
 // the seeding or holds a slot through it. With a -run that leaves this test
 // out, the first test to ask builds it instead.
 //
+// cost: it seeds the master plant on Postgres into the template every leaf here clones; no cheaper tier seeds.
+//
 // serial: it builds the template the parallel tests clone, and must end before any of them goes on
 func TestMasterTemplate_IsBuiltBeforeTheLeaves(t *testing.T) {
 	buildMasterTemplate(t)
