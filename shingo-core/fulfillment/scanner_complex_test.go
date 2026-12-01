@@ -31,6 +31,9 @@ func (s *stubDispatcher) DispatchPreparedComplex(o *orders.Order) error {
 	return s.preparedErr
 }
 func (s *stubDispatcher) WaitLines() *dispatch.WaitLines { return &s.waitLines }
+func (s *stubDispatcher) BackToGroupOnSlotBlock(*orders.Order, dispatch.CapacityBlock) string {
+	return ""
+}
 func (s *stubDispatcher) ReserveStorageDropoff(o *orders.Order) dispatch.StorageDropoff {
 	return dispatch.StorageDropoff{Node: &nodes.Node{Name: o.DeliveryNode}}
 }

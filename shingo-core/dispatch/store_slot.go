@@ -384,6 +384,61 @@ func (d *Dispatcher) aimBackAtGroup(order *orders.Order, slot *nodes.Node, group
 	return true
 }
 
+// BackToGroupOnSlotBlock is the scanner's answer to a plain order its gate
+// parks on the slot it names (dropoff-occupied or dropoff-inflight): when
+// Core's picker chose that slot from a group (destination_resolved_at; a
+// person's drop carries none, a redirect clears it), the order goes back to
+// the group and chooses again, its stamp with it. A leg, a coordinated order,
+// another cause or a node with no parent (a line) stays, the last before any
+// read (block.Node). Returns the group, "" when it did not re-aim.
+// PIN: TestBackToGroupOnSlotBlock_TheSlotCoreChoseGoesBackToItsGroup
+// PIN: TestOverflow_OnlyAParkedPushPaysPerPass (engine; a line pays nothing)
+func (d *Dispatcher) BackToGroupOnSlotBlock(order *orders.Order, block CapacityBlock) string {
+	if order == nil || order.ParentOrderID != nil || order.Coordinated ||
+		(block.Cause != CauseDropoffOccupied && block.Cause != CauseDropoffInflight) ||
+		block.Node == nil || block.Node.ParentID == nil {
+		return ""
+	}
+	if _, chosen, err := d.db.OrderDestinationResolvedAt(order.ID); err != nil || !chosen {
+		return ""
+	}
+	cause := block.Cause
+	at := dropAt(d.db, order.DeliveryNode, block.Node)
+	group := groupOfSlot(d.db, at)
+	if group == "" {
+		return ""
+	}
+	slot := order.DeliveryNode
+	if !d.aimBackAtGroup(order, at.node, group) {
+		return ""
+	}
+	if err := d.db.ClearDestinationResolved(order.ID); err != nil {
+		log.Printf("dispatch: order %d aimed back at %s keeps its old selector stamp: %v", order.ID, group, err)
+	}
+	log.Printf("dispatch: order %d waited on %s (%s), a slot Core chose from %s: aimed back at %s to choose again",
+		order.ID, slot, cause, group, group)
+	return group
+}
+
+// groupOfSlot is the group a storage slot stands in, through its lane or as
+// the group's own child; "" for a node in no group.
+func groupOfSlot(db nodeReads, at settleRead) string {
+	if at.node == nil || !at.storage {
+		return ""
+	}
+	if at.lane != nil {
+		return at.lane.ParentName
+	}
+	if at.node.ParentID == nil {
+		return ""
+	}
+	parent, err := db.GetNode(*at.node.ParentID)
+	if err != nil || parent == nil || parent.NodeTypeCode != protocol.NodeClassNGRP {
+		return ""
+	}
+	return parent.Name
+}
+
 // groupOfPlainDrop is the group a plain order's slot was chosen from, when its
 // drop is a group drop (plainGroupDrop), with the slot; or nil and "". at is the
 // destination as the settle read it.

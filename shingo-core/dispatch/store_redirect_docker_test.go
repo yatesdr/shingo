@@ -5,6 +5,7 @@ package dispatch
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -249,6 +250,86 @@ func TestStoreRedirect_LeavesAnOperatorsChoiceAlone(t *testing.T) {
 		t.Fatalf("delivery node = %s — a human named %s, and moving their bin somewhere else "+
 			"without telling them is Core overruling the person at the door",
 			after.DeliveryNode, slotsA[1].Name)
+	}
+}
+
+// TestBackToGroupOnSlotBlock_TheSlotCoreChoseGoesBackToItsGroup: a queued
+// move parked on a slot Core's picker chose (destination_resolved_at), now
+// holding another order's bin, goes back to the slot's group with its stamp
+// cleared; a person's drop (no stamp), another cause, a leg and a node with no
+// parent stay where they are; a redirect clears the stamp, so a person's new
+// drop is never re-aimed.
+func TestBackToGroupOnSlotBlock_TheSlotCoreChoseGoesBackToItsGroup(t *testing.T) {
+	t.Parallel()
+	db := testDBShared(t)
+	grp, _, _, slotsA, slotsB, bp := twoLaneGroup(t, db, "BTG")
+	d := window4Dispatcher(t, db)
+	createTestBinAtNode(t, db, bp.Code, slotsA[0].ID, "BTG-EMPTY") // the bin another order set down
+	parked := func(uuid string, stamped bool) *orders.Order {
+		o := testdb.CreateOrder(t, db, func(o *orders.Order) {
+			o.EdgeUUID, o.OrderType, o.PayloadCode = uuid, protocol.OrderTypeMove, bp.Code
+			o.SourceNode, o.DeliveryNode, o.Status = slotsB[1].Name, slotsA[0].Name, protocol.StatusQueued
+		})
+		if stamped {
+			testutil.MustNoErr(t, db.StampDestinationResolved(o.ID, time.Now()), "stamp the picker's choice")
+		}
+		return o
+	}
+	stampOf := func(id int64) bool {
+		_, ok, err := db.OrderDestinationResolvedAt(id)
+		testutil.MustNoErr(t, err, "read the stamp")
+		return ok
+	}
+	names := func(id int64) string {
+		o, err := db.GetOrder(id)
+		testutil.MustNoErr(t, err, "reload order")
+		return o.DeliveryNode
+	}
+
+	blockAt := func(cause QueueCause, node *nodes.Node) CapacityBlock {
+		return CapacityBlock{Cause: cause, Node: node}
+	}
+	chosen := parked("btg-chosen", true)
+	if got := d.BackToGroupOnSlotBlock(chosen, blockAt(CauseDropoffOccupied, slotsA[0])); got != grp.Name {
+		t.Fatalf("a slot Core chose, filled: re-aimed at %q, want the group %q", got, grp.Name)
+	}
+	if n := names(chosen.ID); n != grp.Name || chosen.DeliveryNode != grp.Name {
+		t.Errorf("row names %q and the order in hand %q, want the group %q", n, chosen.DeliveryNode, grp.Name)
+	}
+	if stampOf(chosen.ID) {
+		t.Error("the picker's stamp survived the re-aim: the next choice is the dispatch's")
+	}
+
+	person := parked("btg-person", false)
+	other := parked("btg-other", true)
+	leg := parked("btg-leg", true)
+	leg.ParentOrderID = &chosen.ID
+	unparented := parked("btg-line", true)
+	line := *slotsA[0]
+	line.ParentID = nil // as the gate reads a line
+	for _, c := range []struct {
+		name  string
+		o     *orders.Order
+		block CapacityBlock
+	}{
+		{"a person's drop (no stamp)", person, blockAt(CauseDropoffOccupied, slotsA[0])},
+		{"another cause", other, blockAt(CauseNGRPFull, slotsA[0])},
+		{"a dig's leg", leg, blockAt(CauseDropoffOccupied, slotsA[0])},
+		{"a node with no parent", unparented, blockAt(CauseDropoffOccupied, &line)},
+	} {
+		if got := d.BackToGroupOnSlotBlock(c.o, c.block); got != "" {
+			t.Errorf("%s: re-aimed at %q, want it left on %s", c.name, got, slotsA[0].Name)
+		}
+		if n := names(c.o.ID); n != slotsA[0].Name {
+			t.Errorf("%s: row names %q, want %s", c.name, n, slotsA[0].Name)
+		}
+	}
+
+	redirected := parked("btg-redirect", true)
+	_, _, err := d.lifecycle.PrepareRedirect(redirected, slotsB[0].Name)
+	testutil.MustNoErr(t, err, "redirect to a slot a person names")
+	if stampOf(redirected.ID) {
+		t.Error("a redirect kept the picker's stamp: the scanner would send a person's drop back to its group")
 	}
 }
 

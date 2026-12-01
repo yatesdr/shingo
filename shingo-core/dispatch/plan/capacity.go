@@ -66,6 +66,10 @@ type CapacityVerdict struct {
 	// Stated is the cart as the gate settled it, for a group's verdict: the park's
 	// overflow arm reuses it rather than reading the cart again.
 	Stated binresolver.BinTypeStatement
+	// Node is the destination as the gate read it, on a physical node's block
+	// (dropoff-occupied, dropoff-inflight): the scanner's back-to-group asks its
+	// parent before reading anything (dispatch.Dispatcher.BackToGroupOnSlotBlock).
+	Node *nodes.Node
 }
 
 // DropoffCapacity returns (false, zero) when the named delivery node can accept
@@ -152,7 +156,7 @@ func DropoffCapacityAt(db CapacityDB, node *nodes.Node, deliveryNode string, exc
 		// operator responses, and queue_cause reaches no surface.
 		p := params
 		p.BlockingBins = count
-		return true, CapacityVerdict{Cause: CauseDropoffOccupied, Params: p}
+		return true, CapacityVerdict{Cause: CauseDropoffOccupied, Params: p, Node: node}
 	}
 	inFlight, err := db.CountInFlightOrdersByDeliveryNodeExcluding(deliveryNode, excludeOrderID)
 	if err != nil {
@@ -162,7 +166,7 @@ func DropoffCapacityAt(db CapacityDB, node *nodes.Node, deliveryNode string, exc
 	if inFlight > 0 {
 		p := params
 		p.InboundOrders = inFlight
-		return true, CapacityVerdict{Cause: CauseDropoffInflight, Params: p}
+		return true, CapacityVerdict{Cause: CauseDropoffInflight, Params: p, Node: node}
 	}
 	return false, CapacityVerdict{}
 }

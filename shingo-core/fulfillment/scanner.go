@@ -608,6 +608,15 @@ func (s *Scanner) fulfill(order *orders.Order, pick *dispatch.SourceResult) bool
 		} else {
 			blocked, cap = dispatch.CheckDropoffCapacity(s.db, order.DeliveryNode, order.ID)
 		}
+		// A slot Core chose that another order filled or claimed goes back to its
+		// group, which is gated now: a group with room lets it on, a full one parks
+		// it under the group's cause, waiting for any child.
+		// PIN: TestScanner_AParkedStoreWhoseChosenSlotFilledChoosesAgain
+		if blocked && s.dispatcher != nil {
+			if group := s.dispatcher.BackToGroupOnSlotBlock(order, cap); group != "" {
+				blocked, cap = dispatch.CheckDropoffCapacity(s.db, group, order.ID)
+			}
+		}
 		if blocked && !s.overflowsWhileParked(order, cap) {
 			s.setQueueReason(order, protocol.QueueWaitingForSlot, cap.Cause, cap.Params)
 			return false

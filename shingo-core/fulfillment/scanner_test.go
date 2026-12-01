@@ -108,6 +108,20 @@ type recordingDispatcher struct {
 
 	// skipCalls records each order the scanner ended as skipped.
 	skipCalls []int64
+
+	// backToGroup names the group BackToGroupOnSlotBlock re-aims an order at, by
+	// id; an order not named stays parked. backCalls records each ask's cause.
+	backToGroup map[int64]string
+	backCalls   []dispatch.QueueCause
+}
+
+func (d *recordingDispatcher) BackToGroupOnSlotBlock(o *orders.Order, block dispatch.CapacityBlock) string {
+	d.backCalls = append(d.backCalls, block.Cause)
+	group := d.backToGroup[o.ID]
+	if group != "" {
+		o.DeliveryNode = group
+	}
+	return group
 }
 
 // demoteCall records one fleet refusal reaching the door: whose, and under what
@@ -617,6 +631,63 @@ func TestScannerRetriesAnAcquiringOrder(t *testing.T) {
 			t.Errorf("DispatchDirect calls = %+v, want one for order 43", dispatcher.directCalls)
 		}
 	})
+}
+
+// TestScanner_AParkedStoreWhoseChosenSlotFilledChoosesAgain: a plain move its
+// gate parks on the slot it names, now holding a bin, is asked of the dispatcher
+// (BackToGroupOnSlotBlock); re-aimed, the scanner gates the group it names, which
+// has room, and the order leaves the slot's wait. Declined, it stays parked on
+// the slot, as before.
+func TestScanner_AParkedStoreWhoseChosenSlotFilledChoosesAgain(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		reaim     bool
+		wantNode  string
+		wantCause dispatch.QueueCause
+	}{
+		{"the slot Core chose goes back to its group", true, "GRP", ""},
+		{"a slot nobody may re-choose keeps the order parked", false, "SLOT_A", dispatch.CauseDropoffOccupied},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeStore()
+			grpID := int64(500)
+			f.nodesByDot["GRP"] = &nodes.Node{ID: grpID, Name: "GRP", IsSynthetic: true, NodeTypeCode: protocol.NodeClassNGRP, Enabled: true}
+			slotA := &nodes.Node{ID: 501, Name: "SLOT_A", ParentID: &grpID, Enabled: true}
+			slotB := &nodes.Node{ID: 502, Name: "SLOT_B", ParentID: &grpID, Enabled: true}
+			f.nodesByDot["SLOT_A"], f.nodesByDot["SLOT_B"] = slotA, slotB
+			f.childrenByParent = map[int64][]*nodes.Node{grpID: {slotA, slotB}}
+			f.binsAtNode[slotA.ID] = 1 // another order's empty landed on the slot this one names
+			order := &orders.Order{ID: 77, Status: protocol.StatusQueued, OrderType: protocol.OrderTypeMove,
+				PayloadCode: "PN-123", SourceNode: "LOADER_A", DeliveryNode: "SLOT_A",
+				SourceIntent: dispatch.SourceIntentLocal, QueueCode: string(protocol.QueueWaitingForSlot),
+				QueueCause: string(dispatch.CauseDropoffOccupied)}
+			f.queued = append(f.queued, order)
+			f.ordersByID[order.ID] = order
+			d := &recordingDispatcher{}
+			if tc.reaim {
+				d.backToGroup = map[int64]string{order.ID: "GRP"}
+			}
+			s := newScannerWith(t, f, waitFinder(protocol.QueueWaitingForMaterial, dispatch.QueueParams{Payload: "PN-123"}), d,
+				func(id int64, code, detail string) { t.Errorf("unexpected fail: order=%d %s %s", id, code, detail) })
+
+			s.RunOnce()
+
+			if len(d.backCalls) != 1 || d.backCalls[0] != dispatch.CauseDropoffOccupied {
+				t.Fatalf("the dispatcher was asked %v, want once with %s", d.backCalls, dispatch.CauseDropoffOccupied)
+			}
+			got := f.ordersByID[order.ID]
+			if got.DeliveryNode != tc.wantNode {
+				t.Errorf("order names %q, want %q", got.DeliveryNode, tc.wantNode)
+			}
+			if tc.wantCause != "" && got.QueueCause != string(tc.wantCause) {
+				t.Errorf("order waits %q, want %q", got.QueueCause, tc.wantCause)
+			}
+			if tc.wantCause == "" && got.QueueCause == string(dispatch.CauseDropoffOccupied) {
+				t.Errorf("order still waits %s on %s after going back to its group", got.QueueCause, got.DeliveryNode)
+			}
+		})
+	}
 }
 
 // TestScannerCapacityGatePassesOrderID: the scanner's capacity gate excludes

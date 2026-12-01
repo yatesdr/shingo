@@ -43,6 +43,12 @@ type Dispatcher interface {
 	// keeping its bin (dispatch.StorageDropoff).
 	ReserveStorageDropoff(order *orders.Order) dispatch.StorageDropoff
 
+	// BackToGroupOnSlotBlock sends a plain order the gate parks on a filled or
+	// claimed slot (the gate's block) back to the group Core chose that slot
+	// from, rewriting order.DeliveryNode, and returns the group; "" leaves the
+	// order parked.
+	BackToGroupOnSlotBlock(order *orders.Order, block dispatch.CapacityBlock) string
+
 	// ChooseWindowPush asks the one chooser of a push shaped like an unloader's
 	// (plan.Planner.ChoosePush), and returns the cart it read so the gate reads it no
 	// more. ReserveChosenPush settles the slot it chose, as ReserveStorageDropoff

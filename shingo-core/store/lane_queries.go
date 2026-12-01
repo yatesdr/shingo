@@ -672,6 +672,18 @@ func (db *DB) StampDestinationBound(orderID int64, at time.Time) error {
 	return nil
 }
 
+// ClearDestinationResolved forgets the selector's stamp: the destination the
+// order names is no longer the selector's choice (a person's redirect, or the
+// scanner sending a parked order back to its group to choose again at
+// dispatch). The burial shadow then asks the fleet-commit time, as it does for
+// any destination not chosen at intake (BinService.selectorLookedAt).
+func (db *DB) ClearDestinationResolved(orderID int64) error {
+	if _, err := db.Exec(`UPDATE orders SET destination_resolved_at = NULL WHERE id = $1`, orderID); err != nil {
+		return fmt.Errorf("order %d clear destination-resolved: %w", orderID, err)
+	}
+	return nil
+}
+
 // OrderDestinationResolvedAt reports when intake's selector chose this order's
 // destination, and whether it did at all.
 //

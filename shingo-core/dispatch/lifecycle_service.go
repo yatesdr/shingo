@@ -694,6 +694,11 @@ func (s *LifecycleService) PrepareRedirect(order *orders.Order, newDeliveryNode 
 		log.Printf("dispatch: update order %d delivery_node: %v", order.ID, err)
 	}
 	order.DeliveryNode = newDeliveryNode
+	// A person named this drop: the selector's stamp goes, so the scanner never
+	// sends it back to a group (Dispatcher.BackToGroupOnSlotBlock).
+	if err := s.db.ClearDestinationResolved(order.ID); err != nil {
+		log.Printf("dispatch: order %d redirected to %s keeps its old selector stamp: %v", order.ID, newDeliveryNode, err)
+	}
 	if order.SourceNode == "" {
 		return nil, nil, errors.New("no source node for redirect")
 	}

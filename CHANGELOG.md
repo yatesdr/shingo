@@ -19,6 +19,7 @@ binary is built from has changed since the last tag, the section opens with
 Deploy: no migration. Core only; the Edge is unchanged and needs no install.
 
 - Core's boards name an order's process by its line position alone: an order at a position no process names shows no process, where it showed whoever owns the drop-off (a press's changeover evacuating to an unloader window another press's leftover setup still names read as that other press)
+- A store waiting on a storage slot Core picked for it, which another order filled or claimed first, now picks again from that slot's group and, when the group is full, waits for any slot in it; it used to wait on that one slot until it emptied. A drop a person named or redirected still waits on its own slot
 
 ## v0.21.0 — 2026-12-01
 

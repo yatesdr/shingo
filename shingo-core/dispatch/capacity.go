@@ -26,6 +26,8 @@ type CapacityBlock struct {
 	Params QueueParams
 	// Stated is the cart as a group's gate settled it (plan.CapacityVerdict.Stated).
 	Stated binresolver.BinTypeStatement
+	// Node is the destination a physical node's block read (plan.CapacityVerdict.Node).
+	Node *nodes.Node
 }
 
 // CheckDropoffCapacity returns (false, zero) when the named delivery node can
@@ -53,7 +55,7 @@ func capacityBlockOf(blocked bool, v plan.CapacityVerdict) (bool, CapacityBlock)
 	if !blocked {
 		return false, CapacityBlock{}
 	}
-	return true, CapacityBlock{Cause: queueCauseOf(v.Cause), Params: queueParamsOf(v.Params), Stated: v.Stated}
+	return true, CapacityBlock{Cause: queueCauseOf(v.Cause), Params: queueParamsOf(v.Params), Stated: v.Stated, Node: v.Node}
 }
 
 // CheckDropoffCapacityAt is CheckDropoffCapacityForType for a caller holding the
