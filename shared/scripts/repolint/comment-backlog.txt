@@ -26,14 +26,3 @@ shingo-core/engine/stage2_pull_docker_test.go comment-outside-refs 1
 shingo-core/engine/subscriber_census_test.go comment-dates 1
 shingo-core/engine/subscriber_census_test.go comment-length 16
 shingo-core/engine/subscriber_census_test.go comment-outside-refs 2
-shingo-core/www/handlers_release_points_test.go comment-dates 1
-shingo-core/www/handlers_telemetry_test.go comment-dates 3
-shingo-core/www/handlers_telemetry_test.go comment-outside-refs 2
-shingo-core/www/handlers_test_orders_helpers.go comment-dates 2
-shingo-core/www/handlers_test_orders_kafka.go comment-dates 1
-shingo-core/www/handlers_test_orders_swap_test.go comment-dates 1
-shingo-core/www/lane_f_pins_test.go comment-dates 1
-shingo-core/www/loader_carrier_shots_test.go comment-dates 2
-shingo-core/www/loader_carrier_shots_test.go comment-length 3
-shingo-core/www/loader_carrier_shots_test.go comment-outside-refs 2
-shingo-core/www/nodes_page_data_test.go comment-outside-refs 1
