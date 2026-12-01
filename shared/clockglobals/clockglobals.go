@@ -1,28 +1,12 @@
 // Package clockglobals audits page templates for the globals shared/clock.js
-// needs before it can render a time.
+// needs before it renders a time: a full page whose scripts reach a clock
+// function inlines window.PLANT_TZ and window.SHINGO_CLOCK. Without them
+// clock.js does not fail; it falls back to the viewer's zone and clock, and
+// every timestamp renders plausibly and wrongly. The audit lives in shared/
+// because clock.js ships from here to both trees: one rule, run by Core's and
+// the Edge's www tests.
 //
-// THE RULE BELONGS TO shared BECAUSE THE CONTRACT DOES. clock.js is shipped
-// from this module and read by both Core and Edge, and it is clock.js that
-// says "if you import formatClock or serverNow, your page must inline
-// window.PLANT_TZ and window.SHINGO_CLOCK". Auditing that in each tree
-// separately would mean two copies of one rule, and the next person to relax
-// one of them would not know the other existed — which is the same shape as
-// the bug the rule exists to catch.
-//
-// WHAT IT CATCHES IS AN OMISSION, NOT AN ERROR. Those globals used to be
-// inlined only in each tree's shared page chrome (Edge's header.html, Core's
-// layout.html), so every page using that chrome got them without anyone
-// deciding to. Five full pages do not use it — Edge's operator-display.html,
-// a touch kiosk with its own header, and Core's dashboard-display,
-// dashboard-map, dashboard-node-report and heartbeat. clock.js degrades rather
-// than throwing when the globals are missing: plantTZ() returns undefined and
-// formatting falls back to the VIEWER's timezone, serverNow() falls back to
-// Date.now(). So those pages rendered every timestamp on the viewer's clock
-// and computed every age against it, looking completely normal. At
-// Hopkinsville, whose plant clock is Central, that is a silent one-hour error
-// on the operator boards and the big display board.
-//
-// Nothing failed, which is why it survived. Hence a test.
+// PIN: TestEveryClockPageCarriesGlobals
 package clockglobals
 
 import (
@@ -45,11 +29,8 @@ var ClockFuncs = []string{
 var (
 	// anyFromRe follows the module graph: every `from '...'`, named or not.
 	anyFromRe = regexp.MustCompile(`from\s+['"]([^'"]+)['"]`)
-	// namedImportRe reads what a module actually TAKES, which is the part that
-	// decides whether the clock is in play. Matching only the `from '...'`
-	// tail cannot see the names, so a detector built on it matches nothing and
-	// every page passes — the failure the subject-count assertion in each
-	// tree's test exists to catch, and did.
+	// namedImportRe reads the names a module takes, which decide whether the
+	// clock is in play (takesClockFunc).
 	namedImportRe = regexp.MustCompile(`import\s*\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]`)
 	// srcRe reads a classic tag's URL, written plain or as the template's
 	// {{assetURL "…"}}; inlineEntryRe reads a module entry, which is an
@@ -95,10 +76,10 @@ func resolveSpec(fromURL, spec string) string {
 	return dir + strings.TrimPrefix(spec, "./")
 }
 
-// takesClockFunc reports whether this source imports a clock function OUT of
-// shared/clock.js. Reading the import list is the whole point: matching only
-// the `from '...'` tail cannot see the names, so a detector built on it matches
-// nothing and every page trivially passes.
+// takesClockFunc reports whether this source imports a clock function from
+// shared/clock.js. It reads the import list: the `from '...'` tail alone
+// cannot see the names, so a detector built on it would match nothing and
+// every page would pass.
 func takesClockFunc(src, fromURL string) bool {
 	for _, m := range namedImportRe.FindAllStringSubmatch(src, -1) {
 		if !strings.HasSuffix(resolveSpec(fromURL, m[2]), "/shared/clock.js") {
@@ -116,9 +97,8 @@ func takesClockFunc(src, fromURL string) bool {
 	return false
 }
 
-// reachesClock walks a script and everything it imports. One level is not
-// enough: Edge's operator.js reaches formatClock only through
-// operator-render.js.
+// reachesClock walks a script and everything it imports, since a page's entry
+// may reach a clock function only through a module it imports.
 func reachesClock(res resolver, url string, seen map[string]bool) bool {
 	clean := strings.SplitN(url, "?", 2)[0]
 	if seen[clean] {
@@ -154,11 +134,10 @@ func carries(body string, markers []string) bool {
 // (including their transitive imports), and reports the pages that reach a
 // clock function without carrying the globals.
 //
-// carriers are the substrings that count as carrying them — each tree spells
-// its own inclusion differently, so the marker is the caller's to name.
-// Returns the findings and the number of pages that were subject to the rule,
-// which the caller should assert is non-zero: a resolver that quietly matches
-// nothing would let every page pass.
+// carriers are the substrings that count as carrying them; each tree spells
+// its inclusion its own way. It returns the findings and the number of pages
+// subject to the rule, which the caller should assert is non-zero: a resolver
+// that matches nothing would let every page pass.
 func Audit(templates, static fs.FS, carriers []string) ([]Result, int, error) {
 	res := newResolver(static)
 	pages, err := fs.Glob(templates, "templates/*.html")
