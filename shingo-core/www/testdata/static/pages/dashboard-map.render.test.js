@@ -746,6 +746,11 @@ test(async function noCometWorkWithNoComets() {
 // the browser restyles every running CSS animation on the page, so a loop
 // that asks on every refresh and draws on half of them still costs every
 // refresh. The loop asks for a frame only when its next slot is close.
+//
+// Scar: the loop asked for a frame on every display refresh and drew on half
+// of them. Measured on the perf rig at 30 drawn frames a second: frames asked
+// for went 57 -> 29 a second and style recalculations 61 -> 32 once the loop
+// waited on a timer between slots.
 test(async function askForAFrameOnlyToDrawOne() {
     for (const hz of [60, 120]) {
         const m = await oneComet('carry');
