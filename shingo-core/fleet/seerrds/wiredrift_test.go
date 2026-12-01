@@ -1,29 +1,13 @@
-// wiredrift_test.go — the guard for the bug this package keeps having.
+// wiredrift_test.go guards against a /robotsStatus field being discarded
+// unnoticed: a Go struct cannot notice a field it never declared, so these
+// tests read the wire. The fixtures are captures, one per plant, keys verbatim
+// and every value anonymised (shared/scripts/anonymiserobotsstatus). Two rules:
 //
-// Five fields have been rediscovered on the /robotsStatus wire after months
-// of being silently discarded: confidence, area_ids, the battery/thermal
-// block, disable_paths and undispatchable_reason. Every one was lost at the
-// same place — mapRobotStatus, one function deciding which of 55 wire keys
-// become struct fields — and every one was invisible for the same reason: a
-// Go struct cannot notice a field it never declared, so no test written
-// against the struct will ever catch the next one.
-//
-// These tests are written against the WIRE instead. The fixtures are real
-// captures, one per plant, taken 2026-08-06, with their key structure kept
-// verbatim and every value anonymised (shared/scripts/anonymiserobotsstatus):
-// the tests read which keys the vendor sends, never a plant's own values.
-//
-// Two rules, both learned the expensive way:
-//
-//  1. An unknown wire key FAILS rather than passing silently. A vendor
-//     firmware update that adds a field should be a reviewed decision, not a
-//     discovery in six months.
-//
-//  2. A field may not be satisfied by a hardcoded constant. Suspended: false
-//     sat in mapRobotStatus behind a "Phase 2" comment while RDS published
-//     the answer on every poll. That is worse than a drop: a dropped field
-//     looks like never-having-had-it, which is honest, while a constant
-//     looks like a measurement.
+//  1. An unknown wire key fails (TestWireKeysAreCarriedOrExplained): a field
+//     a firmware update adds is a reviewed decision, not a later discovery.
+//  2. A field may not be a hardcoded constant (TestMapperAssignsFromTheWire):
+//     a dropped field looks absent, which is honest; a constant looks like a
+//     measurement.
 
 package seerrds
 
@@ -46,8 +30,8 @@ import (
 	"shingocore/rds"
 )
 
-// fixtures are anonymised /robotsStatus captures, keys verbatim. Both plants, because a
-// single plant's payload cannot tell a vendor-wide field apart from a
+// fixtures are anonymised /robotsStatus captures, keys verbatim. Both plants,
+// because a single plant's payload cannot tell a vendor-wide field apart from a
 // site-configured one. Each keeps one robot of the twelve captured: one whose
 // key paths, at every depth, are the union of all twelve's.
 var fixtures = map[string]string{
@@ -62,9 +46,7 @@ var fixtures = map[string]string{
 // Keyed by the JSON path of the containing object.
 var notCarried = map[string]map[string]string{
 	"": {
-		// model_md5 LEFT this list on 2026-11-19: carried now on
-		// RobotsStatusResponse -> fleet.SceneState.ModelMD5, for the record
-		// only — measured live it is fleet-grain and tracks no robot's file.
+		// model_md5 is carried, for the record only (fleet.SceneState.ModelMD5).
 		"upload_scene_status":  "RDS's own scene-upload progress; transient UI state with no consumer here",
 		"dynamic_obstacle":     "empty at both plants",
 		"hk_area_state":        "empty at both plants",
@@ -83,16 +65,13 @@ var notCarried = map[string]map[string]string{
 		"src_release":             "RDS build string",
 		"remaining_time":          "RDS's own ETA; Core computes its own from mission telemetry",
 		"area_resources_occupied": "RDS traffic-control bookkeeping (the 1-3 segments held right now, path_occupied); nothing in Core consumes it",
-		// unfinished_path LEFT this list on 2026-11-14: it is the route the
-		// Core map draws (rds.RobotStatus.UnfinishedPath).
+		// unfinished_path is carried: the route the Core map draws
+		// (rds.RobotStatus.UnfinishedPath).
 		"finished_path": "route already driven, ending at the current point that also opens unfinished_path; the map needs only the remaining route, and the per-traversal tier that would want this is not built",
 	},
 	"report[].basic_info": {
 		"current_group": "RDS dispatch grouping; robot_group is read from the scene instead",
 		"current_area":  "the RDS SCENE area (\"Area-01\"), a single value across a whole plant. rbk_report.area_ids is the robot's own map area and is the one that carries information",
-		// These three were found by this test on its first run, which is
-		// the test doing its job: no prior audit named them, including the
-		// one that enumerated every rbk_report key.
 		"current_label": "empty array at both plants; RDS labelling with no consumer",
 		"dsp_version":   "motor-controller firmware string. Inventory, not state — worth carrying the day anyone correlates a fault with a firmware level, and not before",
 		"robot_note":    "free-text note, identical to model at both plants",
@@ -121,18 +100,10 @@ var notCarried = map[string]map[string]string{
 		"total_containers":     "carried",
 	},
 	// Four of the nine jack fields are unmapped. Load count, height, error
-	// code, state and isFull are the five with consumers; the rest describe a
-	// lift mechanism nothing in Core reasons about.
-	//
-	// jack_state and jack_isFull LEFT this list on 2026-08-22, along with
-	// report[].isLoaded, when the stranded-transit-bin inference gave them a
-	// consumer: "is the bin still on the robot" is the question the whole
-	// inference turns on, and jack_state is the vendor's own answer to it.
-	//
-	// The names here are read off the wire, not off a design note. An
-	// earlier draft of this list guessed jack_pos and jack_max_pos from a
-	// prose description and this test rejected both — which is the same
-	// class of error it exists to catch, caught on itself.
+	// code, state and isFull are the five with consumers (state and isFull,
+	// with report[].isLoaded, feed "is the bin still on the robot"); the rest
+	// describe a lift mechanism nothing in Core reasons about. The names are
+	// read off the wire: names guessed from prose fail TestNotCarriedListIsNotStale.
 	"report[].rbk_report.jack": {
 		"jack_enable": "no consumer",
 		"jack_speed":  "no consumer",
@@ -286,13 +257,9 @@ func TestNotCarriedListIsNotStale(t *testing.T) {
 }
 
 // TestBothPlantsAgreeOnTheWireShape asserts the two captures have identical
-// key sets.
-//
-// This is what makes a single-plant observation generalisable. It is also
-// the check that settled whether ref_pos / update_reason / loc_state are
-// site configuration or RDS behaviour: absent at BOTH plants with otherwise
-// identical key sets means RDS does not forward them, so the answer is not
-// "check the other plant" — it is "they are robot-push-only."
+// key sets, which makes a single-plant observation generalisable: a field
+// absent at both plants with otherwise identical key sets is RDS behaviour,
+// not site configuration (TestLocalizationDetailIsNotOnTheWire leans on it).
 func TestBothPlantsAgreeOnTheWireShape(t *testing.T) {
 	var plants []string
 	for p := range fixtures {
@@ -319,18 +286,13 @@ func TestBothPlantsAgreeOnTheWireShape(t *testing.T) {
 	}
 }
 
-// TestLocalizationDetailIsNotOnTheWire pins the negative result that closed
-// the biggest open question in this design.
-//
-// ref_pos (the reflectors a robot currently sees), update_reason (odometry
-// vs laser correction) and loc_state (normal / skidding / low-confidence)
-// would make the reflector mechanism directly measurable instead of
-// inferred. They are absent from RDS's rbk_report at both plants, so they
-// are robot-push-only and reaching them means opening a second connection to
-// every robot — a decision the original design deliberately refused.
-//
-// The test exists so that if RDS ever starts forwarding them, somebody finds
-// out on the next run instead of never. A failure here is GOOD NEWS.
+// TestLocalizationDetailIsNotOnTheWire pins a negative result: ref_pos (the
+// reflectors a robot sees), update_reason (odometry or laser correction) and
+// loc_state (normal, skidding, low-confidence) would make the reflector
+// mechanism measurable, and RDS's rbk_report carries none of them at either
+// plant: they are robot-push-only, behind a connection to every robot that
+// Core does not open. If RDS starts forwarding them, this fails, and that is
+// good news.
 func TestLocalizationDetailIsNotOnTheWire(t *testing.T) {
 	for plant, path := range fixtures {
 		keys := wireKeys(t, path)["report[].rbk_report"]
@@ -344,13 +306,13 @@ func TestLocalizationDetailIsNotOnTheWire(t *testing.T) {
 	}
 }
 
-// TestMapperAssignsFromTheWire is rule 2, and it is the one a key-set test
-// cannot express.
+// TestMapperAssignsFromTheWire is the file's rule 2, which a key-set test
+// cannot express: every field in mapRobotStatus's composite literal derives
+// from the function's parameter. A field assigned a constant is a hardcoded
+// answer in the shape of a measurement, worse than not carrying the field.
 //
-// Every field in mapRobotStatus's composite literal must derive from the
-// function's parameter. A field assigned a constant is a hardcoded answer
-// wearing the shape of a measurement, and it is strictly worse than not
-// carrying the field at all.
+// Scar: Suspended sat hardcoded false in mapRobotStatus while RDS published
+// undispatchable_reason.suspended on every poll.
 func TestMapperAssignsFromTheWire(t *testing.T) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "mappers.go", nil, 0)
@@ -411,20 +373,12 @@ func TestMapperAssignsFromTheWire(t *testing.T) {
 
 // ── The scene envelope, and the state it must not be confused with ─────────
 
-// GetSceneState must report "never polled" as something other than "nothing
-// disabled".
-//
-// Both are an empty DisabledPaths, and Springfield has four lanes switched
-// off right now — so a consumer that reads the slice alone renders those four
-// as enabled for every window before the first successful poll: boot,
-// reconnect, or a backend that does not implement this at all. That is
-// exactly the false reassurance the field was carried to prevent, and it is
-// the guide's own rule ("no data, zero and not applicable must look
-// different") failing at the type rather than at the CSS.
-//
-// Asserted through the interface rather than the concrete adapter, because
-// the property belongs to the contract: any backend added later has to keep
-// it.
+// TestSceneState_NeverPolledIsNotNothingDisabled pins that GetSceneState
+// reports "never polled" apart from "nothing disabled": both are an empty
+// DisabledPaths, so a consumer reading the slice alone would draw disabled
+// lanes as enabled before the first poll (fleet.SceneStateProvider says why
+// the bool is there). Asserted through the interface, as the property belongs
+// to the contract every backend keeps.
 func TestSceneState_NeverPolledIsNotNothingDisabled(t *testing.T) {
 	var p fleet.SceneStateProvider = New(Config{BaseURL: "http://127.0.0.1:1", Timeout: time.Millisecond})
 
@@ -436,9 +390,8 @@ func TestSceneState_NeverPolledIsNotNothingDisabled(t *testing.T) {
 		t.Errorf("unobserved state should be empty, got %+v", state)
 	}
 
-	// After an observation with genuinely nothing disabled, the VALUE is
-	// identical and only the flag separates them. That is the whole point:
-	// if the flag were dropped these two cases would be one.
+	// After an observation with nothing disabled the value is identical, and
+	// only the flag separates the two cases.
 	a := p.(*Adapter)
 	a.sceneMu.Lock()
 	a.sceneState, a.sceneSeen = mapSceneState(&rds.RobotsStatusResponse{SceneMD5: "abc"}, time.Now()), true
@@ -456,12 +409,10 @@ func TestSceneState_NeverPolledIsNotNothingDisabled(t *testing.T) {
 	}
 }
 
-// The envelope's disabled lanes are unwrapped from the vendor's object form,
-// and blanks are dropped rather than becoming empty ids.
-//
-// Four lanes were disabled at Springfield in the 2026-08-06 capture and none at
-// Hopkinsville, so this is read straight off the fixtures: the counts are the
-// capture's (the anonymiser keeps array lengths), not a hand-built literal.
+// TestSceneState_DisabledPathsComeOffTheWire pins that the envelope's disabled
+// lanes are unwrapped from the vendor's object form, blanks dropped. The
+// counts are the captures' (four at Springfield, none at Hopkinsville; the
+// anonymiser keeps array lengths), not a hand-built literal.
 func TestSceneState_DisabledPathsComeOffTheWire(t *testing.T) {
 	want := map[string]int{"springfield": 4, "hopkinsville": 0}
 	for plant, path := range fixtures {

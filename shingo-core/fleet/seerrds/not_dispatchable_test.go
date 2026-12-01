@@ -8,9 +8,9 @@ import (
 
 // TestNotDispatchableWhy_ThroughTheMapper pins the robot pop-up's sentence
 // from the wire: RDS's undispatchable_reason and lock_info, through
-// mapRobotStatus, to fleet.RobotStatus.NotDispatchableWhy. The first case is
-// Hopkinsville's AMR-13 on 2026-10-15 as RDS reported it: set dispatchable,
-// still not, because something local held control.
+// mapRobotStatus, to fleet.RobotStatus.NotDispatchableWhy. The first case is a
+// Hopkinsville robot as RDS reported it: set dispatchable and still not,
+// because something local held control.
 func TestNotDispatchableWhy_ThroughTheMapper(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

@@ -25,9 +25,10 @@ var privateIPv4Re = regexp.MustCompile(
 
 const octet = `(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])`
 
-// exemptDocRange is the one exemption the shell guard makes: 192.168.1.0/24,
-// the example range the docs use. A fixture has no business in it either, but
-// the rule is kept identical to the shell guard's so the two cannot disagree.
+// exemptDocRange is the one exemption the repolint's plant-addresses rule
+// makes: 192.168.1.0/24, the example range the docs use. A fixture has no
+// business in it either, but the rule is kept identical to the repolint's so
+// the two cannot disagree.
 func exemptDocRange(addr string) bool { return strings.HasPrefix(addr, "192.168.1.") }
 
 func privateHits(data string) []string {

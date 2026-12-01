@@ -12,13 +12,8 @@ import (
 	"shingocore/fleet"
 )
 
-// §R.98 stage A2 — the production twin of the simulator's never-issued shrug.
-//
-// The vehicle read is what stops RDS re-dispatching an appended tail to a
-// different robot. When it did not answer, the adapter appended anyway with an
-// empty pin. A read that failed and a read that named a robot produced the same
-// append; so did RDS answering "I have no such order", which arrives here as an
-// error from GetOrderDetails.
+// These pin ReleaseOrder's vehicle read as a refusal point: it is what stops
+// RDS re-dispatching an appended tail to a different robot.
 
 func tailBlocks() []fleet.OrderBlock {
 	return []fleet.OrderBlock{
@@ -26,7 +21,12 @@ func tailBlocks() []fleet.OrderBlock {
 	}
 }
 
-// A read that does not answer refuses, and nothing is appended.
+// TestReleaseOrder_RefusesWhenVehicleReadFails pins that a read that does not
+// answer refuses, and nothing is appended.
+//
+// Scar: a vehicle read that errored was taken as "RDS picks freely" and the
+// tail appended with an empty pin, so a failed read, RDS's "no such order" and
+// a read naming a robot all produced the same append.
 func TestReleaseOrder_RefusesWhenVehicleReadFails(t *testing.T) {
 	t.Parallel()
 	var addBlocksCalls int32
@@ -59,8 +59,8 @@ func TestReleaseOrder_RefusesWhenVehicleReadFails(t *testing.T) {
 	}
 }
 
-// RDS answering "no such order" arrives as a read error and takes the same arm —
-// this is the plant's version of the simulator's never-issued mission.
+// TestReleaseOrder_RefusesWhenRDSDoesNotHoldTheOrder pins that RDS answering
+// "no such order", which arrives as a read error, takes the same refusal.
 func TestReleaseOrder_RefusesWhenRDSDoesNotHoldTheOrder(t *testing.T) {
 	t.Parallel()
 	var addBlocksCalls int32
@@ -90,9 +90,9 @@ func TestReleaseOrder_RefusesWhenRDSDoesNotHoldTheOrder(t *testing.T) {
 	}
 }
 
-// A read that answers and names no robot is a different fact from a read that
-// failed, and it gets its own words — but it is still a refusal: these blocks
-// are work, and there is nobody to hand them to.
+// TestReleaseOrder_RefusesWhenNoVehicleIsAssigned pins that a read that answers
+// and names no robot refuses in its own words: the blocks are work, and there
+// is nobody to hand them to.
 func TestReleaseOrder_RefusesWhenNoVehicleIsAssigned(t *testing.T) {
 	t.Parallel()
 	var addBlocksCalls int32
@@ -125,10 +125,10 @@ func TestReleaseOrder_RefusesWhenNoVehicleIsAssigned(t *testing.T) {
 	}
 }
 
-// The mark-complete call carries no blocks: it hands nobody work, so it has no
-// pin to lose and no robot to insist on. It fires microseconds after /setOrder
-// on the no-wait complex path, before RDS can plausibly have assigned one, so
-// refusing it would shut that path down at both plants. It does not even read.
+// TestReleaseOrder_MarkCompleteNeitherReadsNorRefuses pins that the blockless
+// mark-complete hands nobody work and does not read: it fires microseconds
+// after /setOrder on the no-wait complex path, before RDS can plausibly have
+// assigned a robot, so refusing it would shut that path down.
 func TestReleaseOrder_MarkCompleteNeitherReadsNorRefuses(t *testing.T) {
 	t.Parallel()
 	var addBlocksCalls, detailCalls int32

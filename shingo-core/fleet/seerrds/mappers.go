@@ -29,7 +29,7 @@ func IsTerminalState(vendorState string) bool {
 // BinTaskForAction maps an abstract dispatch action to the default SEER RDS
 // BinTask key for it. Dispatch calls it as it builds each block
 // (stepsToBlocks), so the block carries the key; the adapter copies BinTask
-// onto the wire as it is. A block's meaning is never read back from the key:
+// onto the wire as it is. A block's meaning is not read back from the key:
 // the block also carries its action (fleet.OrderBlock.Action), which Core
 // records and reads when the block finishes.
 func BinTaskForAction(action string) string {
@@ -155,11 +155,8 @@ func lockHolder(l rds.LockInfo) string {
 	return who
 }
 
-// mapSceneState lifts the fleet-wide fields off the /robotsStatus envelope.
-//
-// These belong to no robot, which is why they survived unread for as long as
-// they did: every consumer of this endpoint reaches past the envelope for
-// .Report and nothing ever looked at the object holding it.
+// mapSceneState lifts the fleet-wide fields, which belong to no robot, off the
+// /robotsStatus envelope.
 func mapSceneState(resp *rds.RobotsStatusResponse, observedAt time.Time) fleet.SceneState {
 	s := fleet.SceneState{
 		SceneMD5:   resp.SceneMD5,
@@ -180,7 +177,7 @@ func mapSceneState(resp *rds.RobotsStatusResponse, observedAt time.Time) fleet.S
 }
 
 // mapRobotAlarms flattens the SEER rbk_report.alarms severity buckets into one
-// vendor-neutral list, tagging each with its severity (Q-026). Order is
+// vendor-neutral list, tagging each with its severity. Order is
 // fatal→error→warning→notice so the most severe lead the slice.
 func mapRobotAlarms(a rds.RbkAlarms) []fleet.RobotAlarm {
 	n := len(a.Fatals) + len(a.Errors) + len(a.Warnings) + len(a.Notices)

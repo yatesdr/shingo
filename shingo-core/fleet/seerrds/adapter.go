@@ -1,3 +1,5 @@
+// Package seerrds is the fleet.Backend over SEER's RDS fleet manager: it maps
+// Core's vendor-neutral orders, robots and scene to the rds client and back.
 package seerrds
 
 import (
@@ -24,8 +26,8 @@ type Config struct {
 	DebugLog     func(string, ...any)
 }
 
-// Adapter wraps an rds.Client to implement fleet.TrackingBackend,
-// fleet.RobotLister, fleet.NodeOccupancyProvider, and fleet.VendorProxy.
+// Adapter wraps an rds.Client to implement fleet.TrackingBackend and the
+// optional fleet capabilities, each under its own section heading below.
 type Adapter struct {
 	client       *rds.Client
 	pollInterval time.Duration
@@ -34,15 +36,13 @@ type Adapter struct {
 	debugLog     func(string, ...any)
 
 	// sceneMu guards the scene envelope captured from the most recent
-	// GetRobotsStatus. Read by any goroutine via GetSceneState, written only
-	// by the robot poll — a mutex rather than the poll's own goroutine
-	// discipline, because the readers are HTTP handlers.
+	// GetRobotsStatus: written by the robot poll, read through GetSceneState
+	// by any goroutine, HTTP handlers among them.
 	sceneMu    lockcheck.RWMutex[lockorder.SeerScene]
 	sceneState fleet.SceneState
-	// sceneSeen is false until the first envelope lands. Kept as its own
-	// flag rather than inferred from a zero value, because every field of
-	// SceneState has a legitimate empty state and none of them can stand in
-	// for "never observed".
+	// sceneSeen is false until the first envelope lands: every field of
+	// SceneState has a legitimate empty value, so none can say "never
+	// observed".
 	sceneSeen bool
 }
 
@@ -60,14 +60,12 @@ func New(cfg Config) *Adapter {
 
 // --- fleet.Backend ---
 
-// CreateOrder is the single fleet create primitive (fleet.Backend). It posts a
-// block-based /setOrder: each block carries its Location + BinTask (the only two
-// per-block fields SEER acts on), plus a synthetic GoodsID (orderID+"_goods") per
-// block — a placeholder that only matters if SEER goods-binding is active (a
-// separate manual path, unused in the live order flow; SEER auto-generates one
-// if blank). req.Complete selects the lifecycle: true = the fleet completes the
-// order once its blocks finish (no-wait, single-shot); false = staged, with
-// further blocks appended later via ReleaseOrder.
+// CreateOrder is fleet.Backend's create. It posts a block-based /setOrder:
+// each block carries its Location and BinTask (the per-block fields SEER acts
+// on) and a placeholder GoodsID (orderID+"_goods"), which matters only if
+// SEER goods-binding is active. req.Complete selects the lifecycle
+// (fleet.CreateOrderRequest.Complete).
+// PIN: TestWireBytes_CreateAndAppendBodies
 func (a *Adapter) CreateOrder(req fleet.CreateOrderRequest) (fleet.TransportOrderResult, error) {
 	goodsID := req.OrderID + "_goods"
 	blocks := make([]rds.Block, len(req.Blocks))
@@ -84,7 +82,7 @@ func (a *Adapter) CreateOrder(req fleet.CreateOrderRequest) (fleet.TransportOrde
 	rdsReq := &rds.SetOrderRequest{
 		ID:         req.OrderID,
 		ExternalID: req.ExternalID,
-		Vehicle:    req.Vehicle,    // pinned robot; "" omitted → the fleet assigns (every order but a recovery)
+		Vehicle:    req.Vehicle,    // pinned robot; "" omitted → the fleet assigns
 		Group:      req.RobotGroup, // SEER robot-dispatch group; "" omitted → vendor default assignment
 		KeyRoute:   req.KeyRoute,   // robot-selection hint; nil omitted → SEER auto-picks
 		KeyTask:    req.KeyTask,    // robot-selection hint ("load"/"unload"); "" omitted → SEER auto-picks
@@ -127,27 +125,16 @@ func (a *Adapter) IsTerminalState(vendorState string) bool {
 }
 
 // ReleaseOrder appends blocks to a staged RDS order, pinned to the robot that
-// is already on it.
+// is already on it. Appending blocks hands work to a robot, so the vehicle
+// read is a refusal point: a read that does not answer (RDS's "no such order"
+// arrives as one) refuses, and an answer naming no robot refuses in its own
+// words. PIN: TestReleaseOrder_RefusesWhenVehicleReadFails
+// PIN: TestReleaseOrder_RefusesWhenNoVehicleIsAssigned
 //
-// ── THE VEHICLE READ IS A REFUSAL POINT, NOT A HINT ───────────────────────
-//
-// This used to read `GetOrderDetails` and, when the read errored OR reported no
-// robot, append anyway with an empty pin. That is the production twin of the
-// simulator's never-issued shrug (§R.98 stage A1): a read that did not answer
-// was degraded into an answer, and the append went out blind. GetOrderDetails
-// is also how RDS says "I have no such order" — it returns an error for an
-// empty response body — so the mission-does-not-exist case arrived here too and
-// was swallowed with everything else.
-//
-// Appending BLOCKS is handing work to a specific robot. Two facts have to hold
-// and each gets its own refusal: the read has to answer, and the answer has to
-// name a robot. Neither one is inferred from the other's silence.
-//
-// A pure MARK-COMPLETE (no blocks, complete=true — the no-wait complex path
-// signalling "nothing further is coming") is a different call wearing the same
-// method. It hands nobody any work, so there is nothing to pin and no robot to
-// insist on; it fires microseconds after /setOrder, before RDS can plausibly
-// have assigned one. It does not read, and it does not refuse.
+// A mark-complete (no blocks, complete=true: the no-wait complex path saying
+// nothing further comes) hands nobody work and fires before RDS has plausibly
+// assigned a robot: it neither reads nor refuses.
+// PIN: TestReleaseOrder_MarkCompleteNeitherReadsNorRefuses
 func (a *Adapter) ReleaseOrder(vendorOrderID string, blocks []fleet.OrderBlock, complete bool) error {
 	rdsBlocks := make([]rds.Block, len(blocks))
 	for i, b := range blocks {
@@ -208,10 +195,9 @@ func (a *Adapter) Reconfigure(cfg fleet.ReconfigureParams) {
 		timeout = 10 * time.Second
 	}
 	a.client.Reconfigure(cfg.BaseURL, timeout)
-	// Grace applies to FAILED entries recorded from here on, so pushing it
-	// into a live poller is safe and lets the config page take effect
-	// without a core restart. Orders already counting down keep the
-	// deadline they were stamped with.
+	// Grace applies to FAILED entries recorded from here on, so the config
+	// page takes effect without a restart; orders already counting down keep
+	// the deadline they were stamped with.
 	if cfg.FaultGrace > 0 {
 		a.faultGrace = cfg.FaultGrace
 		if a.poller != nil {
@@ -240,11 +226,8 @@ func (a *Adapter) GetRobotsStatus() ([]fleet.RobotStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Capture the fleet-wide envelope on the way past. Core polls this
-	// endpoint every 2 seconds already; fetching scene_md5 and the disabled
-	// lanes separately would be a second call for data that is arriving
-	// anyway, which is the failure mode this whole line of work exists
-	// because of.
+	// Capture the fleet-wide envelope on the way past: the robot poll
+	// already brings scene_md5 and the disabled lanes, so they cost no call.
 	a.sceneMu.Lock()
 	a.sceneState, a.sceneSeen = mapSceneState(resp, time.Now()), true
 	a.sceneMu.Unlock()
@@ -256,26 +239,20 @@ func (a *Adapter) GetRobotsStatus() ([]fleet.RobotStatus, error) {
 	return result, nil
 }
 
-// GetSceneState implements fleet.SceneStateProvider.
-//
-// The bool is false until the first robot poll lands, and a caller that gets
-// false must not read the value as data. An empty DisabledPaths there means
-// "we have not looked", not "nothing is switched off" — and Springfield has
-// four lanes switched off right now, so treating the two alike renders them
-// as enabled for the whole window after a boot or a reconnect.
+// GetSceneState implements fleet.SceneStateProvider: the bool is false until
+// the first robot poll lands, and the interface says why it is not optional.
+// PIN: TestSceneState_NeverPolledIsNotNothingDisabled
 func (a *Adapter) GetSceneState() (fleet.SceneState, bool) {
 	a.sceneMu.RLock()
 	defer a.sceneMu.RUnlock()
 	return a.sceneState, a.sceneSeen
 }
 
-// mapDownloadTimeout is what one .smap fetch is allowed.
-//
-// Springfield's map is 7.31 MB over a proxied relay, and the adapter's own
-// timeout is tuned for a 2-second poll. Borrowing that would turn a working
-// fetch into what reads as a robot fault. Ninety seconds is roughly two orders
-// of magnitude above the measured transfer and still bounded — this runs on a
-// change, not on a schedule, so a generous ceiling costs nothing.
+// mapDownloadTimeout is what one .smap fetch is allowed. A map is megabytes
+// over the relay, and the client's own timeout, tuned for the robot poll, would
+// turn a working fetch into what reads as a robot fault. Ninety seconds is far
+// above a measured transfer and still bounded; the fetch is rare, so a
+// generous ceiling costs nothing.
 const mapDownloadTimeout = 90 * time.Second
 
 // DownloadRobotMap implements fleet.RobotMapDownloader.
@@ -283,11 +260,10 @@ func (a *Adapter) DownloadRobotMap(vehicleID, mapName string) ([]byte, error) {
 	return a.client.DownloadMap(vehicleID, mapName, mapDownloadTimeout)
 }
 
-// modelFetchTimeout is what one #1500 model fetch is allowed. Measured
-// live at Springfield 2026-11-19: ~1 s for 330-350 KB through the relay, so
-// 30 s is roughly thirty-fold margin while staying bounded. Same per-call
-// client rule as the map: the shared timeout is tuned for a 2-second poll
-// and must not cap a payload fetch.
+// modelFetchTimeout is what one #1500 model fetch is allowed: about a second
+// for a few hundred kilobytes through the relay, so 30 s is wide margin and
+// still bounded. As with the map, the client's poll-tuned timeout should not
+// cap a payload fetch.
 const modelFetchTimeout = 30 * time.Second
 
 // ReadDeviceConfig implements fleet.DeviceConfigReader: raw #1500 bytes,
@@ -296,9 +272,9 @@ func (a *Adapter) ReadDeviceConfig(vehicleID string) ([]byte, error) {
 	return a.client.GetRobotModel(vehicleID, modelFetchTimeout)
 }
 
-// The capability is compile-pinned like its siblings (TableTurner,
-// LidarFrameReader): losing the method must fail the build, not surface as
-// a runtime 501 from the handler's type assertion (SYNTH-round1 §c).
+// The capability is compile-checked like its siblings (TableTurner,
+// LidarFrameReader): losing the method fails the build, rather than surfacing
+// as a runtime 501 from the handler's type assertion.
 var _ fleet.DeviceConfigReader = (*Adapter)(nil)
 
 func (a *Adapter) SetAvailability(vehicleID string, available bool) error {
@@ -475,8 +451,8 @@ var _ fleet.TableTurner = (*Adapter)(nil)
 
 // tableTurnTimeout bounds one #3057 relay. The robot acks in milliseconds and
 // the turn runs after the ack, so a call that takes longer is a relay that is
-// not answering. It is called from the order status handler and the robot
-// poll loop, which must not stall behind it (the plan's rule 5).
+// not answering, and its callers in dispatch's table-turn hold should not
+// stall behind it.
 const tableTurnTimeout = 3 * time.Second
 
 // OrderVehicle is fleet.TableTurner's vehicle read: the robot RDS holds the

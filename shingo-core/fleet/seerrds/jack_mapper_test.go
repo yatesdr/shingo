@@ -8,14 +8,10 @@ import (
 	"shingocore/rds"
 )
 
-// The two live shapes, read off Springfield's wire
-// (FINDING-seer-jackunload-vs-block-completion-2026-08-12.md §"Robot telemetry"):
-// every loaded robot reports jack_state 1 / height 0.0601 / isFull true, and
-// every empty one reports 3 / ≈ -0.0001 / false.
-//
-// These are ingested because the stranded-bin inference asks "is the bin still
-// on this robot", and jack_state is the vendor's own answer. jack_height was
-// already carried and stays as the fallback proxy.
+// The two shapes read off Springfield's wire: a loaded robot reports
+// jack_state 1 / height 0.0601 / isFull true, an empty one 3 / ≈ -0.0001 /
+// false. The stranded-bin inference asks "is the bin still on this robot",
+// and jack_state is the vendor's own answer, jack_height the fallback.
 
 const loadedRobotJSON = `{
   "vehicle_id": "AMR-04",
@@ -76,10 +72,9 @@ func TestMapRobotStatus_CarriesTheJackState(t *testing.T) {
 	}
 }
 
-// A table turned under a cart, scrubbed from Hopkinsville AMR-05's
-// /robotsStatus on 2026-11-10 at 14:50:51, after a #3057 to 1.57
-// (turntable-bintask-2026-11-10/turn3057_145043.log): the table at 1.569, the
-// body's angle unchanged, the turn's task finished (4).
+// A table turned under a cart, scrubbed from a Hopkinsville robot's
+// /robotsStatus after a #3057 to 1.57: the table at 1.569, the body's angle
+// unchanged, the turn's task finished (4).
 const turnedTableRobotJSON = `{
   "vehicle_id": "AMR-05",
   "rbk_report": {
@@ -88,9 +83,9 @@ const turnedTableRobotJSON = `{
   }
 }`
 
-// spin is the table's angle, and it reaches fleet.RobotStatus as TableAngle,
-// apart from the body's angle: the table turn reads nothing else to know it is
-// done.
+// TestMapRobotStatus_CarriesTheTableAngle pins that spin, the table's angle,
+// reaches fleet.RobotStatus as TableAngle, apart from the body's angle: it is
+// what the table turn reads to know it is done.
 func TestMapRobotStatus_CarriesTheTableAngle(t *testing.T) {
 	t.Parallel()
 	var r rds.RobotStatus

@@ -71,18 +71,11 @@ func TestReleaseOrder_PinsVehicle(t *testing.T) {
 	}
 }
 
-// TestReleaseOrder_UnknownOrderRefuses — RE-POINTED by §R.98 stage A2.
-//
-// It read, in full: "verifies that if the order details lookup fails (e.g.,
-// order not found), the release still succeeds without pinning a vehicle — RDS
-// picks freely", and it asserted `err == nil` with `addBlocksReq.Vehicle == ""`.
-//
-// That is the fail-open the round convicted, pinned as a requirement. "RDS picks
-// freely" is the benign reading of a read that never answered; the other reading
-// is that RDS has no such order and picks nobody, which is the same wire response
-// and is what a Core restart produces. The adapter cannot tell them apart from
-// here, so it refuses and the append does not go out. The scenario is unchanged —
-// only the verdict on it is.
+// TestReleaseOrder_UnknownOrderRefuses pins that a release whose order-details
+// lookup fails (order not found) refuses and sends no append. "RDS picks
+// freely" is one reading of a read that did not answer; the other is that RDS
+// has no such order and picks nobody (what a Core restart produces), the same
+// wire response, so the adapter refuses.
 func TestReleaseOrder_UnknownOrderRefuses(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex

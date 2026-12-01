@@ -12,18 +12,14 @@ import (
 	"shingocore/rds"
 )
 
-// TestMapRobotStatus_LocalizationFromWire decodes a real /robotsStatus
-// fragment and asserts the three localization fields survive both the JSON
-// tags and the mapper.
+// TestMapRobotStatus_LocalizationFromWire decodes a /robotsStatus fragment
+// (trimmed from a Springfield robot inside area 8) and asserts the three
+// localization fields survive both the JSON tags and the mapper. It decodes
+// JSON on purpose: a test built from a Go literal asserts against the very
+// struct that is missing a field SEER sends.
 //
-// IT DECODES JSON ON PURPOSE. The recurring defect in this struct is not a
-// mapping mistake, it is a field SEER sends that Core never declared —
-// confidence went unnoticed for months that way, and area_ids was the next
-// one. A test built from a Go literal cannot catch that class at all: it
-// asserts against the very struct that is missing the field. Only a decode
-// from the wire's own shape can.
-//
-// The fragment is trimmed from Springfield 2026-08-06, AMR-10 inside area 8.
+// Scar: confidence went unnoticed for months as a field SEER sent and Core
+// never declared, and area_ids was the next one.
 func TestMapRobotStatus_LocalizationFromWire(t *testing.T) {
 	t.Parallel()
 	const wire = `{
@@ -66,7 +62,7 @@ func TestMapRobotStatus_LocalizationFromWire(t *testing.T) {
 // fields and pins that the remaining route, and only it, reaches the fleet
 // status as PathIDs, in order and still as the vendor's ids: naming them is the
 // engine's job (Engine.resolveRobotPaths), so the adapter leaves Path empty.
-// Ids invented; the shape is the shared-map study's capture (2026-11-14).
+// The ids are invented; the shape is a live capture's.
 func TestMapRobotStatus_PlannedRouteFromWire(t *testing.T) {
 	t.Parallel()
 	const wire = `{
@@ -360,7 +356,7 @@ func TestMapRobotStatus_DisconnectedZeroStatus(t *testing.T) {
 	}
 }
 
-// TestMapRobotAlarms pins the Q-026 severity flattening: the four SEER
+// TestMapRobotAlarms pins the severity flattening: the four SEER
 // rbk_report.alarms buckets collapse into one list, each tagged with its
 // severity, fatal→error→warning→notice so the most severe lead, and the
 // vendor's times and timestamp ride along (the hourly onset rule reads them).

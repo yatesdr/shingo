@@ -11,13 +11,10 @@ import (
 )
 
 // sprCurveScene is a /scene response carrying four advanced curves cut
-// verbatim from Springfield's live scene (2026-07-26), trimmed of the
-// bindRobotMap property that is all `property` ever holds.
-//
-// Two of them are the same aisle in opposite directions (AP102-LM100 and
-// LM100-AP102) spelling "no control handles" two different ways, because the
-// adapter has to get both spellings right or 54 straight aisles at Springfield
-// come out of this function bent through the origin.
+// verbatim from Springfield's scene, trimmed of the bindRobotMap property.
+// Two are the same aisle in opposite directions (AP102-LM100 and LM100-AP102)
+// spelling "no control handles" two ways: the adapter has to get both right,
+// or straight aisles come out bent through the origin.
 const sprCurveScene = `{"code":0,"msg":"ok","scene":{"areas":[{"name":"SPR","logicalMap":{"advancedCurves":[
 {"className":"BezierPath","controlPos1":{"x":-0.287,"y":22.094,"z":0},"controlPos2":{"x":0.303,"y":22.142,"z":0},"endPos":{"instanceName":"PP224","pos":{"x":0.986,"y":22.169,"z":0}},"instanceName":"LM9-PP224","startPos":{"instanceName":"LM9","pos":{"x":-0.604,"y":22.449,"z":0}}},
 {"className":"DegenerateBezier","controlPos1":{"x":-0.198,"y":36.401,"z":0},"controlPos2":{"x":-5.065,"y":36.951,"z":0},"endPos":{"instanceName":"LM113","pos":{"x":-6.572,"y":36.951,"z":0}},"instanceName":"LM10-LM113","startPos":{"instanceName":"LM10","pos":{"x":-0.254,"y":33.554,"z":0}}},
@@ -34,13 +31,8 @@ func sceneAdapter(t *testing.T, body string) *Adapter {
 	return New(Config{BaseURL: srv.URL, Timeout: 5 * time.Second, DebugLog: func(string, ...any) {}})
 }
 
-// TestGetSceneAreas_CarriesControlHandles asserts the adapter forwards the
-// handles with their VALUES, and forwards nil for both no-handle spellings.
-//
-// The adapter is where this was previously claimed to be broken, and it was:
-// not because it discarded `property`, but because rds.AdvancedCurve had
-// nowhere to put the handles in the first place. This test would have gone
-// green against that tree only by asserting nothing.
+// TestGetSceneAreas_CarriesControlHandles pins that the adapter forwards the
+// handles with their values, and nil for both no-handle spellings.
 func TestGetSceneAreas_CarriesControlHandles(t *testing.T) {
 	t.Parallel()
 
