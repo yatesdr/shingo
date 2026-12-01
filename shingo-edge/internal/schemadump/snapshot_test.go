@@ -129,6 +129,30 @@ func TestSchemaConvergesAcrossVintages(t *testing.T) {
 	}
 }
 
+// TestBaselineFromGit_AMissingRevisionSaysTheCloneIsShallow: a vintage whose
+// revision the clone does not hold fails saying what to do (fetch the whole
+// history) and that the schema did not diverge, not with git's bare exit
+// status. The revision is one no clone holds.
+//
+// Scar: a CI run of the vintage test failed on "exit status 128", naming the
+// file it could not read, and it took a full local reproduction to learn the
+// checkout was shallow and the schema had not diverged. A failure that needs
+// an investigation to read is half a test.
+func TestBaselineFromGit_AMissingRevisionSaysTheCloneIsShallow(t *testing.T) {
+	t.Parallel()
+	root := filepath.Dir(moduleRoot(t)) // repo root: git needs the work tree
+	const absent = "0123456789abcdef0123456789abcdef01234567"
+	_, err := schemadump.BaselineFromGit(root, absent)
+	if err == nil {
+		t.Fatalf("a baseline was read at %s, a revision no clone holds", absent)
+	}
+	for _, want := range []string{"not present in this clone", "fetch-depth: 0", "NOT a convergence failure"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error does not say %q:\n%v", want, err)
+		}
+	}
+}
+
 func buildFresh(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
