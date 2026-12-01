@@ -1,13 +1,11 @@
 // Command defaultssnapshot writes the committed rendering of shingo-edge's
-// shipped defaults.
+// shipped defaults (config.RenderDefaults, to config.DefaultsSnapshotPath): how
+// the Edge behaves when nobody has said otherwise. With the rendering
+// committed, retuning a default is a diff a reviewer can question rather than
+// a one-character edit nobody sees.
 //
-// The defaults are the schema of how this system behaves when nobody has said
-// otherwise, and until now there was no file you could open to see them.
-// Committing the rendering makes retuning one a DIFF a reviewer can question
-// rather than a one-character edit nobody sees.
-//
-// Run via `make defaults-snapshot`. No Docker, no database — it renders a
-// zero-value Config.
+// Run it with `make defaults-snapshot`. No Docker and no database: it renders
+// config.Defaults(), what Load starts from before any yaml is read.
 package main
 
 import (
