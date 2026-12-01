@@ -1,16 +1,12 @@
 // plantclock.js — Core's plant-clock helpers that shared/clock.js does not
 // carry: the plant calendar date, the clock with seconds, the range window and
-// the chart bucket labels. ONE module for all of them; page modules and
-// charts.js keep no time helper of their own (guarded by
-// clock_globals_drift_test.go).
-//
-// It is not a second clock. The zone is window.PLANT_TZ with the same fallback
-// as shared/clock.js (absent → the browser zone, degraded but never garbage),
-// and "now" is serverNow() — never Date.now() or new Date(). Agreement with
-// shared/clock.js formatClock / formatTime is pinned by plantclock.test.js.
-//
-// Stays in Core until Edge computes any of it (docs/shared-layer-promotion.md,
-// clause 2).
+// the chart bucket labels, in one module; page modules and charts.js keep no
+// time helper of their own. It is not a second clock: the zone is
+// window.PLANT_TZ with shared/clock.js's fallback (absent: the browser zone),
+// "now" is serverNow(), and it agrees with formatClock and formatTime.
+// PIN: TestNoPageModuleReadsTheBrowserCalendar, TestPlantTZReadInTwoFiles, TestPlantClockJS
+// It stays in Core until the Edge computes any of it
+// (docs/shared-layer-promotion.md, "The criterion").
 
 import { serverNow } from '/static/shared/clock.js';
 
@@ -40,7 +36,7 @@ function valid(ts) {
 }
 
 // plantDate: the plant's calendar date of an instant, "YYYY-MM-DD" — the same
-// bare date the server's since/until parameters resolve plant-local (Q-004).
+// bare date the server's since/until parameters resolve plant-local.
 export function plantDate(ts) {
     if (!valid(ts)) return '';
     const p = partsIn(ts, { year: 'numeric', month: '2-digit', day: '2-digit' });

@@ -1,17 +1,12 @@
 // The Robots page's Cleaning tab: the clean mission's setup block, a line per
-// robot, and the mission history.
-//
-// The setup is a §33 block on the .set- names, bound with settingsPage: one
-// draft and one Save, because a half-typed point must never be applied (the
-// stated exception to save-on-change, §33.10). It posts to its own door,
-// POST /api/robots/cleaning/setup, whose refusal is the config page's shape,
-// so a bad point's message lands under that point's row (points.<i>).
-//
-// The point boxes offer the scene's points as the person types: /api/map/marks
-// is the picker's slim, server-searched view of the scene (the same points as
-// /api/map/points without the vendor property blob). Every point is offered,
-// not just LocationMarks: the knife could sit anywhere, and the server refuses
-// what is not a scene point or is a lane slot.
+// robot, and the mission history. The setup is a settings block on the .set-
+// names (docs/ui-style-guide/33-settings-pages.md), bound with settingsPage:
+// one draft and one Save, since a half-typed point should not be applied (the
+// guide's rule 10). It posts to POST /api/robots/cleaning/setup, whose refusal
+// is the config page's shape, so a bad point's message lands under its row
+// (points.<i>). The point boxes offer every scene point from /api/map/marks as
+// the person types, not just LocationMarks: the knife could sit anywhere, and
+// the server refuses what is not a scene point or is a lane slot.
 import { debounce, escapeHtml } from '/static/shared/dom.js';
 import { formatTime } from '/static/shared/clock.js';
 import { collectList, settingsPage } from '/static/shared/settings.js';
@@ -31,8 +26,8 @@ function timeHTML(ts) {
   return '<time data-utc="' + escapeHtml(ts) + '">' + escapeHtml(formatTime(ts)) + '</time>';
 }
 
-// ── the points list (§33.9: rows in the value column, Remove on the row,
-//    Add after the last; read from the rows on the page, never by index) ──
+// ── the points list (the guide's rule 9: rows in the value column, Remove
+//    on the row, Add after the last; read from the rows, not by index) ──
 
 function pointRow(value) {
   const row = document.createElement('div');
@@ -116,7 +111,7 @@ function setSeg(value) {
   });
 }
 
-// §33.7: frequency and battery hide while there is no point.
+// The guide's rule 7: frequency and battery hide while there is no point.
 function refreshShown() {
   const none = readPoints().length === 0;
   root().querySelectorAll('[data-needs-points]').forEach((row) => { row.hidden = none; });
@@ -173,7 +168,7 @@ function drawRobots(robots) {
     return;
   }
   // Each row carries the robot's controls (robots.js robotCleanOptIn,
-  // robotClean): the schedule switch, saved the moment it is flipped (§11), and
+  // robotClean): the schedule switch, saved the moment it is flipped, and
   // Clean, disabled with the server's refusal as its title. Signed out both are
   // shown and disabled.
   const canEdit = body.dataset.canEdit === '1';

@@ -1,13 +1,12 @@
-// Shared Chart.js helpers (plan §4, §6, §8 #18). Centralizes theme-aware
-// defaults so every dashboard chart reads the CSS-variable palette, and
-// installs the live re-theme hook: Chart.js samples CSS variables at
-// creation time, so without this a live chart keeps its old axis/grid colors
-// after a light/dark toggle. We watch <html data-theme> and patch+redraw
-// every tracked instance.
+// Shared Chart.js helpers: theme-aware defaults so every dashboard chart reads
+// the CSS-variable palette, and the live re-theme hook. Chart.js samples CSS
+// variables at creation, so without the hook a live chart keeps its old axis
+// and grid colors after a light/dark toggle; installChartThemeHook watches
+// <html data-theme> and patches and redraws every tracked chart.
 //
-// Chart.js + chartjs-plugin-zoom are loaded as UMD <script>s before the page
-// module (window.Chart). makeChart() tracks instances and wraps destroy() so
-// reconcileList/DrillModal teardown also untracks them (no leak, §13).
+// Chart.js and chartjs-plugin-zoom load as UMD <script>s before the page
+// module (window.Chart). makeChart tracks each chart and wraps its destroy(),
+// so a destroyed chart is untracked too.
 
 const _charts = new Set();
 
@@ -18,18 +17,16 @@ function cssVar(name, fallback) {
 
 export function chartColors() {
     return {
-        // Gridlines come from the substrate ramp's hairline step (U8), not from
-        // a token of their own. --chart-grid used to be
-        // color-mix(--text-muted 25%) — structure derived from the TEXT ramp,
-        // because there was no steel token to derive it from. There is now.
+        // Gridlines come from the substrate ramp's hairline step, not from a
+        // token of their own or from the text ramp.
         grid: cssVar('--sub-1', '#2b3543'),
         text: cssVar('--text-muted', '#6c757d'),
         surface: cssVar('--surface', '#ffffff'),
         primary: cssVar('--primary', '#7c7cf0'),
         accent: cssVar('--accent', '#7c7cf0'),
-        // Curated data-viz palette (P19 — supersedes P18 mono). One vibrant set:
-        // categorical indigo→violet→sky→teal→amber→coral + green=good/coral=bad/
-        // amber=warn. vizPrimary (white/near-black) is hero numbers + chart text.
+        // The data-viz palette: categorical indigo→violet→sky→teal→amber→coral,
+        // and green=good, coral=bad, amber=warn. vizPrimary (white/near-black)
+        // is hero numbers and chart text.
         vizPrimary: cssVar('--viz-primary', '#eaf0f6'),
         vizSecondary: cssVar('--viz-secondary', '#8b949e'),
         vizAccent: cssVar('--viz-accent', '#7c7cf0'),
@@ -51,8 +48,7 @@ export function chartColors() {
 // Chart.js: thin lines, no point markers, x-gridlines off and only a few faint
 // y-guides, no axis borders, muted ticks, and a quiet point-style legend. Every
 // default is merged UNDER the caller's options (Object.assign({defaults}, caller)),
-// so any chart can still override. (P8 restyle — the type-hierarchy/hero pass is
-// separate, P8b.)
+// so any chart can still override.
 function applyTheme(config, c) {
     config.options = config.options || {};
     const o = config.options;
@@ -62,7 +58,7 @@ function applyTheme(config, c) {
     // Thin straight lines, no dots — except a point with no neighbour, which
     // would otherwise draw nothing at all (a one-bucket window opened blank).
     // tension stays 0: a curve between two hourly points asserts values that
-    // were never measured (guide §Data visualization, "Lines are straight").
+    // were never measured (docs/ui-style-guide/06-data-visualization.md).
     o.elements = o.elements || {};
     o.elements.line = Object.assign({ borderWidth: 1.6, tension: 0 }, o.elements.line || {});
     o.elements.point = Object.assign({ radius: isolatedPointRadius, hitRadius: 6, hoverRadius: 3 }, o.elements.point || {});
@@ -105,8 +101,7 @@ function applyTheme(config, c) {
 export function makeChart(canvas, config) {
     if (!window.Chart) { console.error('charts: Chart.js not loaded'); return null; }
     applyTheme(config, chartColors());
-    // 250ms ease-out on initial draw; sections call update('none') after to
-    // avoid jitter on data refresh (§4).
+    // 250 ms ease-out on the first draw, unless the caller sets animation.
     if (config.options.animation === undefined) {
         config.options.animation = { duration: 250, easing: 'easeOutQuart' };
     }
@@ -118,7 +113,7 @@ export function makeChart(canvas, config) {
 }
 
 // registerZoom registers chartjs-plugin-zoom (idempotent). Call before
-// creating a chart that sets options.plugins.zoom (drill modal only).
+// creating a chart that sets options.plugins.zoom (DrillModal does).
 let _zoomRegistered = false;
 export function registerZoom() {
     if (_zoomRegistered || !window.Chart) return;
@@ -127,7 +122,7 @@ export function registerZoom() {
 }
 
 // reThemeAll patches axis/grid/tooltip colors on every live chart and
-// redraws without animation (§8 #18).
+// redraws without animation.
 export function reThemeAll() {
     const c = chartColors();
     _charts.forEach((chart) => {
@@ -182,7 +177,7 @@ export function progressSegment(flags, other) {
     };
 }
 
-// withAlpha turns a resolved colour into a translucent fill (P19 soft fills).
+// withAlpha turns a resolved colour into a translucent fill.
 // Handles hex; falls back to color-mix for var()/named colours.
 export function withAlpha(color, a) {
     if (color && color[0] === '#') {

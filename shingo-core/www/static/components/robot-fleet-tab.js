@@ -1,13 +1,10 @@
-// The Robots page's Fleet tab.
-//
-// Top: the E-Maint snapshot of the robot status cache, moved here from the
-// Diagnostics page with its Refresh and Download JSON. /api/telemetry/e-maint
-// and its download are unchanged; this renders the same report the same way.
+// The Robots page's Fleet tab. Top: the E-Maint snapshot of the robot status
+// cache (/api/telemetry/e-maint), with its Refresh and Download JSON.
 //
 // Bottom: history from the hourly record, per robot, today and the 7 plant
 // days before it (GET /api/robots/hours, summed on the server in the plant's
 // zone). Numbers only and right-aligned; a span with no record is a dash,
-// never 0, because zero is a measurement and absence is not.
+// not 0, because zero is a measurement and absence is not.
 import { escapeHtml } from '/static/shared/dom.js';
 import { formatTime } from '/static/shared/clock.js';
 

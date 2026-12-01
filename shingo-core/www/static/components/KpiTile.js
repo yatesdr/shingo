@@ -1,6 +1,6 @@
 // KpiTile — a hero KPI tile: big tabular value, label, delta arrow, optional
-// sparkline along the bottom edge (plan §3.A, §4). Returns a .card.kpi-tile
-// node; updateKpiTile() refreshes one in place so SSE/filter updates don't
+// sparkline along the bottom edge. Returns a .card.kpi-tile node;
+// updateKpiTile() refreshes one in place so SSE and filter updates don't
 // rebuild the DOM.
 //
 //   const tile = KpiTile({ id:'success', label:'Success', value:'98.4%',
@@ -11,7 +11,7 @@
 //   id        stable key (used as data-kpi and for reconcileList)
 //   label     small uppercase caption
 //   title     optional hover text saying what the figure measures
-//   value     big number; null/''/undefined renders as the em-dash cold state (§8 #19)
+//   value     big number; null/''/undefined renders as the em-dash cold state
 //   sub       small muted subtitle (e.g. "P50 4m 02s")
 //   delta     { dir:'up'|'down'|'flat', text:'1.2pt', good:true|false }
 //             dir picks the arrow; good picks the color (up≠always-good — a

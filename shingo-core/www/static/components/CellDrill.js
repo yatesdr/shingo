@@ -1,21 +1,13 @@
-// CellDrill — the per-Process pulse-timeline detail for one cell (Phase E
-// §3.D drill). Opens on a CellTile click; fetches /api/cells/{id}/heartbeat
-// (the windowed history split per Process) and renders, per Process, a pulse
-// strip (one dot per fire, positioned by time) plus cycle/loss stats. For a
-// composite cell the sub-Processes render above the primary so the
-// sub→sub→primary flow reads top-to-bottom.
-//
-// Deliberately chart-free (plain DOM strips) so there's no Chart.js instance to
-// leak — the §13 drill concern doesn't apply here. ✕ / Escape / backdrop close
-// plus a 60s idle auto-dismiss, matching DrillModal.
-//
-// The drill is an entry of the one overlay stack (shared/layer.js, style guide
-// §10), as DrillModal is: Escape and the backdrop close it innermost first (a
-// confirm over it goes before it does), the page behind is locked while it is
-// open (counted with any other entry), focus goes into it and back to the tile
-// that opened it, and a press that began in the card never closes it. It
-// holds no typed work, so it never asks. Every close (✕, Escape, the backdrop,
-// the idle timer) runs drillClosed as the entry's onClose.
+// CellDrill — one cell's per-Process pulse timeline, opened on a CellTile
+// click. It fetches /api/cells/{id}/heartbeat (the windowed history split per
+// Process) and draws, per Process, a pulse strip (one dot per fire, placed by
+// time) and cycle and loss stats, the sub-Processes above the primary so the
+// flow reads top to bottom. Plain DOM strips: no Chart.js instance to leak.
+// It is an entry of the one overlay stack (shared/layer.js,
+// docs/ui-style-guide/10-modals.md), as DrillModal is: ✕, Escape, the
+// backdrop and a 60 s idle timer close it, each through drillClosed as the
+// entry's onClose, and it holds no typed work, so a close does not ask.
+// PIN: TestJSUnits/drills.layer.test.js
 
 import { el, h } from '/static/shared/dom.js';
 import { formatClock, formatDuration, formatTime } from '/static/shared/clock.js';
@@ -144,9 +136,8 @@ function stat(label, value) {
     ]);
 }
 
-// sampleEvents caps the strip at MAX_DOTS by even decimation so a wide window
-// can't spray thousands of nodes (the drill is on-demand + idle-dismissed, but
-// keep it bounded anyway).
+// sampleEvents caps the strip at MAX_DOTS by even decimation, so a wide window
+// draws at most that many nodes.
 function sampleEvents(events) {
     if (events.length <= MAX_DOTS) return events;
     const step = events.length / MAX_DOTS;
