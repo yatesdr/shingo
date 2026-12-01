@@ -46,9 +46,10 @@ func TestDropPayload(t *testing.T) {
 // walkReader is a store's node doors over one table of nodes, for the replay
 // walk's read (walkNodes): GetNodeByDotName answers a name or sql.ErrNoRows, as
 // the store's does; GetNodesByDotNames answers every name it finds, the store's
-// shape (TestGetByDotNames_AgreesWithGetByDotName pins the real pair), or fails
-// when failBatch is set. Every other Reader method is the nil embedded interface,
-// so a walk reaching one panics the test.
+// shape, or fails when failBatch is set. Every other Reader method is the nil
+// embedded interface, so a walk reaching one panics the test. The real pair's
+// agreement is store/nodes'.
+// PIN: TestGetByDotNames_AgreesWithGetByDotName
 type walkReader struct {
 	Reader
 	byName    map[string]*nodes.Node

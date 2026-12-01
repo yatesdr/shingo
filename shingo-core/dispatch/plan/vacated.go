@@ -238,8 +238,9 @@ func BinsAtStep(db SlotBookDB, orderID int64, steps []Step, at int, node string)
 
 // BinsAtStepOver is BinsAtStep with the node read by name through byName: the
 // store, or a complex attempt's one read of its plan (dispatch's attemptNodes,
-// pinned against the store by TestAttemptNodes_AnswerAsTheStoreDoes). What
-// stands on the node and what the order holds are the store's reads.
+// which answers as the store does). What stands on the node and what the order
+// holds are the store's reads.
+// PIN: TestAttemptNodes_AnswerAsTheStoreDoes (dispatch)
 func BinsAtStepOver(db SlotBookDB, byName NodeByName, orderID int64, steps []Step, at int, node string) (
 	remaining []*bins.Bin, taken []int64, err error) {
 	if node == "" {

@@ -30,8 +30,9 @@ type NodeByName interface {
 
 // StepNodesDB is the replay walk's one read of the nodes its steps name: every
 // name in one statement, keyed by the name as asked, a name the store does not
-// answer absent (store.DB.GetNodesByDotNames; pinned against GetNodeByDotName by
-// TestGetByDotNames_AgreesWithGetByDotName).
+// answer absent (store.DB.GetNodesByDotNames, which agrees with
+// GetNodeByDotName).
+// PIN: TestGetByDotNames_AgreesWithGetByDotName (store/nodes)
 type StepNodesDB interface {
 	GetNodesByDotNames(names []string) (map[string]*nodes.Node, error)
 }

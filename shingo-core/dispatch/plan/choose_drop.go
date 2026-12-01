@@ -177,7 +177,8 @@ func (p *Planner) ChooseDrop(group *nodes.Node, need DropNeed) (DropChoice, erro
 		// A drop with nothing to set aside asks the resolver's plain store arm
 		// (the planner golden's group-resolver and doors cases are this path);
 		// the dispatch pass's re-made choice asks it with the swap rung
-		// (tradingResolver), which reads nothing more where no member is pinned.
+		// (tradingResolver), which reads nothing more where no member is pinned
+		// to a part.
 		if tr, ok := resolver.(tradingResolver); ok && need.Trade != nil {
 			res, err = tr.ResolveStoreTrading(group, need.Payload, need.Stated, need.Asker, need.Trade)
 			break

@@ -84,10 +84,10 @@ func DropoffCapacity(db CapacityDB, deliveryNode string, excludeOrderID int64) (
 
 // DropoffCapacityOver is DropoffCapacity with the destination read by name
 // through byName: the store, or a complex attempt's one read of its plan
-// (dispatch's attemptNodes, pinned against the store by
-// TestAttemptNodes_AnswerAsTheStoreDoes). Every other read is db's, and the call
-// is observed on db, as DropoffCapacity's is, so the zero-write books still
-// bracket it.
+// (dispatch's attemptNodes, which answers as the store does). Every other read
+// is db's, and the call is observed on db, as DropoffCapacity's is, so the
+// zero-write books still bracket it.
+// PIN: TestAttemptNodes_AnswerAsTheStoreDoes (dispatch)
 func DropoffCapacityOver(db CapacityDB, byName NodeByName, deliveryNode string, excludeOrderID int64) (blocked bool, block CapacityVerdict) {
 	defer observe(db, "capacity")()
 	return dropoffCapacityForTypeOver(db, byName, deliveryNode, excludeOrderID,

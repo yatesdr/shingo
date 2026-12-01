@@ -1,3 +1,10 @@
+// Package plan is Core's planner: it chooses and never acts. The Finder picks
+// the bin that meets a Need (a Plan, or the reason there is none, an Outcome),
+// for intake and the fulfillment scanner's replay alike; the Planner chooses
+// destinations and shapes a complex order's legs (ComplexSteps,
+// ReComplexSteps, ChooseDrop, ChoosePush). Both read through Reader, and the
+// planner-purity depguard rule in .golangci.yml keeps the store and the hold
+// writers out of the package: dispatch takes the holds and makes the writes.
 package plan
 
 import (
