@@ -81,3 +81,4 @@ shared/clockglobals
 shared/assets/...
 shared/scripts/testledger
 shared/scripts/docstamp
+shared/scripts/buildconstraints
