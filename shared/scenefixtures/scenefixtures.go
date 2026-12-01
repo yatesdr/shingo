@@ -1,39 +1,14 @@
-// Package scenefixtures holds two synthetic plants — A and B — for tests on
-// either side of the wire that need a realistic scene.
+// Package scenefixtures holds two synthetic plants, A and B, for tests on
+// either side of the wire that need a realistic scene. They are derived, not
+// typed: a scene small enough to type is one where a node-to-map join on
+// `label` works as well as the right one (instance_name of a GeneralLocation
+// point), and where the vendor's class string seems to say which segments bow.
+// shared/scripts/anonymiseplantpull derives them from a pull held outside the
+// repo, keeping counts, ids, relations, labels, class strings, handles and the
+// dirty rows, and replacing names, codes, timestamps and the floor plan. The
+// program, deterministic, is the provenance; every source column is carried.
 //
-// SYNTHETIC, NOT HAND-BUILT, AND NOT A PULL. Owner ruling 2026-09-13: no plant
-// data or information in the repo. But a hand-typed fixture gets the join
-// right by accident. The node→map join is scene_points.instance_name WHERE
-// class_name = 'GeneralLocation', and a join on `label` looks right at one
-// plant (A: 60 of 383 points labelled) while silently rendering the other
-// empty (B: 12 of 350). A scene small enough to type is one in which both
-// joins work, and a test on it cannot tell them apart. Likewise the vendor's
-// class string does not partition the geometry — 494 of B's 588 segments say
-// DegenerateBezier and only the handles say which of them bow — so a test that
-// draws the scene needs the handles a vendor actually stores.
-//
-// So these are DERIVED: shared/scripts/anonymiseplantpull reads a real pull held
-// outside the repo and emits the fixture, keeping row counts, every id and
-// structural relation, which points carry a label, the vendor's class strings
-// and handles, the dirty rows (orphan claims, claims on soft-deleted styles,
-// the claim with no process row) and relative timestamp order — and replacing
-// part numbers, payload codes, style/process/station names, PLC and tag names,
-// CATIDs, every timestamp, and the floor plan itself, which moves under one
-// rigid motion per plant so distances survive and the map is not the map.
-// scene_points.properties_json is dropped rather than rewritten; the program
-// says why. The program is deterministic, so a re-derivation is a no-op diff.
-//
-// PROVENANCE is the program and nothing else. No hosts, no pull dates, no
-// plant names: A is not Hopkinsville and B is not Springfield, they are the
-// two SHAPES those plants have. Row counts: A 383 points / 635 edges, B 350 /
-// 588, full-table. Column names are verbatim from the source schema and every
-// column is carried, so the store's verbatim-insert tests can use the same
-// bytes the typed decode ignores.
-//
-// It lives in shared/ because both shingo-core and shingo-edge tests read it
-// and neither module can import the other — the same reason loadervectors is
-// here. Embedded rather than read by path so a test is independent of its
-// working directory and a missing file is a compile error.
+// PIN: TestFixturesCarryTheRecordedPlantFacts
 package scenefixtures
 
 import (
@@ -197,11 +172,10 @@ func A() Plant { return mustParse("a", rawA) }
 // the dirty claim rows the routing-set backfill exists for.
 func B() Plant { return mustParse("b", rawB) }
 
-// RawA and RawB are the fixture bytes, for the tests that insert rows VERBATIM
-// rather than through the typed decode above — the routing-set backfill needs
-// columns the picture never reads, and needs them unvalidated, because the
-// point is the rows as a plant holds them. A copy, so a caller that rewrites
-// one cannot reach the next test through the embedded slice.
+// RawA is plant A's fixture bytes, for the tests that insert rows verbatim
+// rather than through the typed decode: the routing-set backfill needs columns
+// the picture never reads, unvalidated. A copy, so a caller that rewrites it
+// cannot reach the next test through the embedded slice.
 func RawA() []byte { return bytes.Clone(rawA) }
 
 // RawB is RawA for plant B.

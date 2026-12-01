@@ -2,12 +2,12 @@ package scenefixtures
 
 import "testing"
 
-// The fixtures are trusted for facts a hand-built scene cannot reproduce, so
-// the facts are pinned here: the full-table counts, the absence of duplicate
-// instance names (the Edge cache keys on them), and the label trap that makes
-// plant B the fixture worth having. These are the source plants' numbers,
-// carried through the anonymiser unchanged — a re-derivation that moves one of
-// them has stopped preserving the property the fixture exists for.
+// TestFixturesCarryTheRecordedPlantFacts pins the facts a hand-built scene
+// cannot reproduce: the full-table counts, no duplicate instance name (the
+// Edge cache keys on it), the label trap that makes plant B worth having, and
+// handles on exactly the non-straight edges. They are the source plants'
+// numbers, carried through the anonymiser: a re-derivation that moves one has
+// stopped preserving what the fixture exists for.
 func TestFixturesCarryTheRecordedPlantFacts(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
