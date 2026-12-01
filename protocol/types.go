@@ -400,7 +400,7 @@ const (
 // StationBroadcast is the wildcard station value that matches all edge instances.
 const StationBroadcast = "*"
 
-// Protocol version.
+// Version is the protocol version every envelope carries (Envelope.Version).
 const Version = 1
 
 // validTransitions defines the canonical state machine for order status

@@ -1,3 +1,12 @@
+// Package protocol is the wire contract between Shingo Core and its Edges: the
+// Envelope every message travels in, the message types (the Type constants)
+// and data-channel subjects with their payloads, the order status machine, and
+// the vocabulary both modules compare (step actions, node classes, wait kinds,
+// carrier states). Both modules import it, so each value has one spelling on
+// both sides of the broker. docs/wire-protocol.md is the spec; its registries,
+// field tables and status table are generated from this package
+// (shared/scripts/docgen). The oldest peers a build supports are FloorCore and
+// FloorEdge.
 package protocol
 
 import (

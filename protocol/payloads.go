@@ -535,16 +535,16 @@ type OrderDelivered struct {
 	LandingSent bool `json:"landing_sent,omitempty"`
 }
 
-// BinPickedUp, on SubjectBinPickedUp (Core to Edge), says a robot has lifted
-// bin BinID from Location. Until it arrives, a released bin left at the line
-// keeps the cell's ticks; on it the Edge flushes that bin's delta accumulator
-// and clears the seat's active bin (shingo-edge HandleBinPickedUp). Core
-// writes it in the transaction that moved the bin to transit and, for a
+// BinPickedUp says a robot has lifted bin BinID from Location
+// (SubjectBinPickedUp, Core to Edge). Until it arrives, a released bin left at
+// the line keeps the cell's ticks; on it the Edge flushes that bin's delta
+// accumulator and clears the seat's active bin (shingo-edge HandleBinPickedUp).
+// Core writes it in the transaction that moved the bin to transit and, for a
 // streamed bin, bumped delta_epoch and stamped bins.lifted_at: Epoch is the
-// generation the lift left (0 from an older Core), and PickedUpAt is
-// lifted_at, the T both books judge a late window by (before T, the old
-// bin's). OrderUUID is the lifting order's, or for a dig's retrieve leg its
-// parent's, the station's order; a leg that only moves a blocker sends none.
+// generation the lift left (0 from an older Core), and PickedUpAt is lifted_at,
+// the T both books judge a late window by (before T, the old bin's). OrderUUID
+// is the lifting order's, or for a dig's retrieve leg its parent's, the
+// station's order; a leg that only moves a blocker sends none.
 // PIN: TestDigLegNotices_TheRetrieveLegSpeaksAsTheStationsOrder
 type BinPickedUp struct {
 	OrderUUID  string    `json:"order_uuid"`
@@ -554,15 +554,15 @@ type BinPickedUp struct {
 	Epoch      int64     `json:"epoch,omitempty"`
 }
 
-// BinLanded, on SubjectBinLanded, tells the station that binds at
-// CoreNodeName that bin BinID came to rest there. Core writes it as an outbox
-// row in the transaction that moved the bin, so it exists exactly when the
-// move does; it is the one message that binds a carrier Core placed
-// (order.delivered binds nothing). Count and Epoch are the bin's
-// uop_remaining and delta_epoch as that transaction left them; PayloadKnown
-// false is a part Core does not know, which the Edge records as unknown, not
-// as the previous occupant's. OrderUUID is the drop's order, empty for none,
-// and for a dig's retrieve leg its parent's, as on BinPickedUp.
+// BinLanded tells the station that binds at CoreNodeName that bin BinID came to
+// rest there (SubjectBinLanded). Core writes it as an outbox row in the
+// transaction that moved the bin, so it exists exactly when the move does; it
+// is the one message that binds a carrier Core placed (order.delivered binds
+// nothing). Count and Epoch are the bin's uop_remaining and delta_epoch as that
+// transaction left them; PayloadKnown false is a part Core does not know, which
+// the Edge records as unknown, not as the previous occupant's. OrderUUID is the
+// drop's order, empty for none, and for a dig's retrieve leg its parent's, as
+// on BinPickedUp.
 // PIN: TestH5_ADeliveredFromALandingCoreBindsNothing
 type BinLanded struct {
 	BinID        int64  `json:"bin_id"`

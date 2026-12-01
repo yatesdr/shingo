@@ -1,3 +1,5 @@
+// Package backoff is the exponential backoff with jitter that Core's and the
+// Edge's Kafka clients wait on between reconnects.
 package backoff
 
 import (

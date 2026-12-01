@@ -165,7 +165,7 @@ func TestNodeBinsDigest_Golden(t *testing.T) {
 	row2 := NodeBinsRow{Node: "SMN_A2", State: BinsStateEmpty}
 	const list = "49a5c6a5e2c14030" // BinWatchDigest of the two names
 	snap := NodeBinsSnapshot{ListDigest: list, Rows: []NodeBinsRow{row1, row2}}
-	// {"list_digest":"49a5c6a5e2c14030","rows":[{"node":"SMN_A1","state":"occupied","occupied":true,"bins":1,
+	// {"list_digest":<list>,"rows":[{"node":"SMN_A1","state":"occupied","occupied":true,"bins":1,
 	//   "bin_id":27,"bin_label":"TOTE-1","bin_type_code":"TOTE","payload_code":"PART-A","manifest_confirmed":false,
 	//   "epoch":2,"stocked":true,"partial":false},
 	//  {"node":"SMN_A2","state":"empty","occupied":false,"manifest_confirmed":false,"stocked":false,"partial":false}],

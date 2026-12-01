@@ -46,14 +46,11 @@ var vocabularyNames = map[string]bool{
 	"WaitKindVacate": true,
 }
 
-// pendingPromotionHomes are the definition sites of vocabulary that has not
-// moved into protocol/ yet: one per module, each pinned by a literal test. They
-// are the named exception, so any OTHER literal binding of the same name still
-// fails. Promoting the value to protocol/ (and deriving these from it) is how
-// an entry leaves this list.
-//
-// Empty: the station wait kind was the last entry, promoted with
-// protocol.WaitKindStation.
+// pendingPromotionHomes are the definition sites, keyed "<file> <name>", of
+// vocabulary not yet moved into protocol/: a named site may bind a vocabulary
+// name to a literal, and any other literal binding of that name still fails.
+// An entry leaves when its value is promoted to protocol/ and the site derives
+// from it. The list is empty.
 var pendingPromotionHomes = map[string]bool{}
 
 // distinctiveValues are vocabulary strings specific enough that a constant

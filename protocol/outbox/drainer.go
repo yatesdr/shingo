@@ -1,3 +1,8 @@
+// Package outbox publishes each server's outbox: a message row written beside
+// the change it reports (Store) is sent to the broker by a Drainer, on its
+// tick or soon after Notify, and acked when the broker takes it. A message
+// whose publish fails MaxRetries times is dead-lettered, except the
+// must-arrive messages (neverDeadLetter), which are offered until delivered.
 package outbox
 
 import (

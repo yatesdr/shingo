@@ -1,3 +1,5 @@
+// Package types holds the small callback types the protocol packages and both
+// modules share: DebugLogFunc, a debug log function that is safe to call nil.
 package types
 
 // DebugLogFunc is a nil-safe formatted debug log callback.

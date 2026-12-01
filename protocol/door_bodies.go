@@ -317,9 +317,10 @@ type ReleasePoint struct {
 	AwaitsLift []LiftDependency `json:"awaits_lift"`
 }
 
-// LiftDependency: the order's next segment sets a bin down on Node, which
-// holds a bin now, and the lifter (its Core sibling) lifts from Node before
-// any drop of its own there. CoRelease is true when both may go in one act:
+// LiftDependency is one wait on a sibling's lift: the order's next segment
+// sets a bin down on Node, which holds a bin now, and the lifter (its Core
+// sibling) lifts from Node before any drop of its own there (Core's
+// Dispatcher.ReleasePoints). CoRelease is true when both may go in one act:
 // the lifter is staged at the wait whose next segment contains that lift, and
 // this order picks something up before it places on Node.
 type LiftDependency struct {

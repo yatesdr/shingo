@@ -1,3 +1,5 @@
+// Package auth hashes and checks bcrypt passwords, for Core's and the Edge's
+// web logins.
 package auth
 
 import "golang.org/x/crypto/bcrypt"

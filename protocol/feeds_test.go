@@ -156,7 +156,7 @@ func TestContainmentDigest_Golden(t *testing.T) {
 	flag := PayloadContainmentRow{PayloadCode: "P1", Active: true, Reason: "r", ActivatedBy: "qa", ActivatedAt: &at}
 	snap := ContainmentSnapshot{Flags: []PayloadContainmentRow{flag}}
 	// {"flags":[{"payload_code":"P1","active":true,"reason":"r","activated_by":"qa",
-	//   "activated_at":"2026-10-01T12:00:00Z","deactivated_by":"","deactivated_at":null}],
+	//   "activated_at":<at, RFC 3339>,"deactivated_by":"","deactivated_at":null}],
 	//  "held_bins":[],"destinations":[]}
 	base := d(ContainmentDigest(snap))
 	if base != "495ee5733d2adacc" {
@@ -406,7 +406,7 @@ func constsListedOnce(t *testing.T, prefix, listName string, list []string) {
 func TestOwnedDigest_Golden(t *testing.T) {
 	t.Parallel()
 	d := digester(t)
-	// {"PR1":"f407896ad88a27dd"}
+	// {"PR1":<its member digest>}
 	base := d(OwnedDigest(map[string]string{"PR1": "f407896ad88a27dd"}))
 	if base != "996a2883ccafde52" {
 		t.Errorf("OwnedDigest = %s, want 996a2883ccafde52", base)

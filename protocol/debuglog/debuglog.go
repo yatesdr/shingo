@@ -1,3 +1,6 @@
+// Package debuglog is the subsystem-tagged debug log both servers keep: a ring
+// buffer the log page reads, a stderr mirror filtered by subsystem, and the
+// file a --log-debug flag opens (ParseDebugFlag).
 package debuglog
 
 import (
