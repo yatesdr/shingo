@@ -98,9 +98,10 @@ func LatestVersion(migrations []Migration) int {
 }
 
 // CheckOrder reports the first entry whose version is not strictly greater
-// than the one before it — a duplicate or an out-of-order append. It is the
-// structural rule each module's list is pinned by, in place of a hard-coded
-// head number, which conflicts with every stream that adds a migration.
+// than the one before it — a duplicate or an out-of-order append. Each module
+// holds its list to it in place of a hard-coded head number, which conflicts
+// with every stream that adds a migration.
+// PIN: TestMigrationList_Shape (Core), TestEdgeMigrations_Shape (Edge)
 func CheckOrder(migrations []Migration) error {
 	for i := 1; i < len(migrations); i++ {
 		prev, cur := migrations[i-1], migrations[i]

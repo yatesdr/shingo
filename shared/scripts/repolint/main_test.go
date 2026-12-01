@@ -525,8 +525,8 @@ func doorCases() []ruleCase {
 }
 
 // jsTree writes path, content pairs under a temp root, as node reads them from
-// disk. Without node it skips: the rule's own missing-node failure is pinned
-// by TestJSParse_MissingNodeFails.
+// disk. Without node it skips; the rule's own missing-node failure has its
+// own test. PIN: TestJSParse_MissingNodeFails
 func jsTree(pairs ...string) func(*testing.T) *tree {
 	return func(t *testing.T) *tree {
 		if _, err := exec.LookPath(nodeBin); err != nil {

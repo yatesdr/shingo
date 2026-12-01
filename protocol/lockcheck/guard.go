@@ -336,8 +336,8 @@ func stackGoid() uint64 {
 
 // Catch runs fn with a failure on this goroutine reported to the caller instead
 // of ending the process, and returns the report ("" when fn broke no rule). The
-// take that failed does not happen. For a test that pins a rule the guard
-// enforces; guard builds only. Other goroutines are not covered.
+// take that failed does not happen. For a test of a rule the guard enforces;
+// guard builds only. Other goroutines are not covered.
 func Catch(fn func()) (report string) {
 	g := goid()
 	catching.Store(g, struct{}{})

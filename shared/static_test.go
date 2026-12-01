@@ -113,7 +113,7 @@ func TestUtilsJSHasExports(t *testing.T) {
 	}
 }
 
-// WHERE THE NODE TESTS LIVE. A *.test.js that pins a shared asset sits in
+// WHERE THE NODE TESTS LIVE. A *.test.js that tests a shared asset sits in
 // testdata/js/, never beside the asset: the //go:embed *.css *.js *.svg in
 // static.go takes every root-level .js into Files, both binaries embed Files,
 // both serve it under /static/shared/, and go:embed has no exclude pattern.
