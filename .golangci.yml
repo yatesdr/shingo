@@ -837,7 +837,6 @@ linters:
       # directory joins shared/scripts/repolint/comment-scope.txt; none is
       # added.
       - {path: '^shingo-core/engine/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
-      - {path: '^shingo-core/service/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
       - {path: '^shingo-core/store/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
       - {path: '^shingo-core/store/internal/helpers/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
 
