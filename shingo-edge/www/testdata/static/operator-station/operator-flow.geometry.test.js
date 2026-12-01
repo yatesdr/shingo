@@ -1,29 +1,13 @@
-// operator-flow.geometry.test.js — the DISJOINTNESS pin for the cell picture,
-// run from a Go test (operator_flow_geometry_test.go) with no database: the
-// cells here are synthetic, so the pin can ask for shapes no seeded plant
-// carries.
-//
-// WHAT IT PINS, on every frame the picture is drawn at (640 to 1600 in steps
-// of 40, plus the station's 1280x560): every drawn card inside the frame (its
-// width by the height the picture reports), no two cards overlapping, and
-// every text fitting the card that drew it by a character budget computed
-// from that card's own width. This replaces the
-// whole-plant test's cardsOf, which hard-coded six cards and one frame.
-//
-// RED UNTIL THE MODULE PICTURE LANDS, AND COMMITTED WITH IT — the way a
-// fault's test is. At the pre-change tree the staging band grows its cards to
-// fit their words and lays them in one row whatever the frame (six grown
-// cards are 1242 units against a 1240 span at 1280, and off the frame at
-// 640), long names are drawn in full, and a nine-position row does not wrap.
-// The design sheet's numbers table (fixed 116-wide staging slots, module
-// wrap at frame width, names cut in the middle with the full name in the
-// tooltip) is the spec this pin holds the rewrite to.
-//
-// AND THE PICTURE BY RELATION (recipe groups, 2026-10-24), from "the picture
-// by relation" below: relationLayout's (c, r) tables over the real cells'
-// shapes on invented coordinates, the scope gate, and the relation picture's
-// cards, fading, chevrons, tags, band and fallback line, with the same frame,
-// overlap and text pins at every width plus the cap and the scroll.
+// operator-flow.geometry.test.js, a case of TestJSUnits: the DISJOINTNESS
+// pin for the cell picture, over synthetic cells (shapes no seeded plant
+// carries). On every frame the picture is drawn at (640 to 1600 in steps of
+// 40, and the station's 1280x560): every card inside the frame (its width by
+// the height the picture reports), no two overlapping, and every text fitting
+// its card by a character budget from the card's width; staging slots are
+// fixed 116 wide, modules wrap at the frame's width, and long names are cut
+// in the middle with the full name in the tooltip. "The picture by relation"
+// below holds relationLayout's (c, r) tables, the scope gate and the relation
+// picture's cards, fading, chevrons, tags, band and fallback line the same way.
 
 'use strict';
 
@@ -242,7 +226,7 @@ function overlaps(a, b) { return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y
 
 // THE CHARACTER BUDGET, FROM THE CARD'S OWN WIDTH. Card text is fixed type —
 // a name at 13 px is about 6.6 units a character, a line at 12 px about 6.1
-// (the estimate stagingTextW already uses) — so "the text fits its card" is
+// — so "the text fits its card" is
 // a character count against the card's inner width. Whatever fixed width the
 // picture gives a card, its words must be cut to live inside it: that is the
 // middle-cut rule, and this is its measurable form.
@@ -373,7 +357,7 @@ console.log('press staging at back positions: slots, not cards');
     }
     // The press index's inbound staging is read only by a tool change bringing
     // the style in (a hold pick, the Advanced sheet's Tool change block's):
-    // no picture draws it (stagingShown, the owner's eighth answers), so PLN_16
+    // no picture draws it (stagingShown), so PLN_16
     // is no slot of PLN_01's module, no move joins it, and, a position with no
     // claim of its own, it is a card of its own.
     check('press: the inbound staging PLN_16 of PLN_01 is no slot', slotIn(moduleOf('PLN_01'), 'PLN_16') === 0);
@@ -427,7 +411,7 @@ console.log('row words');
     }
 }
 
-// ── the picture by relation (recipe groups, SYNTH round 2 rows 12-20) ──────
+// ── the picture by relation ─────────────────────────────────────────────────
 //
 // A changeover cell is drawn BY RELATION: each position a card in a grid cell
 // of its own, the grid cut from the plan by its widest gaps, nothing to
@@ -885,8 +869,7 @@ console.log('relation picture: chevrons on the card doing the action');
         station: { name: 'PIN' } }, {}));
     check('Sequential A/B: B carries Robot 2 up, A none', cvs(nodeCard(sq, 'ALN_02')) === '2u' && cvs(nodeCard(sq, 'ALN_01')) === '',
         cvs(nodeCard(sq, 'ALN_02')) + ' / ' + cvs(nodeCard(sq, 'ALN_01')));
-    // A one-node line (final brief 2b): its one card carries the B card's
-    // move, Robot 2 up, where it drew none.
+    // A one-node line: its one card carries the B card's move, Robot 2 up.
     const sq1 = parse(m.renderFlowPicture({ cell: weldDrift({ ALN_02: Object.assign({ swap_mode: 'sequential', payload_code: 'B' }, IO) }),
         station: { name: 'PIN' } }, {}));
     check('Sequential A/B, one node: its card carries Robot 2 up', cvs(nodeCard(sq1, 'ALN_02')) === '2u', cvs(nodeCard(sq1, 'ALN_02')));

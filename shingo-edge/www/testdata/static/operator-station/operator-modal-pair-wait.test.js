@@ -1,24 +1,14 @@
-// Unit tests for pairWaitingLabel (operator-modal.js) — the label a person
-// reads while a two-robot pair is stopped.
+// operator-modal-pair-wait.test.js, a case of TestJSUnits: the label a person
+// reads while a two-robot pair is stopped (pairWaitingLabel,
+// operator-modal.js). A held pair is two objects at rest, so the label pools
+// both legs' causes (distinctQueueCauses) and says where the other leg is. It
+// is a label and decides nothing: the >=2 guard, the release affordance and
+// the admission gates are not its. The shipping functions of operator-modal.js
+// and operator-util.js run in a vm.
 //
-// WHAT THIS IS ABOUT. A held pair is ONE object at the release click and TWO
-// objects at rest, and the rest state is what somebody is looking at when a cell
-// has stopped. The board took a single leg — `pair.find(o => o.status !==
-// 'staged')` — and rendered only that leg's cause. So:
-//
-//   - a pair parked for TWO DIFFERENT reasons showed one of them, picked by list
-//     order, and the operator's actionable half could be the one not shown;
-//   - nothing said where the other leg was, so "WAITING FOR OTHER ROBOT" was the
-//     whole story for a cell that was stopped;
-//   - distinctQueueCauses already existed for exactly this pooling and was not
-//     being called at this site.
-//
-// IT DECIDES NOTHING — this is a label. The >=2 guard, the release affordance
-// and every admission gate are untouched.
-//
-// Runs under plain Node (no npm), extracting the SHIPPING functions out of
-// operator-modal.js and operator-util.js in a vm so they cannot drift from a
-// copy. Exit 0 = pass. Run via the Go wrapper operator_modal_pair_wait_test.go.
+// Scar: the board rendered one leg's cause, so a pair parked for two reasons
+// showed one picked by list order, and "WAITING FOR OTHER ROBOT" was the whole
+// story for a stopped cell.
 
 'use strict';
 
@@ -155,15 +145,14 @@ eq(pairWaitingLabel([
     { id: 2, status: 'staged' },
 ]), BASE + ' — 2 of 2 parked', 'both parked, no cause invented');
 
-// ── WHICH ARM THE CARD TAKES (census 18 and 19) ─────────────────────────
+// ── WHICH ARM THE CARD TAKES ────────────────────────────────────────────
 //
-// The label is half of it. cellCardAction decides whether a pair gets this
-// label at all, and the pair arm sits ABOVE the per-order RELEASE / CONFIRM /
-// in-flight arms, so the arm chosen is what a person can or cannot act on. The
-// arm tested swap_mode === 'two_robot'; it now keys on two linked live legs and
-// on releases_as_pair, the server's declared answer to "is this pair released
-// together". Each case compares the whole button, so it pins the arm, not only
-// the words on it.
+// cellCardAction decides whether a pair gets this label at all, and the pair
+// arm sits ABOVE the per-order RELEASE / CONFIRM / in-flight arms, so the arm
+// chosen is what a person can or cannot act on. It keys on two linked live
+// legs and on releases_as_pair, the server's answer to "is this pair released
+// together", not on the swap mode. Each case compares the whole button, so it
+// holds the arm, not only the words on it.
 
 const CELL = { id: 7, name: 'CELL-7' };
 function cardFor(orders, releasesAsPair, claim) {

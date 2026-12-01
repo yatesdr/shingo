@@ -1,26 +1,13 @@
-// composer-modal.test.js — the station's changeover modal's decisions.
-//
-// WHAT IS PINNED: which screen each tap leads to — HMI setup off lists the
-// styles and nothing else; on, the styles lead the part list, a
-// part asks how the press runs it only when the recipes offer more than one
-// way, parts that already run in a style ask Use or Set up new, setting
-// up always passes the spots screen, the second part's list leads with the
-// matching half — and the bodies Go previews, and what Go says. On a recipe
-// with groups: what each recipe screen asks the picture to draw full, tag and
-// hold still, the on-deck spot following its spot, and the part list asking
-// by the groups' names. The New part door: drawn where the composer read says,
-// the body its form posts, and the page's three outcomes (done goes on with
-// the part, sent and waiting takes no second tap, refused says why).
-//
-// WHAT IS REAL: composer-render.js and composer-model.js. WHAT IS STUBBED: the
-// DOM (screens are asserted as the markup the module wrote), the picture
-// renderer (it records the options each picture was asked for, and reports
-// PICW as the picture's width when a test sets it), and fetch (the composer
-// read answers from FLOW; a preview answers PREVIEW when a test sets it and
-// nothing otherwise, so Go stays on "Checking…"; the new-part door answers
-// PARTS when a test sets it, and never otherwise).
-//
-// Run by www/composer_modal_test.go.
+// composer-modal.test.js, run by TestComposerModalJS: the station's
+// changeover modal's decisions, which screen each tap leads to (HMI setup off
+// lists the styles alone; on, the styles lead the part list; a part asks how
+// the press runs it only when the recipes offer more than one way; setting up
+// passes the spots screen), the bodies Go previews and what Go says, a
+// grouped recipe's picture and part list, and the New part door's body and
+// three outcomes. Real: composer-render.js and composer-model.js. Stubbed: the
+// DOM (screens are the markup written), the picture renderer (it records its
+// options; PICW is its width), and fetch (FLOW, and PREVIEW and PARTS where a
+// test sets them, else no answer, so Go stays on "Checking…").
 
 'use strict';
 
@@ -81,7 +68,7 @@ const win = {
     ComposerModel: ComposerModel,
 };
 // The station loads flowspec-data.js before this module (composer-boot.js), so
-// the field words the screens print are flowspec's (F3).
+// the field words the screens print are flowspec's.
 {
     const sandbox = { window: {} };
     vm.runInNewContext(fs.readFileSync(path.join(SRC_DIR, 'flowspec-data.js'), 'utf8'), sandbox,
@@ -488,11 +475,10 @@ test('One Part, Two Spots mints the one part with split', async () => {
 
 // ── spots: Press 6, on the server's own card ─────────────────────────────────
 //
-// The owner's rule (2026-10-22): the floor may pick pairings, but only the
-// ones the engineer set up in recipes, and an on-deck spot never feeds the
-// other side. The card is the station's composer read of the Press 6 fixture
-// (www/handlers_flow_spots_test.go), written by the Go wrapper; a tap looks
-// its targets up there and restates nothing.
+// The floor may pick pairings, but only the ones the engineer set up in
+// recipes, and an on-deck spot does not feed the other side. The card is the
+// station's composer read of the Press 6 fixture (www/handlers_flow_spots_test.go),
+// written by the Go wrapper; a tap looks its targets up there.
 const PRESS6 = process.argv[2] ? JSON.parse(fs.readFileSync(process.argv[2], 'utf8')) : null;
 function tapPos(node) {
     root().handlers.click({
@@ -590,8 +576,8 @@ spotsTest('a press spot moves to a lit spot and back, its ✕ is the undo, and G
         throw new Error('body ' + JSON.stringify(lastPreview()));
     }
 });
-// A LANE PLACE IS ONE A SWAP READS (the owner's seventh answers, A1): a 1‑ or
-// 2‑Robot Swap's staging, never an Index Swap's hold pick, so the server's
+// A LANE PLACE IS ONE A SWAP READS: a 1‑ or
+// 2‑Robot Swap's staging, not an Index Swap's hold pick, so the server's
 // card for this Index Swap recipe carries none (domain
 // TestRecipeSpots_ALaneNothingReadsIsNoPlace). The card's places are all the
 // screen reads, so the lane is laid on here as such a recipe's would be.
@@ -939,8 +925,8 @@ test('Go says what comes off, what comes on, and Core\'s word, and draws the pre
     }
     expectOut('go', '<details');
     expectOut('go', 'trips and wait');
-    // Who waits for Release, in the line's general words (owner, sixth
-    // answers, 2026-11-28, item 7: a line is not always a press).
+    // Who waits for Release, in the line's general words: a line is not
+    // always a press.
     expectIn('go', 'Each robot waits at the line until you press Release.');
     expectOut('go', 'at the press');
 });

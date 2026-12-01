@@ -1,15 +1,9 @@
-// Unit tests for the BOOT WATCHDOG — the classic inline script in
-// templates/operator-display.html that reloads an operator board whose module
-// graph failed to link.
-//
-// WHY THIS IS PINNED. Hopkinsville 2026-09-08: a stray `}` in
-// operator-release.js meant the operator-station ES module graph never linked,
-// so operator.js ran zero lines and every HMI sat on the "Loading..."
-// placeholder. createSSE already reloads a board on a build-id change — but it
-// lives INSIDE the graph it protects, so the break disabled its own recovery
-// and the boards had to be refreshed by hand on the floor.
-//
-// The four rules this pins, all of which are ways to get it subtly wrong:
+// operator-boot-watchdog.test.js, a case of TestJSUnits: the BOOT WATCHDOG,
+// the classic inline script in templates/operator-display.html that reloads an
+// operator board whose module graph failed to link. The bus's own reload on a
+// build-id change (shared/bus.js setSSEReloadOnBuild) lives inside the graph it
+// protects. The script is extracted from the shipping template, not a copy.
+// Its four rules, each a way to get it subtly wrong:
 //   1. A HEALTHY board must not arm — otherwise every tablet holds a second
 //      EventSource forever, doubling SSE clients for no reason.
 //   2. A BROKEN board must arm and say so, so the floor sees a diagnosis
@@ -20,17 +14,10 @@
 //   4. A CHANGED build id must reload exactly once — that is the self-heal,
 //      and it is what makes restarting the edge a fleet-wide HMI reload.
 //
-// Extracts the script from the SHIPPING TEMPLATE rather than a copy, matching
-// the extraction convention in the sibling tests: a copy drifts, and a
-// watchdog that has drifted from the page is worse than none.
-//
-// Runs under plain Node (no npm). Exit 0 = pass, 1 = any failure. Run via the
-// Go wrapper operator_boot_watchdog_test.go.
-//
 // Scar: at Hopkinsville a stray `}` in operator-release.js left the module
-// graph unlinked and every board on "Loading..." behind a healthy server.
-// createSSE's reload on a new build id lives inside that graph, so the break
-// disabled its own recovery and the boards were refreshed by hand.
+// graph unlinked and every board on "Loading..." behind a healthy server. The
+// reload on a new build id lives inside that graph, so the break disabled its
+// own recovery and the boards were refreshed by hand.
 
 'use strict';
 

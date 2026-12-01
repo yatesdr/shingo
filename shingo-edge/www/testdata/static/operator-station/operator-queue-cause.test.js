@@ -1,18 +1,10 @@
-// Unit tests for withQueueCause / distinctQueueCauses (operator-util.js) — the
-// shared shape behind "a parked order says why".
-//
-// WHAT THESE PIN. Core generates a typed cause sentence at set-time and pushes
-// it onto the Edge order row; several operator surfaces showed only the status
-// word beside it. "retrieve: queued" cannot tell a capacity gate from a missing
-// bin. The sentence can, and it was already on the row.
-//
-// THE STATUS WORD STAYS. Distinct statuses are not merged, renamed or collapsed
-// (`queued` and `staged` below). Every assertion below keeps the label it was
-// handed and only appends — a helper that ever REPLACED the status would
-// be the collapse this work is explicitly not doing, so it is pinned here.
-//
-// Runs under plain Node (no npm). Exit 0 = pass, 1 = any failure. Run via the
-// Go wrapper operator_queue_cause_test.go.
+// operator-queue-cause.test.js, a case of TestJSUnits: withQueueCause and
+// distinctQueueCauses (operator-util.js), the shared shape behind "a parked
+// order says why". Core writes a typed cause sentence onto the Edge order
+// row; "retrieve: queued" cannot tell a capacity gate from a missing bin, and
+// the sentence can. THE STATUS WORD STAYS: distinct statuses are not merged,
+// renamed or collapsed (`queued` and `staged` below), and every assertion
+// keeps the label it was handed and only appends.
 
 'use strict';
 

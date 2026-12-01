@@ -1,16 +1,12 @@
 // Safe taps on the operator station: a modal closed or refused leaves nothing
 // dead or frozen, a finished request closes only the modal it came from, and
-// one tap sends one request.
-//
-// Loads the SHIPPING modules whole (operator-render, operator-board,
+// one tap sends one request. Loads the SHIPPING modules whole (operator-render, operator-board,
 // operator-modal, operator-release, operator-load-bin, operator-supply-refusal,
 // operator-board-model, operator-window-state, operator-state, operator-util,
 // order-status) into one vm with a small fake DOM, as
 // operator-loader-station.test.js does, with the network held where a test
-// needs a request in flight, failed where it needs a refusal.
-//
-// Runs under plain Node (no npm). Exit 0 = pass, 1 = any failure. Run via the
-// Go wrapper operator_safe_taps_test.go.
+// needs a request in flight, failed where it needs a refusal. A case of
+// TestJSUnits.
 
 'use strict';
 
@@ -709,19 +705,11 @@ async function tap(node) { await node.click(); await flush(); }
 
 // ── A refusal with a way out: the exit toast ─────────────────────────────────
 {
-    // A refusal that carries an exit (writeErrorWithExit: an armed changeover
-    // refusing a material request) shows its words with the exit's button and
-    // a ×, and stays until one of them is tapped. One tap on the button
-    // disables it and sends the exit; the toast stays up, the button dead,
-    // until the exit and the request it then re-sends are both answered, and
-    // then goes. A refused exit re-sends nothing and the toast still goes, with
-    // the exit's refusal said. The × goes and sends nothing.
-    //
-    // How this block reads the glass, in one place: the toasts up, oldest
-    // first; a toast's words; whether it stays until closed; its button; its ×.
-    // These lines are what re-pointed when the notice took over drawing the
-    // station's toasts (its stack, .is-sticky, .notice-action, .notice-dismiss).
-    // A browser fires no click on a disabled button, so press() does not.
+    // A refusal with an exit (writeErrorWithExit) shows its words, the exit's
+    // button and a ×, and stays until one is tapped: the button, disabled once
+    // tapped, sends the exit and the toast goes when it and the re-sent request
+    // are answered (a refused exit re-sends nothing, says why); the × sends
+    // nothing. press() fires no click on a disabled button, as a browser does.
     const up = () => toastsUp();
     const words = (t) => (t.children.length ? t.children[0].textContent : t.textContent);
     const sticky = (t) => t.classList.contains('is-sticky');

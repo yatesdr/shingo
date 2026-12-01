@@ -1,22 +1,13 @@
-// lend-notice.js — the notice (shared/notice.js), real, for a station test that
-// builds its vm context by hand (imports dropped, names lent): the toasts the
-// station shows and the two banners it calls, drawn by the code the kiosk runs.
-//
-//   require('./lend-notice.js')(ctx);          // ctx: the station's vm context
+// lend-notice.js lends the notice (shared/notice.js), real, to a station test
+// that builds its vm context by hand: the toasts and banners the station
+// shows, drawn by the code the kiosk runs. It is not a test itself.
+//   require('./lend-notice.js')(ctx);             // ctx: the station's vm context
 //   require('./lend-notice.js')(ctx, { timers }); // the lifetimes on other timers
-//
-// A SCOPE OF ITS OWN. notice.js builds with shared/dom.js's el, and the
-// station's modules export an el of their own (operator-util.js), so loaded
-// into the station's one scope notice.js would build with the station's. Here
 // dom.js, clock.js and notice.js run in a context of their own that shares
-// only the page with the station's: its document, timers and window. The
-// station's scope gets notice.js's exports, as its import binds them.
-//
-// THE FAKE ELEMENT GETS isConnected when it has none: notice.js makes its
-// region again once the old one has left the page (a test that empties the
-// body), and asks the region whether it is still on it.
-//
-// Not a test itself: it sits in testdata, outside the module's embed.
+// only the page (document, timers, window), as the station's operator-util.js
+// exports an el of its own; the station's scope gets notice.js's exports. A
+// fake element is given isConnected, which notice.js asks of its region to
+// make it again once a test empties the body.
 
 'use strict';
 

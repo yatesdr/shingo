@@ -2,8 +2,8 @@
 // line as the board renders the server's decision. It decides nothing: every
 // state, word and flag comes from the view's send_back object.
 //
-// Runs under plain Node (no npm), extracting the SHIPPING functions out of
-// operator-modal.js in a vm. Exit 0 = pass. Run via operator_modal_send_back_test.go.
+// A case of TestJSUnits; the shipping functions of operator-modal.js run in a
+// vm.
 
 'use strict';
 

@@ -1,25 +1,12 @@
-// Unit tests for swapPair (operator-modal.js) — which two orders at a node are
-// the coordinated pair.
-//
-// WHY THIS IS PINNED. The node's active-order list is "every non-terminal order
-// whose process_node_id is this node", and that is NOT the same set as "the two
-// legs of this swap". `delivered` is not a terminal status, so an order Core
-// finished but the Edge never heard about stays in the list indefinitely.
-// Springfield ALN_001, 2026-08-03: order 3980 sat there from 18:49 to 22:39.
-//
-// Two consumers read that list POSITIONALLY and both got the wrong answer:
-//   - the blocker label took the first non-staged order over a created_at-sorted
-//     list, so the OLDEST leftover won and the operator was told "Waiting for
-//     material: SYN-PART13E.06" — the style the line was changing AWAY FROM —
-//     during the changeover to 76682.
-//   - the >=2 count decided whether the disabled WAITING button appears at all.
-//     That count is the recovery surface: when one leg of a swap dies it should
-//     drop to 1 so the arm steps aside and the survivor's own branch offers a
-//     working button. A ghost padded it back to 2 and held the dead button up.
-//
-// Runs under plain Node (no npm), extracting the SHIPPING swapPair out of
-// operator-modal.js in a vm so it can't drift from a copy. Exit 0 = pass.
-// Run via the Go wrapper operator_modal_swap_pair_test.go.
+// operator-modal-swap-pair.test.js, a case of TestJSUnits: which two orders
+// at a node are the coordinated pair (swapPair, operator-modal.js). The
+// node's active-order list is every non-terminal order at the node, which is
+// not the swap's two legs: `delivered` is not terminal, so an order Core
+// finished that the Edge never heard about stays in it. The blocker label
+// and the >=2 count that decides whether the disabled WAITING button shows
+// read the pair, not the list, so when one leg dies the count drops to 1 and
+// the survivor's branch offers a working button. The shipping swapPair runs
+// in a vm.
 //
 // Scar: a finished order lingered in a Springfield node's active list (a
 // delivered order is not terminal), and the cell spent 13 minutes with no

@@ -1,17 +1,12 @@
-// operator-flow.surface.test.js — what the cell picture does on the surfaces
-// that host it, run by operator_flow_surface_test.go with no database: the
-// cells are synthetic, in the shapes the module reference draws.
-//
-// What lives here: what a selection outlines (the whole module, card and
-// slots, and nothing dims), what a tap on the composer's picture reaches
-// (every card, dispatched as a real bubbling click at the element a finger
-// hits, into the composer's own click handler), which robots the legend
-// lists, the words a card carries, how a cut name keeps its tooltip, and how
-// the station hosts a picture taller than its panel (it scrolls, it never
-// scales), and the module grammar the other pins do not reach (the no-claim
-// card, one bar per module, shared lanes, row height, the dock's "+N"). The
-// per-mode moves live in operator-flow.modes.test.js; the frame
-// and overlap pins in operator-flow.geometry.test.js.
+// operator-flow.surface.test.js, a case of TestJSUnits: what the cell
+// picture does on the surfaces that host it, over synthetic cells. What a
+// selection outlines; what a tap on the composer's picture reaches (a real
+// bubbling click at the element a finger hits); which robots the legend
+// lists; a card's words and a cut name's tooltip; that the station scrolls a
+// picture taller than its panel and does not scale it; and the module grammar
+// the other pins do not reach (the no-claim card, one bar per module, shared
+// lanes, row height, the dock's "+N"). Moves are operator-flow.modes.test.js's,
+// frames and overlaps operator-flow.geometry.test.js's.
 
 'use strict';
 
@@ -197,9 +192,7 @@ function groups(svg) {
 //
 // A selected position outlines its module — the press card, the on-deck card
 // inside an index module, and every staging slot the module draws — in the
-// accent colour. Nothing else changes: no card, slot or bar is dimmed
-// (reference §5, "Selected position: accent outline on its card and its
-// staging. Nothing else dims.").
+// accent colour. Nothing else changes: no card, slot or bar is dimmed.
 console.log('selection');
 {
     const cell = hardCases();
@@ -244,7 +237,6 @@ console.log('selection');
 }
 
 // ── a tap on the composer's picture ─────────────────────────────────────────
-//
 // The station's composer draws this picture editable and opens a panel from
 // whatever card is tapped: a position card opens that position's panel, a
 // staging slot opens the panel of the position it serves, a dock half opens
@@ -263,7 +255,7 @@ function composerOnClick(calls) {
         if (src[i] === '{') depth++;
         else if (src[i] === '}' && --depth === 0) { end = i + 1; break; }
     }
-    // THE POSITIONS SCREEN (pick-a-part U4) is the station's one tappable
+    // THE POSITIONS SCREEN is the station's one tappable
     // picture: a card taps its position, a staging slot or lane taps the LANE
     // (so a slot can be moved onto it), and the dock is not a target.
     const ctx = {
@@ -391,7 +383,7 @@ function fakeElement() {
     check('station css: the picture is not stretched to the stage',
         !/(width|height):\s*100%/.test(ruleFor(opCss, '.os-flow-stage svg')), ruleFor(opCss, '.os-flow-stage svg'));
 
-    // THE STATION'S POSITIONS SCREEN (pick-a-part U4) is the one picture the
+    // THE STATION'S POSITIONS SCREEN is the one picture the
     // modal draws editable: its drawPositions, run as written against stubs
     // (with relationOpts and svgOpen, the helpers it draws through), sizes the
     // svg to the size the picture reports; its stylesheet scrolls it.
@@ -438,11 +430,10 @@ function fakeElement() {
             !/(width|height):\s*100%/.test(ruleFor(compCss, '.' + holder[1] + ' > svg') + ruleFor(compCss, '.os-comp-stage > svg')));
     }
     // THE HINT STAYS PUT AND THE PICTURE SCROLLS BENEATH IT, CLIPPED TO ITS
-    // OWN BOX. A scroll box laid over the whole stage (absolute, inset 0)
-    // covers the hint's band too, so a scrolled picture slides up over the
-    // hint. The hint is outside the scroll box, takes its own band at the top
-    // of a column stage, and the scroll box is an in-flow sibling below it
-    // that owns the rest of the height — never positioned over the hint.
+    // OWN BOX: the hint takes its own band at the top of a column stage, and
+    // the scroll box is an in-flow sibling below it owning the rest of the
+    // height, not laid over the whole stage, where a scrolled picture would
+    // slide up over the hint.
     const stageHtml = /<div class="os-comp-stage"[^>]*>([^]*)$/.exec(shown.innerHTML);
     const scrollAt = shown.innerHTML.indexOf('<div class="os-comp-scroll"');
     const hintAt = shown.innerHTML.indexOf('<div class="os-comp-hint"');
@@ -615,11 +606,9 @@ console.log('staging a mode forbids');
     const line = svg.split('not used by this flow</text>')[1] || '';
     const listed = n => new RegExp('<g class="stage off chip"[^>]*>[\\s\\S]*?>' + n + '<').test(line);
     // An outbound staging only the carry-over Out and back reads (a 2-Robot
-    // Swap's, a Sequential A/B's, an Index Swap's; the owner's seventh answers,
-    // A2) is handed to no picture (stagingShown; his eighth answers: the board
-    // asks the setup screens' one answer), so the desktop's picture lists its
-    // lane with the routing set's lanes the flow's swaps do not use, as it has
-    // since A1 (pictureCells).
+    // Swap's, a Sequential A/B's, an Index Swap's) is handed to no picture
+    // (stagingShown), so the desktop's picture lists its lane with the routing
+    // set's lanes the flow's swaps do not use (pictureCells).
     check('picture: a two-robot claim\'s outbound staging (read by the carry-over alone) is listed', listed('SLN_021'), line.slice(0, 300));
     check('picture: a sequential claim\'s outbound staging (read by the carry-over alone) is listed', listed('SLN_024'), line.slice(0, 300));
     check('picture: a lane no claim names is listed unused', listed('SLN_025'), line.slice(0, 300));
@@ -627,8 +616,8 @@ console.log('staging a mode forbids');
     check('picture: a drawn inbound slot is not listed', !listed('SLN_020'), line.slice(0, 300));
 }
 
-// The station modal's preview is pinned in composer-modal.test.js (pick-a-part
-// U4): Go always asks Core, and the body is the mint body.
+// The station modal's preview is composer-modal.test.js's: Go asks Core, and
+// the body is the mint body.
 const pending = [];
 
 Promise.all(pending).then(() => {

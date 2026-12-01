@@ -1,14 +1,12 @@
-// Unit tests for loaderOffersClear (operator-modal.js): when a loader window's
-// modal offers CLEAR BIN.
+// operator-modal-loader-clear.test.js, a case of TestJSUnits: when a loader
+// window's modal offers CLEAR BIN (loaderOffersClear, operator-modal.js). A
+// carrier can come back to its loader still labelled but reading 0 (a final
+// release at 1, one tick before the pickup); Core sends it nowhere and LOAD
+// refuses it until it is cleared, so CLEAR BIN is offered at a count of 0
+// too. The shipping function runs in a vm.
 //
-// WHY THIS IS PINNED. A carrier can come back to its loader still labelled but
-// reading 0 (a final release at 1, one tick before the pickup). Core will not
-// send it anywhere and LOAD refuses it, telling the operator to clear it first
-// (row L item 5). The modal used to offer CLEAR BIN only when the window's count
-// was above 0, so the one way out was hidden on exactly that carrier.
-//
-// Runs under plain Node (no npm), extracting the shipping function in a vm.
-// Exit 0 = pass, 1 = any failure. Run via operator_modal_loader_clear_test.go.
+// Scar: CLEAR BIN was offered only above a count of 0, hiding the one way out
+// on exactly that carrier.
 
 'use strict';
 

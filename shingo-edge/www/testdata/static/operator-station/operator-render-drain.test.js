@@ -2,13 +2,11 @@
 // (operator-board-model.js: which loader tiles are windows of a shared
 // unloader, drawn as slots with the slot-only tap and the loader-board palette)
 // and unloaderWindowColour (operator-render.js: the idle/awaiting/ready mapping).
-// The DOM wiring (tap → confirmUnloadSwap) is pinned by
-// operator-loader-station.test.js.
-//
-// operator-render.js isn't import-free or DOM-free, so we strip its ES imports,
-// stub the module-level document lookups + the one imported helper the colour
-// uses (isActive), and only exercise the pure decisions. Runs under plain Node
-// via the Go wrapper operator_render_drain_test.go. Exit 0 = pass.
+// The DOM wiring (tap → confirmUnloadSwap) is operator-loader-station.test.js's.
+// operator-render.js isn't import-free or DOM-free, so its ES imports are
+// stripped, the module-level document lookups and the one helper the colour
+// uses (isActive) stubbed, and only the pure decisions run. A case of
+// TestJSUnits.
 
 'use strict';
 

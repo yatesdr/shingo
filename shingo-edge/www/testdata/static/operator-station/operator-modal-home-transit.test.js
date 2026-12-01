@@ -1,20 +1,12 @@
-// Unit tests for the loader demand queue in renderModal (operator-modal.js) —
-// the per-payload label the modal prints while a consume node's own empty-out
-// (U2) is leaving.
-//
-// WHY THIS IS PINNED. The modal filters a node's active orders per payload in
-// its own loop, separate from cardModel. The U2 names no part
-// (createUnloaderEmptyOut), so matched by payload_code it would drop from every
-// row while the carrier leaves. The modal counts it by source_node
-// (isOwnEmptyOut, shared with cardModel) — but only when the node has exactly
-// one row: at a node with several, lighting every row would be a false IN
-// TRANSIT. Beside those, the cases that must not move: a produce home receiving
-// a blank L1, and a blank move arriving from elsewhere.
-//
-// Runs under plain Node (no npm): extracts the real renderModal out of
-// operator-modal.js in a vm, with the collaborators it reaches for on the
-// loader path stubbed. Exit 0 = pass, 1 = any failure. Run via the Go
-// wrapper operator_modal_home_transit_test.go.
+// operator-modal-home-transit.test.js, a case of TestJSUnits: the per-payload
+// label renderModal (operator-modal.js) prints in a loader's demand queue
+// while a consume node's own empty-out (U2) leaves. The U2 names no part
+// (the engine's createUnloaderEmptyOut), so the modal counts it by
+// source_node (isOwnEmptyOut, shared with cardModel), and only when the node
+// has exactly one row: with several, lighting every row would be a false IN
+// TRANSIT. A produce home receiving a blank L1, and a blank move arriving
+// from elsewhere, do not move. The real renderModal runs in a vm, its
+// loader-path collaborators stubbed.
 
 'use strict';
 
@@ -103,7 +95,7 @@ function render(role, coreNode, allowed, orders) {
     return content.innerHTML;
 }
 
-// A U2 still tagged with the part (filed before the Edge stopped naming it).
+// A U2 still tagged with the part, as an older Edge filed it.
 (function () {
     const html = render('consume', 'UNL-H1', ['ASSY'], [
         { id: 1, status: 'in_transit', order_type: 'move', payload_code: 'ASSY', source_node: 'UNL-H1', delivery_node: 'EMPTIES' },
@@ -111,7 +103,7 @@ function render(role, coreNode, allowed, orders) {
     eq(labelFor(html, 'ASSY'), 'IN TRANSIT', 'U2 tagged with the part: row is IN TRANSIT');
 })();
 
-// The blank U2 at a one-row node lights that row. Before D2 it read no demand.
+// The blank U2 at a one-row node lights that row.
 (function () {
     const html = render('consume', 'UNL-H1', ['ASSY'], [
         { id: 1, status: 'in_transit', order_type: 'move', payload_code: '', source_node: 'UNL-H1', delivery_node: 'EMPTIES' },
