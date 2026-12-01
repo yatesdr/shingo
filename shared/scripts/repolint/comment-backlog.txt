@@ -67,10 +67,6 @@ shingo-core/cmd/seeddev/planner_golden_docker_test.go comment-outside-refs 2
 shingo-core/cmd/seeddev/seed_core.go comment-dates 2
 shingo-core/cmd/seeddev/seed_core.go comment-outside-refs 1
 shingo-core/cmd/seeddev/seed_core_test.go comment-outside-refs 2
-shingo-core/cmd/shingocore/bus_order_docker_test.go comment-length 2
-shingo-core/cmd/shingocore/main.go comment-outside-refs 4
-shingo-core/cmd/shingocore/shutdown_order_test.go comment-outside-refs 1
-shingo-core/cmd/simcalc/main.go comment-outside-refs 9
 shingo-core/engine/boot_report_nameless_docker_test.go comment-outside-refs 1
 shingo-core/engine/c1_ladder_pins_docker_test.go comment-outside-refs 7
 shingo-core/engine/core_restart_fleet_outlives_docker_test.go comment-dates 1
@@ -95,7 +91,6 @@ shingo-core/messaging/core_handler_test.go comment-outside-refs 1
 shingo-core/messaging/middleware/dedup.go comment-dates 1
 shingo-core/messaging/middleware/dedup.go comment-outside-refs 1
 shingo-core/messaging/node_feed_test.go comment-dates 1
-shingo-core/rds/poller_unreadable_test.go comment-dates 2
 shingo-core/www/handlers_release_points_test.go comment-dates 1
 shingo-core/www/handlers_telemetry_test.go comment-dates 3
 shingo-core/www/handlers_telemetry_test.go comment-outside-refs 2
