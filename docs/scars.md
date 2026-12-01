@@ -610,3 +610,18 @@ with no heartbeats, Core's deadman tripped about 30 s later, and the Edge was
 marked stale over and over. The rule forbids the loop ending on a panic: it
 restarts after 5 s, with a warning each time.
 Owes a test: a Heartbeater whose heartbeat send panics once sends a heartbeat again after the backoff.
+
+### seeddev-lane-mark-survives-reseed
+seedCore wrote a lane's gate point only when the spec named one, so a spec that
+dropped a mark left the old property standing. A rig moved from per-lane marks
+to group wait points came up still lane-gated (the lane's own key wins
+Dispatcher.laneWaitPoints) and measured the old behaviour under a green run. A
+re-seed deletes a mark the spec no longer names.
+Owes a test: re-seed a plant with a lane's gate point removed and assert the lane holds no lane_gate_point.
+
+### seeddev-manifest-names-the-part
+buildManifest marshalled a local struct (part_number) while domain.ManifestEntry
+reads catid, so every seeded bin parsed to one nameless part; handed the payload
+code, every sim bin then counted to zero against payload_manifest. It marshals
+domain.Manifest and names seedPartNumber's part, which ensurePayloadTemplate seeds.
+Owes a test: a seeded bin's manifest decodes to its payload's part number, not the code, and that part has its payload_manifest line.
