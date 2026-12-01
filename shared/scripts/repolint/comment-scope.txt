@@ -76,3 +76,4 @@ shared/fedshape
 shared/comingvectors
 shared/parkvectors
 shared/loadervectors
+shared/scenefixtures
