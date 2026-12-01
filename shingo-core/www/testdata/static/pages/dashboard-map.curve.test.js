@@ -353,18 +353,11 @@ console.log('drawAisles');
 
 (function theReverseAdjacencyEntryDrawsCorrectly() {
     const m = load();
-    // drawAisles dedups reciprocal entries by keeping the one hanging off the
-    // LOWER vertex index, and vertex indices come from the order endpoints
-    // first appear across the whole edge list. So whether the drawn entry is
-    // the curve's forward or reverse direction is decided by an unrelated
-    // edge earlier in the list.
-    //
-    // Here a straight lane introduces LM113 first, making it vertex 0 and the
-    // REVERSE entry the one that gets drawn. buildGraph stores that entry's
-    // handles swapped; if it did not, the drawn cubic would use handle 2 as
-    // handle 1 and the bend would come out mirrored — on THIS lane about 1 m
-    // of error, and only on the lanes whose endpoints happened to be indexed
-    // in that order, which is the worst kind of wrong to notice.
+    // Which direction of a reciprocal pair is drawn follows the order the
+    // endpoints first appear in the edge list. Here a straight lane brings
+    // LM113 in first, so the REVERSE entry is drawn, and its handles must be
+    // swapped or the bend comes out mirrored: about 1 m on THIS lane, and on
+    // only the lanes indexed in that order, the worst kind of wrong to notice.
     const lead = {
         instance_name: 'LM113-LMX', class_name: 'StraightPath',
         from_name: 'LM113', to_name: 'LMX',
@@ -407,19 +400,11 @@ console.log('drawAisles');
 
 (function oneElementPerPHYSICALLane() {
     const m = load();
-    // ONE DRAWN AISLE PER PHYSICAL LANE, handed both stored directions of the
-    // same lane. Springfield stores most of its network both ways — 405
-    // directed edges over 212 physical lanes — so a renderer walking the
-    // adjacency lists straight through paints nearly every aisle TWICE: double
-    // stroke weight where the map is meant to be faint connective tissue, a
-    // curve laid over its own mirror, and twice the DOM on a kiosk that
-    // rebuilds the scene every SSE tick.
-    //
-    // The dedup has always been there and nothing asserted it. Every other
-    // fixture here hands drawAisles a single directed edge, which the dedup
-    // cannot get wrong — the reciprocal entry it must collapse is the one
-    // buildGraph synthesises, and buildGraph's own `some(e.n === b)` guard
-    // hides a broken key until two REAL twins arrive together.
+    // ONE DRAWN AISLE PER PHYSICAL LANE, handed both stored directions of one
+    // lane (Springfield stores most lanes both ways, 405 directed edges over
+    // 212 lanes), or nearly every aisle paints TWICE: double stroke weight, a
+    // curve over its own mirror, twice the DOM. Two REAL twins arrive together
+    // here, which a fixture of single directed edges cannot exercise.
     const drawn = drawnFor(m, [
         CURVED, reverseOf(CURVED), STRAIGHT, reverseOf(STRAIGHT), ONE_WAY,
     ]);
@@ -567,16 +552,13 @@ function worstOffCurve(m, pts, from, c, to) {
 // --- route vectors: the route model over the synthetic route scene --------
 //
 // THE ROUTE THE MAP DRAWS AN INTENT LINE ALONG, vertex by vertex, on
-// shared/testdata/js/route-scene.json, the scene the shared route model and
-// the Edge's key-route walk are pinned on too (scene-net.test.js,
-// composer-model.test.js),
-// through the page's own adaptation of /api/map/edges (sceneOfRows). Three
-// ways run from SMN_05 to PLN_02: A straight and two-way (20 m), C straight
-// and stored ONE WAY toward SMN_05 (16.47 m), B two cubic hops (16 m of chord,
-// 21.6 m of arc). The route model (shared/scene-net.js sceneRoute) keeps the
-// stored direction and weighs the arc, so it takes A, as RDS plans; it does
-// not drive against the stored direction (SMN_05 -> PLN_02 along C, LM931 ->
-// LM932 back up C), and a vertex to itself is no route.
+// shared/testdata/js/route-scene.json (pinned by scene-net.test.js and
+// composer-model.test.js too), through the page's own sceneOfRows. Three ways
+// run from SMN_05 to PLN_02: A straight and two-way (20 m), C straight and
+// stored ONE WAY toward SMN_05 (16.47 m), B two cubic hops (16 m of chord,
+// 21.6 m of arc). The route model (scene-net.js sceneRoute) keeps the stored
+// direction and weighs the arc, so it takes A, as RDS plans; it does not drive
+// against the stored direction, and a vertex to itself is no route.
 
 console.log('route vectors (synthetic route scene)');
 

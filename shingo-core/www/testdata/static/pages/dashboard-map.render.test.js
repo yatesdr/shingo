@@ -1139,16 +1139,14 @@ test(async function theFrameTakesInThePath() {
 });
 
 // ═══ 9. the whole scene, as drawn ═══════════════════════════════════════════
-//
-// Every element of the drawn map in paint order, and the header legend, the
-// map key and the rail, for a floor that uses every glyph the page draws: a
-// snapped and an unsnapped action point, occupied, empty and hot bays, two
-// palette classes, moving robots on each leg, a blocked one, an errored one,
-// charging, paused, offline and docked robots, a stack of six staged robots
-// whose name chips de-collide down to a leader line, and an idle robot driving
-// away from a delivered order. Three states: as fed, AMR-A focused, and then
-// turned a quarter (dashboard-map.scene.golden.txt). Regenerate it in a
-// commit that changes the look on purpose, and say so there:
+// Every element of the drawn map in paint order, the header legend, the map key
+// and the rail, for a floor using every glyph the page draws (snapped and
+// unsnapped action points, occupied, empty and hot bays, robots on each leg,
+// blocked, errored, charging, paused, offline and docked, six staged robots
+// whose chips de-collide to a leader line, an idle robot leaving a delivery),
+// in three states: as fed, AMR-A focused, turned a quarter
+// (dashboard-map.scene.golden.txt). Regenerate it in a commit that changes the
+// look on purpose, and say so there:
 //
 //     node dashboard-map.render.test.js --update-scene-golden
 
