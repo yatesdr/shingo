@@ -92,8 +92,8 @@ func (s *LoaderService) Homes(loaderID int64) ([]loaders.Home, error) {
 }
 
 // PayloadsOrHomes is a loader's part list: its configured payloads, or for a
-// dedicated loader with none, the payload codes pinned on its homes, once each
-// (the pinned home is the binding).
+// loader with none, the payload codes its homes name, once each (a home's
+// part is the binding).
 func (s *LoaderService) PayloadsOrHomes(loaderID int64) ([]loaders.Payload, error) {
 	payloads, err := s.Payloads(loaderID)
 	if err != nil || len(payloads) > 0 {

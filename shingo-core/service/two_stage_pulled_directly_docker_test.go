@@ -19,9 +19,9 @@ import (
 // two_stage_pulled_directly_docker_test.go — "Pulled directly by the process"
 // on a two-stage unloader's stage 2: its finished carts stay on its windows,
 // the windows stand in a group Core makes at the first one, in both modes, and
-// a line naming that group sources its empty there. The option off is pinned
-// by TestTwoStage_DirectModeDerivesStage1Destination and
-// TestTwoStage_PullModeSendsStage1ToTheWaitGroup, unchanged.
+// a line naming that group sources its empty there. The option off is the
+// two modes' own tests, unchanged.
+// PIN: TestTwoStage_DirectModeDerivesStage1Destination, TestTwoStage_PullModeSendsStage1ToTheWaitGroup
 
 // pulledDirectly turns the option on (or off) on stage 2, keeping the rest of
 // its setup as stored. outbound is what the form sent, which the option blanks.

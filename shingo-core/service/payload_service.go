@@ -534,8 +534,8 @@ func (s *PayloadService) UOPRatios() (map[string]int, error) {
 }
 
 // uopRatiosOf is UOPRatios over rows already read: each payload's ratio from
-// its manifest lines (protocol.UOPRatio), kept only above 1. Pinned by
-// TestUOPRatiosOf.
+// its manifest lines (protocol.UOPRatio), kept only above 1.
+// PIN: TestUOPRatiosOf
 func uopRatiosOf(ps []*payloads.Payload, lines map[int64][]*payloads.ManifestItem) map[string]int {
 	out := map[string]int{}
 	for _, p := range ps {

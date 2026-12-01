@@ -1,3 +1,10 @@
+// Package service is Core's validated write layer over the store: a service
+// per domain (BinService, NodeService, OrderService, PayloadService,
+// LoaderService, InventoryService, ...), each built by the engine on its
+// *store.DB. www, which may not import the store (the www-no-direct-store
+// depguard rule in .golangci.yml), reaches it through these and the engine. A
+// bin move goes through BinService.Move, whose occupancy fail-close a raw
+// store move would skip (the forbidigo bin-move rules there).
 package service
 
 import (

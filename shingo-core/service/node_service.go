@@ -325,7 +325,8 @@ func (s *NodeService) GetByDotName(name string) (*nodes.Node, error) {
 
 // GetByDotNames is GetByDotName over many names in one read: each name that
 // resolved, keyed as asked; an unknown name is absent. Same arms as
-// GetByDotName (pinned by TestGetByDotNames_AgreesWithGetByDotName).
+// GetByDotName.
+// PIN: TestGetByDotNames_AgreesWithGetByDotName
 func (s *NodeService) GetByDotNames(names []string) (map[string]*nodes.Node, error) {
 	return s.db.GetNodesByDotNames(names)
 }

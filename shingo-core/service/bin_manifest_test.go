@@ -1284,9 +1284,9 @@ func TestRegression_ReleaseUnderpack_AuditRecordsMissingDelta(t *testing.T) {
 	}
 }
 
-// TestRegression_ReleaseUnderpack_ManifestClears is the focused
-// manifest-side pin: payload_code, manifest, manifest_confirmed,
-// loaded_at all reset on underpack release (same as RELEASE EMPTY).
+// TestRegression_ReleaseUnderpack_ManifestClears pins the manifest side:
+// payload_code, manifest, manifest_confirmed and loaded_at all reset on an
+// underpack release (as on RELEASE EMPTY).
 // Companion to the bin-clears test above; this one targets the
 // fields the empty-bin-pool query reads.
 func TestRegression_ReleaseUnderpack_ManifestClears(t *testing.T) {

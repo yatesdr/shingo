@@ -194,7 +194,8 @@ func commitOrderToFleetAt(t *testing.T, db *store.DB, orderID int64, at time.Tim
 // else, the one source SpokenForBinsBehind reads, so the classifier sees a
 // claim that existed before, or arrived after, the placing order's commit.
 // Moving the reservation row too would put both stamps in one clock and hide
-// the defect TestBurialShadow_ReservationStampCannotDecideTheVerdict pins.
+// the defect its test pins.
+// PIN: TestBurialShadow_ReservationStampCannotDecideTheVerdict
 func claimHeldSince(t *testing.T, db *store.DB, binID, holderID int64, at time.Time) {
 	t.Helper()
 	_, err := db.Exec(`UPDATE orders SET created_at=$2 WHERE id=$1`, holderID, at.UTC())
