@@ -1,47 +1,14 @@
-// Command testcost is the time half of the 10 s rule for a new test
-// (docs/ground-rules.md): a top-level test the base does not have that costs
-// more than 10 s run alone says why, with `// cost: <reason>` in its doc
-// comment. The repolint's test-costs rule checks where a marker stands; this
-// times the new tests that carry none, and fails one over the line.
+// Command testcost is the time half of the 10 s rule (docs/ground-rules.md): a
+// new top-level test (testset.Added against the test ledger's base) over 10 s
+// run alone says why with `// cost:`; the repolint's test-costs rule reads the
+// marker, and this times the new tests with none. A cost is the larger of the
+// test binary's wall and the test's leaves' seconds, run by itself with the
+// tags its file needs. A loaded host is never a red: a red takes two runs over
+// the line, the second on a quiet host, else the test is NOT JUDGED. It runs
+// from scripts/check-test-cost.sh, never beside a gate's own steps. Exit 0 =
+// none over without a reason, 1 = one is, 2 = it could not run.
 //
-// WHAT IS NEW. testset.Added: a top-level test at the tip (the working tree,
-// uncommitted and untracked files included) that the base does not declare
-// in its package directory, build tags ignored; the base is the test ledger's
-// (-base, TEST_LEDGER_BASE, else `git merge-base HEAD origin/main`). A test
-// that existed at the base owes nothing until it is rewritten, and this cannot
-// see a rewrite: the reviewer does.
-//
-// WHAT IT COSTS. The test run alone: its package's test binary with
-// `-test.run '^Name$'`, nothing else of this tool running, against a server
-// whose Core template is already built (as every docker package but the
-// first meets the gate's), any other database on it dropped first. The cost
-// is the larger of that binary's wall and the test's leaves' seconds summed (a
-// test with no subtests is its one leaf): the leaves are what the T10 price
-// was set on, and a test whose seconds sit in the parent before its subtests
-// start, or in its package's TestMain, has a wall over its leaves. A test is run with the tags its file needs
-// (lockcheck, as the gate runs every test; docker or sim where the file's
-// constraint asks); a file only another tag builds is not timed, and says so.
-//
-// ALONE, AND A LOADED HOST IS NEVER A RED. A test's time inside a gate is 4-8x
-// its time alone (the gate-time baseline, 2026-11-22), and load only adds. So
-// a first run under the line passes whatever else the host was doing. A first
-// run over it is a suspect, re-run once more after the host has been quiet
-// (all its CPUs together under -quiet-cores busy over 3 s, read from the OS:
-// GetSystemTimes, /proc/stat) for at most -quiet-wait: the red takes two runs
-// over the line, the second started on a quiet host. A host that never goes
-// quiet leaves the test NOT JUDGED: printed, and no red. Neither can a test
-// that failed, skipped or did not build here be judged: the gate's own test
-// steps say why it failed.
-//
-// WHERE IT RUNS. scripts/check-test-cost.sh, tier `alone`: only when the
-// scripts step runs by itself (`gate.sh scripts`, CI's guards job), never
-// beside a gate's own build and test steps, which are the load.
-//
-// Exit 0 = no new test over the line without a reason (some may be NOT
-// JUDGED), 1 = one is, 2 = the tool could not run (no base, no tree).
-//
-// Usage: go run ./scripts/testcost [-root DIR] [-base REF] [-line 10s]
-// [-quiet-cores N] [-quiet-wait 5m] [-v] [-list]
+//	go run ./scripts/testcost [-root DIR] [-base REF] [-line 10s] [-quiet-cores N] [-quiet-wait 5m] [-v] [-list]
 package main
 
 import (
@@ -628,8 +595,8 @@ func waitQuiet(line float64, wait time.Duration) (bool, float64) {
 // started as scripts/gate.sh's pg_up starts the gate's: the same image and
 // settings, published on a host port it picks itself, above the ports Linux
 // hands a client, with another pick when docker cannot start the server on
-// one (docket G23; pg_up's comment says why the number matters). Pinned by
-// TestServerStart_PublishesOnAPortOfItsOwn.
+// one (pg_up's comment says why the number matters).
+// PIN: TestServerStart_PublishesOnAPortOfItsOwn
 type server struct {
 	name, addr, template string
 	cleanup              []func()

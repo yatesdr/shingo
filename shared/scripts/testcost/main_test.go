@@ -365,7 +365,7 @@ func pickedPort(p string) (int, bool) {
 }
 
 // TestServerStart_PublishesOnAPortOfItsOwn pins the host port test-cost's own
-// Postgres is published on (docket G23), as scripts/check-gate-exec.sh pins
+// Postgres is published on, as scripts/check-gate-exec.sh pins
 // pg_up's. start, against a docker that only records (this binary on PATH),
 // publishes the server on 127.0.0.1:<port>:5432 with a port it picks in
 // 61000-65535, above the ports Linux hands a client, and its address is that
