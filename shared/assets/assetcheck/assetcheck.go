@@ -1,17 +1,11 @@
 // Package assetcheck holds a page's static set to what the asset handler
 // promises, for the gates both binaries' www tests run on every page: every
 // module a page reaches is in its import map, a browser without import maps
-// still loads every module through its plain ETag URL, one module is one URL
-// either way, no *.test.js is reached, and the boot's requests and bytes are
-// counted as a browser would make them.
-//
-// THREE PIECES. Skeleton renders a page template with no data: its text and
-// its asset tags, every branch taken, so a page that needs a database to
-// render is still checked. Load is the browser: it reads the tags, applies
-// the import map or ignores it, fetches every file from the handler and
-// follows each module's imports. Templates is the source guard: a static
-// asset is named only as {{assetURL "…"}}, a module entry only as an inline
-// import.
+// still loads each through its plain ETag URL, one module is one URL either
+// way, no *.test.js is reached, and the boot's requests and bytes are counted.
+// Skeleton renders a template with no data and every branch taken; Load plays
+// the browser over the handler; Templates is the source guard (a static asset
+// only as {{assetURL "…"}}, a module entry only as an inline import).
 package assetcheck
 
 import (
@@ -218,16 +212,13 @@ func attrs(s string) map[string]string {
 
 // Load loads page's static set from h as a browser in mode would: the
 // stylesheets, icons and classic scripts its tags name, and every module its
-// inline module scripts import, followed through each module's static
-// imports (the boot) and then its import() calls (lazy). Each request asks
-// for gzip; each module body is read for its imports as fetched.
-//
-// A <template>'s tags are inert: a browser fetches nothing a template holds
-// until the page puts a copy in the document. A page defers a stylesheet or a
-// classic script that way (processes.html's composer stack, loaded on the
-// first open of a process); its tags are fetched lazy, held to every gate
-// here and left out of Boot. A module script or an import map in one is a
-// problem: a module defers by import(), and a map is read once, at parse.
+// inline module scripts import, through each module's static imports (the
+// boot) and then its import() calls (lazy). Each request asks for gzip. A
+// <template>'s stylesheet and classic-script tags (processes.html defers its
+// composer stack that way) are fetched lazy, held to every gate and left out
+// of Boot; a module script or import map in one is a finding, since a module
+// defers by import() and a map is read once, at parse.
+// PIN: TestLoad_ATemplatesTagsAreLazy
 func Load(h http.Handler, page string, mode Mode) Result {
 	l := &loader{h: h, mode: mode, byURL: map[string]bool{}, byPlain: map[string]string{}}
 	page = htmlCommentRe.ReplaceAllString(page, "")

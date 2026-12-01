@@ -1,36 +1,14 @@
 // Package assets serves a binary's embedded static files: one handler both
-// routers mount, built once at start-up from the embed, so a request costs
-// the server a map lookup and a write.
+// routers mount, built once at start-up (New), where each file is read once,
+// CSS comments stripped, the served bytes hashed and a compressible file
+// gzipped. It holds the gzip when smaller, else the served bytes only where
+// they differ from the embed. The ETag is the served bytes' hash, so a restart
+// that changed nothing costs a kiosk 304s. A file answers at its plain URL
+// under no-cache and at its hashed one (URL) as immutable; the hash sits in
+// the file name, so a module's relative imports resolve to plain URLs, which
+// the import map (ImportMap) sends on. *.test.js is not served.
 //
-// WHY ONE HANDLER, BUILT ONCE. Both routers used to send every static file
-// through http.FileServer and chi's Compress, so each request gzipped its file
-// again — 17.6 ms of CPU per request for composer-model.js, measured on an
-// Edge Pi 4 — and the ETag was the process's start time, so every restart
-// sent every kiosk the whole page set again. Here each file is read once at
-// New: CSS comments are stripped, the served bytes are hashed, and a
-// compressible file is gzipped once and held.
-//
-// WHAT IS HELD, PER FILE: the gzip of the served bytes when that is smaller,
-// and otherwise the served bytes only where they differ from the embed. Never
-// both. A client that does not accept gzip — no browser — gets the held gzip
-// decompressed, or the embed's own bytes, which live in the binary and cost no
-// heap.
-//
-// THE ETAG IS THE CONTENT. It is a hash of the served bytes, so two builds of
-// the same file answer the same ETag, and a restart that changed nothing costs
-// a kiosk a round of 304s instead of a re-download. The per-process build id
-// the SSE stream carries is not this; it still decides when a page reloads.
-//
-// TWO URL FORMS for one file. The plain one (/static/a/x.js) answers
-// Cache-Control: no-cache, so the browser revalidates on every use. The hashed
-// one (URL: /static/a/x.<hash>.js) answers immutable for a year. The hash sits
-// in the file name, not in a directory or a query: a module's relative imports
-// resolve against its directory, so a module loaded by its hashed URL still
-// imports its neighbours by their plain URLs, which the page's import map
-// (ImportMap) sends to their hashed ones. A query is what the template guard
-// (static_asset_query_guard_test.go) forbids.
-//
-// *.test.js is never served, whatever the embed holds.
+// PIN: TestOneHeldCopyPerFile, TestETagIsTheContentHash, TestHashedURL, TestRefused
 package assets
 
 import (
@@ -59,7 +37,7 @@ type Mount struct {
 }
 
 // hashLen is the hex length of the hash in an ETag and a hashed URL: 64 bits,
-// which no two versions of one file will share.
+// which two versions of one file should not share.
 const hashLen = 16
 
 // gzipLevel is paid once per file at start-up, not per request, so it is the
@@ -241,12 +219,10 @@ func buildFile(u string, fsys fs.FS, name string, zw *gzip.Writer, buf *bytes.Bu
 }
 
 // contentTypes is the table for the extensions the trees serve, so a file's
-// type is the same on every host. http.FileServer asked mime.TypeByExtension,
-// which reads the Windows registry or the Linux mime database: a .ico was
-// image/x-icon on one host and image/vnd.microsoft.icon on another, and a
-// .js could be text/javascript or application/javascript. .js is RFC 9239's
-// text/javascript; .ico is image/x-icon, the type Edge's header.html declares
-// on its icon link.
+// type is the same on every host: mime.TypeByExtension reads the host's
+// registry or mime database, and answers .ico and .js differently by host.
+// .js is RFC 9239's text/javascript; .ico is image/x-icon, the type Edge's
+// header.html declares on its icon link.
 var contentTypes = map[string]string{
 	".css":   "text/css; charset=utf-8",
 	".html":  "text/html; charset=utf-8",
@@ -271,9 +247,8 @@ func contentType(name string, b []byte) string {
 	return http.DetectContentType(b)
 }
 
-// compressible is chi's Compress list (middleware.defaultCompressibleContentTypes),
-// which decided what the routers gzipped before this package: the same files
-// are gzipped now, once.
+// compressible is chi's Compress list (middleware.defaultCompressibleContentTypes):
+// the types the routers' Compress would gzip, gzipped here once.
 func compressible(ct string) bool {
 	base, _, _ := strings.Cut(ct, ";")
 	switch strings.TrimSpace(base) {
@@ -320,12 +295,10 @@ func (h *Handler) lookup(p string) (*file, bool) {
 	if f == nil {
 		return nil, false
 	}
-	// A stale hash — a page rendered before a restart asking for a file that
-	// has changed since — is answered the current file under no-cache rather
-	// than redirected: the redirect would cost a second round trip on the
-	// plant Wi-Fi to fetch the same bytes, and no-cache keeps the stale URL
-	// from holding them for a year. The build-change reload brings the page
-	// onto the new URLs.
+	// A stale hash (a page from before a restart) gets the current file
+	// under no-cache, not a redirect, which would cost a second round trip;
+	// no-cache keeps the stale URL from holding it for a year, and the
+	// build-change reload brings the page onto the new URLs.
 	return f, hash == f.hash
 }
 

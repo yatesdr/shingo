@@ -87,8 +87,10 @@ func served(t *testing.T, name string) []byte {
 
 // The ETag is a function of the served bytes: two handlers built at
 // different instants over the same files answer the same ETag, and it is the
-// served bytes' sha256. The per-process ETag this replaces cost every kiosk a
-// full re-download on every restart.
+// served bytes' sha256.
+//
+// Scar: the ETag was once the process's start time, so every restart sent
+// every kiosk the whole page set again.
 func TestETagIsTheContentHash(t *testing.T) {
 	a := newTestHandler(t)
 	time.Sleep(2 * time.Millisecond)

@@ -1,23 +1,14 @@
 package assets
 
-// StripCSSComments returns src with its /* */ comments taken out, for serving.
-// Comments are most of what a stylesheet sends: tokens.css is mostly prose
-// about each token (round 2: 33.7 → 10.2 KB gzipped over the station's four
-// stylesheets).
-//
-// LINES ARE KEPT: every line break inside a comment is written out again, so
-// a line number DevTools shows on a plant is the line in the repo.
-//
-// TOKENS ARE KEPT. A comment between two non-blank characters is the only
-// thing separating two tokens there (`a/**/b` is two identifiers, `ab` is
-// one), so it is written as an empty comment, its line breaks inside. A
-// comment next to whitespace goes entirely, and with it the spaces it leaves
-// at the end of a line. Consecutive comments count as one.
-//
-// WHAT IS NOT A COMMENT is copied as it is: a quoted string, an unquoted
-// url(...) (where `/*` is part of the URL), and a backslash escape.
-//
-// It is idempotent: stripping its output changes nothing.
+// StripCSSComments returns src with its /* */ comments taken out, for serving:
+// comments are most of what a stylesheet such as tokens.css sends. Every line
+// break inside a comment is written out again, so a line DevTools shows is the
+// line in the repo. A comment between two non-blank characters becomes an
+// empty one, as it may be all that separates two tokens (`a/**/b`); one next
+// to whitespace goes, with the trailing spaces it leaves, and consecutive
+// comments count as one. A quoted string, an unquoted url(...) and a
+// backslash escape are copied as they are. It is idempotent.
+// PIN: TestStripCSSComments, TestRealTrees_CSSStripKeepsLinesAndCode
 func StripCSSComments(src []byte) []byte {
 	out := make([]byte, 0, len(src))
 	n := len(src)
