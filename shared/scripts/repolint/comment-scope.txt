@@ -94,3 +94,4 @@ shared/scripts/docgen
 shared/scripts/anonymiseplantpull
 shingo-edge/internal/askbridge
 shingo-edge/engine/releasefake
+shingo-edge/internal/lockorder
