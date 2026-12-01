@@ -624,6 +624,10 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     // clear-loader-home with an empty body. The server's one sentence says what
     // brings the partial home (here the none arm), and the confirm closes as a
     // done act does: that sentence as the success toast, the view refreshed.
+    //
+    // Scar: at Springfield a home's clear confirmed with the bin still on the
+    // cart, and 800 parts rode off recorded as an empty; the confirm says to take
+    // the bin off first (operator-render.js confirmClearLoaderHome).
     const toasts = () => toastsUp().map(toastWords);
     await tap(h1);
     eq(overlayTexts()[0], 'Full bin off SMN_H1?', 'the clear\'s confirm names the home and the tote');
