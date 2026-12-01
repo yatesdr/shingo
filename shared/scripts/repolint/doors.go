@@ -13,45 +13,15 @@ import (
 
 // --- test-only-doors ---------------------------------------------------------
 //
-// An exported store door that nothing but tests calls is named in doorList
-// with the reason it stays, or it goes:
+// An exported store door (a DB method or top-level func of a store package,
+// internal/ excepted) that only tests call is named in doorList with the reason
+// it stays, or it goes: a state reached through a door no product path uses is
+// one no plant can have. A _test.go file, a test-support package
+// (doorTestSupport) and integration are tests. Receiver types are not
+// resolved, so a facade door whose name another declaration shares never
+// fires. A stale or bad line, and a new doorUnaudited one, fire too.
 //
 //	door shingo-core/store DB.FailOrderAtomic <why a door only tests call stays>
-//
-// WHY. A door kept for tests drifts from the product: a test that reaches a
-// state through a door no product path uses builds a state no plant can have
-// (study round 3, docket D27: Core's UpdateOrderStatus had 33 test calls and
-// no product caller, while every product status move went through the
-// lifecycle's compare-and-swap write). Deleting the old door when its last
-// product caller goes makes a new use stop compiling; this rule notices the
-// door that was left behind, and a new one written for a test.
-//
-// WHAT IS READ. The doors: the exported methods on DB declared in the non-test
-// .go files of each store package (shingo-core/store, shingo-edge/store), and
-// the exported top-level funcs of the packages under it, internal/ excepted.
-// Their callers: every reference in the .go files of the door's module and of
-// integration, as a selector X.Name (a call or a method value; for a package
-// func, X names an import of its package), or, for a package func, its bare
-// name in its own package. A reference is a test's in a _test.go file, in a
-// test-support package (doorTestSupport) or in integration, and a product's
-// anywhere else, under any build tag.
-//
-// WHAT IT CANNOT SEE. A selector's receiver type is not resolved, so a call of
-// another type's method that shares a facade door's name reads as the door's,
-// and that door never fires; the ok line counts the doors whose name another
-// declaration in their module shares. A door reached only by reflection or a
-// template reads as test-only.
-//
-// WHAT FIRES: an unlisted door with no product reference; a listed door that
-// a product file references now, or that is declared no more (the line goes);
-// a line not of the list's shape, or naming a door twice; a doorUnaudited line
-// that the list's earlier copy (listReference) lacks.
-//
-// HOW IT SHRINKS. The list began as the doors test-only at the rule's start,
-// each marked doorUnaudited where nothing past "only tests call it" was
-// established. A door leaves when it is deleted (its tests moved to the seam
-// the product uses, AGENTS.md's table) or gains a product caller; a door kept
-// on purpose says why in place of the mark.
 const doorList = "shared/scripts/repolint/test-only-doors.txt"
 
 // doorUnaudited starts a listed reason that says no more than that only tests

@@ -13,44 +13,16 @@ import (
 
 // --- test-costs ------------------------------------------------------------
 //
-// A top-level test that costs more than 10 s run alone (the larger of its own
-// wall and its leaves' seconds summed) says why, in its doc comment:
+// A top-level test that costs more than 10 s run alone says why in its doc
+// comment, since every gate run pays it: what needs the time, and what a
+// cheaper tier cannot assert. This is the static half; shared/scripts/testcost
+// times the new tests with no reason. It reads every _test.go holding
+// testset.CostMarker and costListFile, the tests over the line when the rule
+// came in (`over <dir> <test> <seconds> <reason>`, costUnestablished where none
+// was found). A misplaced or empty marker, a bad, stale or new list line fire.
 //
 //	// cost: 58 leaves, each its own Core, Edge and databases, ...
 //	func TestScenario_KeepStagedRecovery_AfterCancelledChangeover(t *testing.T) {
-//
-// WHY. A test's seconds are paid by every gate run after it lands, and nobody
-// sees them at review: 47-50 top-level tests over 10 s held 73% of the docker
-// suites' slot-seconds (the gate-time census, 2026-11-22). The price is a
-// sentence a reviewer can check against the code: what needs the time, and
-// what a cheaper tier cannot assert (owner, 2026-11-24, T10).
-//
-// TWO HALVES. This rule is the static one, read in every gate: where a reason
-// stands, and the list of the tests that were over the line when the rule came
-// in. The time is read by scripts/check-test-cost.sh (shared/scripts/testcost),
-// which times the tests new since the base that carry no reason, alone, and
-// fails one over the line.
-//
-// WHAT IS READ. Every tracked _test.go file that holds testset.CostMarker; and
-// the list, costListFile, whose `over <dir> <test> <seconds> <reason>` lines
-// name the tests over the line at the rule's start that carried no marker then
-// (the seconds are the larger of wall and leaves, alone, as the file's header
-// says where they were read). A reason the list could not establish from the
-// test starts with costUnestablished.
-//
-// WHAT FIRES:
-//   - a `// cost:` line that is not in the doc comment of a top-level test (on
-//     a helper, inside a body, a blank line from its func): nothing reads it;
-//   - a marker with no reason after the colon;
-//   - in the list: a line not of that shape or with no reason; a test named
-//     twice; a test that is not a top-level test of its directory (gone or
-//     renamed: the line goes); a listed test that carries a marker now (the
-//     marker says it, so the line goes); a line the list's earlier copy
-//     (listReference) lacks.
-//
-// HOW IT SHRINKS. A listed test leaves the list when someone writes its reason
-// at the test, or makes it cheaper. A new test is never added to the list; it
-// carries the marker.
 const costListFile = "shared/scripts/repolint/test-costs.txt"
 
 // costUnestablished starts a listed reason that the test's own code and

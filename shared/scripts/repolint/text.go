@@ -20,23 +20,13 @@ import (
 // --- plant-addresses -------------------------------------------------------
 //
 // No tracked text file carries a private IPv4 address (RFC 1918: 10/8,
-// 172.16/12, 192.168/16), with one exemption: 192.168.1.0/24, the example range
-// the docs and example configs use for "your server here".
-//
-// THE RULE IS GENERIC ON PURPOSE. A guard that listed the networks it was
-// protecting would itself be the leak it exists to stop, and it would bless
-// every network it did not list.
-//
-// WHY. Fixtures captured from a live fleet carry the site's addressing (robot
-// IPs, the fleet server's own address in every lock record), and it looks like
-// test data. A private address in a new capture must fail here rather than ride
-// in on that trust. Test literals and fixtures use TEST-NET-1/2/3 (RFC 5737).
-// The Go twin is shingo-core/fleet/seerrds/testdata_scan_test.go (same rule,
-// over that package's fixtures, in the default test suite).
-//
-// Binary files are skipped (`git grep -I`). The exemption is decided per
-// ADDRESS, not per line, so an example address cannot shelter a real one on the
-// same line.
+// 172.16/12, 192.168/16) but in 192.168.1.0/24, the docs' "your server here"
+// range: a capture from a live fleet carries the site's addressing and looks
+// like test data. Test literals use TEST-NET-1/2/3 (RFC 5737). The rule is
+// generic, since a list of protected networks would itself leak them. Binary
+// files are skipped; the exemption is per address, so an example cannot
+// shelter a real one on its line. The Go twin over the RDS adapter's fixtures
+// is shingo-core/fleet/seerrds/testdata_scan_test.go.
 
 // octet is 0-255.
 const octet = `(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])`
@@ -99,23 +89,8 @@ func mayHoldPrivate(b []byte) bool {
 // --- synthetic-part-numbers ------------------------------------------------
 //
 // No committed file carries a string shaped like a customer part number, or a
-// plant PLC struct name.
-//
-// WHY THIS IS A RULE AND NOT A REVIEW NOTE. The anonymiser used to invent part
-// codes in the real ones' shape, on the reasoning that a fixture should
-// exercise the shapes a plant uses. Nothing about them said they were
-// invented: 503 sat in two committed fixtures, a dozen more were copied into
-// test literals by hand, and every handoff shot of the composer photographed a
-// part chip that read like a customer's drawing number. AND THE OTHER 137 WERE
-// NOT INVENTED AT ALL: a second family with an alphanumeric middle block was
-// spread over 52 files in every module, and those came off a plant. (No example
-// here: this file is scanned like every other.)
-//
-// Part numbers only. NODE NAMES AND PLANT NAMES STAY (PLN_01, SMN_BUF_100,
-// Supermarket Area, Press B4): they are shingo's own vocabulary and carry
-// nothing a customer owns.
-//
-// THE SHAPES, not a list of known strings:
+// plant PLC struct name (no example: this file is scanned too). Node and plant
+// names are shingo's vocabulary and stay. The shapes, not known strings:
 //
 //	shape   five digits, a dash, three to six alphanumerics, a dot, two digits.
 //	        THE DOT IS WHAT MAKES IT A PART NUMBER and not a timestamp: Go's
@@ -131,11 +106,9 @@ func mayHoldPrivate(b []byte) bool {
 //	        MES struct per process, named for the press. Synthetic structs
 //	        (MES_Press_A1) keep the MES_ convention and do not match.
 //
-// The last two were added after a scrub on 2026-10-17 found fixtures made from
-// a real code by dropping its dot or by putting a prefix in place of its digits.
-// A code with its separators replaced by spaces is not covered: that shape is
-// ordinary prose. Every tracked file is read, binary ones included (the guard
-// ran `git grep` without -I), except *.png, *.jpg and *.pdf.
+// A code with its separators replaced by spaces is ordinary prose and not
+// covered. Every tracked file is read, binary too, but *.png, *.jpg and *.pdf.
+// Scar: repolint-part-numbers-in-fixtures
 var (
 	partRe = regexp.MustCompile(`[0-9]{5}-[0-9A-Z]{3,6}\\?\.[0-9]{2}` +
 		`|[0-9]{5}-[0-9A-Z]{0,5}[A-Z][0-9A-Z]{0,5}[0-9]{2}([^0-9A-Za-z.]|$)` +
@@ -181,43 +154,13 @@ func dashByDigit(line []byte) bool {
 // --- swap-mode-literals ----------------------------------------------------
 //
 // No raw swap-mode string outside the canonical constants and the surfaces
-// whose job is naming modes.
-//
-// WHY. forbidigo only matches identifier expressions, not string literals, so
-// "use a protocol.SwapMode constant" cannot be enforced through golangci-lint. This
-// catches the "added a new mode, forgot a comparison site" pattern that took
-// three commits to clean up. A new mode in protocol/swap_mode.go joins
-// swapModes below.
-//
-// Go, under protocol, shingo-core, shingo-edge and integration: allowed in
-// protocol/swap_mode.go (the definitions) and in _test.go files (fixtures).
-//
-// JavaScript, under shingo-core and shingo-edge, has no typed constant to spell
-// a mode with, so the rule is stated per surface. A mode literal is allowed
-// where naming the mode IS the job:
-//   - *.test.js: fixtures, as for Go.
-//   - the FLOW COMPOSER, the surface that names modes since U8/U9 replaced the
-//     claim editor, listed by file rather than globbed so the rest of the
-//     operator station keeps the rule: processes-desktop.js (the engineer's
-//     picker), composer-model.js, composer-render.js, composer-glyphs.js,
-//     operator-flow.js, and flowspec-data.js (GENERATED from domain/flowspec,
-//     which is generated from swap_mode.go).
-//   - shingo-core's test-orders.js page, which builds a swap for whichever
-//     mode the tester picks.
-//   - manual_swap anywhere in the operator station: a hand-loaded node renders
-//     a different board (no robot, no pair), so that check picks a surface; it
-//     does not steer a robot.
-//
-// Everywhere else a JS gate reads the order graph (sibling_order_id) or a
-// property the server declares (releases_as_pair). A two_robot test in the
-// operator modal's card is what kept a press-index pair from reading as one
-// wait, and the Go half could not see it; that is why the composer list is
-// named files and not the directory operator-modal.js and operator-render.js
-// share with it.
-//
-// A hit is dropped, as the guard dropped it, when its "path:line:text" line
-// holds a colon, optional space, then // anywhere: a comment line, and also
-// any line with a URL on it.
+// whose job is naming modes: forbidigo cannot match a string literal, and a
+// new mode would leave a forgotten comparison site. Go: allowed in
+// protocol/swap_mode.go and _test.go files. JavaScript, which has no typed
+// constant, is allowed it in *.test.js, the flow composer's files (listed, not
+// globbed, so the rest of the operator station keeps the rule), Core's
+// test-orders.js, and manual_swap anywhere in the station, which picks a board
+// and steers no robot. A hit on a line holding `: //` (a comment, a URL) goes.
 var (
 	swapModes = []string{"two_robot_press_index", "two_robot", "single_robot", "manual_swap", "sequential", "simple"}
 
@@ -295,16 +238,11 @@ func swapModeLiterals(t *tree) result {
 
 // --- conflict-markers ------------------------------------------------------
 //
-// No tracked text file carries a merge-conflict marker line.
-//
-// WHY. A stray diff3 marker line rode 71 commits of one rebase in CHANGELOG.md
-// before anyone saw it; Go source would have failed to build, but Markdown,
-// YAML, SQL and scripts carry one silently.
-//
-// A marker is a line that starts with seven <, > or | followed by a space or the
-// end of the line, or a line that is exactly seven =. Binary files are skipped
-// (`git grep -I`). A \r before the line end is part of the line, as it is to
-// `git grep`.
+// No tracked text file carries a merge-conflict marker line: Go fails to build
+// on one, but Markdown, YAML, SQL and scripts carry it silently. A marker is a
+// line of seven <, > or | then a space or the end, or exactly seven =; binary
+// files are skipped, and a \r before the line end is part of the line.
+// Scar: repolint-conflict-marker-in-changelog
 var conflictRe = regexp.MustCompile(`^(<<<<<<<|>>>>>>>|\|\|\|\|\|\|\|)( |$)|^=======$`)
 
 func conflictMarkers(t *tree) result {
@@ -324,21 +262,12 @@ func conflictMarkers(t *tree) result {
 
 // --- text-files ------------------------------------------------------------
 //
-// No tracked file with the text attribute set is indexed as non-text.
-//
-// WHY. gate.sh once carried literal CR+NUL bytes inside a `tr -d` argument. A
-// NUL byte makes Git index the file -text and makes ripgrep skip the WHOLE FILE,
-// so every search over scripts/ silently missed gate.sh until someone noticed
-// grep could not find a string that was visibly in it. The bytes came in on an
-// editor round-trip and survived because nothing looked for them.
-//
-// The index copy's eol class is `git ls-files --eol`'s i/ column, and the
-// attribute is `git check-attr text`: git's own answers, not a reading of
-// .gitattributes here. For a file whose text attribute is set (text=auto is
-// not "set"), the class must be lf, crlf, mixed or none; -text means the index
-// copy has a NUL byte or is otherwise binary, which for a file declared text is
-// always corruption, never intent. mixed is allowed: that is a line-ending
-// question, not a corrupted file.
+// No tracked file with the text attribute set (`git check-attr text`; text=auto
+// is not "set") is indexed -text (`git ls-files --eol`'s i/ column): a NUL
+// byte makes Git index a file -text and ripgrep skip the whole file, which for
+// a file declared text is corruption, never intent. mixed is allowed: that is a
+// line-ending question.
+// Scar: repolint-text-files-nul-in-gate
 func textFiles(t *tree) result {
 	var fs []Finding
 	for _, f := range t.files {
@@ -351,20 +280,12 @@ func textFiles(t *tree) result {
 
 // --- path-case -------------------------------------------------------------
 //
-// No two tracked paths differ only by case (R51, brief A2 step 5).
-//
-// WHY. The gate runs on two filesystems and core.ignorecase differs between
-// them, and stays so: true in the Windows worktree, whose filesystem folds case,
-// false in the Linux side's mirror and on CI. A pair that differs only by case
-// is two files there and one on Windows, so the two sides would gate different
-// trees, and a Windows checkout of the pair is broken either way. A directory
-// is a path too: Web/a.js beside web/b.js is two directories on Linux and one
-// on Windows, and so is a file NOTES beside a directory notes/.
-//
-// The second of each pair in index order is named. Paths are folded with
-// strings.ToLower, exact for ASCII; a pair that Windows folds and Go's Unicode
-// lower-casing does not is not looked for (no tracked path was non-ASCII at
-// 2026-11-24).
+// No two tracked paths, files or directories, differ only by case: the gate
+// runs on a Windows worktree that folds case and a Linux mirror and CI that do
+// not, so such a pair is two files on one side and one on the other. The
+// second of each pair in index order is named. Paths fold with
+// strings.ToLower, exact for ASCII; a pair Windows folds and Go's Unicode
+// lower-casing does not is not looked for.
 func pathCase(t *tree) result {
 	var fs []Finding
 	first := map[string]string{} // folded path -> the first path that folds to it

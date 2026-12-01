@@ -111,36 +111,14 @@ func sitesIn(files []*file, match func(ast.Node, *token.FileSet) (string, int)) 
 // --- bus-subscriptions -------------------------------------------------------
 //
 // Every place that subscribes to an engine's event bus, Core's or the Edge's,
-// is named in busSiteList with the reason it subscribes there:
+// is named in busSiteList with the reason: the bus calls subscribers in the
+// order they subscribed, so where one is made is behaviour. A subscription is
+// a call named SubscribeTyped (two or more arguments), SubscribeTypes, or
+// Subscribe with one (the Kafka clients' takes two), in tracked non-test .go
+// files under every tag; a site is its top-level function. An unlisted site, a
+// stale or malformed line fire. Core's order itself is TestSubscriberCensus's.
 //
 //	site shingo-core/www/sse.go:SetupEngineListeners the web layer subscribes itself, ...
-//
-// WHY. The bus calls its subscribers in the order they subscribed, on the
-// emitter's goroutine (protocol/eventbus), so where a subscription is made is
-// behaviour: a subscriber finds done whatever the ones before it did. The
-// design has three places a subscription is made: the engine's registry, which
-// Start calls; the web layer's own; and, where messaging must hear an engine
-// event, main on its behalf, through an engine method (design round 4). A
-// fourth place is a set whose position in the order nobody chose. Core's order
-// is pinned by TestSubscriberCensus (shingo-core/engine); this rule is the
-// cheap half, on both sides: a new place fails here until it is listed with its
-// reason, and on Core it needs its rows in that census too.
-//
-// WHAT IS READ. The tracked non-test .go files of shingo-core and shingo-edge,
-// under every build tag (the sim build's included), testdata not. A
-// subscription is a call named SubscribeTyped with two or more arguments
-// (eventbus.SubscribeTyped), SubscribeTypes with one or more (the bus's own),
-// or Subscribe with exactly one (the bus's; the two Kafka clients' Subscribe
-// takes a topic and a handler). A site is the top-level function that makes
-// one, written <file>:<func>.
-//
-// WHAT IT CANNOT SEE: a subscription made through a wrapper of another name
-// (none exists); a test's subscriptions (a test subscribes what it records);
-// which of a site's subscriptions a given engine makes.
-//
-// WHAT FIRES: a site the list does not name; a listed site that makes no
-// subscription now (gone, renamed or emptied: the line goes); a line that is
-// not `site <file>:<func> <reason>`, or that names a site twice.
 const busSiteList = "shared/scripts/repolint/bus-subscriptions.txt"
 
 // busSubscription names n a "site" node, with its line, when it is a
@@ -215,30 +193,14 @@ func busSubscriptions(t *tree) result {
 // --- bare-goroutines ---------------------------------------------------------
 //
 // In Core's engine and dispatch, each goroutine Engine.Stop does not wait for
-// is named in goroutineList with why Stop need not, or must not, wait for it:
+// (a bare go statement, or a func handed to an AfterFunc timer, outside the
+// tracked group TestEngineStop_WaitsForItsGoroutines holds) is named in
+// goroutineList with why Stop need not wait: one still running after Stop
+// reads a database its caller is about to close. Counted per top-level
+// function in the scope lines' trees; it fires on a count over its line, a line
+// over the tree, a malformed or repeated line, or no scope line.
 //
 //	go shingo-core/engine/wiring.go:wireEventHandlers 3 the e-mail sends: ...
-//
-// WHY. Stop waits for the engine's own loops and hand-offs, spawned on its
-// tracked group (Engine.loops; TestEngineStop_WaitsForItsGoroutines). A bare
-// go statement, or a func handed to an AfterFunc timer, is outside that wait:
-// still running after Stop, it reads a database its caller is about to close
-// and logs through a logger whose owner may be gone. Docket B4 found two (the
-// re-drive after a dig's last leg failed, and the eta loop) and moved them onto
-// the group; this rule keeps the class from growing back unseen. The few that
-// stay untracked do so on purpose (Stop never waits on a mail server), and the
-// list says why for each.
-//
-// WHAT IS READ. The list's scope lines name the directories read, each with the
-// directories under it: their tracked non-test .go files, under every build
-// tag, testdata not. Counted, by the top-level function they are in: each go
-// statement, and each call named AfterFunc (time's, a context's, any clock's).
-//
-// WHAT FIRES: a go statement or AfterFunc call in a function its list line does
-// not allow (no line, or more than the line counts); a line that counts more
-// than the tree has (fewer now, or the function is gone: the count is
-// corrected or the line goes); a line not of the list's shapes, a count that
-// is no number, a place named twice, or no scope line at all.
 const goroutineList = "shared/scripts/repolint/bare-goroutines.txt"
 
 // goroutineNode names n a "go" or an "AfterFunc" node, with its line, when it

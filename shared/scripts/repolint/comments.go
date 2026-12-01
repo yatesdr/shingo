@@ -211,22 +211,13 @@ func commentReferences(t *tree) result {
 
 // --- expiry ----------------------------------------------------------------
 //
-// A scar may name its expiry as a symbol, in a Go comment of the five modules:
-// EXPIRY: then "when", the symbol, "is gone" (the symbol may be backticked and
-// the phrase may wrap). The run fails when nothing in the five modules declares
-// that symbol any more, so the scar is retired in the same edit that deletes the
-// symbol (docs/ground-rules.md: correct the scar in the same edit that changes the
-// behaviour). No date-based expiry: a date fails the gate for a reason outside
-// the diff.
-//
-// A SYMBOL is Name, pkg.Name, Type.Member, pkg.Type.Member or (*Type).Member,
-// with an optional trailing (). Declared means, build tags ignored and test
-// files included: Name is declared at top level, as a method, field or
-// interface method anywhere; pkg.Name is a top-level declaration of a package
-// of that name; Type.Member is a method, field or interface method of a type of
-// that name. testdata and vendor trees are not read: Go builds neither.
-//
-// An EXPIRY line in any other form is prose, and is not read.
+// A scar may name its expiry as a symbol in a Go comment, EXPIRY: when
+// <symbol> is gone (backticks and a wrap allowed); the run fails when nothing
+// in the five modules declares the symbol, so the scar retires in the edit
+// that deletes it. A symbol is Name, pkg.Name, Type.Member, pkg.Type.Member or
+// (*Type).Member, optionally with (), declared at top level, as a method,
+// field or interface method, build tags ignored and tests included, testdata
+// and vendor not read. An EXPIRY line in any other form is prose.
 const ident = `[A-Za-z_][A-Za-z0-9_]*`
 
 var expiryRe = regexp.MustCompile("EXPIRY:\\s*when\\s+`?((?:\\(\\*?" + ident + "(?:\\." + ident + ")?\\)|\\*?" + ident + ")(?:\\." +

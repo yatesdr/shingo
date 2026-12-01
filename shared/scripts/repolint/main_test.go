@@ -552,7 +552,7 @@ func jsCases() []ruleCase {
 		"bang.js", "#!/usr/bin/env node\nconsole.log(1);\n",
 		"lib/node_modules/dep.js", "}\n"), []string{"bad.js:2"}},
 		{"js-undeclared", "a name no scope declares fires; hoisting, patterns, page and browser globals, tests and vendor pass", jsTree(
-			// The 2026-10-08 shape: a caller's parameter read in a function it was never passed to.
+			// A caller's parameter read in a function it was never passed to.
 			"app/www/static/pages/bad.js", "export function open(el, opts) { load(el); }\nfunction load(el) {\n  return opts && el;\n}\nlater = 1;\n",
 			"app/www/static/pages/ok.js", "import { a } from '/static/app.js';\n"+
 				"window.pageFn = function() { return 1; };\n"+
@@ -575,7 +575,7 @@ func jsCases() []ruleCase {
 			"lib/outside.js", "notAPageScript();\n"),
 			[]string{"app/www/static/pages/bad.js:3", "app/www/static/pages/bad.js:5", "app/www/static/pages/uses-module-only.js:1"}},
 		{"js-imports", "a name the module does not export, and a module that is no file, fire; every other form links", jsTree(
-			// The 2026-11-21 shape: a helper deleted with an import of it left.
+			// A helper deleted with an import of it left.
 			"app/www/static/pages/a.js", "import { gone, kept } from './b.js';\n",
 			"app/www/static/pages/b.js", "export function kept() {}\n",
 			"app/www/static/pages/c.js", "import { el } from '/static/shared/dom.js';\n"+
@@ -632,6 +632,14 @@ func TestEveryRuleHasACaseThatFires(t *testing.T) {
 	}
 }
 
+// TestRules runs every case of allCases through its rule and holds the rule's
+// findings to exactly the case's want, so each rule is seen to fire and to
+// stay quiet.
+//
+// Scar: a stray } left by a deletion in operator-release.js took every operator
+// HMI at Hopkinsville dark: the station is one ES module graph, so one
+// unparseable file stopped it linking while the server stayed healthy, and no
+// Go test parsed JavaScript. js-parse's cases hold that rule.
 func TestRules(t *testing.T) {
 	for _, c := range allCases() {
 		t.Run(c.rule+"/"+c.name, func(t *testing.T) {

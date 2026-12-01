@@ -1,15 +1,6 @@
 // Command repolint runs the repo-wide text rules over the tracked tree in one
-// process: one `git ls-files` listing, one `git check-attr` call, one read of
-// each tracked file, and one node process for every .js file (three: js-imports',
-// js-parse's and js-undeclared's).
-//
-// WHY ONE PROCESS. Each rule was a bash guard of its own (scripts/check-*.sh),
-// and on Windows a guard's cost is its process spawns, not its walk: the three
-// `git grep` guards took 35-41 s each inside the gate, and js-parse started
-// bash, mktemp, cp and node for every one of 158 files. The rules are the same
-// rules; what changed is that the tree is read once.
-//
-// THE RULES, each in its own function with its reason beside it:
+// process (one `git ls-files`, one `git check-attr`, one read of each file, one
+// node process per JS rule), each rule in its own function with its reason:
 //
 //	bare-goroutines         a goroutine in Core's engine or dispatch that Stop does not wait for is listed with its reason
 //	bus-subscriptions       every place that subscribes to an engine's event bus is listed with its reason
@@ -35,33 +26,13 @@
 //	test-only-doors         an exported store door that only tests call is listed with its reason; the list only shrinks
 //	text-files              no text-attributed file indexed -text
 //
-// TRACKED FILES ONLY. The listing is `git ls-files`; content is read from the
-// working tree, as `git grep` reads it. The guards that used `grep -R` or
-// `find` (swap-mode literals, comment references, js-parse) also read untracked
-// files; these rules do not, the same answer CI gets from a clean checkout.
+// It reads tracked files only and prints `ok <rule>` or `FAIL <rule>  file:line
+// why` per finding (30 shown); exit 1 on a finding, 2 on an unreadable tree.
+// The comment rules hold what commentlists.go names (-backlog rewrites the
+// backlog); -docs runs comment-references over the in-scope docs (docs.go).
+// PIN: TestEveryRuleHasACaseThatFires (every rule has cases that must fire)
 //
-// GUARD-SHAPED OUTPUT. One `ok   <rule> (...)` line per clean rule, in the
-// order above, or `FAIL <rule>  file:line  why` per finding (at most 30 per
-// rule) and one indented hint. Exit 1 on any finding, 2 when the tree cannot
-// be read.
-//
-// LIVENESS. A pattern that matches nothing prints the same "ok" as a clean
-// tree. Every rule has cases in main_test.go that must fire, assembled at run
-// time so the test file passes its own rules; a rule without one fails that
-// test.
-//
-// A new repo-wide rule is a rule here, not a new scripts/check-*.sh.
-//
-// HELD FILES. The comment rules hold a file new since the base (the merge
-// base of HEAD and origin/main, or REPOLINT_BASE) or in a directory
-// comment-scope.txt names; commentlists.go says the rest. -backlog rewrites
-// comment-backlog.txt to the counts those files hold now.
-//
-// -docs runs comment-references over the in-scope markdown docs instead of Go
-// comments, and nothing else (docs.go says what it reads); the doc-citation
-// gate, scripts/check-doc-citations.sh, runs it.
-//
-// Usage: go run ./scripts/repolint [-root DIR] [-rule NAME | -docs | -backlog]
+//	go run ./scripts/repolint [-root DIR] [-rule NAME | -docs | -backlog]
 package main
 
 import (

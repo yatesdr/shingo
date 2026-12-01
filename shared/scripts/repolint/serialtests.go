@@ -14,43 +14,16 @@ import (
 
 // --- serial-tests ----------------------------------------------------------
 //
-// In the packages this rule covers, a top-level test either calls t.Parallel()
-// or says why it does not, on the line directly above its func:
+// In the packages serialScopeFile lists (`package <dir>`, that directory
+// only), a top-level Test* (TestMain excepted) calls t.Parallel() in its own
+// body or says why not on the line above its func: every serial top is a link
+// in a chain its package waits for, and the cost is paid by every gate run.
+// It fires on a serial test with no marker and no `unaudited` line, a marker
+// with no reason or on a parallel test, and an `unaudited` line that is stale,
+// names no test, or is new (listReference).
 //
 //	// serial: it sets the process clock (clock.SetDefault), which every engine's loops read
 //	func TestForecast_TheProjectionIsWallTime(t *testing.T) {
-//
-// WHY. A test that does not call t.Parallel() runs alone, and every serial top
-// in a package is a link in a chain the whole package waits for: Core engine's
-// 60 serial tops were 24.1 s of a 44.7 s package (MEASURED, the gate-time
-// baseline of 2026-11-22), and most had no reason a reader could find. The
-// cost of omission is invisible to the author and is paid by every gate run
-// after. A reason on the line makes the cost a decision someone wrote down,
-// and a reviewer can check it against the code.
-//
-// WHAT IS READ. The scope file, serialScopeFile: its `package <dir>` lines are
-// the directories whose tracked *_test.go files are read (that directory only,
-// not the ones under it), whatever their build tags. In them, each top-level
-// func named Test* (TestMain excepted) with one *testing.T parameter is
-// parallel when its own body calls <param>.Parallel() outside any func literal
-// (a subtest's t.Parallel() does not make its parent parallel).
-//
-// WHAT FIRES, per test in scope:
-//   - serial, no marker, and no `unaudited` line for it: the new test that
-//     omitted it;
-//   - a marker with no reason after the colon;
-//   - a marker on a test that calls t.Parallel(): the comment is false;
-//   - an `unaudited` line whose test is parallel or marked now, names no test,
-//     or names a directory not in scope: the list only shrinks, and a stale
-//     line would hide the next serial test of that name;
-//   - an `unaudited` line the list's earlier copy (the base's, else its first
-//     commit's, listReference) lacks, in a package that copy already read.
-//
-// HOW IT GROWS. A package joins with a `package` line and an `unaudited` line
-// for each serial top it already has (the rule's findings name them, 30 at a
-// time). A test leaves the list when someone audits it: it goes parallel, or
-// it gets a marker naming what it shares. Packages not listed are not read, so
-// the rule never asks for markers nobody has audited.
 const serialScopeFile = "shared/scripts/repolint/serial-tests.txt"
 
 // serialMarker starts the line that says why a test is serial.

@@ -20,26 +20,12 @@ import (
 //
 // GitHub runs the integration module's docker suite twice, plain and under
 // -race, each as a matrix of slices by top-level test name
-// (.github/workflows/integration.yml): a `go test ... "${slice[@]}" ./...`
-// whose slice is chosen by a `case "$SLICE" in` arm per matrix value. Today
-// slice a is `-run "^Test($SLICE_A)"`, b `-run "^Test($SLICE_B)"` and c the
-// complement, `-skip "^Test($SLICE_A|$SLICE_B)"`. GitHub is the full check:
-// every test of the module must run in exactly one slice of each job. In none,
-// it runs nowhere on GitHub; in two, it is paid for twice.
-//
-// THE RULE RUNS THE SELECTION, IT DOES NOT TRUST THE COMMENT. It reads the
-// slice variables, each job's matrix values and case arms from the workflow,
-// lists the module's top-level tests from its _test.go files as those jobs
-// build them (linux/amd64, tags docker and lockcheck, and race for the job
-// that passes -race), and matches every name as go test does: the pattern is
-// split as testing's splitRegexp splits it (an unbracketed | alternates, an
-// unbracketed / starts a subtest element), -run keeps a test whose name
-// matches an alternative's first element, and -skip drops one only on a full
-// match. A pattern with a subtest element is reported, not read: it selects
-// part of a test, which a list of top-level names cannot see.
-//
-// A job, an arm or a test list it cannot read is a finding: a selection the
-// rule did not evaluate must not read as one that holds.
+// (.github/workflows/integration.yml), and every test must run in exactly one
+// slice of each job: in none it runs nowhere, in two it is paid for twice. The
+// rule runs the selection rather than trusting a comment: it reads the slice
+// variables, matrix values and case arms, lists the tests as each job builds
+// them, and matches as go test does (testing's splitRegexp). A subtest
+// pattern, or a job, arm or test list it cannot read, is a finding.
 
 const integrationWorkflow = ".github/workflows/integration.yml"
 
