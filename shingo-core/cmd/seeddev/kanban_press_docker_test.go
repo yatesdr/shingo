@@ -17,7 +17,7 @@ import (
 //
 // The fifth part's sentence on the card is the picture's (NothingProcesses), and it
 // reads the Edge's claims mirror, which only a running Edge publishes; here the part's
-// half of it is pinned: seeded, and with no carrier.
+// half of it is held: seeded, and with no carrier.
 func TestSeedKanbanPress_CoreHoldsTheKanbans(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

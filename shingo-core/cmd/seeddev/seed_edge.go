@@ -15,24 +15,21 @@ import (
 	"shingocore/store/nodes"
 )
 
-// seedEdge writes the plant's edge topology into the (already-migrated) edge
-// SQLite via RAW SQL — seeddev does not import the shingo-edge module (decision
-// 2026-06-07), so this is the recorded engine-API gap: there is no edge seeding
-// API reachable from core. Column lists track shingo-edge/store/schema. Every
-// insert is INSERT OR IGNORE keyed on the table's natural-key UNIQUE index, so
-// re-runs are idempotent. process_node_runtime_states are created lazily by the
-// edge (EnsureRuntime), so we don't seed them.
-//
-// The edge DB must already exist + be migrated (the edge container boots before
-// `make dev-seed`); seeddev only INSERTs.
-// sqlExec is the subset of *sql.DB / *sql.Tx that seedEdgeDB uses, so the same
-// code runs inside a transaction (production, to avoid lock churn) or directly
-// against a DB (tests).
+// sqlExec is the subset of *sql.DB and *sql.Tx that seedEdgeDB uses, so the
+// same code runs inside a transaction (seedEdge) or directly against a DB
+// (tests).
 type sqlExec interface {
 	Exec(query string, args ...any) (sql.Result, error)
 	QueryRow(query string, args ...any) *sql.Row
 }
 
+// seedEdge writes the plant's Edge topology into the Edge's SQLite, which must
+// exist and be migrated (the Edge boots before `make dev-seed`), by raw SQL:
+// seeddev does not import the shingo-edge module, and no Edge seeding API is
+// reachable from Core. The column lists track shingo-edge/store/schema; the
+// tests' DDL is held to it by TestEdgeDDLMatchesTheEdgeBaseline. Inserts are
+// INSERT OR IGNORE on each table's natural key, so a re-run is safe; a bound
+// node's runtime row is replaced, and the Edge creates the rest (EnsureRuntime).
 func seedEdge(dbPath string, p *plantspec.Plant, binIDByNode map[string]int64) error {
 	// The edge process holds this SQLite open (WAL) and writes counter snapshots
 	// on every poll; a long busy_timeout + seeding inside ONE transaction grabs
@@ -157,11 +154,11 @@ func seedEdgeDB(db sqlExec, p *plantspec.Plant, binIDByNode map[string]int64) er
 		claimStationByNode[c.CoreNode] = id
 	}
 
-	// process_nodes: one per distinct (process, core_node) drawn from claims —
-	// the claimed node and the positions paired with it. A press-index back slot
-	// has no claim of its own, but it is a position of the cell, as at a plant:
-	// a recipe names it, and a preset may name only positions and routing-set
-	// members (pick-a-part sim, 2026-10-18). It takes the claim's station.
+	// process_nodes: one per distinct (process, core_node) drawn from claims,
+	// the claimed node and the positions paired with it. A press-index back
+	// slot has no claim of its own, but it is a position of the cell, as at a
+	// plant: a recipe names it, and a preset may name only positions and
+	// routing-set members. It takes the claim's station.
 	pnIDByNode := make(map[string]int64) // core_node → process_node id (for runtime seeding)
 	seenPN := make(map[string]bool)
 	for _, c := range p.Claims {
@@ -205,18 +202,11 @@ func seedEdgeDB(db sqlExec, p *plantspec.Plant, binIDByNode map[string]int64) er
 	// style_node_claims (the full claim row)
 	claimIDByStyleNode := make(map[string]int64) // "style|core_node" → claim id
 	for _, c := range p.Claims {
-		// A LOADER GETS NO EDGE CLAIM ROW. Core owns loader configuration: the
-		// same fixture entry has already seeded the process node and its operator
-		// station above, and seed_core has built the bin_loader from it, so the
-		// Edge resolves this window through the aggregate and SynthClaim exactly
-		// as a plant does. A style_node_claims row here would be the second
-		// authority the ownership move removed — and manual_swap is no longer a
-		// configurable mode, so the allowlist below would refuse it anyway.
-		//
-		// THE FIXTURE KEEPS swap_mode: manual_swap, and must. It is a plantspec
-		// fact read through Claim.IsLoader by seed_core's loader build, by
-		// simcalc's costing, and by plantspec.Validate. What is retired is
-		// persisting it on the Edge, not describing it in the spec.
+		// A loader gets no Edge claim row: Core owns loader configuration
+		// (seedCore built the bin_loader from this entry), and the Edge
+		// resolves the window through the aggregate and SynthClaim as at a
+		// plant. The spec keeps swap_mode manual_swap: Claim.IsLoader reads it
+		// (seedCore, simcalc, plantspec.Validate).
 		if c.IsLoader() {
 			continue
 		}
@@ -224,15 +214,11 @@ func seedEdgeDB(db sqlExec, p *plantspec.Plant, binIDByNode map[string]int64) er
 		if !ok {
 			return fmt.Errorf("claim %s/%s: style %q not seeded", c.CoreNode, c.Style, c.Style)
 		}
-		// The raw INSERT bypasses shingo-edge's UpsertClaim allowlist (seeddev
-		// can't import the edge module), so mirror the same swap_mode gate here:
-		// reject blank / retired "simple" / typos before the write rather than
-		// persist a mode the runtime can't dispatch.
-		//
-		// It bypasses the Edge's dedicated-spot check for keep_staged_node too
-		// (processes.CheckKeepStagedSpots). That one is not repeated per row: it
-		// is a rule over the whole table, and plantspec.Validate carries its
-		// twin over the whole spec, which main runs before anything is seeded.
+		// The raw INSERT bypasses the Edge's UpsertClaim allowlist, so the same
+		// swap_mode gate is mirrored here (blank, retired "simple" and typos
+		// refused). The Edge's keep_staged_node spot check
+		// (processes.CheckKeepStagedSpots) is a whole-table rule;
+		// plantspec.Validate, which main runs first, carries its twin.
 		if !slices.Contains(protocol.ConfigurableSwapModes(), protocol.SwapMode(c.SwapMode)) {
 			return fmt.Errorf("claim %s/%s: swap_mode %q is not configurable (simple is retired; use a real mode)", c.CoreNode, c.Style, c.SwapMode)
 		}
@@ -264,14 +250,11 @@ func seedEdgeDB(db sqlExec, p *plantspec.Plant, binIDByNode map[string]int64) er
 		claimIDByStyleNode[c.Style+"|"+c.CoreNode] = claimID
 	}
 
-	// THE ROUTING SET AND THE PART SET, written as an engineer would write them
-	// (pick-a-part brief, unit A). The sim's routing sets used to exist only
-	// because the Edge's boot-time backfill derived them from these claims; that
-	// backfill is gone, so the seeder writes them: every name a process's claims
-	// route through, in its role, origin 'engineer', enabled, sequence in the
-	// order the spec first names it — minus the process's own positions, which
-	// stay in process_nodes. The part set is every payload the claims name plus
-	// the process's declared extra parts (plantspec.Process.Parts).
+	// The routing set and the part set, as an engineer writes them: every name
+	// a process's claims route through, in its role, origin 'engineer',
+	// enabled, in first-named order, less the process's own positions (those
+	// are process_nodes). The part set is every payload the claims name plus
+	// plantspec.Process.Parts. PIN: TestSeedEdge_WritesRoutingAndPartSets
 	routingRows, routingParts := 0, 0
 	routingSeq := map[string]int{}
 	seenRouting := map[string]bool{}
@@ -332,20 +315,11 @@ func seedEdgeDB(db sqlExec, p *plantspec.Plant, binIDByNode map[string]int64) er
 		}
 	}
 
-	// reporting points (style_id + plc/tag), and the counter the owning PROCESS
-	// declares.
-	//
-	// TWO PLACES HOLD "THIS CELL COUNTS" AND THEY ARE NOT THE SAME PLACE.
-	// reporting_points is what the poller reads; processes.counter_plc_name /
-	// counter_tag_name / counter_enabled is what the rest of the engine asks —
-	// binDrainedAtCoreNode gates on the PROCESS columns, so with them blank it
-	// answers DrainUnknown and ApplyReuseCompatibleBinsShortcut never fires. The
-	// seeder used to write the first and leave the second at its defaults, so the
-	// demo counted while every process on it declared no counter.
-	//
-	// The tie runs through the style: a point names a style
-	// (plantspec.ReportingPoint.Style) and a style names its process
-	// (plantspec.Style.Process, read into styleProc above).
+	// Reporting points (style_id + plc/tag), and the counter the owning
+	// process declares: the poller reads reporting_points, the rest of the
+	// engine the process's counter columns (binDrainedAtCoreNode gates on
+	// them), so both are written. A point names a style, a style its process.
+	// PIN: TestSeedEdge_ProcessDeclaresItsCounter
 	type procCounter struct{ plc, tag, style string }
 	counterByProc := map[string]procCounter{}
 	var counterProcOrder []string
@@ -433,23 +407,11 @@ func seedEdgeDB(db sqlExec, p *plantspec.Plant, binIDByNode map[string]int64) er
 		}
 	}
 
-	// Runtime states: bind each produce/consume cell node's active bin so the
-	// counter-delta ticks have something to fill/drain. Auto-relief (produce, at
-	// capacity) and auto-reorder (consume, at reorder_point) only fire when
-	// active_bin_id is set — without this the loops never bootstrap. Bind to the
-	// node's ACTIVE-style claim; manual_swap loaders/unloaders don't tick, so
-	// they're left to the edge's lazy EnsureRuntime. The A/B parked side gets
-	// active_pull=0 so ticks skip it. INSERT OR REPLACE overwrites any lazily-
-	// created row (process_node_id is UNIQUE), resetting runtime on re-seed.
-	//
-	// THE SEAT KNOWS ITS CART'S PART when the spec names one: Core's bin carries
-	// that part, so the seat records it, known, as the seed's word (source
-	// "seed", stamped as the Edge's own identity writes are). A bin with no
-	// payload at a consume seat is the hand-placed cart's shape, a cart nobody
-	// told the station about: it seeds as the Edge's bind records such a cart,
-	// the claim's part assumed (known 0, source "assumed", decision 57). That is
-	// on purpose, the sim's tool for that shape. A produce seat's empty carrier
-	// names no part, so it seeds unknown as before.
+	// Runtime states bind each produce/consume cell node's active bin (its
+	// active-style claim's), or the loops never bootstrap; loaders are left to
+	// EnsureRuntime, the parked A/B side gets active_pull=0, and INSERT OR
+	// REPLACE resets a re-seed. A named cart's part is known (source "seed"); a
+	// consume seat's payloadless bin seeds as an unannounced cart, part assumed.
 	binUOPByNode := make(map[string]int64)
 	binPartByNode := make(map[string]string)
 	for _, b := range p.Bins {
@@ -495,15 +457,11 @@ func seedEdgeDB(db sqlExec, p *plantspec.Plant, binIDByNode map[string]int64) er
 	return nil
 }
 
-// jsonList encodes a string list the way the edge store reads it back: a JSON
-// array, and the EMPTY STRING for an empty list rather than "[]".
-//
-// THIS WAS A COMMA JOIN, and the read is json.Unmarshal with the error
-// discarded — so every allowed_payloads list a scenario declared decoded to
-// nothing and the claim came up with no restriction at all. Silent, because a
-// failed unmarshal leaves the slice nil and nil is a legal value meaning "no
-// list". The three list columns share this encoder now so the next one cannot
-// pick a different format.
+// jsonList encodes a string list the way the Edge store reads it back: a JSON
+// array, and the empty string for an empty list rather than "[]". The read is
+// json.Unmarshal with its error discarded, so another format decodes to no
+// list without a word; the three list columns share this one encoder.
+// PIN: TestSeedEdge_ClaimConfigRoundTrips
 func jsonList(items []string) string {
 	if len(items) == 0 {
 		return ""

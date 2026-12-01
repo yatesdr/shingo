@@ -11,7 +11,6 @@ import (
 
 // TestSeedEdge_AnEdgeGetsOnlyItsOwnProcesses: the fixture's processes split
 // over two Edges; each Edge's database holds its own and none of the other's.
-// RED while seedEdge seeds the whole plant into every Edge it is pointed at.
 func TestSeedEdge_AnEdgeGetsOnlyItsOwnProcesses(t *testing.T) {
 	t.Parallel()
 	plant := loadFixture(t)
@@ -45,7 +44,7 @@ func TestSeedEdge_AnEdgeGetsOnlyItsOwnProcesses(t *testing.T) {
 }
 
 // TestSeedEdge_AStylesPinIsSeeded: expected_catid on a style lands on the
-// Edge's styles row. RED while the seeder writes no pin.
+// Edge's styles row.
 func TestSeedEdge_AStylesPinIsSeeded(t *testing.T) {
 	t.Parallel()
 	plant := loadFixture(t)

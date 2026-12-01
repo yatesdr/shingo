@@ -20,18 +20,13 @@ import (
 	"shingocore/store"
 )
 
-// master_template_docker_test.go — the master plant as a seeded template.
-//
-// seedCore on plants/master.yaml is 3.3-5.2 s a test alone (docket T4), and
-// most of this package's docker tests want exactly its rows: the planner
-// goldens, the kanban rig and its pins, the lanes family and the order-carts
-// fixture. seedOfPlant names that seeding as a testdb.Seed; it is written once
-// a process into a template, before the leaves start
-// (TestMasterTemplate_IsBuiltBeforeTheLeaves), and each of those tests takes a
-// clone of it (openSeededPlant). The clone is pinned as the plant a fresh
-// seeding writes, at two ages of the template.
-//
-// The tests whose subject is the seeder itself (TestSeedCore_*,
+// The master plant as a seeded template. seedCore on plants/master.yaml takes
+// seconds a test, and most of this package's docker tests want exactly its
+// rows (the planner goldens, the kanban rig and its pins, the lanes family,
+// the order-carts fixture). seedOfPlant names that seeding as a testdb.Seed,
+// written once a process into a template before the leaves start, and each of
+// those tests takes a clone (openSeededPlant), held to a fresh seeding at two
+// ages of the template. Tests whose subject is the seeder (TestSeedCore_*,
 // TestSeedDemo_KanbanIsSeededAtItsPools, TestSeedKanbanPress_CoreHoldsTheKanbans,
 // TestPinSeedCore_*) still call seedCore: the seeder is proven by a seeding.
 

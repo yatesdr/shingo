@@ -15,34 +15,16 @@ import (
 	"shingocore/store"
 )
 
-// planner_zero_write_docker_test.go — THE PLANNER WRITES NOTHING, measured.
-//
-// B1's third proof of purity, beside the type (plan.Reader, reads only) and the
-// lint (planner-purity depguard). Every planner golden case runs its picker,
-// its resolver or (a door case) its engine against a statement-counting store
-// (store.OpenCounting), and every statement issued INSIDE a planner call is
-// classified. A write, a row lock, an advisory lock or a transaction bracket
-// inside one fails the case. A door around the planner writes plenty (it
-// creates the order, takes the holds, calls the fleet), and that is not the
-// planner's; only the statements between a planner call's entry and exit are
-// judged.
-//
-// WHERE A PLANNER CALL BEGINS AND ENDS. A decider case calls the planner itself
-// and brackets the call here. A door case cannot, because the door makes the
-// call, so the planner reports its own entry and exit through plan.SetObserver.
-// The observer is keyed by the reader the part reads through, which is this
-// case's counting store, so cases running in parallel keep their own books.
-//
-// WHY OpenCounting'S COUNT IS NOT THE ASSERTION. It counts every statement pgx
-// is handed, reads and BEGIN/COMMIT alike, so "0 writes" is a classification of
-// its Statements(), not a number it keeps. And protocol/testutil's
-// classifyStatement names a CTE by its LAST consumer, so a data-modifying CTE
-// (`WITH x AS (UPDATE …) SELECT …`) reads as WITH/SELECT there. isPlannerSafe
-// looks inside instead.
-//
-// THE BUDGET LINES ARE EVIDENCE, NOT PINS. Each door case logs the statements
-// its planner calls issued and the door's whole count by kind, so a phase's
-// before/after table can be read off a run (unification-B1 PREDICTIONS.md).
+// The planner writes nothing, measured, beside the type (plan.Reader reads
+// only) and the lint (the planner-purity depguard). Every planner golden case
+// runs against a statement-counting store (store.OpenCounting), and a write, a
+// row lock, an advisory lock or a transaction bracket between a planner call's
+// entry and exit fails the case; the door around it writes plenty, unjudged. A
+// decider case brackets its own call; a door case's planner reports entry and
+// exit through plan.SetObserver, keyed by the reader (the case's counting
+// store), so parallel cases keep their own books. isPlannerSafe classifies
+// Statements() itself, looking inside a data-modifying CTE that testutil's
+// classifyStatement names by its last consumer. Each door case logs its budget.
 
 var (
 	zwMu     sync.Mutex

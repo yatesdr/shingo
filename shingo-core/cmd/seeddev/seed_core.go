@@ -127,26 +127,10 @@ func seedCore(db *store.DB, p *plantspec.Plant, binIDByNode map[string]int64) er
 				return err
 			}
 			nodeIDs[ln.Name] = lnID
-			// ── THE MARK, AND THE REMOVAL TRAP ───────────────────────────
-			//
-			// Written unconditionally rather than only-when-absent: re-seeding an
-			// edited spec has to be able to MOVE a mark, and a lane's gate point
-			// is spec-owned state, not operator-owned state a seed should
-			// preserve.
-			//
-			// AND IT HAS TO BE ABLE TO REMOVE ONE, which is what the `else`
-			// branch is for and what this seeder could not do. A spec that MOVED
-			// a mark took effect; a spec that DELETED one did not, because
-			// SetNodeProperty was only ever reached with a non-empty value. So a
-			// rig migrated from per-lane marks to group wait points came up still
-			// lane-gated — the legacy key wins the resolution — and the whole
-			// point of the migration run was to measure the group arm. The run
-			// would be green, the numbers would be the OLD behaviour's, and
-			// nothing would say so.
-			//
-			// Deleting rather than writing "" because the reader treats a blank
-			// as absent either way, and a row that exists holding nothing is a
-			// third state for the census to have an opinion about.
+			// The lane's gate point is spec-owned: written every seed so an
+			// edited spec can move it, and deleted (not written "") when the
+			// spec names none, so a mark the spec dropped does not survive.
+			// Scar: seeddev-lane-mark-survives-reseed
 			if ln.GatePoint != "" {
 				if err := db.SetNodeProperty(lnID, dispatch.PropLaneGatePoint, ln.GatePoint); err != nil {
 					return fmt.Errorf("lane %s gate point: %w", ln.Name, err)
@@ -163,10 +147,9 @@ func seedCore(db *store.DB, p *plantspec.Plant, binIDByNode map[string]int64) er
 				nodeIDs[s.Name] = sID
 			}
 		}
-		// Flat positions: STOR children of the ZONE, with no lane between. This
-		// is the shape a kanban has to be in — the save-time rules
-		// refuse a group with lanes — so a spec that could not express it could
-		// not stage one.
+		// Flat positions: STOR children of the zone, no lane between, the
+		// shape a kanban has to be in (the save-time rules refuse a group
+		// with lanes).
 		for _, s := range z.Positions {
 			depth := s.Depth
 			sID, err := ensureNode(db, s.Name, ptr(storType), ptr(zID), z.Name, &depth, false)
@@ -226,9 +209,8 @@ func seedCore(db *store.DB, p *plantspec.Plant, binIDByNode map[string]int64) er
 			return err
 		}
 		binIDByNode[b.Slot] = binID
-		// Bins must be 'available' for the retrieve resolver to
-		// find them. Re-assert on every seed run (idempotent re-seed
-		// may find existing bins with stale status from a prior run).
+		// Re-asserted on every seed: the retrieve resolver finds only
+		// available bins, and a re-seed may find a stale status.
 		if err := db.UpdateBinStatus(binID, domain.BinStatusAvailable); err != nil {
 			return fmt.Errorf("bin %s set available: %w", b.Name, err)
 		}
@@ -237,10 +219,8 @@ func seedCore(db *store.DB, p *plantspec.Plant, binIDByNode map[string]int64) er
 			if err := db.SetBinManifest(binID, manifest, b.Payload, int(b.UOP)); err != nil {
 				return fmt.Errorf("bin %s set manifest: %w", b.Name, err)
 			}
-			// ConfirmBinManifest's 2nd arg is producedAt — it becomes the bin's
-			// loaded_at, which FIFO retrieve orders by. Pass RFC3339 now so it
-			// doesn't fall back to server time with a warning; AgeS backdates it so
-			// a buried slot can be made the globally-oldest bin (reshuffle test).
+			// producedAt becomes loaded_at, which FIFO retrieve orders by;
+			// AgeS backdates it so a buried slot can be the oldest bin.
 			producedAt := time.Now().UTC()
 			if b.AgeS > 0 {
 				producedAt = producedAt.Add(-time.Duration(b.AgeS) * time.Second)
@@ -253,10 +233,9 @@ func seedCore(db *store.DB, p *plantspec.Plant, binIDByNode map[string]int64) er
 
 	// --- node↔payload links: every claim's node accepts its payload ---
 	//
-	// Not a dedicated loader's position (home_of): its part is the pin on the
-	// loader, and only the pin. The loader door refuses a position whose node
-	// restricts its parts beside it (service checkPositionPayloads), and no
-	// plant has one (2026-11-29), so the seed writes none.
+	// Not a dedicated loader's position (home_of): its part is the pin on
+	// the loader, and the loader door refuses a position whose node
+	// restricts its parts beside it (LoaderService.checkPositionPayloads).
 	for _, c := range p.Claims {
 		nodeID, ok := nodeIDs[c.CoreNode]
 		if !ok || c.HomeOf != "" {
@@ -276,32 +255,12 @@ func seedCore(db *store.DB, p *plantspec.Plant, binIDByNode map[string]int64) er
 		}
 	}
 
-	// --- bin-loader aggregate FIRST, then DERIVE demand_registry from it ---
-	// BuildDemandRegistryFromAggregate is the Core-authored derivation production uses; it
-	// stamps demand_registry.loader_id (the step-4 identity cutover) so the threshold
-	// monitor mints LoaderKey and the Edge resolves a SYNTHETIC loader (e.g. multi-window
-	// PLK_LOADER, whose anchor is not a node) by its token. The prior path wrote the
-	// demands block straight to the registry, leaving loader_id NULL → the synthetic
-	// loader's threshold signal dropped at the Edge (caught on the houseserver sim,
-	// 2026-06-14). Thresholds still flow from the demands block: seedBinLoaders' threshold
-	// map stamps them onto each loader's payload/home UOPThreshold, which the aggregate
-	// derivation reads back. Must run AFTER the loaders exist.
-	//
-	// EVERY EDGE THE PLANT NAMES, not only its own: one plant file can run a
-	// process on a second Edge (plantspec.Process.Edge), and that Edge registers
-	// against this Core, so it is enrolled and given its registry here too.
-	//
-	// ENROLL THE STATION, NAMED. An Edge whose uid Core has no row for is
-	// introduced unclaimed at its first register (registry.Introduce) and works
-	// unnamed; enrolling here gives each dev station a claimed row and a name,
-	// as a person naming it on Core's Stations page would. The name is the
-	// Edge's place in Edges(): the plant's own is EDGE 1, the next EDGE 2.
-	//
-	// The uids are what the dev yamls carry (shingoedge.dev.yaml's station_uid
-	// is the plant file's). They are opaque: nothing reads a part of one, and
-	// a minted stn-… uid would do as well.
-	//
-	// Already-enrolled is the normal case on a re-seed and is not an error.
+	// --- the bin-loader aggregate first, then demand_registry derived from it ---
+	// BuildDemandRegistryFromAggregate is production's derivation; it stamps
+	// demand_registry.loader_id, by which the Edge resolves a synthetic loader.
+	// Every Edge the plant names is enrolled first, claimed and named EDGE n in
+	// Edges() order, as a person would on Stations; a re-seed finds it enrolled.
+	// PIN: TestSeedCore_EnrollsEveryEdgeThePlantNames
 	for i, stationID := range p.Edges() {
 		if _, err := db.EnrollEdge(stationID, fmt.Sprintf("EDGE %d", i+1)); err != nil &&
 			!errors.Is(err, registry.ErrAlreadyEnrolled) {
@@ -337,20 +296,12 @@ func seedCore(db *store.DB, p *plantspec.Plant, binIDByNode map[string]int64) er
 	return nil
 }
 
-// seedKanbans writes the config a kanban is, through store.SaveKanban.
-//
-// THE SAME WRITE THE UI MAKES, not a seed-only shortcut, so a seeded kanban and a
-// hand-configured one are the same rows — which is the only thing that makes the
-// sim's staged shape evidence about the real one.
-//
-// SUPPORTS RESOLVE HERE. The spec names processes because that is what a person
-// writes down; what lands in the table is the core nodes those processes' claims
-// name, which is the same resolution the settings modal does at save time.
-//
-// Written unconditionally rather than only-when-absent: re-seeding an edited
-// spec has to be able to CHANGE a level, and a kanban is spec-owned
-// state, not operator-owned state a seed should preserve. Same rule the lane gate
-// point follows.
+// seedKanbans writes the config a kanban is through store.SaveKanban, the write
+// the UI makes, so a seeded kanban and a hand-configured one are the same rows.
+// The spec names supported processes; what lands is the core nodes their claims
+// name, the resolution the settings modal makes at save time. Written every
+// seed, like the lane gate point: a kanban is spec-owned, so an edited spec can
+// change a level.
 func seedKanbans(db *store.DB, p *plantspec.Plant, nodeIDs map[string]int64, binTypeIDs map[string]int64) error {
 	// process name → the positions its claims name, in spec order: each claim's
 	// node and the two paired with it. A press-index back position is where the
@@ -433,23 +384,15 @@ func seedKanbans(db *store.DB, p *plantspec.Plant, nodeIDs map[string]int64, bin
 }
 
 // seedBinLoaders derives the Core-owned bin_loaders aggregate from the plant's
-// manual_swap claims — the dev-sim equivalent of the production migration, and
-// what makes the Core-owned loader read path exercisable in the sim. A claim is
-// its own shared_window loader, a window_of claim a window of one, and home_of
-// claims the positions of a dedicated_positions loader; allowed payloads become
-// bin_loader_payloads with uop_threshold from the demand spec. Replenishment:
-// produce → threshold, consume → operator. A consume loader's auto_push and
-// accept_partials come from the spec's loader_settings only; a loader claim's
-// auto_push, auto_reorder and reorder_point are not read. Idempotent — skips a
-// (core_node, role) that already exists.
-//
-// THROUGH THE LOADER SERVICE'S DOORS, as the loaders page writes them
-// (CreateLoader, SetPayload, SetHome; brief M eighth answers, N10): so every
-// seeded loader gets the group Core makes and keeps for it (service
-// loader_group.go), its positions that stand in no group in it, and the sim
-// runs the shape a plant gets once it saves its loaders. A spec the doors
-// refuse fails the seed, naming the loader, rather than seeding what no plant
-// could save.
+// manual_swap claims. A claim is its own shared_window loader, a window_of
+// claim a window, and home_of claims the positions of a dedicated_positions
+// loader; allowed payloads become bin_loader_payloads with uop_threshold from
+// the demand spec. Produce replenishes by threshold, consume by operator. A
+// consume loader's auto_push and accept_partials come from loader_settings
+// only. It goes through LoaderService's doors as the loaders page does
+// (CreateLoader, SetPayload, SetHome), so each loader gets the group Core
+// keeps for it (service/loader_group.go), and a spec the doors refuse fails
+// the seed naming the loader. A (core_node, role) that exists is skipped.
 func seedBinLoaders(db *store.DB, p *plantspec.Plant) error {
 	svc := service.NewLoaderService(db, nil)
 	settingsSeen := map[string]bool{}
@@ -467,25 +410,17 @@ func seedBinLoaders(db *store.DB, p *plantspec.Plant) error {
 	first := map[lkey]plantspec.Claim{}
 	pls := map[lkey][]pcfg{}
 	var order []lkey
-	// windowsByLoader groups window nodes under their parent shared loader. A
-	// claim with window_of set is NOT its own loader — its node becomes a window
-	// home of the parent, so a shared loader presents one demand across N windows
-	// (the multi-window model the grid editor authors in production). The window
-	// node still got a Core node + Edge process_node from the normal seed path.
-	//
-	// window_of names EITHER an anchor node that has its own manual_swap claim (the
-	// legacy anchor+windows shape — the anchor becomes the loader, windows hang off
-	// it) OR a SYNTHETIC identity with no claim of its own (the clean shape — the
-	// loader has no physical anchor node; its windows are its only nodes, and the
-	// loader config is derived from the windows' shared claim below). windowLead /
-	// windowPls capture that derived config so a synthetic loader can be built.
+	// windowsByLoader groups window nodes under their shared loader, which
+	// presents one demand across them. window_of names an anchor node with its
+	// own claim (the anchor is the loader) or a synthetic identity with none
+	// (its windows are its only nodes, its config from their shared claim,
+	// captured in windowLead and windowPls).
 	windowsByLoader := map[string][]string{}
 	windowLead := map[string]plantspec.Claim{} // window_of → first window claim (config source)
 	windowPls := map[string][]pcfg{}           // window_of → deduped payload configs
 	windowPlSeen := map[string]bool{}          // window_of|code, dedup across N windows
-	// home_of groups dedicated POSITIONS (one payload each) under a dedicated_positions
-	// loader — the dual of window_of's shared windows. Each home claim is its own
-	// position; same payload on two positions is legal (the O2 lead-time-buffer case).
+	// home_of groups dedicated positions (one payload each) under a
+	// dedicated_positions loader; the same payload on two positions is legal.
 	homesByLoader := map[string][]plantspec.Claim{} // home_of → dedicated position claims (ordered)
 	homeLead := map[string]plantspec.Claim{}        // home_of → first home claim (config source)
 	for _, c := range p.Claims {
@@ -570,13 +505,10 @@ func seedBinLoaders(db *store.DB, p *plantspec.Plant) error {
 				return fmt.Errorf("seed loader payload %s/%s: %w", k.node, pc.code, err)
 			}
 		}
-		// Window homes. A loader authored with explicit windows (window_of children)
-		// gets one window per child. A plain single-node loader (no window_of) gets its
-		// ANCHOR materialised as its sole window — step 1: every loader resolves to at
-		// least one real member row, so the projectCoreLoader empty-windows fallback is
-		// dead code (removed in 6b). Behaviour-preserving: the fallback already treated
-		// such a loader's anchor as its window; this just makes it explicit data. Windows
-		// carry no per-position payload (the shared set rides bin_loader_payloads).
+		// Window homes: one per window_of child, or the anchor as the sole
+		// window of a plain single-node loader, so every loader has at least
+		// one member row. Windows carry no per-position payload (the shared
+		// set rides bin_loader_payloads).
 		wins := windowsByLoader[k.node]
 		if len(wins) == 0 {
 			wins = []string{k.node} // materialise the anchor as the sole window
@@ -593,15 +525,11 @@ func seedBinLoaders(db *store.DB, p *plantspec.Plant) error {
 		created++
 	}
 
-	// Synthetic-identity loaders. A window_of that names no anchor claim is a loader
-	// with NO physical anchor node: its identity is its surrogate id (minted onto the
-	// wire as the loader_key token) and its name is the window_of label; its windows are
-	// its only nodes (each a delivery target + its own operator HMI), and its config
-	// comes from the windows' shared claim. This is the clean multi-window shape — no
-	// phantom anchor node that never receives a bin. Nothing downstream needs the
-	// identity to be a node: the loader carries no node column at all, the threshold
-	// monitor accounts UOP system-wide per payload, and empties deliver to the windows.
-	// Demand keys on the loader's first window node. Sorted for a deterministic seed.
+	// Synthetic-identity loaders: a window_of naming no anchor claim is a loader
+	// with no node of its own, named by the label, its windows its only nodes
+	// and its config from their shared claim. Nothing downstream needs a node:
+	// the loader has no node column, the threshold monitor counts UOP per
+	// payload, and empties deliver to the windows. Sorted for a stable seed.
 	anchorNode := make(map[string]bool, len(order))
 	for _, k := range order {
 		anchorNode[k.node] = true
@@ -662,11 +590,10 @@ func seedBinLoaders(db *store.DB, p *plantspec.Plant) error {
 		created++
 	}
 
-	// Dedicated-positions loaders (home_of). Each home is a single-payload position;
-	// the loader's identity is the home_of label (synthetic — never a node). Same
-	// payload on two positions is legal and is the same-payload-two-position fixture
-	// (each its own demand_registry row; the pooled threshold trips,
-	// loaders.DeliveryTargets routes to the named position). Sorted for a deterministic seed.
+	// Dedicated-positions loaders (home_of): each home a single-payload
+	// position, the identity the home_of label (never a node). The same
+	// payload on two positions gives a demand_registry row each, and
+	// loaders.DeliveryTargets routes to the named position. Sorted.
 	var deckIDs []string
 	for id := range homesByLoader {
 		deckIDs = append(deckIDs, id)
@@ -717,12 +644,10 @@ func seedBinLoaders(db *store.DB, p *plantspec.Plant) error {
 			if thr == 0 {
 				thr = threshold[id+"|"+code] // loader-id-keyed demand fallback
 			}
-			// KIND, not just position. This used to be omitted, so every seeded
-			// position came out `home` (the column default) and no plant spec in
-			// the repo could produce a buffer — which made placeForLoader's buffer
-			// arm unreachable in the sim, and a busy home drain instead of falling
-			// back. A buffer carries no payload and no threshold: it takes whatever
-			// comes back, and InSourcePool() admits it on kind alone.
+			// The kind too, not only the position: a buffer carries no
+			// payload and no threshold, takes whatever comes back, and is
+			// admitted to the source pool on kind alone; without it no spec
+			// reaches dispatch placeForLoader's buffer arm.
 			kind := protocol.LoaderHomeKindHome
 			payload := code
 			effThr := thr
@@ -856,17 +781,11 @@ func ensurePayload(db *store.DB, pl plantspec.Payload) (int64, error) {
 	return p.ID, nil
 }
 
-// seedPartNumber is the part a seeded payload holds.
-//
-// DELIBERATELY NOT THE PAYLOAD CODE. The two are different identifiers — a
-// payload is a recipe, a part number is a thing on a shelf — and code that
-// confuses them still works when a fixture spells them the same. Giving the
-// sim a part number the payload code does not equal means a reader that looks
-// up the wrong one resolves to nothing and says so, instead of quietly
-// agreeing.
-//
-// The plant spec carries no part list, so one line per payload is the most a
-// seed can honestly assert.
+// seedPartNumber is the part a seeded payload holds, deliberately not the
+// payload code: a payload is a recipe, a part number a thing on a shelf, and
+// code that confuses them still works when a fixture spells them the same.
+// With the two different, a reader that looks up the wrong one resolves to
+// nothing. The spec carries no part list, so one part per payload.
 func seedPartNumber(payloadCode string) string { return payloadCode + "-P1" }
 
 // ensurePayloadTemplate gives a seeded payload the manifest line that makes it
@@ -910,24 +829,13 @@ func ensureBin(db *store.DB, label string, binTypeID, nodeID int64) (int64, bool
 	return b.ID, true, nil
 }
 
-// buildManifest renders a one-line manifest JSON for a loaded bin.
-//
-// It marshals domain.Manifest rather than a local struct, and that is the
-// point: the local struct it used to build wrote `part_number` and `quantity`,
-// while domain.ManifestEntry reads `catid`. Every seeded bin therefore parsed
-// to one item with an EMPTY CatID — which is not a decode error, so nothing
-// said so. Anything keyed on the manifest's catid (the inventory listing's
-// per-part rows, the CMS boundary totals) saw one nameless part across the
-// whole sim plant. Building the domain type means the tags cannot drift again.
-//
-// THE ARGUMENT IS A PART NUMBER, NOT A PAYLOAD CODE. The line is matched
-// against payload_manifest.part_number by everything that counts a bin, so
-// seeding the code here made every sim bin resolve to a ratio of zero — the sim
-// reproducing the release-path defect rather than being a place it would show up.
-// ensurePayloadTemplate seeds the line this names.
-//
-// No quantity: the count is derived from uop_remaining (protocol.ManifestItem's
-// count rule), and uop is written separately by the caller's SetBinManifest.
+// buildManifest renders a one-line manifest JSON for a loaded bin. It marshals
+// domain.Manifest, so its tags are the ones the readers decode (catid). The
+// argument is a part number, matched against payload_manifest.part_number by
+// everything that counts a bin, and ensurePayloadTemplate seeds that line. No
+// quantity: the count derives from uop_remaining (protocol.ManifestItem's count
+// rule), which the caller's SetBinManifest writes.
+// Scar: seeddev-manifest-names-the-part
 func buildManifest(partNumber string) string {
 	m := domain.Manifest{Items: []domain.ManifestEntry{{PartNumber: partNumber}}}
 	b, err := json.Marshal(m)

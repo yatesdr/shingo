@@ -18,19 +18,14 @@ import (
 	"shingocore/store/orders"
 )
 
-// order_carts_fixture_docker_test.go — the multi-cart family: the master's
-// [multi-cart] shapes, seeded whole and driven end to end: the dispatcher's
-// intake and allocation, the simulator's blocks, the engine's lifts, set-downs,
-// completion and cancel.
-//
-// The cells are the master's [demo] PRESS-1 and WELD-2: PRESS-1's press-index swap (R2 lifts the on-deck
-// cart onto the press and an empty onto the back position: two carts, one order)
-// and WELD-2's single_robot relay (two carts, four lifts, two of them relays).
-// The injected states are the brief's: a CANCEL with the second cart on the
-// robot, a set-down's event withheld (finding 6), and a hand move of a cart on
-// a robot. The invariant asked after every one: no cart is ever without an order
-// on record — each cart's last order (its newest row) is the order that moved
-// it.
+// The multi-cart family: the master's [multi-cart] shapes, seeded whole and
+// driven end to end (the dispatcher's intake and allocation, the simulator's
+// blocks, the engine's lifts, set-downs, completion and cancel). The cells are
+// [demo] PRESS-1's press-index swap (two carts, one order) and WELD-2's
+// single_robot relay (two carts, four lifts, two of them relays). The injected
+// states: a CANCEL with the second cart on the robot, a set-down's event
+// withheld, and a hand move of a cart on a robot. Asked after every one: no
+// cart is without an order on record (its newest row is the order that moved it).
 
 const ocStation = "edge1.line1"
 

@@ -8,23 +8,15 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// ---------------------------------------------------------------------------
-// The round-3/4 claim config must survive the seeder.
+// TestSeedEdge_ClaimConfigRoundTrips: the claim config the claim editor sets
+// (changeover_evac_nodes, key_route, key_task, allowed_payload_codes) survives
+// the seeder, so staged tooling evacuation, evacuation-destination marks, the
+// loader card and key routes can be set by a scenario at all.
 //
-// changeover_evac_nodes, key_route and key_task were added to
-// style_node_claims and to the claim editor, and left out of plantspec and out
-// of this seeder — so staged tooling evacuation, evacuation-destination
-// marks, the loader card and key routes could not be SET by any scenario.
-// Not "were untested": unreachable. Those features had never executed on a sim
-// and there was no way to make them.
-//
-// allowed_payload_codes is here for a related reason: the seeder wrote it
-// comma-joined while the store reads it with json.Unmarshal and discards the
-// error, so every allowed-payload list a scenario declared decoded to nothing
-// and the claim came up unrestricted. Silent, because nil is a legal value
-// meaning "no list".
-// ---------------------------------------------------------------------------
-
+// Scar: the seeder wrote allowed_payload_codes comma-joined while the store
+// reads it with json.Unmarshal and discards the error, so every list a
+// scenario declared decoded to nothing and the claim came up unrestricted:
+// silent, because nil is a legal "no list".
 func TestSeedEdge_ClaimConfigRoundTrips(t *testing.T) {
 	t.Parallel()
 	db, _, _ := openSeededEdge(t)

@@ -163,12 +163,11 @@ func fakeBinIDs(p *plantspec.Plant) map[string]int64 {
 	return m
 }
 
-// Asserts the dev-seed WIRING for the demo plant — swap-mode claims, the
-// multi-window loader (PLK_LOADER synthetic identity + its three windows on
-// per-window operator stations), and runtime-state binding. Plant-size row totals
-// (processes / styles / payloads / …) are deliberately NOT pinned: the dev plant
-// grows often, so a raw COUNT(*) pin is pure churn with no real signal.
-
+// TestSeedEdge_DemoPlant asserts the dev seed's wiring for the fixture plant:
+// swap-mode claims, the multi-window loader (PLK_LOADER's synthetic identity
+// and its three windows on per-window operator stations) and runtime-state
+// binding. Plant-size row totals are not asserted: the plant grows, and a
+// COUNT(*) there would move with every edit for no signal.
 func TestSeedEdge_DemoPlant(t *testing.T) {
 	db, _, _ := openSeededEdge(t)
 
@@ -196,29 +195,16 @@ func TestSeedEdge_DemoPlant(t *testing.T) {
 	if n := count(`SELECT COUNT(*) FROM process_node_runtime_states r JOIN process_nodes pn ON r.process_node_id=pn.id WHERE pn.core_node_name='PLN_004' AND r.active_pull=0`); n != 1 {
 		t.Fatalf("PRESS-2 parked side active_pull=0: want 1, got %d", n)
 	}
-	// A LOADER WINDOW GETS NO EDGE CLAIM ROW, and this assertion is the inverse of
-	// the one it replaces. PLK_W1's manual_swap claim used to round-trip into
-	// style_node_claims with its role, payload, capacity and outbound destination,
-	// and that row was a second authority for six facts Core owns: the same
-	// fixture entry builds the bin_loader on the Core side, the Edge receives it
-	// on every node-list sync, and SynthClaim serves the window from the
-	// aggregate. manual_swap is retired as a persisted value, so seed_edge now
-	// skips the claim INSERT for a loader entry.
-	//
-	// Asserted across the whole database rather than on PLK_W1 alone: the rule is
-	// that NO loader claim is stored, and a per-node check would pass while the
-	// homes, the single windows or the unloader still seeded one.
+	// A loader window gets no Edge claim row (Core owns the six facts it would
+	// hold; SynthClaim serves the window from the aggregate). Across the whole
+	// database, not PLK_W1 alone: a per-node check would pass while the homes,
+	// the single windows or the unloader still seeded one.
 	if n := count(`SELECT COUNT(*) FROM style_node_claims WHERE swap_mode='manual_swap'`); n != 0 {
 		t.Fatalf("loader claims must not be seeded on the Edge (Core owns them); got %d", n)
 	}
-	// The FIXTURE still says manual_swap and must: plantspec reads it through
-	// Claim.IsLoader to build the loader on the Core side, so what changed is
-	// what the Edge persists, not what the spec describes. The nodes and their
-	// per-window operator stations below are seeded from those same entries and
-	// are unaffected — which is the half that would break if the re-cut had
-	// deleted the entries instead.
-	// The synthetic loader identity PLK_LOADER is NOT a physical node — no anchor
-	// process_node or claim exists for it (the windows are its only nodes).
+	// The fixture still says manual_swap (Claim.IsLoader builds Core's loader
+	// from it); its nodes and per-window stations are seeded as before. The
+	// synthetic identity PLK_LOADER is no node: no process_node or claim.
 	if n := count(`SELECT COUNT(*) FROM style_node_claims WHERE core_node_name='PLK_LOADER'`); n != 0 {
 		t.Fatalf("PLK_LOADER should have no claim (synthetic identity), got %d", n)
 	}
@@ -244,9 +230,9 @@ func TestSeedEdge_DemoPlant(t *testing.T) {
 		t.Fatalf("WELD-1 process_nodes: want 2, got %d", n)
 	}
 	// PRESS-1 has 2 process_nodes: the front, and the paired back slot, which
-	// has no claim of its own but is a position of the cell, as at a plant. A
-	// recipe names it as paired_core_node, and a preset may name only positions
-	// and routing-set members (pick-a-part sim, 2026-10-18).
+	// has no claim of its own but is a position of the cell, as at a plant: a
+	// recipe names it as paired_core_node, and a preset may name only
+	// positions and routing-set members.
 	if n := count(`SELECT COUNT(*) FROM process_nodes WHERE process_id=(SELECT id FROM processes WHERE name='PRESS-1') AND core_node_name IN ('PLN_001','PLN_002')`); n != 2 {
 		t.Fatalf("PRESS-1 process_nodes: want 2, got %d", n)
 	}
@@ -272,9 +258,7 @@ func TestSeedEdge_DemoPlant(t *testing.T) {
 // part, Core's bin carries it, and the seat the cart binds knows it too,
 // recorded as the seed's word. A bin the spec names no part for is the
 // hand-placed cart's shape, and its seat is seeded as the Edge's bind records
-// such a cart: the claim's part, assumed, not known (decision 57). Before this
-// the seeder wrote no identity at all, so every seeded seat read as one that
-// could not say.
+// such a cart: the claim's part, assumed, not known.
 func TestSeedEdge_ASeededCartsSeatKnowsItsPart(t *testing.T) {
 	t.Parallel()
 	plant, err := plantspec.Load("testdata/seed-fixture.yaml")

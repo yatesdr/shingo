@@ -12,24 +12,11 @@ import (
 	"shingocore/plantspec"
 )
 
-// seed_edge_counter_test.go — the process has to SAY it counts.
-//
-// `processes` carries counter_plc_name / counter_tag_name / counter_enabled, and
-// the seeder used to leave all three at their defaults while inserting the
-// reporting_points row that does the actual polling. The demo therefore counted
-// while every process on it declared no counter, and binDrainedAtCoreNode — which
-// gates on the PROCESS columns, not the reporting point — answered DrainUnknown
-// plant-wide.
-//
-// The tie from a reporting point to a process runs through the style:
-// plantspec.ReportingPoint.Style names a style, and plantspec.Style.Process
-// names the process — seedEdgeDB reads the second into its styleProc map.
-//
-// SYMBOLS, NOT LINES. This comment cited both of those by line number when it
-// was written. One rebase later ReportingPoint had moved ten lines and the
-// citation landed on Demand's doc instead — docs/ground-rules.md's "cite a symbol for
-// anything you expect to survive" earning itself inside the very branch that
-// exists to delete comments that stopped being true.
+// The process has to say it counts. `processes` carries counter_plc_name,
+// counter_tag_name and counter_enabled, which binDrainedAtCoreNode gates on,
+// beside the reporting_points row the poller reads. The tie from a reporting
+// point to a process runs through the style: plantspec.ReportingPoint.Style
+// names a style, plantspec.Style.Process its process (seedEdgeDB's styleProc).
 
 // loadFixture returns a fresh copy of the seed fixture for a test that mutates it.
 func loadFixture(t *testing.T) *plantspec.Plant {
@@ -55,6 +42,11 @@ func freshEdgeDB(t *testing.T) *sql.DB {
 // TestSeedEdge_ProcessDeclaresItsCounter: after a seed, a process that owns a
 // reporting point says so in its own three columns, and one that owns none is
 // left alone.
+//
+// Scar: the seeder once wrote the reporting_points row and left the process's
+// counter columns at their defaults, so the demo counted while every process
+// declared no counter, and binDrainedAtCoreNode answered DrainUnknown
+// plant-wide.
 func TestSeedEdge_ProcessDeclaresItsCounter(t *testing.T) {
 	db, _, plant := openSeededEdge(t)
 

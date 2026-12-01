@@ -27,26 +27,16 @@ import (
 	"shingocore/www"
 )
 
-// kanban_rig_docker_test.go — the kanban family: the rig's loop on the master in the
-// docker shards, on every gate. plants/master.yaml seeded whole by seedCore, the real
-// keeper, doors and walk, with no compose stack; the runs drive the [kanban] and
-// [kanban5] sections. scripts/kanban-rig.sh R1..R6 on the stack is the certification
-// pair before a merge (docs/dev-env/kanban-rig.md).
-//
-// WHAT IS REAL. The orders come in through the wire's door (HandleOrderRequest) as the
-// Edge sends them. The fleet is the simulator, its orders driven to FINISHED, and each
-// delivery is confirmed by the receipt the Edge would send. The window's lit type is read
-// off the snapshot Core sends the Edge, the tap is the CLEAR's door and the Edge's
-// empty-out, and the keeper is Tick.
-//
-// WHAT IS NOT. A press-index swap's two complex legs are plain moves here: a full off the
-// front, the back indexed forward and a refill from K. The legs' choreography has its own
-// tests and the stack runs it. What these pin is the loop's counts. The process's parts
-// are stood on a cart by SetBinManifest: no counter runs here.
-//
-// THE ENGINE IS STARTED AND STOPPED, as newGoldenPlant's is and for its reason: from then
-// on every decision is made by a synchronous call from this test, so a statement count
-// has nothing else in it and a keeper tick never lands between two of its steps.
+// The kanban family: the rig's loop on plants/master.yaml, seeded whole by
+// seedCore, in the docker shards with no compose stack; the runs drive the
+// [kanban] and [kanban5] sections (scripts/kanban-rig.sh R1..R6 on the stack
+// is the certification pair, docs/dev-env/kanban-rig.md). Orders come in
+// through the wire's door (HandleOrderRequest), the simulator's orders are
+// driven to FINISHED and receipted, the window's lit type is read off Core's
+// snapshot, the tap is the CLEAR's door, and the keeper is Tick. A press-index
+// swap's complex legs are plain moves here (their choreography has its own
+// tests). The engine is started and stopped, as newGoldenPlant's is, so every
+// decision is a synchronous call from the test and a statement count is clean.
 
 const (
 	rigStation = "edge1.line1"
@@ -64,7 +54,7 @@ const (
 	rigSnapshotBuild    = 9
 	rigIntakeDoor       = 8
 	rigParkedArm        = 8
-	// rigClearStatements is the CLEAR door measured at ec95f722 on this plant.
+	// rigClearStatements is the CLEAR door's statement count on this plant.
 	rigClearStatements = 22
 )
 
@@ -441,11 +431,9 @@ func (r *kanbanRig) atRest(when string) {
 // TestKanbanRig_R1_SteadyLoop: the press's loop on the rig's plant. Each cycle a pair of fulls
 // leaves the positions for the windows and K refills the backs; K then holds none of the running
 // type, the windows' carts are lit small for K and land on a slot that allows them, and K is
-// back at its 2 with nothing parked. Then the counts on the plant file,
-// after the loop has gone round.
-//
-// RED with the walk lighting nothing (kanban.AssignAcross): the windows' carts light
-// nothing. Checked by mutation.
+// back at its 2 with nothing parked. Then the counts on the plant file, after the loop has
+// gone round.
+// MUTATION: the walk lighting nothing (kanban.AssignAcross); the windows' carts light nothing.
 func TestKanbanRig_R1_SteadyLoop(t *testing.T) {
 	t.Parallel()
 	r := newKanbanRig(t)

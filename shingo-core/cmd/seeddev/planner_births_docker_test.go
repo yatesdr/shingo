@@ -11,37 +11,16 @@ import (
 	"shingocore/domain"
 )
 
-// planner_births_docker_test.go — what each door WRITES AT BIRTH, beside what it
-// decided.
-//
-// ── WHAT IT IS FOR ────────────────────────────────────────────────────────
-//
-// B2 puts every Core door behind one builder, Build(ex, need, plan), over the
-// single INSERT. Its proof is a differential: each door's order row as the INSERT
-// wrote it, before and after. The door golden cannot show that. It records the
-// orders as they stand at the END of a case, after the door dispatched inline,
-// the scanner ran and admission rewrote the destination, so a row born `pending`
-// at a group and one born `dispatched` at a slot can read the same there.
-//
-// ── HOW THE BIRTH IS CAUGHT ───────────────────────────────────────────────
-//
-// An AFTER INSERT trigger on orders, installed by the case into its own fresh
-// database, copies each new row into golden_births. It is the INSERT's own NEW
-// row, so it is exactly what the one INSERT wrote (store/orders/orders.go
-// Create) and nothing written after it, with no production seam. The trigger runs
-// inside the INSERT statement on the server, so the counting store sees no extra
-// statement and the zero-write test and the BUDGET lines are unchanged; the door
-// files read orders, bins, nodes, reservations and the outbox, never
-// golden_births, so they stay byte-identical.
-//
-// ── WHAT IS RECORDED ──────────────────────────────────────────────────────
-//
-// The door golden's rules hold: names, never ids; orders by position; no vendor
-// ids, uuids or timestamps. Per born row: status, the plan fields (type, source,
-// delivery, process node, bin, steps, source intent, coordinated), the origin
-// stamp, whether the destination-resolved clock rode the INSERT, and projection:
-// the status of the first data.order.projected the door queued for that order, or
-// nothing when the door does not project.
+// What each door writes at birth, beside what it decided. The door golden
+// records orders as they stand at a case's end, after inline dispatch, the
+// scanner and admission, where a row born pending at a group and one born
+// dispatched at a slot can read alike; this records the row the INSERT wrote
+// (store/orders/orders.go Create). An AFTER INSERT trigger the case installs
+// copies each new row into golden_births, inside the INSERT on the server, so
+// the counting store sees no extra statement and the door files are unchanged.
+// The door golden's rules hold (names, never ids; no vendor ids, uuids or
+// times); per row: status, plan fields, origin, the destination clock, and the
+// first data.order.projected status the door queued.
 
 // recordBirths installs the birth trigger. Call it after newGoldenPlant and
 // before the door runs.
@@ -153,8 +132,7 @@ func (g *goldenPlant) births(since int) []birthAnswer {
 }
 
 // logBirthBudget logs, as evidence and not a pin, what a door read before its
-// first INSERT INTO orders and how many rows it inserted: the statements B2's
-// Build(ex, need, plan) replaces must not rise (PLAN, "Budgets").
+// first INSERT INTO orders and how many rows it inserted.
 func (g *goldenPlant) logBirthBudget() {
 	stmts := g.counter.Statements()
 	first, inserts := -1, 0

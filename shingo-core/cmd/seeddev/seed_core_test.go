@@ -11,16 +11,17 @@ import (
 	"shingocore/store"
 )
 
-// Verifies seedCore writes a plant's core topology into a real Postgres
-// (testcontainers) and is idempotent on re-run.
+// TestSeedCore_DemoPlant: seedCore writes a plant's Core topology into a real
+// Postgres and is idempotent on re-run. The plant is a stable fixture
+// (testdata/seed-fixture.yaml), not plants/master.yaml, whose tuning changes
+// with the sim; the fixture freezes the loader and topology shapes seeddev must
+// handle (multi-window, single-window, dedicated positions, deep-lane ASRS).
+// The master's validity is plantspec.TestShippedDemoPlantValid's.
 //
-// The plant is a STABLE FIXTURE (testdata/seed-fixture.yaml), NOT plants/master.yaml.
-// This pins seeddev's behaviour independent of however the demo plant is tuned — the
-// demo is a mutable dev fixture (rates/lanes/bins change as the sim is balanced), so
-// exact-value assertions against it break on every plant edit for no real signal. The
-// fixture freezes the loader/topology shapes seeddev must handle (multi-window,
-// single-window, dedicated-positions, deep-lane ASRS). The master's own validity is
-// guarded separately by plantspec.TestShippedDemoPlantValid.
+// Scar: the seeder once wrote the demands block straight to demand_registry,
+// leaving loader_id NULL, and a synthetic loader's threshold signal was
+// dropped at the Edge. The registry is derived from the bin-loader aggregate,
+// which stamps loader_id; the PLK_LOADER row is read by loader_id below.
 func TestSeedCore_DemoPlant(t *testing.T) {
 	t.Parallel()
 
@@ -75,12 +76,10 @@ func TestSeedCore_DemoPlant(t *testing.T) {
 		t.Fatalf("station ALN_001: %v", err)
 	}
 
-	// Multi-window synthetic loader. PLK_LOADER is a shared_window loader keyed on a
-	// SYNTHETIC identity — no anchor node of its own — with its three windows as homes
-	// and BRKT as its shared payload. This is the clean multi-window shape: no phantom
-	// anchor node that never receives a bin. Seeded through the loader door, it gets
-	// the group Core keeps for every loader (brief M eighth answers, N10): the one
-	// node named PLK_LOADER is that group, holding its windows, known by its row.
+	// Multi-window synthetic loader: PLK_LOADER is a shared_window loader with no
+	// anchor node, its three windows as homes and BRKT its shared payload.
+	// Seeded through the loader door, it gets the group Core keeps for every
+	// loader: the node named PLK_LOADER is that group, holding its windows.
 	loader, err := db.GetLoaderByName("PLK_LOADER", "produce")
 	if err != nil || loader == nil {
 		t.Fatalf("bin_loaders PLK_LOADER: %v", err)
@@ -188,7 +187,7 @@ func TestSeedCore_DemoPlant(t *testing.T) {
 		}
 	}
 
-	// Step 1 invariant: NO loader resolves to zero members. Every shared loader has its
+	// No loader resolves to zero members: every shared loader has its
 	// windows (or a materialised anchor window); every dedicated loader has its positions.
 	all, err := db.ListLoaders()
 	testutil.MustNoErr(t, err, "ListLoaders")
@@ -204,10 +203,8 @@ func TestSeedCore_DemoPlant(t *testing.T) {
 
 	// ── The kanban ──────────────────────────────────────────────
 	//
-	// FLAT: positions parented by the ZONE, no lane between. That is the only
-	// shape a kanban can have — the save-time rules refuse one with
-	// lanes — and until the spec grew `positions` it could not be written down at
-	// all, which would have left phase 2's soak unable to stage what it soaks.
+	// Flat: positions parented by the zone, no lane between, the one shape a
+	// kanban can have (the save-time rules refuse one with lanes).
 	mgZone, err := db.GetNodeByName("SYN_PRESS_EMPTIES")
 	if err != nil || mgZone == nil {
 		t.Fatalf("zone SYN_PRESS_EMPTIES: %v", err)
@@ -278,8 +275,8 @@ func TestSeedCore_DemoPlant(t *testing.T) {
 }
 
 // seededLoaderGroup asserts a seeded loader stands in the group Core keeps for
-// it, through the loader door (brief M eighth answers, N10): a synthetic group
-// named name, the one the loader's row names, holding exactly the windows.
+// it through the loader door: a synthetic group named name, the one the
+// loader's row names, holding exactly the windows.
 func seededLoaderGroup(t *testing.T, db *store.DB, l *store.Loader, name string, windows ...string) {
 	t.Helper()
 	if l.GroupNodeID == nil {

@@ -1,12 +1,9 @@
-// Command seeddev seeds the local-dev demo plant (core Postgres + edge SQLite)
-// from a declarative plant spec (brief Phase 4, D2). LOCAL DEV / SIMULATION ONLY.
-//
-// Flow: load core config + plant spec, validate the spec, then seed core
-// (Postgres) first — edge process_nodes reference core node names by convention.
-// Edge (SQLite) seeding is raw SQL (seeddev does NOT import the shingo-edge
-// module — decided 2026-06-07) and runs against the already-migrated edge DB.
-//
-// Idempotent where an accessor supports existence-check; safe to re-run.
+// Command seeddev seeds the local-dev demo plant (Core's Postgres and an Edge's
+// SQLite) from a declarative plant spec, for local dev and simulation only.
+// It loads Core's config and the spec, validates the spec, then seeds Core
+// first, since the Edge's process_nodes name Core nodes. The Edge is seeded by
+// raw SQL against its already-migrated database: seeddev does not import the
+// shingo-edge module. Creates are existence-checked, so a re-run is safe.
 package main
 
 import (
@@ -68,8 +65,8 @@ func main() {
 	}
 	edgePlant := plant.ForEdge(station)
 
-	// --wipe safety (F3): destructive, so require sim mode + the env gate, then a
-	// typed confirmation (mirrors core's --reset-db). --yes is the Makefile path.
+	// --wipe is gated as destructive: sim mode and the env gate, then a typed
+	// confirmation (as core's --reset-db). --yes is the Makefile path.
 	if *wipe {
 		if !cfg.Sim.Enabled || os.Getenv("SHINGO_ALLOW_SIM") != "1" {
 			log.Fatal("--wipe refused: requires sim.enabled=true in the config AND SHINGO_ALLOW_SIM=1")

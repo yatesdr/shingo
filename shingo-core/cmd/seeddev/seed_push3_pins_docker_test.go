@@ -11,12 +11,13 @@ import (
 	"shingocore/store/loaders"
 )
 
-// seed_push3_pins_docker_test.go — two seeder facts pinned at base for push 3.
+// Two seeder facts about unloaders.
 
 // TestPinSeedCore_ClaimAutoPushDoesNotReachTheCoreLoader: the fixture's
-// FGN_001 claim says auto_push: true, and that reaches only the Edge's stored
-// claim (seed_edge). The Core loader, which is what the Edge now resolves an
-// unloader from, carries no such setting, so LoaderInfo.AutoPush is false.
+// FGN_001 claim says auto_push: true, and nothing stores it: FGN_001 is a
+// loader, so seedEdge writes no Edge claim row for it, and the Core loader,
+// which the Edge resolves an unloader from, takes auto_push only from
+// loader_settings. LoaderInfo.AutoPush is false.
 func TestPinSeedCore_ClaimAutoPushDoesNotReachTheCoreLoader(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -44,10 +45,9 @@ func TestPinSeedCore_ClaimAutoPushDoesNotReachTheCoreLoader(t *testing.T) {
 	}
 }
 
-// TestPinSeedCore_AZeroPayloadUnloaderSeeds: stage 2 — a zero-payload window
-// claim validates and becomes a consume shared_window loader with one window
-// and no payloads. (The seeder always built it; Validate used to refuse the
-// spec, see TestValidate_AZeroPayloadUnloaderIsAllowed.)
+// TestPinSeedCore_AZeroPayloadUnloaderSeeds: a zero-payload window claim
+// validates (TestValidate_AZeroPayloadUnloaderIsAllowed) and becomes a consume
+// shared_window loader with one window and no payloads.
 func TestPinSeedCore_AZeroPayloadUnloaderSeeds(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

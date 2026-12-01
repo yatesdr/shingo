@@ -10,27 +10,21 @@ import (
 	"shingocore/store/bins"
 )
 
-// b1_pins_docker_test.go — B1's eligibility parity assertion. It was a
-// verify-red pinned on the Stage A branch before any planner source changed, and
-// became a plain assertion when B1 fixed the Go twin. The FIFO tie's assertions
+// The eligibility parity of the SQL and Go readers; the FIFO tie's assertions
 // are in store/bins (b1_fifo_tiebreak_pin_test.go).
 
-// TestB1_EligibilityParity_StagedAndTransit: the two eligibility questions
-// (SYNTH F6), asked of the two rows the planner golden records where their
-// spellings disagree (sourceable/every-bin.json). Sourceable is bins.BinSourceableSQL,
-// "may the plant source this bin"; PickableAt is binresolver.BinUnavailableReason,
-// "may I pick up what is at this named node".
+// TestB1_EligibilityParity_StagedAndTransit: the two eligibility questions,
+// asked of the two rows the planner golden records where their spellings
+// disagree (sourceable/every-bin.json). Sourceable is bins.BinSourceableSQL,
+// "may the plant source this bin"; PickableAt is
+// binresolver.BinUnavailableReason, "may I pick up what is at this node".
 //
-// The owner's ruling (2026-09-26) splits the two rows:
-//
-//   - _TRANSIT: BOTH REFUSE. A bin on the synthetic _TRANSIT node is on a robot,
-//     not at any node. The SQL always refused it; the Go twin called it
-//     available until B1 (flat bug, was a verify-red here).
-//   - STAGED IS A DIVERGENCE, BY DESIGN. Sourceable refuses a staged bin ("staged
-//     keeps its guards": no line stealing), and PickableAt picks one, because a
-//     bin arriving at a line node is staged and "what is at this node" must see
-//     it (IsAvailableAtConcreteNode, the node-local tier, binsource's
-//     Drain_staged_partial_is_visible). A plain assertion, green before and after.
+//   - _TRANSIT: both refuse. A bin on the synthetic _TRANSIT node is on a
+//     robot, not at any node.
+//   - staged: a divergence by design. Sourceable refuses a staged bin (no line
+//     stealing); PickableAt picks one, since a bin arriving at a line node is
+//     staged and "what is at this node" must see it (IsAvailableAtConcreteNode;
+//     binsource's Drain_staged_partial_is_visible).
 func TestB1_EligibilityParity_StagedAndTransit(t *testing.T) {
 	t.Parallel()
 	g := newGoldenPlant(t)

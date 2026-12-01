@@ -15,13 +15,12 @@ import (
 	"shingocore/domain"
 )
 
-// kanban_pins_v5_docker_test.go — the family's acceptance on the rig's plant file: the
-// walks cart by cart, the raid, and the CLEAR's family. Taken before the shape changes.
-// Predictions: PINS.md, "BRIEF v5". The budgets at each state are TestKanbanRig_WalkCounts'.
-//
-// THE WALK'S LEGS ARE PLAIN MOVES, as this harness's are: a position's old cart filled and
-// moved to the unloader, then a retrieve of the new type off K. It is the counts and who
-// fills which gap that are pinned here; the stack runs the complex legs.
+// The kanban family's acceptance on the rig's plant file: the walks cart by
+// cart, the raid, and the CLEAR's family; the budgets at each state are
+// TestKanbanRig_WalkCounts'. The walk's legs are plain moves, as this
+// harness's are (a position's old cart filled and moved to the unloader, then
+// a retrieve of the new type off K): these tests hold the counts and who fills
+// which gap, and the stack runs the complex legs.
 
 var pinPositions = []string{"PLN_021", "PLN_022", "PLN_023", "PLN_024"}
 
@@ -175,7 +174,7 @@ func (r *kanbanRig) inK(when string, small, big, totes, c32 int) {
 	}
 }
 
-// TestKanbanPin_TheWalkSmall32Big is the owner's walk: steady on small, START small to
+// TestKanbanPin_TheWalkSmall32Big is the walk: steady on small, START small to
 // 32x30, steady, START 32x30 to big. Found equals the pool at every sample, the mix is held,
 // and step 4 ends S2 B2 T2 C6 with no floaters.
 func TestKanbanPin_TheWalkSmall32Big(t *testing.T) {
@@ -197,7 +196,7 @@ func TestKanbanPin_TheWalkSmall32Big(t *testing.T) {
 	r.inK("step 4", 2, 2, 2, 6)
 }
 
-// TestKanbanPin_TheWalkAllBigsToSmall is the owner's literal case: all ten of the family
+// TestKanbanPin_TheWalkAllBigsToSmall is the all-big case: all ten of the family
 // dressed big. 8 re-types: the line's 4 at the windows on their way back, K's 4 through the
 // arm.
 //
@@ -308,7 +307,7 @@ func TestKanbanPin_TheArmLeavesWindowsForTheEvacs(t *testing.T) {
 
 // TestKanbanPin_ClaimedOnEveryRigState: a type's cover is the positions the effective style
 // puts on the line. On every rig state it is 4 for the running type and 0 for the rest, read
-// beside DISTINCT positions in the claims, before the typed cover goes.
+// beside DISTINCT positions in the claims.
 func TestKanbanPin_ClaimedOnEveryRigState(t *testing.T) {
 	t.Parallel()
 	r := newKanbanRig(t)

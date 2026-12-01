@@ -27,8 +27,7 @@ import (
 //	NO AIR BUBBLES  after the walk, no lane of either corridor zone has an empty
 //	                slot with a cart in front of it (the census, over live carts).
 //	TWO DIGS        two four-blocker digs at once in one group both walk: the
-//	                headroom is two lanes' worth (the closing run of 2026-08-13
-//	                deadlocked with one).
+//	                headroom is two lanes' worth (one lane's has deadlocked).
 //
 // The rig's engine is started and stopped, as the kanban family's is, so every
 // step is a synchronous call from the test.
