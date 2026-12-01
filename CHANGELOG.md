@@ -16,6 +16,8 @@ binary is built from has changed since the last tag, the section opens with
 
 ## Unreleased
 
+## v0.20.2 — 2026-12-01
+
 Deploy: no migration. Edge only; Core is unchanged and needs no install.
 
 - When a press's part ID can't be read from the PLC, the Edge no longer refuses material requests or flags a cutover on the part it read before
