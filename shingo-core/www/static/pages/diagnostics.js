@@ -3,8 +3,7 @@ import { confirm as uiConfirm } from '/static/shared/layer.js';
 import { toast } from '/static/shared/notice.js';
 import { formatTime } from '/static/shared/clock.js';
 import { onSSE } from '/static/shared/bus.js';
-// formatTime above is the shared plant-timezone formatter — diagnostics.js
-// previously imported its browser-local twin from app.js.
+// formatTime above is the shared plant-timezone formatter.
 
 (function() {
   // Tab switching
@@ -52,7 +51,7 @@ import { onSSE } from '/static/shared/bus.js';
   var autoScroll = document.getElementById('log-autoscroll');
   var filterEl = document.getElementById('log-filter');
   var maxRows = 1000;
-  // The log is paged (R25): page 1 is the newest 100 and stays live; an older
+  // The log is paged: page 1 is the newest 100 and stays live; an older
   // page is history and takes no live rows.
   var pager = document.getElementById('log-pager');
   var logPage = pager ? Number(pager.dataset.logPage) || 1 : 1;
@@ -120,11 +119,9 @@ import { onSSE } from '/static/shared/bus.js';
       '<td>' + formatTime(t.created_at, { precision: 'ms' }) + '</td>' +
       '<td>' + escapeHtml(t.node_name || '') + '</td>' +
       '<td>' + escapeHtml(t.cat_id || '') + '</td>' +
-      // The signed delta replaces the Type / Before / After columns. Type was
-      // sign(delta) as a word; Before and After were a running total computed
-      // at insert time from a subtree scan, which is not sound under concurrent
-      // moves — two bins crossing at once each recorded a total the other was
-      // about to change.
+      // The signed delta, with no running total beside it: a total computed at
+      // insert time from a subtree scan is not sound under concurrent moves
+      // (two bins crossing at once each record a total the other changes).
       '<td class="' + qtyClass + '">' + deltaLabel + '</td>' +
       '<td>' + escapeHtml(t.bin_label || '-') + '</td>' +
       '<td>' + escapeHtml(t.payload_code || '') + '</td>' +
@@ -146,12 +143,10 @@ import { onSSE } from '/static/shared/bus.js';
     if (!badge) return;
     fetch('/api/cms-health')
       .then(function(r) {
-        // r.ok FIRST. A 500 from this endpoint still decodes as JSON — the
-        // handler writes {"error": ...} — and that object has no `enabled`
-        // key, so the badge below read it as "NOT CONFIGURED": a plain grey
-        // pill saying the site does not use CMS, on a site that does. Absence
-        // of data rendering as absence of a problem is the exact failure this
-        // whole card exists to prevent, reproduced in the card itself.
+        // r.ok FIRST. A 500 from this endpoint still decodes as JSON ({"error":
+        // ...}) with no `enabled` key, which the badge below would read as "NOT
+        // CONFIGURED" on a site that uses CMS: absence of data shown as absence
+        // of a problem, the failure this card exists to catch.
         if (!r.ok) {
           var err = new Error('cms-health responded ' + r.status);
           err.httpStatus = r.status;
@@ -171,7 +166,7 @@ import { onSSE } from '/static/shared/bus.js';
         badge.className = 'badge ' + (h.healthy ? 'badge-available' : 'badge-flagged');
         badge.textContent = h.healthy ? 'FEED OK' : 'ATTENTION';
         why.textContent = h.why || '';
-        // Counts are context for the sentence, never the verdict. "0 pending"
+        // Counts are context for the sentence, not the verdict. "0 pending"
         // is not good news on its own — it is what a feed nothing is handed
         // looks like.
         var parts = [
@@ -259,8 +254,8 @@ import { onSSE } from '/static/shared/bus.js';
       } else if (item.recommended_action === 'release_staged_bin' && item.bin_id) {
         actionHtml = '<button class="btn btn-sm" data-action="repairAnomaly:release_staged_bin:0:' + item.bin_id + '" >Release Staged Bin</button>';
       } else if (item.recommended_action === 'investigate_stuck_order') {
-        // No button. Cancelling a stuck order is ruled never the answer, and it
-        // was this row's only affordance — see the reconciliation producer.
+        // No button: cancelling a stuck order is not the answer to one, and the
+        // reconciliation producer names it for a person to investigate.
         actionHtml = '<span class="text-muted">Investigate &mdash; see detail</span>';
       }
       var tr = document.createElement('tr');
@@ -461,10 +456,9 @@ import { onSSE } from '/static/shared/bus.js';
       });
   };
 
-  // SSE callbacks — subscribed on the shared onSSE bus (shared/bus.js),
-  // which delivers the parsed payload. Replaces the retired app.js IIFE's
-  // window-global dispatch for these three event types (Q-002). debugAppendRow
-  // and cmsAppendRows are hoisted function declarations defined above.
+  // SSE callbacks, subscribed on the shared onSSE bus (shared/bus.js), which
+  // delivers the parsed payload. debugAppendRow and cmsAppendRows are hoisted
+  // function declarations defined above.
   function onFireAlarmUpdate(data) {
     updateFireAlarmUI(data.is_fire, null);
   }
@@ -472,10 +466,9 @@ import { onSSE } from '/static/shared/bus.js';
   onSSE('cms-transaction', cmsAppendRows);
   onSSE('fire-alarm', onFireAlarmUpdate);
 
-  // data-action wiring. The verbs above are attached to window so SSE
-  // callbacks in app.js can still reach them; this is what makes the
-  // page's buttons (Clear, Replay, Reapply Completion, fire alarm, …)
-  // fire under delegated dispatch.
+  // data-action wiring: the page's buttons (Clear, Replay, Reapply
+  // Completion, fire alarm, …) fire through delegated dispatch. The verbs also
+  // sit on window, which nothing else reads.
   delegateActions(document.body, {
     switchDiagTab: window.switchDiagTab,
     debugClear: window.debugClear,

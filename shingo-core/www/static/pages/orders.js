@@ -11,21 +11,13 @@ import { onSSE } from '/static/shared/bus.js';
 import { nodePicker, nodeSource, nodeWhy } from '/static/shared/node-picker.js';
 import { partPicker, partSource } from '/static/shared/part-picker.js';
 
-// Controls live inside the manifest, which can be on screen twice at once
-// (detail page with a child-step modal open over it), so the status line is
-// found relative to the button that was pressed rather than by a page-wide
-// id. `el` is the clicked element — delegateActions appends it after the
-// colon args.
-// Auth comes from the wrapper's data-authenticated, set by the Go template.
-// The manifest is drawn by JS on two surfaces, neither of which is a
-// template, so {{if .Authenticated}} can't gate the controls.
-// fleetMessages renders one class of vendor message — errors, warnings or
-// notices — as the fleet actually worded it.
-//
-// A STRING IS STILL ACCEPTED. Older telemetry rows, and any vendor that sends a
-// bare string, must not regress to showing nothing; only the object form was
-// ever broken. An entry with neither a code nor a desc is dropped rather than
-// rendered as an empty bullet.
+// fleetMessages renders one class of vendor message (errors, warnings or
+// notices) as the fleet worded it: "Code N: desc", with the repeat count when
+// there is one, the same spelling as mission-detail.js renderMessages, so two
+// pages do not show one fleet message two ways. A bare string (older telemetry
+// rows, a vendor that sends one) is shown as it is; an entry with neither a
+// code nor a desc is dropped rather than drawn as an empty bullet.
+// PIN: TestFleetMessagesAreRenderedAsMessages
 function fleetMessages(label, alertClass, items) {
   if (!items || !items.length) return '';
   var lines = items.map(function(m) {
@@ -42,11 +34,17 @@ function fleetMessages(label, alertClass, items) {
     ':</strong> ' + lines.join('; ') + '</div>';
 }
 
+// isAuthenticated reads the wrapper's data-authenticated, set by the Go
+// template: the manifest is drawn by JS, so {{if .Authenticated}} cannot gate
+// its controls.
 function isAuthenticated() {
   var root = document.querySelector('[data-sse="orders"]');
   return !!root && root.dataset.authenticated === 'true';
 }
 
+// controlMsg is the status line of the manifest holding the pressed control,
+// found from the button rather than by a page-wide id. `el` is the clicked
+// element: delegateActions appends it after the colon args.
 function controlMsg(el) {
   var scope = el && el.closest ? el.closest('.manifest') : null;
   return scope ? scope.querySelector('.ctl-msg') : null;
@@ -59,8 +57,7 @@ function orderControlPost(url, body, el) {
     .then(function() {
       if (msg) msg.textContent = 'OK';
       // Re-render in place instead of location.reload(): a reload from
-      // inside the modal would close it, and on the detail page it would
-      // throw away scroll for no gain.
+      // inside the modal would close it.
       refreshVisibleManifest();
     })
     .catch(function(e) {
@@ -84,10 +81,10 @@ async function cancelOrder(id, el) {
 }
 
 // CANCEL_ORDER_CHOICE is the cancel dialog's two buttons. The operator's word
-// is Cancel (the owner, 2026-11-25: one word for Terminate and Abort), so the
-// dialog's own plain Cancel beside "Cancel order #N?" would read as the
-// order's cancel; its buttons name the choice instead. The functions, the
-// route and the data-actions say cancel too.
+// is Cancel (one word for Terminate and Abort), so the dialog's own plain
+// Cancel beside "Cancel order #N?" would read as the order's cancel; its
+// buttons name the choice instead. The functions, the route and the
+// data-actions say cancel too.
 var CANCEL_ORDER_CHOICE = { ok: 'Cancel order', cancel: 'Keep order' };
 
 // cancelOrderFromRow is the operator-facing cancel action surfaced on
@@ -98,8 +95,7 @@ var CANCEL_ORDER_CHOICE = { ok: 'Cancel order', cancel: 'Keep order' };
 async function cancelOrderFromRow(id, el) {
   var oid = parseInt(id, 10);
   if (!await uiConfirm('Cancel order #' + oid + '? Any robot working on it is stopped, and its claimed bins are released.', CANCEL_ORDER_CHOICE)) return;
-  // From a list row there is no manifest to re-render, so fall back to the
-  // reload the list has always done.
+  // From a list row there is no manifest to re-render, so the list reloads.
   apiPost('/api/orders/cancel', {order_id: oid})
     .then(function() { location.reload(); })
     .catch(function(e) {
@@ -109,9 +105,9 @@ async function cancelOrderFromRow(id, el) {
 }
 
 // Force-confirm a delivered order whose bin can't be recovered (moved by
-// something else, or arrival side effects never propagated). Same effect
-// as waiting 5 min for the auto-confirm loop. Goes through the recovery
-// repair endpoint, which routes to ForceConfirmDelivered server-side.
+// something else, or arrival side effects never propagated): the effect of
+// the auto-confirm loop's timeout (auto_confirm_delivered), now. Goes through
+// the recovery repair endpoint, which routes to ForceConfirmDelivered.
 async function forceConfirmDelivered(id, el) {
   var oid = parseInt(id, 10);
   if (!await uiConfirm('Force-confirm order #' + oid + ' (skip operator confirm)? Use when the bin has been moved elsewhere and the order is stuck in delivered.')) return;
@@ -125,16 +121,13 @@ async function reissueTerminate(id, el) {
   orderControlPost('/api/orders/reissue-terminate', {order_id: oid}, el);
 }
 
-// Hard-release a dwelling order past its wait, whoever owns that wait (W3).
-//
-// This is the ESCAPE HATCH, not the ordinary release. The station's board is
-// where a station-owned wait gets released; Core's fence advances a lane-owned
-// one when the lane is safe. This bypasses both, for the case those mechanisms
-// are themselves wedged — which this stream met three times in one campaign.
-//
-// The confirm says what is actually at risk, because a hard release of a
-// station wait can drive a robot into a cell somebody is still working in. The
-// server records the actor and the physical lane verdict it overrode.
+// hardReleaseOrder releases a dwelling order past its wait, whoever owns that
+// wait: the ESCAPE HATCH, not the ordinary release. The station's board
+// releases a station-owned wait and Core's fence advances a lane-owned one when
+// the lane is safe; this bypasses both, for when those are themselves wedged.
+// The confirm says what is at risk (a hard release of a station wait can drive
+// a robot into a cell somebody is working in); the server records the actor
+// and the physical lane verdict it overrode.
 async function hardReleaseOrder(id, el) {
   var oid = parseInt(id, 10);
   if (!await uiConfirm(
@@ -160,10 +153,9 @@ function setOrderPriority(id, el) {
 var _orderModalID = null;
 
 function openOrderModal(id, el, evt) {
-  // The ID cell is a real <a href> to the detail page so the permalink can
-  // be copied and ctrl/cmd/middle-clicked into a new tab. A plain click
-  // opens the modal instead, so every click on a row lands in the same
-  // place. Modified clicks fall through to the browser.
+  // The ID cell is a real <a href> (/orders?open=N) so the permalink can be
+  // copied and ctrl/cmd/middle-clicked into a new tab. A plain click opens the
+  // modal here; modified clicks fall through to the browser.
   if (evt && evt.type === 'click' && !evt.metaKey && !evt.ctrlKey && !evt.shiftKey && !evt.altKey && evt.button === 0) {
     evt.preventDefault();
   }
@@ -173,11 +165,10 @@ function openOrderModal(id, el, evt) {
   var content = document.getElementById('order-modal-content');
   var errEl = document.getElementById('order-modal-error');
   title.textContent = 'Order #' + id;
-  // classList, not style.display. The markup marks these hidden with
-  // class="hide" (.hide { display:none }), and clearing an inline display
-  // cannot beat a class — so the old style.display='' left the body
-  // invisible and the modal opened as an empty box. Third instance of this
-  // exact bug in this file; see manualOrderTransportTypeChanged.
+  // classList, not style.display: the markup hides these with class="hide"
+  // (.hide { display:none }), and clearing an inline display cannot beat a
+  // class, so the body would stay invisible (manualOrderTransportTypeChanged
+  // keeps the same rule).
   loading.classList.remove('hide');
   content.classList.add('hide');
   errEl.classList.add('hide');
@@ -199,25 +190,12 @@ function openOrderModal(id, el, evt) {
     });
 }
 
-// syncModalURL is the ONE writer of the ?open= parameter, and it is keyed on
-// state rather than on an event: pass an id when a modal is open, null when none
-// is.
-//
-// ── WHY ONE WRITER ────────────────────────────────────────────────────────
-//
-// The open path used to write `/orders?open=N` as a hardcoded string, which
-// DESTROYED the rest of the query — open a modal from ?status=all and the filter
-// was gone, so closeOrderModal's promise to keep "whatever status filter you
-// were browsing" could not be kept: there was nothing left to keep. It edits the
-// CURRENT url now, so every other parameter survives both ways.
-//
-// And openOrderModal is not only an open — refreshVisibleManifest and the SSE
-// order-update handler both call it to RE-RENDER a modal that is already open.
-// Each of those re-wrote the URL as a side effect of drawing. Whether that ever
-// raced a close (a closed modal coming back with ?open= still on the URL was
-// reported and not reproduced) stops being a question with one writer: a
-// re-render passes the id of a modal that IS open, and the only thing that
-// writes null is the close.
+// syncModalURL is the ONE writer of the ?open= parameter, keyed on state
+// rather than on an event: an id while a modal is open, null when none is. It
+// edits the current URL, so every other parameter (a ?status= filter) survives
+// both ways. openOrderModal also re-renders an open modal (refreshVisibleManifest,
+// the SSE order-update handler), and with one writer a re-render passes the id
+// of a modal that is open and the close alone writes null.
 function syncModalURL(id) {
   try {
     var u = new URL(location.href);
@@ -241,11 +219,9 @@ function orderModalClosed() {
   syncModalURL(null);
 }
 
-// The label is NOT bold. It used to be, which inverted the hierarchy on
-// every field in the manifest: the caption "VENDOR ORDER" carried more
-// weight than the value beside it, so the eye had nothing to land on and
-// the page read as a wall of shouting captions. Labels are small, muted
-// and light; the value is the emphasis. (.manifest-field in style.css.)
+// field draws one manifest field. The label is NOT bold: labels are small,
+// muted and light and the value is the emphasis (.manifest-field in
+// style.css); a bold caption outweighs the value beside it.
 function field(label, val, cls) {
   return '<div class="manifest-field' + (cls ? ' ' + cls : '') + '"><label>' + label + '</label><span>' + val + '</span></div>';
 }
@@ -255,9 +231,9 @@ function fieldH(label, val, cls) { return field(label, escapeHtml(val || '-'), c
 //
 // Every order, robot, node and bin the pop-up names opens that thing's own
 // view: an order its pop-up (?open= here), a robot or node its page's pop-up
-// (?open= there), a bin its detail — Bins is behind login, so a bin is a link
-// only for a viewer who can open it. One spelling each, so a reference is never
-// a link in one section and plain text in the next. stopPropagation keeps a
+// (?open= there), a bin its detail; Bins is behind login, so a bin is a link
+// for a viewer who can open it. One spelling each, so a reference is not a
+// link in one section and plain text in the next. stopPropagation keeps a
 // link inside a clickable table row from opening the row instead.
 function orderLink(id, text) {
   return '<a href="/orders?open=' + id + '" data-action="openOrderModal:' + id + '">' + (text || '#' + id) + '</a>';
@@ -273,8 +249,8 @@ function binRef(bin) {
   return '<a href="/bins?open=' + bin.id + '" data-action="stopPropagation">' + escapeHtml(bin.label) + '</a>';
 }
 
-// An end of the route that is not chosen yet is no data, and says so — the
-// header used to read "UTN_013 → —" under a line saying where it was waiting.
+// An end of the route that is not chosen yet is no data, and says so, not
+// "UTN_013 → —" under a line saying where it is waiting.
 var NOT_ASSIGNED = '<span class="order-route-none">not assigned yet</span>';
 
 // routeHeroHTML is the pop-up's headline: the route as the boards draw it,
@@ -323,13 +299,10 @@ function bySameBinPlain(text, carts) {
   return text;
 }
 
-// timelineExtra adds what a fault row knows and the timeline never read: the
-// fleet's reason, and how long the order stayed in this status.
-//
-// The history JSON has carried code/actor/ref since migration 55; only detail
-// was ever rendered. Dwell is shown on faulted rows because that is the number
-// the whole replan-vs-fault distinction rests on. The last row has no next row,
-// so its dwell is live (data-since) rather than fixed.
+// timelineExtra adds what a fault row knows from the history's code and ref:
+// the fleet's reason, and how long the order stayed in this status. Dwell is
+// shown on faulted rows because the replan-vs-fault distinction rests on it;
+// the last row has no next row, so its dwell is live (data-since).
 function timelineExtra(ev, next) {
   var parts = '';
   var ref = ev.ref || {};
@@ -366,10 +339,8 @@ function elapsedLabel(o) {
   return o.completed_at ? 'took ' + txt : txt + ' elapsed';
 }
 
-// buildManifest renders the order manifest and returns the HTML. It is the
-// ONE order view: the separate /orders/detail page was retired once it and
-// this modal rendered the same thing, so there is no second surface to
-// drift. /orders?open=N deep-links straight to it.
+// buildManifest renders the order manifest and returns the HTML: the ONE order
+// view, with no second surface to drift. /orders?open=N deep-links to it.
 function buildManifest(data, opts) {
   opts = opts || {};
   var o = data.order;
@@ -380,7 +351,7 @@ function buildManifest(data, opts) {
   // with the status and the elapsed time beside it; under it every stop as a
   // timeline, then the full chain with its waits. Everything else is a
   // footnote to that. An end not chosen yet reads "not assigned yet" in the
-  // timeline, never a bare dash.
+  // timeline, not a bare dash.
   out += '<div class="manifest-head">';
   out += '<div class="manifest-hero">';
   out += routeHeroHTML(data);
@@ -393,23 +364,18 @@ function buildManifest(data, opts) {
   var plan = planHTML(o);
   if (plan) out += '<div class="manifest-plan">' + plan + '</div>';
 
-  // Anything wrong or blocking goes directly under the hero, full width —
-  // queue_reason is the whole story on a queued order (why it is stuck) and
-  // the manifest never showed it, so the detail page would have hidden it
-  // on exactly the orders someone opens that page to understand.
+  // Anything wrong or blocking goes directly under the hero, full width:
+  // queue_reason is the whole story on a queued order (why it is stuck).
   if (o.error_detail) out += '<div class="manifest-error">' + escapeHtml(o.error_detail) + '</div>';
   if (o.queue_reason) out += '<div class="manifest-reason">' + escapeHtml(o.queue_reason) + '</div>';
   // .manifest-reason, not .manifest-error: a faulted order is still live, and
   // the error slot is red and terminal. Server-rendered and pre-escaped.
   if (data.fault_line) out += '<div class="manifest-reason">' + data.fault_line + '</div>';
 
-  // Identity strip: small, muted, one wrapping line.
-  //
-  // The groups are the places themselves — the node's parent (lane or group)
-  // — not the zone, which read "from Area-01 · to Area-01" on every order in
-  // a one-zone plant. "station" is the Edge the order came from; nothing else
-  // in this pop-up is called a station. qty and priority appear only when they
-  // say something: "qty 0 · priority 0" was the column defaults.
+  // Identity strip: one small, muted, wrapping line. The groups are the
+  // node's parent (lane or group), not the zone, which reads the same on
+  // every order in a one-zone plant. "station" is the Edge the order came
+  // from; qty and priority show when they say something (not the defaults).
   var ident = [];
   ident.push(escapeHtml(o.order_type));
   if (o.payload_desc && !o.payload_code) ident.push(bySameBin(o.payload_desc, data.carts));
@@ -440,11 +406,8 @@ function buildManifest(data, opts) {
   out += '</div>';
 
   // ── CARGO + TRANSPORT ──
-  // One flowing field strip rather than fixed 2- and 3-column grid rows.
-  // The grid reserved a cell per column whether or not it had content, so a
-  // section with one field left half the width empty — most of the dead
-  // space on this page came from there. Fields now wrap naturally and only
-  // occupy what they need.
+  // One flowing field strip, not fixed grid columns: the fields wrap and take
+  // the width they need, with no cell reserved for an absent one.
   var facts = [];
   // Every cart the order carries, in the order it lifts them (its rows).
   (data.carts || []).forEach(function(b) {
@@ -467,7 +430,7 @@ function buildManifest(data, opts) {
   if (facts.length) out += '<div class="manifest-facts">' + facts.join('') + '</div>';
 
   // ── ROBOT STATUS ──
-  // Live, so only on a live order: the server leaves it off a terminal one
+  // Live, so on a live order alone: the server leaves it off a terminal one
   // (apiGetOrderEnriched), where it described the robot's NEXT job. The robot
   // is named once, in the Robot field above; its whereabouts are "Location".
   if (data.robot) {
@@ -482,9 +445,8 @@ function buildManifest(data, opts) {
     if (rb.Emergency) out += '<div class="manifest-alert manifest-alert-danger">EMERGENCY STOP ACTIVE</div>';
     if (rb.Blocked) out += '<div class="manifest-alert manifest-alert-warn">Robot is blocked</div>';
     // The robot's own alarms (RDS robotsStatus), beside the order they may be
-    // stopping — "52702 path plan failed" was visible nowhere live before
-    // 2026-11-05. Up to three, worst first; notices left out. One line each:
-    // the code is what RDS is searched by.
+    // stopping ("52702 path plan failed"). Up to three, worst first; notices
+    // left out. One line each: the code is what RDS is searched by.
     var rank = {fatal: 0, error: 1, warning: 2};
     var alarms = (rb.Alarms || []).filter(function(a) { return a && rank[a.severity] !== undefined; })
       .sort(function(a, b) { return rank[a.severity] - rank[b.severity]; });
@@ -523,28 +485,10 @@ function buildManifest(data, opts) {
       }</tbody></table>`;
     }
 
-    // ── THE FLEET'S OWN WORDS, NOT "[object Object]" ────────────────────────
-    //
-    // These arrive as OBJECTS — {code, desc, times, timestamp} — and this ran
-    // escapeHtml over each one, which stringifies an object to the literal text
-    // "[object Object]". Every vendor refusal this page has ever shown was that
-    // string, on the one surface an operator opens to find out why an order died.
-    //
-    // It cost a real diagnosis on 2026-09-22: a move was STOPPED by the fleet
-    // seconds after dispatch and the page said "[object Object]", while the
-    // answer sat in the same payload — code 60009, "Cannot find path to
-    // [SMN_011]", i.e. a destination the robot map cannot route to. Somebody had
-    // to go and read the database to learn what the screen already had.
-    //
-    // SAME SPELLING AS mission-detail.js renderMessages, deliberately: "Code N:
-    // desc", the repeat count when there is one. Two pages showing the same fleet
-    // message two ways is how an operator learns to trust one screen and not the
-    // other. If that spelling changes, change it here too.
-    //
-    // NOTICES, ONLY THE ONES ABOUT THIS ORDER. Most are a per-robot roll-call of
-    // why the other robots passed; relevantNotices (fleet-notices.js) keeps what
-    // concerns this order's robot, or summarises the roll-call while none is
-    // assigned.
+    // The fleet's own words: these arrive as OBJECTS {code, desc, times,
+    // timestamp}, and fleetMessages reads their fields. Notices are the ones
+    // about this order: relevantNotices (fleet-notices.js) keeps what concerns
+    // its robot, or summarises the per-robot roll-call while none is assigned.
     out += fleetMessages('Errors', 'manifest-alert-danger', vd.errors);
     out += fleetMessages('Warnings', 'manifest-alert-warn', vd.warnings);
     out += fleetMessages('Notices', 'manifest-alert-warn', relevantNotices(vd.notices, o.robot_id || ''));
@@ -569,28 +513,10 @@ function buildManifest(data, opts) {
   }
 
   // ── TIMELINE ──
-  //
-  // ── THE TIMELINE STARTS AT THE BIRTH ROW, WHICH NOW EXISTS ────────────────
-  //
-  // This block used to synthesise a "created" line from orders.created_at, on
-  // the premise that "an order's CREATION writes no row" — true when it was
-  // written, and measured: 34 of 110 Springfield complex orders in two days
-  // began at whatever happened first, average gap 28 MINUTES, worst 7h42m.
-  //
-  // orders.Create writes a real birth row now ("every order's timeline starts
-  // at its own creation"), in the order's own
-  // transaction, for every door — carrying the same words this synthesised. So
-  // the lead entry printed the creation TWICE, and the unaccounted-gap line
-  // under it was dead by construction: the gap it measures is now the two
-  // statements of one transaction. Both are gone; the row they stood in for is
-  // the first thing the list renders.
-  //
-  // ── TIME OF DAY TO THE SECOND, THE DATE WHEN IT TURNS ─────────────────────
-  //
-  // An order's steps land seconds apart, and four rows in a row read "07:24"
-  // at minute resolution, so neither their order nor the gaps between them
-  // could be read. Each row carries the plant clock with seconds (the full
-  // stamp in its title); the plant date heads the list and every day it turns.
+  // It starts at the order's birth row, which orders.Create writes in the
+  // order's own transaction for every door. An order's steps land seconds
+  // apart, so each row carries the plant clock with seconds (the full stamp in
+  // its title), and the plant date heads the list and every day it turns.
   if (data.history && data.history.length > 0) {
     out += '<div class="manifest-section">History</div>';
     out += h`<ul class="timeline-list">${
@@ -625,33 +551,29 @@ function buildManifest(data, opts) {
   }
 
   // ── CONTROLS ──
-  // Rendered here rather than only on the detail page, so the modal and the
-  // permalink are identical in what they can DO, not just what they show.
-  // Before this, "peek at the order" and "act on the order" were split
-  // across two surfaces and the modal was read-only.
+  // The modal is where an order is acted on, not only seen.
   if (isAuthenticated()) {
     out += '<div class="manifest-section">Controls</div>';
     out += '<div class="manifest-controls">';
     out += '<div class="ctl-msg text-muted text-sm"></div>';
     out += '<div class="flex gap-1 items-center flex-wrap">';
     // can_cancel comes from the server (www.canCancelStatus), the status half
-    // of the gate engine.CancelOrder applies — never re-derived from a status
+    // of the gate engine.CancelOrder applies, not re-derived from a status
     // list here.
+    // Scar: www-cancel-from-predicates
     if (data.can_cancel) {
       out += '<button class="btn btn-danger btn-sm" data-action="cancelOrder:' + o.id + '">Cancel Order</button>';
     }
-    // Hard release (W3), beside Cancel Order because it is the same class of verb:
-    // an engineer overriding the machinery. can_hard_release comes from the
-    // server — TRUE only for a wait CORE owns — for the same reason can_cancel
-    // does: never re-derive a gate in JS that the handler also applies. A
-    // STATION-owned wait is released from the station's board, by the person who
-    // can see the cell.
+    // Hard release, beside Cancel Order: the same class of verb, an engineer
+    // overriding the machinery. can_hard_release comes from the server, true
+    // for a wait CORE owns, as can_cancel does; a STATION-owned wait is released
+    // from the station's board, by the person who can see the cell.
     if (data.can_hard_release) {
       out += '<button class="btn btn-warning btn-sm" data-action="hardReleaseOrder:' + o.id + '">Hard Release</button>';
     }
     // Shingo ended this order and RDS, asked just now, still runs it: a
-    // terminate it did not take. Core re-sends on its own (3 tries); this is the
-    // manual one. can_reissue_terminate comes from the server, like can_cancel.
+    // terminate it did not take. Core re-sends on its own
+    // (engine.chaseUnterminatedOrders); this is the manual one. can_reissue_terminate comes from the server, like can_cancel.
     if (data.can_reissue_terminate) {
       out += '<button class="btn btn-danger btn-sm" data-action="reissueTerminate:' + o.id + '">Re-send Terminate</button>';
     }
@@ -682,24 +604,18 @@ function renderOrderModal(data) {
   installLiveDurations(host);
 }
 
-// Deep link: /orders?open=N opens that order's modal on load. There is no
-// separate detail page any more — one order view, reachable by link.
-// /orders/detail?id=N redirects here so old links and bookmarks still land
-// on the order.
+// Deep link: /orders?open=N opens that order's modal on load, the one order
+// view; /orders/detail?id=N redirects here, so old links still land on it.
 openFromQuery(openOrderModal);
 
-// SSE auto-refresh for open modal — subscribed on the shared onSSE bus.
-// The handler receives the already-parsed payload (the bus does JSON.parse,
-// reconnect, and build-id detection); replaces the retired app.js IIFE's
-// window.onOrderUpdate dispatch (Q-002).
+// SSE auto-refresh for the open modal, on the shared onSSE bus, which hands
+// the handler the parsed payload.
 onSSE('order-update', debounce(function(data) {
   if (_orderModalID != null) {
-    // A modal is open. Refresh it when this event is for that order.
-    // order_id arrives as a number in the SSE JSON, but _orderModalID comes
-    // from the data-action colon-arg as a string — normalize both sides.
-    // Do NOT hard-reload while a modal is open: location.reload() would
-    // discard the modal (and any filter/scroll state) and defeat the
-    // targeted refresh below.
+    // A modal is open: refresh it when this event is for its order, not
+    // reload the page (which would discard the modal and the filter and
+    // scroll). order_id is a number in the SSE JSON and _orderModalID a
+    // string from the colon-arg, so both sides are normalised.
     if (data && Number(data.order_id) === Number(_orderModalID)) {
       openOrderModal(_orderModalID);
     }
@@ -709,13 +625,10 @@ onSSE('order-update', debounce(function(data) {
   refreshOrderRows();
 }, 2000));
 
-// A page that reloads itself every two seconds cannot host a one-second clock,
-// and it also threw away the search and the scroll position on every
-// unrelated event. Rows are now refreshed in place from the same partial the
-// page renders, keyed by order id.
-//
-// The 30s sweep is the backstop: an event-only board goes stale silently when
-// one is dropped, so the refresh does not depend on having heard about it.
+// The rows refresh in place from the same partial the page renders, keyed by
+// order id, so a one-second clock, the search and the scroll survive an
+// event. The 30 s sweep is the backstop: an event-only board goes stale
+// silently when one is dropped, so the refresh does not hang on hearing of it.
 var ORDER_ROWS_BACKSTOP_MS = 30000;
 var _rowsRefreshInFlight = false;
 // A refresh asked for while one is in flight is run after it, not dropped: a
@@ -772,7 +685,7 @@ function showPagerSummary() {
   countEl.textContent = pager ? pager.getAttribute('data-summary') : '';
 }
 
-// The chip counts only faults past the notice threshold, so it can reach zero
+// The chip counts the faults past the notice threshold, so it can reach zero
 // while faulted rows remain on the board. Removed at zero rather than shown as
 // "faulted: 0", which reads as a state rather than the absence of one.
 function updateFaultedChip(count) {
@@ -800,7 +713,7 @@ var _moActiveTab = 'transport';
 // Kept from the reads below so the staged tab can answer "what is at the
 // node you just picked?" without a round trip per keystroke. Advisory only —
 // the server reads the bin itself at submit (payloadAtSource in
-// handlers_orders.go), so a stale cache shows a stale sentence, never a wrong
+// handlers_orders.go), so a stale cache shows a stale sentence, not a wrong
 // order.
 var _moNodes = [];
 var _moBins = [];
@@ -814,7 +727,7 @@ var _moParked = [];
 // open after a failure. Every node field takes any node but a robot deck and
 // a disabled node, each shown greyed with its reason; a container is badged
 // and its nodes sit under it, at any depth (a group is a valid source for a
-// group-retrieve). _TRANSIT is never offered.
+// group-retrieve). The shared node list leaves _TRANSIT out.
 var moNodes = nodeSource(function() {
   return apiGet('/api/nodes').then(function(nodes) { _moNodes = nodes || []; return nodes; });
 });
@@ -963,16 +876,11 @@ function loadManualOrderBinDropdown() {
     .catch(function(e) { console.error('loadManualOrderBinDropdown', e); });
 }
 
-// Field visibility for the Transport tab, derived from the order type.
-//
-// Two bugs lived here. The element was looked up as 'mo-pickup-group' —
-// that is the Edge template's id; Core's is 'mo-source-group', so every
-// call threw on the null deref and none of the later toggles ran. And the
-// toggles wrote element.style.display while the template marks the
-// initially-hidden groups with class="hide" (.hide { display:none });
-// clearing an inline display can't beat a class, so the Bin and Quantity
-// groups could never appear. Toggling the class fixes both, and matches
-// the style guide's "visibility is derived from state" rule.
+// manualOrderTransportTypeChanged sets the Transport tab's field visibility
+// from the order type (docs/ui-style-guide/13-forms.md: visibility is derived
+// from state). It toggles the `hide` class the template marks hidden groups
+// with, since an inline display cannot beat a class; the ids are Core's
+// (mo-source-group, not the Edge template's mo-pickup-group).
 function manualOrderTransportTypeChanged() {
   var t = document.getElementById('mo-transport-type').value;
   var batch = (t === 'retrieve' || t === 'retrieve_empty');
@@ -1079,10 +987,9 @@ function submitManualOrder() {
 
   apiPost('/api/orders/spot', body)
     .then(function(data) {
-      // Getting here means an order exists and is on its way. Anything else
-      // arrives as a rejection and lands in .catch below, so there is no
-      // failure to check for here any more -- this used to read
-      // data.status === 'failed' out of a 200 and print "created (failed)".
+      // Getting here means an order exists and is on its way; anything else
+      // arrives as a rejection and lands in .catch below.
+      // Scar: www-manual-order-read-back
       var msg;
       if (data.count && data.count > 1) {
         msg = data.count + ' orders created (first: #' + data.order_id + ')';
@@ -1101,14 +1008,11 @@ function submitManualOrder() {
     });
 }
 
-// The search asks the server.
-//
-// It used to hide the rendered rows that did not contain the text, so on "All"
-// it searched the hundred rows on screen: typing AMR-17 gave "0 of 100" while
-// AMR-17 had thirty orders further back. Now a keystroke (debounced, so a word
-// is one request rather than one per letter) puts q on the URL — the board's
-// state stays linkable and survives a reload — drops any page number, since
-// page 3 of the old set is not page 3 of the new one, and re-reads the rows.
+// The search asks the server, not the rows on screen (a page holds a hundred
+// of many more). A keystroke (debounced, so a word is one request) puts q on
+// the URL, so the board's state stays linkable and survives a reload, drops
+// any page number (page 3 of the old set is not page 3 of the new one), and
+// re-reads the rows.
 var SEARCH_DEBOUNCE_MS = 300;
 
 function searchOrders() {
@@ -1132,12 +1036,9 @@ function searchOrders() {
 })();
 
 // ─── delegated event handlers ─────────────────────────
-// All page-level data-action verbs route through delegateActions
-// on document.body. Multiple event types share the same handler
-// map — most handlers are click-only but a few (e.g. updatePreview)
-// are referenced via data-action-change / data-action-input too,
-// so binding the map across every event type keeps the page wiring
-// single-source.
+// The page's data-action verbs route through one delegateActions map on
+// document.body, bound across every event type its attributes use
+// (data-action-change, data-action-input, ...), so the wiring is one list.
 delegateActions(document.body, {
     cancelOrder,
     closeManualOrderModal,

@@ -1,11 +1,10 @@
-// Operations Overview (/overview) — exec/GM dashboard (plan §15).
+// Operations Overview (/overview) — the exec/GM dashboard.
 //
 // This module is the orchestrator: it owns the global filter store, the SSE
 // liveness pill, the filter-bar wiring, and a registry of sections. Each
 // section is a self-contained factory under pages/overview/ that exports
-// { mount(), refresh(state) }. Sections are registered in buildSections()
-// as the slice-0 sub-steps land; the orchestrator never has to be rewritten
-// to add one. The shared drill modal (components/DrillModal.js) is opened by
+// { mount(), refresh(state) }, registered in buildSections(), so a section is
+// added without rewriting the orchestrator. The shared drill modal (components/DrillModal.js) is opened by
 // a delegated data-action="openDrill:<metric>" handler.
 
 import { debounce, delegateActions } from '/static/shared/dom.js';
@@ -23,7 +22,7 @@ import { createFootprintSection } from '/static/pages/overview/footprint.js';
 const params = new URLSearchParams(location.search);
 const DEMO = params.get('demo') === 'on';
 
-// Global filter store (§2). range is the hero/footprint snapshot window;
+// The global filter store: range is the hero/footprint snapshot window;
 // station/robot scope every section. Trends keep their own local window.
 const filters = createStore({ range: 'today', station: '', robot: '', demo: DEMO });
 
@@ -47,7 +46,7 @@ function refreshAll(state) {
     if (asOf) asOf.textContent = 'as of ' + formatClockSeconds(serverNow());
 }
 
-// Debounced so one filter toggle fans out as a single wave of fetches (§6).
+// Debounced so one filter toggle fans out as a single wave of fetches.
 const onFilterChange = debounce((state) => refreshAll(state), 150);
 
 // ─── SSE liveness (foundation validation) ───────────────────────────────
@@ -101,8 +100,8 @@ async function loadFilterOptions() {
     } catch (e) { /* non-fatal */ }
 }
 
-// pickLabel is optional; without it the option reads as its own value, which is
-// what the robot list wants and what every list did before stations grew labels.
+// addOptions fills a select; pickLabel is optional, and without it the option
+// reads as its own value, as the robot list wants.
 function addOptions(sel, list, pick, pickLabel) {
     const seen = new Set();
     for (const item of list) {

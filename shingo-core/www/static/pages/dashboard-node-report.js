@@ -163,12 +163,10 @@ import { countSaid } from '/static/shared/count-words.js';
       .then(function (data) {
         var titleEl = document.getElementById('nr-title');
         var subEl = document.getElementById('nr-subtitle');
-        // THE ROW GRAIN, not the loader's layout string. The server now
-        // decides the grain itself (the dashboard config's override, else
-        // the layout's natural answer) and ships it as data.rows; this used
-        // to re-derive the shape from data.layout, which disagreed with the
-        // rows the server actually built the moment a dashboard overrode.
-        // The layout string stays only for the subtitle's vocabulary.
+        // THE ROW GRAIN, not the loader's layout string: the server decides it
+        // (the dashboard config's override, else the layout's natural answer)
+        // and ships it as data.rows, the rows it built; the layout string is the
+        // fallback when rows is absent, and the subtitle's vocabulary.
         var grain = data.rows || (data.layout === 'shared_window' ? 'payloads' : 'positions');
         if (data.loader_name) {
           if (titleEl) titleEl.textContent = data.loader_name;

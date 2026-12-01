@@ -10,15 +10,8 @@ import { UOP_WORD, countSaid } from '/static/shared/count-words.js';
  * it one assembly cycle uses. All three are typed, and none of them is a
  * dropdown — this page is where a NEW PART ENTERS SHINGO, so most of what is
  * typed here has never been seen before and a list to choose from would offer
- * the wrong neighbour of the right code, one keystroke away.
- *
- * The identity box used to be a single input reading `placeholder="CATID"` on a
- * line whose column was called part_number. Everyone typed a cat id, because
- * that is what it asked for and because the wrong-part guard derived its
- * expected set from what went in. The two identifiers have a box each now, and
- * typing a cat id into the CATID box is simply correct.
- *
- * The editable count is PER ASSEMBLY CYCLE, asked for directly, as the schema
+ * the wrong neighbour of the right code, one keystroke away. The part number
+ * and the cat id have a box each. The editable count is PER ASSEMBLY CYCLE, asked for directly, as the schema
  * means it: an assembly consume setting, which a press never reads. The figure
  * beside it is a read-only readout, not a second field (renderFullBin).
  */
@@ -133,17 +126,11 @@ function lookupPart(row) {
     .catch(function() { /* leave the row as typed */ });
 }
 
-// addBlankManifestRow is what the "+ Part" button binds to, and it exists
-// BECAUSE of the signature below.
-//
-// The delegated dispatcher calls every handler as (...verb args, el, evt), so
-// binding data-action="addManifestRow:<container>" straight to a function whose
-// second and third parameters are DATA hands it the button element and the
-// pointer event as the part number and the cat id — which is exactly what the
-// form shipped doing, rendering "[object HTMLButtonElement]" into the part-number
-// box. A verb whose arity the dispatcher cannot overflow is the fix; a guard
-// inside addManifestRow would leave the next binding free to make the same
-// mistake, and the seam is the binding, not the row builder.
+// addBlankManifestRow is what the "+ Part" button binds to. The delegated
+// dispatcher calls a handler as (...verb args, el, evt), so binding straight
+// to addManifestRow, whose second and third parameters are DATA, would hand
+// it the button and the event as the part number and the cat id. A verb whose
+// arity the dispatcher cannot overflow keeps that at the binding, the seam.
 function addBlankManifestRow(containerId) {
   addManifestRow(containerId);
 }
@@ -270,24 +257,14 @@ function syncCodeFromPart(containerId) {
 }
 
 // collectManifestRows returns {items, error}. A row with a part number and no
-// usable per-cycle value is an ERROR, not a zero.
-//
-// It used to read `parseInt(...) || 0` and push the row anyway, so leaving the
-// box empty submitted parts_per_cycle: 0 — a template line declaring that a bin
-// of this payload contains none of that part. Nothing on screen said so and
-// nothing downstream could tell that value from a deliberate one, which is how
-// rows reached a plant at zero. Blank now refuses at the door.
-//
-// ZERO IS REFUSED TOO, and that is the same decision one step further: a kit's
-// line counts uop_remaining x this number, and an assembly draws this many a
-// cycle, so a zero line counts and draws nothing while looking configured. A
-// part that genuinely is not in the carrier is a line that should not be on the
-// manifest at all.
-//
-// A ROW WITH A CATID AND NO PART NUMBER IS AN ERROR, not a skipped row. The
-// server refuses it too — the blank-line skip is what made the ratio check
-// optional for exactly the lines least likely to be deliberate — and saying so
-// here is what stops the operator losing the rest of a form to it.
+// usable per-cycle value is an ERROR, not a zero: a blank read as 0 would post
+// a template line saying a bin holds none of that part, which nothing
+// downstream tells from a deliberate value. ZERO IS REFUSED TOO: a kit's line
+// counts uop_remaining x this number and an assembly draws this many a cycle,
+// so a zero line counts and draws nothing while looking configured; a part not
+// in the carrier is no line at all. A ROW WITH A CATID AND NO PART NUMBER IS
+// AN ERROR, not a skipped row, as the server refuses it, so the operator does
+// not lose the rest of a form to it.
 function collectManifestRows(containerId) {
   var rows = document.querySelectorAll('#' + containerId + ' .plpart-row');
   var items = [];
@@ -660,7 +637,7 @@ function submitPLEdit(el, evt) {
 // savePayloadEdit posts an Edit Payload save. A ratio change on a part whose
 // bins or piles hold a count comes back unsaved with Core's warning (what each
 // reads now and after; no count moves): the engineer reads it, and the save
-// goes again with confirm_ratio_change only on OK (owner, 2026-11-19).
+// goes again with confirm_ratio_change on OK alone.
 function savePayloadEdit(body) {
   console.log('Saving payload:', JSON.stringify(body));
   fetch('/api/payloads/templates/update', {
@@ -805,12 +782,9 @@ function filterPayloads() {
 // asking before it discards what was typed.
 
 // ─── delegated event handlers ─────────────────────────
-// All page-level data-action verbs route through delegateActions
-// on document.body. Multiple event types share the same handler
-// map — most handlers are click-only but a few (e.g. updatePreview)
-// are referenced via data-action-change / data-action-input too,
-// so binding the map across every event type keeps the page wiring
-// single-source.
+// The page's data-action verbs route through one delegateActions map on
+// document.body, bound across every event type its attributes use
+// (data-action-change, data-action-input, ...), so the wiring is one list.
 delegateActions(document.body, {
     addBlankManifestRow,
     checkPLCreateSequence,

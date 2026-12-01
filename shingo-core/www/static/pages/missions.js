@@ -1,8 +1,7 @@
-// Mission Telemetry (/missions) — the analytical DRILL page (wave 2, Q-035).
-// The hero KPI strip, Trends, and Live ops moved to Overview (the snapshot
-// page); Missions keeps the working sections: filter bar, cells, parts,
-// breakdowns, Failure Pareto, and the mission table + CSV. A global filter
-// store (Since/Until + station/robot + state) drives the data sections.
+// Mission Telemetry (/missions) — the analytical DRILL page: filter bar, cells,
+// parts, breakdowns, Failure Pareto, and the mission table and CSV; the hero
+// KPIs, Trends and Live ops are the Overview's (the snapshot page). A global
+// filter store (Since/Until, station/robot, state) drives the data sections.
 
 import { toast } from '/static/shared/notice.js';
 import { apiGet } from '/static/app.js';
@@ -12,12 +11,6 @@ import { createStore } from '/static/shared/list.js';
 import { onSSE } from '/static/shared/bus.js';
 import { CellTile, updateCellTile, pulseCellDot } from '/static/components/CellTile.js';
 import { openCellDrill } from '/static/components/CellDrill.js';
-// BarList is no longer imported here: U3 replaced both breakdown panels with
-// tables, and this was its last consumer in the repo. The owner has since made
-// the call and components/BarList.js is DELETED — a primitive with no consumer
-// is not a primitive, it is a file that has to be kept correct for nobody.
-// Its .bar-row* CSS is a separate question and is annotated where it lives
-// (shared/components.css); .bar-list itself is still live on /overview.
 import { makeChart, chartColors, installChartThemeHook } from '/static/components/charts.js';
 
 const filters = createStore({ since: '', until: '', station: '', robot: '', state: '' });
@@ -26,12 +19,11 @@ let offset = 0;
 const LIMIT = 50;
 let lastMissions = []; // for CSV export
 
-// Station uid → operator label, refreshed with each list response.
-//
-// The rows keep the opaque station_uid — it is what the filter sends (as
-// ?station_id=), what the CSV export writes and what the drill-down queries
-// by. Only the rendered text becomes the label, so a rename shows up here on
-// the next refresh without anything stored having changed. A station with no registry row (core-operator,
+// stationNames maps station uid → operator label, refreshed with each list
+// response. The rows keep the opaque station_uid (what the filter sends as
+// ?station_id=, what the CSV writes and the drill-down queries by); the drawn
+// text alone becomes the label, so a rename shows on the next refresh with
+// nothing stored changed. A station with no registry row (core-operator,
 // core-direct, core-test, '*') is absent from the map and renders as itself.
 let stationNames = {};
 function stationLabel(id) {
@@ -111,18 +103,11 @@ function setState(s) {
 }
 
 // ─── Dwell (per-state, p50/p95) ─────────────────────────────────────────────
-//
-// GET /api/missions/dwell answers the question every mission stat dodged:
-// where did the time GO. One created→terminal number cannot tell a mission
-// that spent eight of its nine minutes queued behind material from one that
-// spent them driving.
-//
-// Reads order_history, not mission_telemetry — 76.6% of terminal orders have
-// no mission_telemetry row at all, so dwell computed from missions would
-// silently describe a quarter of the work.
-//
-// The count is shown beside every percentile because at this volume it has to
-// be: a p95 over four samples is noise wearing a statistic's clothes, and a
+// GET /api/missions/dwell says where the time went: one created→terminal
+// number cannot tell a mission that spent eight of nine minutes queued behind
+// material from one that spent them driving. It reads order_history, not
+// mission_telemetry, which many terminal orders have no row in. The count
+// shows beside every percentile: a p95 over four samples is noise, and a
 // reader needs to see that without going and checking.
 const DWELL_LABELS = {
     time_to_dispatch: 'To dispatch',
@@ -180,10 +165,8 @@ function refreshDwell(state) {
 //
 // A faulted order is two populations wearing one badge: a 20-second replan and
 // a stall that needs somebody. The split by the server's threshold is the point
-// of this card — the totals alone say 730 faults a month and hide the 24 that
-// mattered.
-//
-// No chart. Under ten categories the page's own rule is a table.
+// of this card: the totals alone hide the few faults that matter. No chart:
+// under ten categories the page's rule is a table.
 
 const FAULT_OUTCOME_LABELS = {
     in_transit: 'Recovered',
@@ -201,10 +184,10 @@ function refreshFaults(state) {
         const outcomes = s.outcomes || [];
         const perDay = s.per_day || [];
 
-        // The window travels with every per-day figure (guide rule 1: a count is
-        // exact of a stated window). The rate is the total over per_day's
-        // length: every plant day of the window through today, a day without
-        // a fault included (R8). The day count is printed beside it.
+        // The window travels with every per-day figure: a count is exact of a
+        // stated window (docs/ui-style-guide/06-data-visualization.md). The rate
+        // is the total over per_day's length, every plant day of the window
+        // through today, a day without a fault included.
         const note = document.getElementById('m-faults-note');
         if (note) {
             const parts = [];
@@ -213,8 +196,8 @@ function refreshFaults(state) {
             note.textContent = parts.join(' · ');
         }
 
-        // An empty window collapses to the one sentence: three tables each
-        // repeating "no missions" under it said the same thing three more times.
+        // An empty window collapses to the one sentence, not three tables each
+        // saying "no missions" under it.
         const tables = document.getElementById('m-faults-tables');
         if (tables) tables.style.display = outcomes.length ? '' : 'none'; // .grid's display beats [hidden]
         if (!outcomes.length) {
@@ -287,7 +270,7 @@ function refresh(state) {
     refreshList(state);
 }
 
-// ─── Section D: cells (production rhythm, §3.D / Phase E) ────────────────────
+// ─── cells (production rhythm) ───────────────────────────────────────────────
 // Filter-independent live state: load the catalog cells, paint each tile's
 // current state, then pulse on cell-heartbeat SSE. A burst of ticks schedules
 // one debounced state refresh per cell (colors/cycle), not one per fire.
@@ -348,8 +331,8 @@ function onCellHeartbeat(data) {
     });
 }
 
-// Sys-health pills (fleet/messaging/database) relocated to the filter bar in
-// wave 2 — Live ops itself moved to Overview. Driven by the system-status SSE.
+// updateSysPills draws the sys-health pills (fleet, messaging, database) on the
+// filter bar, from the system-status SSE.
 function updateSysPills(data) {
     const el2 = document.getElementById('m-sys-pills');
     if (!el2) return;
@@ -359,14 +342,13 @@ function updateSysPills(data) {
     el2.innerHTML = dot('fleet') + ' &nbsp; ' + dot('messaging') + ' &nbsp; ' + dot('database');
 }
 
-// ─── Section G: failure Pareto (§3.G) ───────────────────────────────────────
+// ─── failure Pareto ─────────────────────────────────────────────────────────
 function refreshFailures(state) {
     apiGet('/api/missions/failures?' + filterQS(state, {}))
         .then((d) => renderPareto((d && d.reasons) || []))
         .catch(() => {
-            // Surface a dead endpoint instead of silently leaving a blank card —
-            // a 500 here used to read as "No failures" (worded distinctly from
-            // renderPareto's empty state so the two aren't confused).
+            // A dead endpoint says so, worded apart from renderPareto's empty
+            // state, so a 500 does not read as "No failures".
             const box = document.querySelector('#m-failures .chart-box');
             if (!box) return;
             if (paretoChart) { try { paretoChart.destroy(); } catch (_) {} paretoChart = null; }
@@ -390,10 +372,10 @@ function renderPareto(reasons) {
     const total = counts.reduce((a, b) => a + b, 0) || 1;
     let cum = 0;
     const cumPct = counts.map((n) => { cum += n; return Math.round(cum / total * 1000) / 10; });
-    // Fault highlighting (Q-026): real robot/hardware faults — the actionable
-    // ones surfaced from robot_alarms_json — render in danger red; orchestration
-    // noise (the fleet's 60011 "Vendor error", timeouts, manifest) is muted, so
-    // a wall of red 60011 no longer hides a battery or motor fault.
+    // Real robot and hardware faults (the actionable ones, from
+    // robot_alarms_json) render in danger red; orchestration noise (the fleet's
+    // 60011 "Vendor error", timeouts, manifest) is muted, so a wall of 60011
+    // does not hide a battery or motor fault.
     const ROBOT_FAULTS = new Set(['Emergency stop', 'Motor fault', 'Battery', 'Hardware fault', 'Comms', 'Path planning', 'Robot blocked']);
     const barColors = labels.map((l) => (ROBOT_FAULTS.has(l) ? c.danger : c.info));
     paretoChart = makeChart(canvas, {
@@ -419,47 +401,29 @@ function renderPareto(reasons) {
     // Clicking a bar filters the list to failures.
     canvas.onclick = () => setState('FAILED');
 }
-// The cells are filter-independent (live via cell-heartbeat), so a filter
-// change does not re-read them; opening the page and the refresh button do
-// (LC11).
+// refreshAll reads everything. The cells are filter-independent (live via
+// cell-heartbeat), so a filter change does not re-read them; opening the page
+// and the refresh button do.
 function refreshAll(state) { refresh(state); refreshCells(); }
 const onFilterChange = debounce(refresh, 150);
 
-// §3.F breakdowns, U3 — TABLES, and an INDEXED per-robot figure.
+// The breakdowns are TABLES with an INDEXED per-robot figure (fmtIndex): each
+// mission's duration over its route's median, a MEDIAN OF RATIOS per robot,
+// 1.0x being its routes' normal time. RDS assigns the routes, so a per-robot
+// mean would measure which routes the robot drew. A table, because the panel
+// holds three numbers (volume, duration, index) and a bar holds one.
 //
-// The bar list this replaces showed each robot's mean mission duration. Five
-// reviewers wanted that retired outright and were right about why: RDS assigns
-// the routes, so a per-robot mean measures which routes that robot happened to
-// draw. A robot parked on supermarket hauls reads slow and is not — so the panel
-// reliably concluded "AMR-04 is slow" about the one variable it could not see.
+//   - no route cleared min_route_samples → the Index column is dropped, with
+//     a note: an empty column reads as a claim about the robots;
+//   - an index over fewer than min_robot_samples missions → greyed AND its
+//     sample count printed (greying alone is colour-only signalling);
+//   - a robot on no qualifying route → route_index is null and the cell is an
+//     em dash with a title, not 0.0x, which reads as infinitely fast.
 //
-// The figure is now duration ÷ that route's median duration, aggregated as a
-// MEDIAN OF RATIOS per robot. 1.00x means the robot runs its routes in the time
-// those routes normally take. It is a sentence about the robot rather than about
-// the route mix.
-//
-// A TABLE and not a bar list, because a bar encodes ONE number as length and
-// this panel now has three (volume, duration, index) — the form could not hold
-// the content. Under ten rows a sorted table also reads faster and carries the
-// exact figures.
-//
-// THE SMALL-n RULES, both of them, and they are different rules:
-//   - no route cleared min_route_samples  → the Index COLUMN IS DROPPED, and a
-//     note says why. An empty column reads as a claim about the robots.
-//   - a robot's index is over fewer than min_robot_samples missions → the figure
-//     is greyed AND its sample count is printed, per 5.4/5.9. Greying alone is
-//     colour-only signalling; the number is what makes it actionable.
-//   - a robot ran on no qualifying route at all → route_index is null from the
-//     server and the cell is an em dash with a title. Not 0.00x, which would
-//     read as infinitely fast.
-//
-// LABELS. The duration column says "Avg mission" and not "cycle time". These
-// figures average mission_telemetry.duration_ms, which is a TRANSPORT duration —
-// the same distinction that renamed /api/parts/cycle-time to
-// /api/parts/mission-duration (since removed, 2026-10-05). A cycle time is a
-// cell's, not a robot's.
+// "Avg mission", not "cycle time": mission_telemetry.duration_ms is a transport
+// duration, and a cycle time is a cell's, not a robot's.
 function fmtIndex(x) {
-    // One decimal, per the number doctrine's row for a ratio. Two would assert a
+    // One decimal (docs/ui-style-guide/06-data-visualization.md). Two would assert a
     // precision a median of a few dozen heavy-tailed ratios cannot support.
     return x.toFixed(1) + '×';
 }
@@ -533,9 +497,9 @@ function breakdownTable(container, rows, opts) {
 }
 
 
-// §3.F breakdowns: top robots and routes. Robot rows are clickable → add the
-// robot to the global filter; route isn't a filter facet so route rows are
-// informational (Q-012).
+// refreshBreakdowns draws the top robots and routes. Robot rows are clickable
+// (they add the robot to the global filter); route is not a filter facet, so
+// route rows are informational.
 function refreshBreakdowns(state) {
     const base = filterQS(state, {});
     apiGet('/api/missions/breakdown?by=robot&' + base).then((d) => {
@@ -595,19 +559,11 @@ function initFilterBar() {
     });
 }
 
-// addOptions fills a <select> by element id.
-//
-// THIS FUNCTION WAS CALLED HERE AND DEFINED NOWHERE, and both filter dropdowns
-// on this page have been empty ever since. It exists as a module-local in
-// overview.js; ES modules do not share scope, so every call below threw
-// ReferenceError straight into the "non-fatal" catch — no console error a
-// casual look would catch, just two selects that never populated. Defined
-// locally here rather than exported from a shared module: two copies of six
-// lines is not yet worth a shared home, and the fix for the next occurrence is
-// a linter, not an abstraction.
-//
-// The option's VALUE is the id the filter submits; the text is what a person
-// reads. For stations those now differ.
+// addOptions fills a <select> by element id: the option's value is the id the
+// filter submits, its text what a person reads (for stations they differ).
+// overview.js has its own: ES modules share no scope, and a call to a name
+// the module does not declare throws (the repolint's js-undeclared rule
+// catches one).
 function addOptions(selID, list, pick, pickLabel) {
     const sel = document.getElementById(selID);
     if (!sel) return;
@@ -644,8 +600,8 @@ function init() {
     updateSysPills(null);
     filters.subscribe(onFilterChange);
 
-    // Drill page: no live KPI/list refresh. Only the connection pill, the
-    // relocated sys-health pills, and the live cell-heartbeat stay live.
+    // Drill page: no live KPI or list refresh; the connection pill, the
+    // sys-health pills and the cell-heartbeat stay live.
     onSSE('connected', () => { const p = document.getElementById('m-live'); if (p) { p.classList.add('is-live'); p.innerHTML = '&#9679; live'; } });
     onSSE('system-status', (data) => updateSysPills(data));
     onSSE('cell-heartbeat', onCellHeartbeat);

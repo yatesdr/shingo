@@ -21,10 +21,10 @@ import { relevantNotices } from '/static/pages/fleet-notices.js';
   var orderID = document.getElementById('mission-order-id').textContent;
 
   // STAGE_CLASS sorts every non-terminal order status into one of the bar's
-  // four classes. Keyed on protocol statuses (pinned by
-  // mission_state_vocabulary_drift_test.go: every key is a real status and every
-  // non-terminal status has a key). Terminal statuses are absent on purpose:
-  // they end the order's life rather than occupy any of it.
+  // four classes, keyed on protocol statuses: every key is a real status and
+  // every non-terminal status has a key. Terminal statuses are absent: they end
+  // the order's life rather than occupy any of it.
+  // PIN: TestMissionDetailStageClassIsTheStatusSet
   //
   //   waiting — the order exists and no robot has been asked for yet.
   //   moving  — handed to the fleet: dispatched, acknowledged, in transit.
@@ -34,7 +34,7 @@ import { relevantNotices } from '/static/pages/fleet-notices.js';
   //             the order any more, so it is not held; it draws neutral.
   var STAGE_CLASS = {
     'pending': 'waiting',
-    // sourcing is history rows only since C1 (the .badge-sourcing alias)
+    // sourcing names history rows alone (the .badge-sourcing alias)
     'sourcing': 'waiting',
     'queued': 'waiting',
     'submitted': 'waiting',
@@ -57,8 +57,8 @@ import { relevantNotices } from '/static/pages/fleet-notices.js';
 
   function ms(ts) { return Date.parse(ts); }
 
-  // A muted em dash with a title saying which absence it is (guide rule 4: no
-  // data, zero and not applicable look different).
+  // A muted em dash with a title saying which absence it is: no data, zero and
+  // not applicable look different (docs/ui-style-guide/06-data-visualization.md, rule 4).
   function noData(why) {
     return '<span class="text-muted" title="' + escapeHtml(why) + '">—</span>';
   }
@@ -149,7 +149,7 @@ import { relevantNotices } from '/static/pages/fleet-notices.js';
   }
 
   // A leg is labelled by what its block did, as the server answers it (the
-  // event's actions): Core's own record, never the block's binTask name.
+  // event's actions): Core's own record, not the block's binTask name.
   var LEG_VERBS = { pickup: 'load', dropoff: 'unload', wait: 'wait' };
 
   function legLabel(leg) {
@@ -239,7 +239,7 @@ import { relevantNotices } from '/static/pages/fleet-notices.js';
 
   // The stage table's clock shows seconds on every row: spans routinely start
   // within the same minute (dispatch, acknowledge and depart are seconds apart),
-  // and minute resolution made their order unreadable. The full plant-local
+  // and at minute resolution their order is unreadable. The full plant-local
   // datetime rides on the title.
   function clockCell(ts) {
     return '<td class="tnum" title="' + escapeHtml(formatTime(ts)) + '">' + formatClockSeconds(ts) + '</td>';
@@ -397,7 +397,7 @@ import { relevantNotices } from '/static/pages/fleet-notices.js';
   // position renders the robot's map coordinates, or nothing. The robot-status
   // cache the event snapshot is taken from holds 0/0 when the fleet supplies no
   // position (the simulator never does), so the exact origin reads as absence,
-  // not as a place (guide rule 4: no data is not zero).
+  // not as a place (docs/ui-style-guide/06-data-visualization.md, rule 4).
   function position(ev) {
     if (ev.robot_x == null || ev.robot_y == null) return '';
     if (ev.robot_x === 0 && ev.robot_y === 0) return '';
@@ -413,8 +413,8 @@ import { relevantNotices } from '/static/pages/fleet-notices.js';
   }
 
   // renderActions fills the closed disclosure: every recorded robot action,
-  // grouped under the stage it happened in. This is the only place mission
-  // events render; the old timeline and event log printed each one twice.
+  // grouped under the stage it happened in: where the page draws mission
+  // events.
   function renderActions(groups, total) {
     document.getElementById('mission-actions-count').textContent = String(total);
     var host = document.getElementById('mission-actions');
@@ -475,9 +475,9 @@ import { relevantNotices } from '/static/pages/fleet-notices.js';
       html += '<div style="margin-bottom:.5rem;padding:.5rem;border:1px solid var(--border);border-radius:4px">';
       html += '<span class="badge ' + badgeClass + '">' + item.type + '</span> ';
       html += '<strong>Code ' + item.msg.code + '</strong>: ' + escapeHtml(item.msg.desc || '');
-      // RDS stamps these in epoch SECONDS (HK 2026-11-04: 1793802602) and
-      // new Date wants milliseconds, so they rendered in January 1970. A value
-      // already in milliseconds is left alone.
+      // RDS stamps these in epoch SECONDS and new Date wants milliseconds, so a
+      // seconds stamp would render in January 1970. A value already in
+      // milliseconds is left alone.
       if (item.msg.timestamp) {
         var ts = item.msg.timestamp < 1e12 ? item.msg.timestamp * 1000 : item.msg.timestamp;
         html += ' <span style="color:var(--text-muted);font-size:.85em">' + formatTime(new Date(ts)) + '</span>';

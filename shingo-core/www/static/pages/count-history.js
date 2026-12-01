@@ -1,13 +1,9 @@
-// Count history (/inventory/count-history): the count ledger lists that left
-// /inventory on 2026-10-29, moved as they were. /inventory is in-loop UoP
-// against the UoP threshold and nothing else; what the counts did — bins below
+// Count history (/inventory/count-history): the count ledger lists. /inventory
+// is in-loop UoP against the UoP threshold; what the counts did (bins below
 // zero, dropped deltas, report divergences, dropped holds, declared-full
-// stamps — is read here, with the carriers flagged for a recount and the tick
-// feed until the owner rules where those two go. (The lineside piles went to
-// the Bins page and the keeper's levels to the Nodes page, owner 2026-10-29.)
-//
-// The rows name the node, never the Edge's station id (the station id is a
-// plant's configuration, and at its default it says nothing a reader can use).
+// stamps) is read here, with the carriers flagged for a recount and the tick
+// feed. The rows name the node, not the Edge's station id (a plant's
+// configuration, which at its default says nothing a reader can use).
 //
 // Data sources:
 //   /api/inventory/ledger-exceptions — the count ledger lists.
@@ -54,15 +50,12 @@ function renderAll() {
   if (asof) asof.textContent = 'as of ' + formatClock(serverNow());
 }
 
-// The carrier-level counts that used to ride /inventory's alerts banner.
-// Carriers flagged anomaly_at (a refused delta — payload mismatch or stale
-// epoch — or a rebind that left mixed contents) and bins parked staged past
-// their own TTL — the SNF3 stranding signals.
-//
-// CARRIERS, NOT DELTAS. This figure is a live count of flagged bins with no
-// window, beside the panel's "M deltas dropped" with its window; the two never
-// agree because they are different populations (pinned by
-// TestInventory_RejectedAndDroppedCountDifferentPopulations).
+// renderAlerts draws the carrier-level counts: carriers flagged anomaly_at (a
+// refused delta, payload mismatch or stale epoch, or a rebind that left mixed
+// contents) and bins parked staged past their own TTL. CARRIERS, NOT DELTAS:
+// a live count of flagged bins with no window, beside the panel's "M deltas
+// dropped" with its window, two populations that need not agree.
+// PIN: TestInventory_RejectedAndDroppedCountDifferentPopulations
 function renderAlerts() {
   const el = document.getElementById('ch-alerts');
   if (!el) return;
@@ -85,26 +78,14 @@ function renderAlerts() {
 }
 
 // ── ledger exceptions ─────────────────────────────────────────────────────
-//
-// Bins whose UoP ledger is negative RIGHT NOW. Blank on a good day, and that
-// is the whole design — a list that stays empty until something is wrong is a
-// better instrument than a panel that always shows something.
-//
-// This is upstream of the failure class the rest of the branch chases. A
-// negative in-loop total means material moved off the books, so every number
-// derived from it is computed from a reading nobody can trust: the total the
-// threshold monitor decides on, and the gap the Edge sizes an order from.
-//
-// It does NOT stop replenishment. That behaviour existed and was removed —
-// material having gone missing is exactly when the loop still needs
-// restocking, and refusing to order let the payload genuinely run dry and a
-// changeover arm on a dry source. What a broken count loses is the right to
-// SIZE the order: the Edge clamps the gap at 0 rather than reading -443 as
-// demand for 26 bins. Springfield's negative appeared on no surface at all,
-// which is why nobody could act on it.
-//
-// Deliberately NOT clamped anywhere: negative is loudly wrong, and a clamp
-// would make it silently wrong.
+// Bins whose UoP ledger is negative right now: blank on a good day, a list that
+// stays empty until something is wrong. A negative in-loop total means material
+// moved off the books, so the threshold monitor's total and the order's gap
+// are read off a number nobody can trust. It does not stop replenishment, only
+// the sizing: the gap is sized from 0, not from -443.
+// PIN: TestReplenishLoader_BrokenLedgerStillOrders
+// Not clamped on this page: negative is loudly wrong, and a clamp would make it
+// silently wrong.
 function renderLedgerExceptions() {
   const host = document.getElementById('rh-ledger-exceptions');
   if (!host) return;
@@ -123,10 +104,6 @@ function renderLedgerExceptions() {
       + where + ' counts ' + boldCount(b.payload_code, b.uop_remaining, b.uop_remaining) + escapeHtml(since) + '</li>';
   }).join('');
 
-  // Short. An earlier version explained overpacks and fork trucks in a
-  // paragraph — that belongs in this comment, not on the page. It also
-  // overstated: it claimed replenishment was suppressed, which was true of one
-  // part rather than all three, and is no longer true of any.
   host.innerHTML = '<div class="ledger-exceptions">'
     + '<div class="ledger-exceptions__head">'
     + '<span class="chip chip-err">Count below zero</span> '
@@ -138,13 +115,9 @@ function renderLedgerExceptions() {
 }
 
 // ── delta integrity ───────────────────────────────────────────────────────
-//
-// The mechanism panel. Its neighbour above says "this payload is negative";
-// this says "and here is what happened to the counts". Read-side only: every
-// dropped delta is already an observation row in bin_uop_audit (before == after,
-// because the count did not move) with the dropped quantity in its metadata.
-//
-// TWO FIGURES, AND THEY MUST NOT BE MIXED.
+// What happened to the counts behind a negative above. Read-side only: every
+// dropped delta is an observation row in bin_uop_audit (before == after) with
+// the dropped quantity in its metadata. TWO FIGURES, NOT MIXED:
 //
 //   UoP lost      — stale_epoch_dropped + payload_mismatch_dropped ONLY, less
 //                    uop_recovered: mismatch-refused units the running net
@@ -159,8 +132,7 @@ function renderLedgerExceptions() {
 //
 // "UoP lost" is a NET, signed toward the ledger: dropped credits minus dropped
 // consumes, so a positive number means the count reads BELOW reality by that
-// much — directly comparable to the negative total printed beside it. If a
-// payload reads -443 and shows +443 lost, the answer is on the screen.
+// much, comparable to the negative total beside it (-443 read, +443 lost).
 function renderDeltaIntegrity() {
   const host = document.getElementById('rh-delta-integrity');
   if (!host) return;
@@ -174,9 +146,8 @@ function renderDeltaIntegrity() {
 
   // ONE ROW IS FOUR ALIGNED CELLS, NOT A SENTENCE: which part, how much, how
   // many drops, and whether its ledger is negative too. The prose is on the
-  // row's tooltip. Direction is a word beside the figure ("high" / "low"):
-  // the arrow glyphs and their legend went with /inventory's Daily net
-  // (2026-10-29), and a word needs no key.
+  // row's tooltip. Direction is a word beside the figure ("high" / "low"),
+  // which needs no key.
   const items = shown.map((r) => {
     // Signed toward the ledger: >= 0 reads BELOW reality (credit never
     // landed), < 0 reads ABOVE (consumption never landed). Only `below` can
@@ -234,8 +205,8 @@ function renderDeltaIntegrity() {
       + '</div>';
   }).join('');
 
-  // A COUNT IS EXACT OF A STATED WINDOW (guide, "The numbers themselves"): the
-  // rows are drops since ledgerExceptions.since, so the head says since when.
+  // A COUNT IS EXACT OF A STATED WINDOW (docs/ui-style-guide/06-data-visualization.md,
+  // "The numbers themselves"): the rows are drops since ledgerExceptions.since.
   const totalDrops = shown.reduce((n, r) => n + r.drop_rows, 0);
   const since = ledgerExceptions && ledgerExceptions.since;
   host.innerHTML = '<div class="delta-integrity">'
@@ -282,7 +253,7 @@ const DIVERGENCE_CLASS = {
 };
 
 // openFor is how long an episode has been open. opened_at is a SERVER stamp, so
-// it is differenced against serverNow(), never the browser's Date.now(); the
+// it is differenced against serverNow(), not the browser's Date.now(); the
 // duration is the shared ladder's.
 function openFor(iso) {
   return formatDuration(serverNow() - new Date(iso).getTime());
@@ -322,20 +293,15 @@ function renderReportDivergence() {
 }
 
 // ── strict pack: dropped holds and declared-full stamps ───────────────────
-//
-// Two routine lists, read together. A produce seat whose bin is at its pack
-// holds the strokes past it and replays them onto the next bin; a hold that
-// cannot be replayed is dropped, and the Edge says so (hold_dropped). A station
-// that releases a bin FULL below its pack ships the count and the declaration,
-// and Core stamps the bin up to its part's pack (release_declared_full); a part
-// with no pack keeps its count, and the row says so. A dropped hold
-// makes the next bin short and that bin is then stamped, so the two rows can
-// describe the same parts: every row shows its node and its time together.
-//
-// NOT ALARMS. Both happen on a normal shift, so neither carries a red chip and
-// neither is blank on a good day: an empty window reads as one quiet line, so
-// "nothing happened" is visible as an answer rather than as a missing panel.
-// Both lists cover the same window as the excursions (ledgerExceptions.since).
+// A produce seat whose bin is at its pack holds the strokes past it and
+// replays them onto the next bin; a hold that cannot be replayed is dropped,
+// and the Edge says so (hold_dropped). A station that releases a bin FULL
+// below its pack ships the count and the declaration, and Core stamps the bin
+// up to its part's pack (release_declared_full); a part with no pack keeps its
+// count. A dropped hold makes the next bin short and it is then stamped, so
+// every row shows its node and time. NOT ALARMS: both happen on a normal
+// shift, so no red chip, and an empty window reads as one quiet line. Both
+// lists cover the excursions' window (ledgerExceptions.since).
 const HOLD_DROP_REASON = {
   no_carrier: 'no carrier coming',
   sweep: 'no carrier coming (sweep)',
@@ -432,10 +398,9 @@ function renderDeclaredStamps() {
 function closeDrill() { hideModal('inv-drill'); }
 
 // ── flagged-carrier drill ──────────────────────────────────────────────────
-// The banner's flagged-carrier count was a dead scroll — it never told the
-// operator WHICH carrier was flagged. This lists them: carrier, part, node, why
-// (stale epoch / payload mismatch), how many drops, and when — so they know
-// exactly what to cycle-count. Reuses the #inv-drill modal shell.
+// The banner's flagged-carrier count opens this list: carrier, part, node,
+// why (stale epoch or payload mismatch), how many drops and when, so the
+// operator knows what to cycle-count. Reuses the #inv-drill modal shell.
 function reasonLabel(op) {
   if (op === 'stale_epoch_dropped') return 'Stale epoch — bin was rebound; deltas from the old count are dropped';
   if (op === 'payload_mismatch_dropped') return 'Payload mismatch — the delta’s part differs from the bin’s';
@@ -487,10 +452,10 @@ function ratioOf(code) {
   return (ledgerExceptions && ledgerExceptions.uop_ratios && ledgerExceptions.uop_ratios[code]) || 1;
 }
 
-// boldCount is a count in a list line: bold, as the line always read (plain,
-// the line's own words for it), and above its part's ratio of 1 its whole UoP
-// bold with its parts small beside it (count-words.js countReading). A count
-// that is not there (null) stays plain.
+// boldCount is a count in a list line, bold (plain, the line's own words for
+// it), and above its part's ratio of 1 its whole UoP bold with its parts small
+// beside it (count-words.js countReading). A count that is not there (null)
+// stays plain.
 function boldCount(code, n, plain) {
   const r = n == null || isNaN(n) ? { split: false } : countReading(n, ratioOf(code));
   return r.split ? '<b>' + num(r.big) + ' ' + UOP_WORD + '</b> <span class="text-muted-xs">' + escapeHtml(r.small) + '</span>'

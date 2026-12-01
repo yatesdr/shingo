@@ -5,31 +5,17 @@ import { apiGet, apiPost, setText } from '/static/app.js';
 import { nodeWhy } from '/static/shared/node-picker.js';
 import { partChoices, partSource } from '/static/shared/part-picker.js';
 
-// Core-owned bin loaders ("stations"), drawn as boxes on the Nodes page.
-//
-// THE BOX IS THE FORM. The create card asks three things — a name, what the
-// station does, and (for an unloader) whether the full bin comes off at one
-// station or two — and nothing else. Every place the station uses is then
-// filled in on its box: each slot is labelled in plant words, noun first
-// ("Windows", "Fulls come from", "Empties go to"), and a required slot that is
-// still empty is red and says what it needs. Everything that has a sensible
-// default sits behind one Settings link on the box and saves as it is ticked.
-//
-// Two ways to fill a slot, one API call each:
-//   - tap the slot to arm it, then tap a node (or a group header) on the grid.
-//     While a slot is armed the grid dims every tile that cannot go there and
-//     prints why on the tile; a Find box filters by name; Esc disarms.
-//   - drag a node tile (or a group header, `application/x-node-group`) onto
-//     the slot. Group drags are accepted only by the slots that name a place;
-//     a window is always one node.
-//
-// Coexistence with the supermarket drag code: every drop handler here calls
-// stopPropagation so the drop never falls through to #nodes-drop-area's
-// onDropGrid (which would reparent the node in topology). Member ⠿-grips and
-// group headers set ONLY custom drag types (not text/plain), so dragging one
-// onto the grid is a no-op there. Membership is an overlay
-// (bin_loader_homes), never a topology move, so boxes render their own tiles
-// and leave the canonical grid tile in place.
+// Core-owned bin loaders ("stations"), drawn as boxes on the Nodes page. THE
+// BOX IS THE FORM: the create card asks a name, what the station does and (for
+// an unloader) whether the full bin comes off at one station or two; every
+// place the station uses is a slot on its box, labelled in plant words, noun
+// first, and red with what it needs while a required one is empty; anything
+// with a default sits behind the box's one Settings link and saves as ticked.
+// Two ways fill a slot, one API call each: tap the slot to arm it, then tap a
+// node or group header on the grid (which dims, with the reason, every tile
+// that cannot go there; Esc disarms), or drag a node tile or group header
+// (`application/x-node-group`) onto it; a window takes one node, not a group.
+// PIN: TestJSUnits/loaders.flow.test.js
 
 let nodesByName = {};
 let nodesById = {};
@@ -256,9 +242,9 @@ function openLoaderModal() {
   if (n && n.focus) n.focus();
 }
 
-// Closing discards the card (style guide: clear-on-close), whichever way it
-// was closed: ×, Cancel or Escape (the layer's, which asks first when a field
-// was typed in). The backdrop does not close it.
+// Closing discards the card (clear-on-close, docs/ui-style-guide/10-modals.md),
+// whichever way it was closed: ×, Cancel or Escape (the layer's, which asks
+// first when a field was typed in). The backdrop does not close it.
 function closeLoaderModal() {
   hideModal('loader-modal');
   loaderCardClosed();
@@ -580,24 +566,20 @@ const STAGE_TITLE = {
   2: 'Stage 2 · puts an empty bin on',
 };
 
-// HTML is built with h`` (style guide, HTML construction): interpolations are
+// raw marks markup as built. HTML is built with h``
+// (docs/ui-style-guide/17-javascript-primitives.md): interpolations are
 // escaped, arrays are joined as they are. A nested h`` result that is not in an
 // array would be escaped again, so it goes through raw() — the helper's own
 // opt-out — and every function here returns markup already built that way.
 function raw(html) { return { __html: true, value: html || '' }; }
 
 // thresholdGapHtml surfaces payloads a THRESHOLD loader serves that carry no UOP
-// threshold — the ones nothing will ever order for.
-//
-// PARTIAL COVERAGE IS THE CASE THAT HIDES. A loader with thresholds on three of
-// its five payloads passes every check that asks whether a threshold exists —
-// one does — while the other two are ordered by nobody, silently. Saying "3 of 5
-// set" is not enough either; the operator needs the count that is WRONG and
-// somewhere to go and fix it.
-//
-// Nothing here for an operator-replenishment loader: a threshold is meaningless
-// there, and flagging it would put a permanent complaint on every correctly
-// configured loader.
+// threshold, the ones nothing will order for. PARTIAL COVERAGE IS THE CASE THAT
+// HIDES: a loader with thresholds on three of its five payloads passes every
+// check that asks whether a threshold exists, while the other two are ordered
+// by nobody; so it says the count that is wrong and links where to fix it.
+// Nothing for an operator-replenishment loader: a threshold means nothing
+// there, and flagging it would complain about every correctly set one.
 function thresholdGapHtml(item) {
   const l = item.loader;
   if (l.replenishment !== 'threshold') return '';
@@ -620,21 +602,14 @@ function thresholdGapHtml(item) {
 }
 
 // configGapHtml surfaces the refusals the EDGE MAKES that are not an empty
-// slot — on the screen where the loader is configured, which is the only
-// screen that can say so.
-//
-// The Edge checks every loader in projectCoreLoader → the C0 constructors, and
-// a loader that fails is SKIPPED: logged once, left out of the snapshot, no
-// operator board. It cannot warn about a loader it has discarded, so this
-// screen is the only witness. Springfield 2026-08-26 lost 70 minutes to a
-// shared_window unloader with windows and no payload.
-//
-// The missing-member refusals (no windows, no positions, no payloads) are the
-// red slots on the box now, and the box header counts them. What is left here
-// is the malformed-member half, which has no slot to turn red.
-//
-// The conditions mirror shingo-edge/domain/loader.go NewSharedWindowLoader and
-// NewDedicatedPositionsLoader. Keep them in step.
+// slot, on the screen where the loader is configured. The Edge checks every
+// loader in projectCoreLoader, and one that fails is SKIPPED: logged once, left
+// out of the snapshot, no operator board, so this screen is its one witness.
+// The missing-member refusals are the box's red slots; this is the
+// malformed-member half, which has no slot to turn red. The conditions mirror
+// shingo-edge/domain/loader.go NewSharedWindowLoader and
+// NewDedicatedPositionsLoader and should be kept in step.
+// PIN: TestJSUnits/loaders.flow.test.js
 function configGapHtml(item) {
   const l = item.loader;
   const homes = item.homes || [];
@@ -648,8 +623,6 @@ function configGapHtml(item) {
   return h`<span class="loader-config-gap" title="The Edge refuses a loader in this shape and renders no operator board for it.">${'incomplete — ' + missing.join(', ')}</span>`;
 }
 
-// gridHtml renders every station, drawing a two-stage unloader as ONE station
-// with a Stage 1 and a Stage 2 column.
 // stationsHeadHtml is the Stations section heading, in the same shape as the
 // page's "Node groups" and "Ungrouped nodes" heads (nodes-supermarket.js
 // sectionHead). A two-stage pair is one station, so a stage 2 is not counted.
@@ -660,6 +633,8 @@ function stationsHeadHtml(items) {
   return h`<div class="section-head node-section-head"><h2>Stations <span class="node-section-count">${String(n)}</span></h2></div>`;
 }
 
+// gridHtml renders every station, drawing a two-stage unloader as ONE station
+// with a Stage 1 and a Stage 2 column.
 function gridHtml(items) {
   const byID = {};
   const secondStages = {};
@@ -699,7 +674,7 @@ function stationHtml(item, s2) {
 
 // leftOutHtml says each position the station's group leaves out because it
 // stands in another group, in the server's words (left_out[].message: where
-// it stands and what to do next, R289 and R290), one line each, under the
+// it stands and what to do next), one line each, under the
 // station's name and above its settings or its boxes. Nothing when none is.
 function leftOutHtml(items) {
   const rows = [];
@@ -838,12 +813,10 @@ function loaderMemberTile(home, dedicated) {
 }
 
 // payloadSelect draws a position's payload picker AT REST: "+ payload" and the
-// picked payload, nothing else. The whole catalogue used to be copied into
-// every picker — 2,962 <option>s across 29 pickers at Springfield — for lists
-// that are opened one at a time. It is built once per refresh
-// (payloadOptionsHtml) and filled into a picker when the picker is opened
-// (fillPayloadSelect). A picked code no longer in the catalogue renders as
-// "+ payload", as it did when the catalogue was copied in.
+// picked payload, nothing else: the catalogue is built once per refresh
+// (payloadOptionsHtml) and filled into a picker when it is opened
+// (fillPayloadSelect), not copied into every picker on the page. A picked
+// code no longer in the catalogue renders as "+ payload".
 function payloadSelect(sel) {
   const picked = sel && payloadCodes.indexOf(sel) >= 0
     ? h`<option value="${sel}" selected>${sel}</option>` : '';
@@ -889,7 +862,7 @@ function settingCheck(loaderID, field, on, text) {
 }
 
 // drainChecksHtml is the four drain boxes, beside Accept partials, each a
-// settingCheck that saves as ticked, with the owner's two help lines: one
+// settingCheck that saves as ticked, with two help lines: one
 // under "Drain empty bins", one under the four.
 function drainChecksHtml(loaderID, drains) {
   const rows = DRAIN_BOXES.map(function (b) {
@@ -936,7 +909,7 @@ function edgeLabel(e) {
 
 // edgeHtml is the station's Edge pick: the blank first, then every Edge Core
 // knows. A stored uid Core no longer lists stays an option, selected, so the
-// pick never reads blank while the station still names an Edge.
+// pick does not read blank while the station still names an Edge.
 function edgeHtml(state, edges) {
   const id = 'loader-set-' + state.id + '-edge';
   const cur = state.edgeStationUID || '';
@@ -962,7 +935,7 @@ function settingsHtml(item, s2) {
   if (shape.autoPush) first += settingCheck(lid, 'autoPush', state.autoPush, 'Pull the next full automatically when a window frees');
   if (shape.fedDirectly) first += settingCheck(lid, 'fedDirectly', state.fedDirectly, 'Fed directly by the process');
   // The outbound mirror. On a pair it is stage 2's, its own row because it
-  // saves stage 2; a stage 1 always sends its carts on to stage 2.
+  // saves stage 2; a stage 1 sends its carts on to stage 2.
   if (pair) first += settingCheck(Number(s2.loader.id), 'pulledDirectly', !!s2.loader.pulled_directly, 'Pulled directly by the process');
   else first += settingCheck(lid, 'pulledDirectly', !!state.pulledDirectly, 'Pulled directly by the process');
   // "Cart" is the operator's word for a two-stage unloader's carrier
@@ -978,8 +951,8 @@ function settingsHtml(item, s2) {
     const caps = windowCapHtml(item, pair ? 'Stage 1' : '') + (pair ? windowCapHtml(s2, 'Stage 2') : '');
     win += h`<div class="loader-setting loader-setting-block"><div class="loader-setting-label">What each window can take <span class="loader-setting-aside">${'its Allowed Bin Types, as on the Nodes page · nothing set = any ' + noun}</span></div><div id="loader-windows-editor">${raw(caps)}</div></div>`;
   }
-  // The board rows are display only. They used to follow "Order empties", so
-  // an operator-ordered station could never hide a loaded home.
+  // The board rows are display only, apart from "Order empties", so any
+  // station can hide an idle spot.
   let board = '';
   if (shape.board) {
     board += settingCheck(lid, 'boardHidesIdle', state.boardHidesIdle, 'Hide spots with nothing to do (an empty spot still shows when the operator orders empties)');
@@ -1001,7 +974,7 @@ function settingsHtml(item, s2) {
 
 // mixEditorHtml draws the declared carrier mix: how many of each carrier type
 // this station wants on hand. Empty is the normal state and means "take
-// whatever is available". No bare types: a mix line of one could never be
+// whatever is available". No bare types: a mix line of one cannot be
 // fetched, because no empty finder hands a bare carrier out.
 function mixEditorHtml(loaderID, noun) {
   noun = noun || 'carrier';
@@ -1030,7 +1003,7 @@ function mixEditorHtml(loaderID, noun) {
 // order that decides which window fills first. A window with nothing set takes
 // anything, and that has to stay the meaning of empty.
 //
-// Never offers a bare type. A marker is admitted wherever its carrier is, so
+// It offers no bare type. A marker is admitted wherever its carrier is, so
 // naming the carrier is enough, and a bare type is not something a person
 // picks.
 function windowCapHtml(item, heading) {
@@ -1606,6 +1579,13 @@ function wireAll(host) {
   });
 }
 
+// isGroupDrag says a drag carries a node group. The drags here share the grid
+// with the supermarket's: every drop handler here stops propagation, so a drop
+// does not reach #nodes-drop-area's onDropGrid (a topology reparent), and
+// member grips and group headers set custom drag types alone, no text/plain,
+// so one dragged onto the grid does nothing there. Membership is an overlay
+// (bin_loader_homes), not a topology move, so the boxes draw their own tiles
+// and leave the canonical grid tile in place.
 function isGroupDrag(e) {
   const types = (e.dataTransfer && e.dataTransfer.types) || [];
   return Array.prototype.indexOf.call(types, 'application/x-node-group') >= 0;
@@ -1616,8 +1596,8 @@ function onMemberDragStart(e) {
   draggingMemberNode = tile ? tile.dataset.id : null;
   if (tile) tile.classList.add('dragging');
   e.dataTransfer.effectAllowed = 'move';
-  // Custom type ONLY — leaving text/plain unset makes supermarket's onDropGrid
-  // no-op if a member is dragged out onto the grid (no accidental reparent).
+  // Custom type alone: with text/plain unset, supermarket's onDropGrid does
+  // nothing with a member dragged out onto the grid (no accidental reparent).
   e.dataTransfer.setData('application/x-loader-member', draggingMemberNode || '');
 }
 function onMemberDragEnd(e) {

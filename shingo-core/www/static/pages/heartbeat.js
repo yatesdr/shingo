@@ -1,10 +1,10 @@
-// heartbeat.js — the /heartbeat production kiosk (Phase F). A wall display of
-// cell tiles plus a live rhythm strip, fed by cell-heartbeat SSE. Built to run
-// for days without reload, so every §13 leak vector is addressed:
+// heartbeat.js — the /heartbeat production kiosk: a wall display of cell tiles
+// and a live rhythm strip, fed by cell-heartbeat SSE, built to run for days
+// without reload:
 //
 //   • Rhythm strip = ONE requestAnimationFrame loop drawing a <canvas> from a
 //     fixed, pre-allocated ring buffer. A fire pushes a number into the ring
-//     (overwriting the oldest) — never a DOM node, so the strip can't grow.
+//     (overwriting the oldest), not a DOM node, so the strip can't grow.
 //   • visibilitychange pauses the rAF loop while the display is hidden, so a
 //     blanked monitor burns no CPU and there's no tick-backlog to render on
 //     return (the loop draws against the live clock, not a queue).
@@ -23,16 +23,11 @@ import { openCellDrill } from '/static/components/CellDrill.js';
 setSSEReloadOnBuild(true);
 
 // ─── server-synced clock ────────────────────────────────────────────────────
-//
-// This page had the right idea first and kept a local offset. It is now the
-// shared one (shared/clock.js serverNow), for two reasons: a fixed offset does
-// not survive a speed multiplier — under a 2x clock it falls a second behind
-// per real second — and every other surface needed the same thing, which is
-// what makes it shared rather than local.
-//
-// The SSE re-pin stays and is worth keeping: `connected` fires on every
-// reconnect, so a tab that slept through a speed change re-pins on wake instead
-// of extrapolating from a stale origin.
+// The clock is shared/clock.js serverNow, not a local offset: a fixed offset
+// does not survive a speed multiplier (under a 2x clock it falls a second
+// behind per real second). syncClock re-pins it on the SSE `connected` frame,
+// which fires on every reconnect, so a tab that slept through a speed change
+// re-pins on wake rather than extrapolating from a stale origin.
 function syncClock(tsStr) {
     if (!tsStr) return;
     syncServerClock({ now: tsStr, speed: simSpeed(), sim: isSimClock() });
@@ -44,11 +39,11 @@ const cellIndex = new Map();  // cell_id -> stable index (rhythm color)
 let cellList = [];
 const cellStateTimers = {};
 
-// When rendered as a saved heartbeat wall display (/wall-display/<id>) the body carries
-// data-dashboard-id; read that board's resolved cells (station scope + the
-// board's own cell overrides applied server-side, refactor #4). The bare
-// /heartbeat kiosk has no id → the global cell list, plant-wide. data-stations
-// is the legacy client-side scope, kept as a fallback for the bare kiosk.
+// When rendered as a saved heartbeat wall display (/wall-display/<id>) the body
+// carries data-dashboard-id; read that board's resolved cells (station scope
+// and the board's own cell overrides, applied server-side). The bare
+// /heartbeat kiosk has no id: the global cell list, plant-wide, narrowed by
+// data-stations when the page carries it.
 const SCOPE_STATIONS = (document.body.dataset.stations || '').split(',').map((s) => s.trim()).filter(Boolean);
 const DASH_ID = (document.body.dataset.dashboardId || '').trim();
 
@@ -70,9 +65,8 @@ function loadCells() {
         cellTiles.clear();
         cellIndex.clear();
         if (!cellList.length) {
-            // P4.4: a freshly-seeded board has no cells yet — render guidance,
-            // not a dead end. (SCOPE_STATIONS may also be empty here, which is
-            // fine: an unscoped board shows every cell once any exist.)
+            // A freshly-seeded board has no cells yet: render guidance, not a
+            // dead end. (An unscoped board shows every cell once any exist.)
             grid.appendChild(el('div', { className: 'hb-empty' }, 'No cells reported yet. They appear once an edge registers; the stations on this board are chosen with Edit on the Dashboard page.'));
             return;
         }

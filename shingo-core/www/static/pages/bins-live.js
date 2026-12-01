@@ -1,21 +1,12 @@
 // bins-live.js — keeping the Bins table's rows current while the page is open.
-//
-// The server draws the table once. Core then names what changed: a bin
+// The server draws the table once; Core then names what changed: a bin
 // (bin-update, bin-row) or an order whose claim on its carts moved
-// (order-update). The page hands each name to this feed, and the feed reads
-// their rows in ONE request a moment later (GET /api/bins/rows), so a burst —
-// a robot's drop emits several events, a running line a count every few
-// seconds — costs one read. Names that arrive while a read is out wait for the
-// next. A hidden tab collects names and reads once it is shown. After the live
-// link dropped, events were missed and nothing says which, so the next read is
-// every row.
-//
-// SPR 2026-11-19: a Bins page opened before a robot's 7:55 drop still showed
-// the cart at its source half an hour later, and a search for the node it was
-// dropped at found nothing.
-//
-// Pure: no DOM, no clock of its own (the caller passes timers);
-// bins.row.test.js runs it under plain Node.
+// (order-update). The feed reads the named rows in one request a moment later
+// (GET /api/bins/rows), so a burst (a robot's drop, a running line's counts)
+// costs one read; names that arrive while a read is out wait for the next, and
+// a hidden tab reads once it is shown. After the live link drops, events were
+// missed unseen, so the next read is every row. Pure: no DOM, no clock of its
+// own (the caller passes timers). PIN: TestJSUnits/bins.row.test.js (the live feed)
 
 // MAX_NAMED is the most bins, or orders, one read names; more than that and
 // the read is every row, which costs the same as drawing the page.

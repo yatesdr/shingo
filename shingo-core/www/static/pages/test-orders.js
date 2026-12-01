@@ -48,8 +48,9 @@ var TO = {};
 });
 
 // showOrderTab is this page's own tab handler, bound to its
-// data-action="switchTab:<name>" tabs. Not dom.js's switchTab (§22): its
-// panels are .to-tab-content, and its tabs carry no data-tab.
+// data-action="switchTab:<name>" tabs. Not dom.js's switchTab
+// (docs/ui-style-guide/22-tabs.md): its panels are .to-tab-content, and its
+// tabs carry no data-tab.
 function showOrderTab(name) {
   document.querySelectorAll('.tabs .tab').forEach(function(t) { t.classList.remove('active'); });
   document.querySelectorAll('.to-tab-content').forEach(function(c) { c.classList.remove('active'); });
@@ -154,8 +155,8 @@ function renderOrdersTable(orders, containerId, isKafka) {
   html += '</tr></thead><tbody>';
   for (var i = 0; i < orders.length; i++) {
     var o = orders[i];
-    // The orders a person might still act on: pre-fleet (pending, and queued,
-    // which is where the old `sourcing` rows rest since C1) and in flight.
+    // The orders a person might still act on: pre-fleet (pending, queued) and
+    // in flight. PIN: TestTestOrdersIsActiveIsTheNonTerminalSet (its known gap)
     var isActive = ['pending','queued','dispatched','in_transit','delivered'].indexOf(o.status) >= 0;
     var isDelivered = o.status === 'delivered';
     html += '<tr>';
@@ -488,12 +489,10 @@ async function viewHistory(orderId) {
 }
 
 // --- SSE ---
-// Subscribed on the shared onSSE bus (shared/bus.js); the handler receives
-// the parsed payload (the bus does JSON.parse + reconnect). Replaces the
-// retired app.js IIFE window.onOrderUpdate dispatch (Q-002).
-//
-// A failed order arrives on its own, so its toast is sticky (style guide §11:
-// the engineer may be looking elsewhere); the page's own copy gave it 6 s.
+// Subscribed on the shared onSSE bus (shared/bus.js), which hands the handler
+// the parsed payload. A failed order arrives on its own, so its toast is sticky
+// (docs/ui-style-guide/11-dialog-ux-confirmation-prompt-toast.md): the engineer
+// may be looking elsewhere.
 onSSE('order-update', function(data) {
   refreshKafkaOrders();
   refreshDirectOrders();
@@ -515,12 +514,9 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 
 // ─── delegated event handlers ─────────────────────────
-// All page-level data-action verbs route through delegateActions
-// on document.body. Multiple event types share the same handler
-// map — most handlers are click-only but a few (e.g. updatePreview)
-// are referenced via data-action-change / data-action-input too,
-// so binding the map across every event type keeps the page wiring
-// single-source.
+// The page's data-action verbs route through one delegateActions map on
+// document.body, bound across every event type its attributes use
+// (data-action-change, data-action-input, ...), so the wiring is one list.
 delegateActions(document.body, {
     cancelCommand,
     cancelOrder,

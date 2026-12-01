@@ -4,24 +4,15 @@ import { toast } from '/static/shared/notice.js';
 import { apiGet, apiPost } from '/static/app.js';
 import { nodePicker, nodeSource, nodeWhy } from '/static/shared/node-picker.js';
 
-// Kanban section of the node group settings modal.
-//
-// A kanban is a node group that declares a level per bin type and a pool per carrier
-// family: Core counts its loop, admits every cart of the loop, fetches only what the loop
-// has lost. A group with a level is one; there is no switch. This module owns the
-// section's whole lifecycle — load, render, stage, save.
-//
-// NOT "buffer" in any string a person reads. A loader window can have
-// home_kind=buffer, which is a different thing with opposite behaviour, and one
-// word for two mechanisms is how an operator ends up configuring the wrong one.
-//
-// STAGED, THEN FLUSHED ON SAVE — unlike the loaders page's mix editor, which
-// posts on every keystroke. The shape and vocabulary of the rows are that
-// editor's, deliberately, because an operator who has used one should recognise
-// the other. The COMMIT is different because the surroundings are: everything
-// else in this modal (enabled, allowed bins, algorithms, waiting points) commits
-// on Save, and a section that wrote through immediately would make Cancel mean
-// two different things on one screen.
+// Kanban section of the node group settings modal: load, render, stage, save.
+// A kanban is a node group that declares a level per bin type and a pool per
+// carrier family: Core counts its loop, admits every cart of the loop, fetches
+// what the loop has lost. A group with a level is one; there is no switch. NOT
+// "buffer" in any string a person reads: a loader window's home_kind=buffer is
+// a different thing with opposite behaviour. STAGED, THEN FLUSHED ON SAVE,
+// unlike the loaders page's mix editor (which posts on each change) whose rows'
+// shape and words it shares: everything else in this modal commits on Save,
+// and a section that wrote through would make Cancel mean two things.
 
 var _allStations = JSON.parse(document.getElementById('page-data').dataset.edges || '[]');
 var _allBinTypes = JSON.parse(document.getElementById('page-data').dataset.binTypes || '[]');
@@ -87,7 +78,7 @@ export function renderKanbanSection(isGroupType, nodeID) {
   box.classList.remove('hide');
   // mine is this open's state. An answer that finds another in _kanban is for
   // an open no longer on screen, this group's earlier one included, and changes
-  // nothing: a late failure used to hide the section of the group opened since.
+  // nothing (a late failure would hide the section of the group opened since).
   var mine = blank(Number(nodeID));
   _kanban = mine;
   kanbanNodes.set(pageNodes());
@@ -172,8 +163,7 @@ function setAlgoNote(on) {
 // THE PAGE'S NODES, as nodes.html drew them (every node but _TRANSIT), read
 // off the tiles once per open of the section (the page redraws tiles as it
 // edits them): the one list the section's two group fields draw from, through
-// the shared node adapter. NGRP is the only group code: Core's v6 migration
-// renamed the legacy SMKT / SUP codes to it.
+// the shared node adapter. NGRP is the one group code (nodes-detail.js).
 var kanbanNodes = nodeSource(function () { return pageNodes(); });
 
 function pageNodes() {
@@ -529,13 +519,9 @@ export function toggleKanbanSupport(el) {
   else _kanban.selected.delete(pid);
 }
 
-// rawPost is apiPost without the envelope-unwrapping.
-//
-// app.js's api() rejects a non-2xx with the server's `error` sentence alone,
-// which is the right shape almost everywhere and the wrong one here: the
-// holds-bins refusal carries `needs_force` and `drain` alongside the message,
-// and unwrapping to the sentence throws both away. Ten lines of fetch rather than widening a helper the
-// whole application shares.
+// rawPost is apiPost without the envelope-unwrapping: app.js's apiPost rejects a
+// non-2xx with the server's `error` sentence alone, and the holds-bins refusal
+// carries `needs_force` and `drain` beside it, which this keeps.
 function rawPost(url, body) {
   return fetch(url, {
     method: 'POST',
@@ -551,16 +537,11 @@ function rawPost(url, body) {
 }
 
 // postConfirmable posts, and when the server answers "carriers are standing
-// there" it ASKS and re-posts with force.
-//
-// The confirm is here rather than in front of the request because the browser
-// does not know what is standing in the group — only the server does, and only
-// at the moment of the save. Asking first would mean either asking every time
-// (which trains an operator to click through it) or duplicating the guard on
-// this side, where it would be a second definition of the rule.
-//
-// Only the holds-bins guard is confirmable. A rule refusal carries no
-// needs_force and throws, because "this group is already a loader's staging
+// there" it ASKS and re-posts with force. The ask comes after the request: the
+// server alone knows what stands in the group at the save, and asking first
+// would mean asking every time or a second copy of the guard here. The
+// holds-bins guard is the confirmable one: a rule refusal carries no
+// needs_force and throws, since "this group is already a loader's staging
 // group" does not become untrue when somebody clicks again.
 async function postConfirmable(url, body) {
   var res = await rawPost(url, body);
@@ -622,18 +603,13 @@ export async function confirmAllowedBinsNarrowing(nodeID, binTypeIDs, form) {
   return true;
 }
 
-// saveKanban flushes the section. Called from the modal's Save, before
-// the form posts.
-//
-// Settings first, then the level, then the supports and sources — a refusal names
-// the setting it refused, and an operator reading "this group is already a
-// loader's staging group" wants it against the switch they just flipped, not
-// against a level row they did not touch. The station comes ahead of the supports
-// because the supports need it.
-//
-// Returns false when a post was refused or failed, with the reason shown: the
-// modal's Save stops there, since the form post would reload the page over it.
-// An operator who answers no to a "Save anyway?" has refused nothing.
+// saveKanban flushes the section, from the modal's Save before the form posts:
+// settings first, then the level, then the supports and sources, so a refusal
+// lands against the switch just flipped, not a level row nobody touched; the
+// station comes ahead of the supports, which need it. It returns false when a
+// post was refused or failed, with the reason shown: the modal's Save stops
+// there, since the form post would reload the page over it. A "no" to a "Save
+// anyway?" refuses nothing.
 export async function saveKanban() {
   var box = document.getElementById('nf-kanban');
   if (!box || box.classList.contains('hide') || !_kanban) return true;
@@ -720,10 +696,9 @@ export async function saveKanban() {
     // appeared, not long enough to read what it said.
     }).forEach(function (m) { toast(m, 'warning', { sticky: true }); });
   } catch (err) {
-    // A refusal (409) arrives as a rejected request whose string IS the
-    // server's error sentence — api() unwraps the JSON envelope. Shown
-    // as-is rather than wrapped, because the string already names the setting:
-    // "GRP-A is already the staging group for loader CT-L" is the whole message.
+    // A refusal (409) arrives as apiPost's ApiError, which prints as the
+    // server's sentence alone, shown as-is: it already names the setting ("GRP-A
+    // is already the staging group for loader CT-L" is the whole message).
     toast('' + err, 'error', { sticky: true });
     return false;
   }
@@ -745,23 +720,15 @@ delegateActions(document.body, {
   toggleKanbanSupport
 }, { events: ['click', 'change'] });
 
-// ── The keeper's levels (moved from /inventory, owner 2026-10-29) ──────────
-//
-// The keeper's last tick for one kanban. Per family: pool, minimum, where its carts are, the
-// room that admits it, and the floaters. Per type: want − here − on the line − asked − coming −
-// at the windows = short, printed term by term rather than collapsed into a status, because a
-// group that is short and quiet has opposite explanations and a single pill hides which. The
-// want is the type's level and cover, its level and the processes driving it beside it.
-//
-// HIDDEN when there is nothing to say: no tick for this group yet, or it is
-// not a kanban. Read for a viewer with no session too: the gate removes a
-// button, not a screen.
-//
-// "WAITING ON" PRINTS THE ASK'S OWN QUEUE SENTENCE (the dispatcher's words for
-// an operator) and keeps the engineer's queue cause in the title, then why nothing
-// more was asked (held_by), beside the gap it explains, then why a cart above its want
-// is waiting (surplus_cause). No label map: an ask with no sentence prints its cause as
-// itself.
+// ── The keeper's levels ─────────────────────────────────────────────────────
+// The keeper's last tick for one kanban. Per family: pool, minimum, where its
+// carts are, the room that admits it, and the floaters. Per type: want − here −
+// on the line − asked − coming − at the windows = short, term by term, since a
+// group short and quiet has opposite explanations a single pill would hide.
+// HIDDEN with nothing to say (no tick yet, or not a kanban); read without a
+// session too. "WAITING ON" prints the ask's own queue sentence, with the
+// engineer's queue cause in the title, then held_by beside the gap it explains,
+// then surplus_cause; an ask with no sentence prints its cause as itself.
 var _keeperFor = '';
 
 export function renderKeeperLevels(groupName, nodeID) {

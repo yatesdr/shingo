@@ -1,55 +1,14 @@
-// dashboard-map.js — 'robot-map' dashboard kind. A spatial plant view: scene
-// nodes laid out by their world coordinates, live robot positions, and this
-// dashboard's active orders color-coded by status.
-//
-// Same platform contract as the task board:
-//   - static layout  : GET /api/map/points        (scene points: pos_x/pos_y)
-//   - live robots     : robot-update SSE feed      (seeded once by GET /api/robots)
-//   - scoped orders   : GET /api/board/orders?dashboard=<id>, refetched on the
-//                       order-update change-ping
-//
-// Rendering is SVG. World coords map straight into the viewBox with Y negated
-// (world Y is up, screen Y is down) so the plant isn't drawn upside-down; text
-// stays upright because we negate per-element rather than flipping a group.
-//
-// Visual language (the "floor HUD"): the travel network is a legible neutral-steel
-// floor plan — aisles and LM nodes render in a neutral steel hue so the room structure
-// reads at a glance. Robots stay the hero via saturation, halo, and motion: a bright
-// chevron with heading, a pulsing halo, and a monospace name chip. Robot color tracks
-// order status (saturated lifecycle hue while on an active job); a delivered/confirmed
-// robot still moving, or any idle robot in motion, shows neutral grey — green only at
-// rest. A charge or park bay is drawn only while a robot stands on it or an order
-// names it.
-//
-// Routes follow the aisles. The travel network is the scene's real
-// connectivity — drivable path segments (SEER advanced curves) served by
-// /api/map/edges, each stored in the direction robots may drive it. A driving
-// robot's route is the path RDS planned for it (the frame's `path`), drawn
-// along those segments; with no path, or one the scene cannot draw, it draws
-// no route at all (lead decisions D6, D10). An order not yet driving draws a
-// dashed intent line along the route model's way (shared/scene-net.js,
-// directed, weighed by the distance driven: D9), or a straight hint where the
-// network does not join its ends. Nothing is derived from point proximity (a
-// derived graph invented links through walls); with no synced edges the
-// network is simply empty.
-//
-// A curved segment is DRAWN CURVED and WEIGHED CURVED. SEER states each
-// segment's shape with two cubic-Bezier handles, which arrive as
-// ctrl1_x/ctrl1_y/ctrl2_x/ctrl2_y; the map used to drop them and draw the
-// chord, which at Springfield paints a lane up to 1.30 m from the one the
-// robot drives (LM10-LM113, off a 7.17 m chord), so the fleet visibly leaves
-// the network as painted. The same handles fix the route model's weight,
-// which on a chord runs up to 24% short of the distance actually driven.
-//
-// THE DECISION IS THE HANDLES, NOT THE CLASS NAME. In the scene these counts
-// were taken from (377 segments, an older read; the scene has grown since),
-// className said "DegenerateBezier" on 264; 171 of those sit
-// within a centimetre of their chord (a cubic spelling a straight line), 93
-// bow further, and 58 bow more than 10 cm. The scene holds exactly TWO
-// BezierPaths, both at 0.17 m. Meanwhile "StraightPath" segments carry no
-// handles at all, or an all-zero pair Core rejects before this file sees it.
-// Every class name in the scene therefore covers both shapes, and only the
-// geometry says which one a given lane is.
+// dashboard-map.js — the 'robot-map' dashboard kind: scene nodes laid out by
+// world coordinates, live robot positions, and the dashboard's active orders by
+// status. Layout from GET /api/map/points and /api/map/edges (the drivable
+// segments, each stored in the direction robots may drive it; none synced is
+// an empty network, not one guessed from point proximity), robots from the
+// robot-update feed (seeded by GET /api/robots), orders from GET
+// /api/board/orders?dashboard=<id>, refetched on order-update. A driving
+// robot's route is the path RDS planned (robotRoute); an order not yet driving
+// draws an intent line (intentPts). A curved segment is drawn and weighed
+// along its handles, whatever its class name says.
+// PIN: TestJSUnits/dashboard-map.curve.test.js, TestJSUnits/dashboard-map.render.test.js
 
 import { escapeHtml } from '/static/shared/dom.js';
 import { formatClock, serverNow } from '/static/shared/clock.js';
@@ -76,10 +35,9 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
   var dashboardId = body.getAttribute('data-dashboard-id');
 
   // Read a CSS custom property off :root with a hex fallback, so the map's
-  // colors come from the shared token palette (P13, shared/tokens.css) instead
-  // of duplicated hexes. Resolved once at module load — the kiosk theme is
-  // static (data-theme=dark) — and the fallback keeps the map sane if
-  // tokens.css somehow didn't load.
+  // colours come from shared/tokens.css. Resolved once at module load (the
+  // kiosk theme is static, data-theme=dark); the fallback keeps the map sane
+  // if tokens.css did not load.
   function cssVar(name, fallback) {
     try {
       var v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -97,57 +55,44 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
     reshuffling: cssVar('--status-reshuffling-dot', '#df6fb4'),
     dispatched: cssVar('--status-dispatched-dot', '#4f9bff'),
     blocked: cssVar('--status-blocked-dot', '#f85149'),
-    // A faulted order reads as a blocked one to a person, so it is red too;
-    // without this entry a fault fell through to grey everywhere it is drawn.
+    // A faulted order reads as a blocked one to a person, so it is red too.
     faulted: cssVar('--status-blocked-dot', '#f85149'),
     acknowledged: cssVar('--status-pending-dot', '#8b95a5'),
     queued: cssVar('--status-queued-dot', '#7aa2f0'),
     pending: cssVar('--status-pending-dot', '#8b95a5'),
     delivered: cssVar('--status-delivered-dot', '#3fb950')
   };
-  // Robot states unchanged (P13): ready green, error red, offline gray; a moving
-  // robot with no order falls back to the in-transit cyan.
-  //
-  // `offline` reads --sub-4, not --text-tertiary. Two reasons, and the second is
-  // the one that matters. --text-tertiary was deleted for measuring below the
-  // normal-text floor in both themes (see shared/tokens.css). But it should not
-  // have been here even at a legal value: a robot dot is a MARK, held to 3:1,
-  // and --sub-4's documented role is exactly "tick marks, structural dots —
-  // marks that carry meaning". Painting a mark with a type token is the mirror
-  // of the category error TestChipInkIsNotItsFill guards, and a nudge to a text
-  // token for a text reason would have silently moved this dot.
-  // --sub-4 is #66768f dark / #76859d light, clearing 3:1 in both.
-  //
-  // `paused` is still on --text-muted and is the same category error, unfixed:
-  // it is a live token so nothing breaks, and picking its replacement is a
-  // question about the robot-state vocabulary (is paused structure or status?)
-  // rather than about this deletion.
+  // Robot states: ready grey at rest, error red, offline --sub-4; a moving
+  // robot with no order falls back to the in-transit cyan. A robot dot is a
+  // mark, held to 3:1, so `offline` takes --sub-4 (the token for marks that
+  // carry meaning; #66768f dark, #76859d light, 3:1 in both), not a text token:
+  // a mark painted with a type token is the mirror of the error
+  // TestChipInkIsNotItsFill guards. `paused` is still on --text-muted, the same
+  // error, open: its replacement is a question about the robot-state
+  // vocabulary (is paused structure or status?).
   var STATE_COLOR = {
-    // Grey at rest (HOP, 2026-11-12): green is delivered's, and a robot
-    // with nothing to do is not news.
+    // Grey at rest: green is delivered's, and a robot with nothing to do is
+    // not news.
     ready: cssVar('--map-robot-idle', '#8b949e'),
     busy: cssVar('--status-in-transit-dot', '#34c3e0'),
     paused: cssVar('--text-muted', '#8b949e'),
     error: cssVar('--status-blocked-dot', '#f85149'),
     offline: cssVar('--sub-4', '#66768f')
   };
-  // Bays as sockets: a robot docked on a charge/park point takes the bay's
+  // Bays as sockets: a robot docked on a charge or park point takes the bay's
   // hue, so an occupied ring reads as a filled socket and an empty ring as an
-  // available bay. Amber belongs to charging (a robot state, unchanged by the
-  // P13 palette work — staged is now teal in the unified status scheme).
-  // Charging is yellow; parked is the same grey as any robot at rest.
+  // available bay. Charging is amber; parked is the grey of any robot at rest.
   var DOCK_COLOR = { charge: cssVar('--map-dock-charge', '#e3b341'), park: cssVar('--map-robot-idle', '#8b949e') };
   var CHARGE_RING = cssVar('--map-bay-ring', '#3c4a5e');
   var PARK_RING = cssVar('--map-bay-ring', '#3c4a5e');
-  // Active-node accent (P21): an order source/destination ("hot") node is marked
-  // by the GLYPH ITSELF taking the UI accent — an indigo stroke + soft glow —
-  // instead of a separate status-colored ring on top (which crossed delivered-
-  // green with "active" and misaligned/z-fought the glyph). Green stays reserved
-  // for delivered. Read once at load; the kiosk theme is static.
+  // Active-node accent: an order's source or destination ("hot") node is marked
+  // by the glyph itself taking the UI accent (an indigo stroke and soft glow),
+  // not a status-coloured ring over it; green stays delivered's. Read once at
+  // load; the kiosk theme is static.
   var ACCENT = cssVar('--accent', '#7c7cf0');
   var ACCENT_GLOW = cssVar('--accent-glow', 'rgba(124,124,240,0.55)');
   // Neutral grey for a robot in motion without an active job (just-delivered driving
-  // away, idle repositioning to park). Never green while physically moving.
+  // away, idle repositioning to park): not green while physically moving.
   var IDLE_MOVE_COLOR = cssVar('--map-robot-idle', '#8b949e');
   // Action point dot: one step brighter than the travel dot, quieter than a ring.
   var NODE_ACTION_COLOR = cssVar('--map-node-action', '#90a2bf');
@@ -180,9 +125,9 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
   // order, path or not), the ambient view calms: no comets and no intent
   // lines, just the robots (a lane still draws where laneVisible says), so a
   // busy floor doesn't become 20 arrows fighting for attention. Clicking a
-  // robot lights its comet and its intent line again. Pinned:
-  // twelveCometsThenNone, countedPerOrderNotPerRobot,
-  // theCalmCountsMovingOrdersPathOrNot.
+  // robot lights its comet and its intent line again.
+  // PIN: TestJSUnits/dashboard-map.render.test.js (twelveCometsThenNone,
+  // countedPerOrderNotPerRobot, theCalmCountsMovingOrdersPathOrNot)
 
   // ── manual view: wheel-zoom + drag-pan break auto-follow ────────────
   // Once the user zooms or pans, `userView` latches true and computeView()
@@ -198,15 +143,13 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
   var suppressClick = false; // set on drag end so the trailing click doesn't focus a robot
 
   // ── pickup-latch for leg-aware comets ──────────────────────────────
-  // The board payload exposes NO explicit picked-up/leg field (see BoardOrder in
-  // engine_board.go — only status/source/delivery/current_station), and no
-  // protocol status distinguishes the fetch leg from the carry leg (in_transit
-  // spans both). So the current leg is INFERRED from robot↔source proximity and
-  // LATCHED: once the robot reaches its source (bin pickup) during an order it is
-  // "carrying" for the rest of that order; before that it is "fetching". Latch
-  // per order_id, pruned when the order leaves the active set.
-  // "At the source" is within PICKUP_RADIUS median rows of it
-  // (shared/robot-motion.js).
+  // No protocol status tells the fetch leg from the carry leg (in_transit spans
+  // both), and the board's `carrying` (engine.BoardOrder.Carrying) is false on
+  // a robot with no lift reading. So orderLeg falls back to robot↔source
+  // proximity, LATCHED: once the robot reaches its source during an order it is
+  // carrying for the rest of that order; before that it is fetching. One latch
+  // per order_id, pruned when the order leaves the active set. "At the source"
+  // is within PICKUP_RADIUS median rows of it (shared/robot-motion.js).
   var pickedUpByOrder = {};   // order_id → true once the robot has reached source
 
   // ── activity feed + status rail ────────────────────────────────────
@@ -220,8 +163,7 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
   // projection itself. It is a VARIABLE, not a function declaration, because
   // the projection is configured by orientation: computeView reassigns it the
   // moment it learns the plant footprint, and everything that projects runs
-  // after computeView. The `false` here is the same starting orientation the
-  // old module-state flag had, so the first frame is unchanged.
+  // after computeView. It starts unrotated.
   var proj = makeProjector(false);
 
   // The quarter turn this screen was set to with the map's Rotate button. It is
@@ -250,7 +192,8 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
   // wrote there, so a legend or rail that has not changed costs no parse, no
   // layout and no new listeners on a render. It compares with the string it
   // wrote, not with el.innerHTML, which a browser re-serialises. Returns
-  // whether it wrote. Pinned by the render pin legendsAndRailWriteOnlyOnChange.
+  // whether it wrote.
+  // PIN: TestJSUnits/dashboard-map.render.test.js (legendsAndRailWriteOnlyOnChange)
   var shownHTML = new WeakMap();
   function writeHTML(el, html) {
     if (shownHTML.get(el) === html) return false;
@@ -273,8 +216,8 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
     if (r.state === 'error') return 'error';
     if (r.state === 'busy') return 'in_transit';
     if (r.state === 'ready') {
-      // A moving idle robot stays in the Idle bucket (green chevron on the
-      // map) — In transit is reserved for robots actually working.
+      // A moving idle robot stays in the Idle bucket (a grey chevron on the
+      // map): In transit is for robots on an order.
       if (!isMoving(r)) {
         var dock = dockOf(r);
         if (dock && dock.kind === 'charge') return 'charging';
@@ -328,7 +271,7 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
       charging: !!((r.charging !== undefined) ? r.charging : r.Charging),
       station: r.station || r.CurrentStation || '',
       // The alarm Core judged to have begun with this robot's fault (sse.go
-      // faultAlarm); never the robot's whole alarm list.
+      // faultAlarm), not the robot's whole alarm list.
       faultAlarm: r.fault_alarm || null,
       // The route RDS has planned for the robot, as the scene's point names,
       // its current point first; `path` on both the frame and /api/robots
@@ -355,18 +298,11 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
     return r.moving === true;
   }
 
-  // Which bay (charge/park point) a robot is docked on, if any. Robots park
-  // dead-on their bay point, so proximity within half a typical edge length
-  // is the test; an explicit charging flag (REST payload) wins outright.
-  //
-  // THE NEAREST BAY, not the first one in range (flat bug, fixed 2026-11-14):
-  // dockOf took the first bay within the radius in point order, and
-  // bayOccupied lit every bay in it, so where two bays sit closer than half
-  // an edge a robot 0.03 m from one docked on the other, 1.99 m away, and
-  // both drew as taken. Pinned by the render pin aRobotDocksOnTheNearestBay.
-  //
-  // bayNear is the bay nearest robot r within half a graphScale, the first of
-  // equals in point order, or null.
+  // bayNear is the bay (charge or park point) nearest robot r within half a
+  // graphScale, robots parking dead-on their bay point; the first of equals in
+  // point order, or null. The nearest, not the first in range, so of two bays
+  // closer than half an edge a robot docks on the one it stands on.
+  // PIN: TestJSUnits/dashboard-map.render.test.js (aRobotDocksOnTheNearestBay)
   function bayNear(r) {
     if (!bays.length || !(graphScale > 0) || !isFinite(r.x) || !isFinite(r.y)) return null;
     var lim = Math.pow(graphScale * 0.5, 2), best = null, bd = Infinity;
@@ -395,17 +331,17 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
     return (docked || dockedBays()).some(function (b) { return b.x === x && b.y === y; });
   }
 
+  // dockOf is the bay robot r is docked on, if any; an explicit charging flag
+  // (the REST payload's) wins outright.
   function dockOf(r) {
     if (r.charging) return { kind: 'charge', x: r.x, y: r.y };
     return bayNear(r);
   }
 
-  // A robot at rest is one disc, one size, whatever its state (HOP,
-  // 2026-11-12: a paused robot on a park bay drew larger than the ready robots
-  // in the row, because only a ready robot was fitted to its bay). On a bay it
-  // sits on the bay's centre, since the reported pose is a few cm off it and a
-  // row of parked robots should read as a row. The size is the one a charging
-  // robot fills its ring at, so the bay under it never shows as a rim.
+  // restDisc: a robot at rest is one disc, one size, whatever its state. On a
+  // bay it sits on the bay's centre, since the reported pose is a few cm off it
+  // and a row of parked robots should read as a row. The size is the one a
+  // charging robot fills its ring at, so the bay under it does not show as a rim.
   function restDisc(r, nodeR) {
     var dock = dockOf(r);
     return { x: dock ? dock.x : r.x, y: dock ? dock.y : r.y, r: nodeR * 1.05 };
@@ -414,8 +350,8 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
   // Effective robot color: fault > active job > physical motion > bay hue > state.
   // A delivered/confirmed order is NOT a job — the robot is transitioning. While
   // physically moving with no active job (just delivered, repositioning, returning
-  // to park) the robot shows IDLE_MOVE_COLOR (neutral grey) so green never appears
-  // on a moving robot. Bay hues apply only at rest so a passing robot doesn't flash.
+  // to park) the robot shows IDLE_MOVE_COLOR (neutral grey), not green. Bay hues
+  // apply at rest alone, so a passing robot doesn't flash.
   function robotColor(r, ord, moving) {
     // Error/offline takes priority regardless of order state.
     if (r.state === 'error' || r.state === 'offline') return STATE_COLOR[r.state];
@@ -596,9 +532,10 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
   }
 
   // Marker sizes follow the view and are set by render(), while a wheel zoom
-  // moves only the viewBox. Without a redraw, robots, names and lines grew and
-  // shrank with the zoom and snapped back on the next robot update, seconds
-  // later (HOP, 2026-11-12). Redraw once the wheel rests.
+  // moves only the viewBox. Without a redraw, robots, names and lines would grow
+  // and shrink with the zoom and snap back on the next robot update, seconds
+  // later; so the map redraws once the wheel rests.
+  // PIN: TestJSUnits/dashboard-map.render.test.js (oneBuildPerSettledZoom)
   var ZOOM_SETTLE_MS = 150;
   var zoomSettleTimer = 0;
 
@@ -723,9 +660,9 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
     };
 
     // ── State-based view target ────────────────────────────────────────
-    // IDLE floor (no active orders): target = whole plant so parked robots
-    // never shrink the frame (fixes the P24a cramped-strip problem).
-    // ACTIVE: gentle ROI zoom, never smaller than 55% of full-plant extent.
+    // IDLE floor (no active orders): target = the whole plant, so parked robots
+    // do not shrink the frame. ACTIVE: a gentle ROI zoom, no smaller than 55%
+    // of the full-plant extent.
     var INACTIVE_ROI = { delivered: true, confirmed: true, cancelled: true };
     var activeOrds = orders.filter(function (o) { return !INACTIVE_ROI[o.status]; });
     var fullExt = Math.max(fpW, fpH);
@@ -739,7 +676,7 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
       roiW = fullPlantView.w; roiH = fullPlantView.h;
     } else {
       // Active: include each active order's robot + source + delivery + the
-      // robot's route, as RDS planned it (robotRoute, lead decision D10).
+      // robot's route, as RDS planned it (robotRoute).
       var roiSx = [], roiSy = [];
       activeOrds.forEach(function (o) {
         var rbt = robots[o.robot_id];
@@ -861,8 +798,8 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
 
   // robotRoute is robot r's route, world [[x, y], ...]: the path RDS planned
   // for it (r.path, current point first) drawn along the stored rows from the
-  // robot's projection onto its first hop (shared/scene-path.js pathWorld,
-  // lead decisions D6 and D10). null when it has no path, is at its last
+  // robot's projection onto its first hop (shared/scene-path.js pathWorld).
+  // null when it has no path, is at its last
   // point, or a hop has no stored row in its direction (counted in
   // pathTally): then the robot draws no route at all. Worked out once per
   // robot frame and scene, as computeView and render both ask: each frame is
@@ -876,25 +813,17 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
   }
 
   // ── leg-aware routing helpers ──────────────────────────────────────
-  // orderLeg infers whether the robot is FETCHING (heading to source, empty) or
-  // CARRYING (heading to delivery, loaded). Per the pickup-latch note at the top
-  // of the module: no payload field or protocol status distinguishes the legs,
-  // so we latch on robot↔source proximity — once the robot reaches source it is
-  // carrying for the rest of the order. This fixes the reversed-arrow bug where
-  // the comet always ran robot→delivery, i.e. opposite the AMR's motion on the
-  // pickup leg.
-  //
-  // PER PAGE ON PURPOSE. The Edge's robot panel has its own orderLeg
-  // (operator-station/operator-robot-map.js): it has no board `carrying`, and
-  // reads RDS's path's end and the station's departed instead. The inputs
-  // differ, so the rule is not shared; the pickup radius is.
+  // orderLeg is whether the robot is FETCHING (heading to source, empty) or
+  // CARRYING (heading to delivery, loaded): the board's `carrying` first, then
+  // the pickup latch (pickedUpByOrder). PER PAGE ON PURPOSE: the Edge's robot
+  // panel has its own orderLeg (operator-station/operator-robot-map.js), with
+  // no board `carrying`, reading RDS's path's end and the station's departed
+  // instead; the inputs differ, so the rule is not shared, the pickup radius is.
   function orderLeg(o, r, src) {
-    // Authoritative physical signal first: the board carries `carrying` from the
-    // robot's lift/jack state (BoardOrder.Carrying ← LiftHeight). A loaded robot is on
-    // its carry leg wherever it is — this fixes the stale "arrow back to the supermarket"
-    // on multi-leg/complex orders, where the single source_node + geometry never latched.
-    // carrying false/absent falls through to the geometric inference below (covers
-    // non-lift robots and older Core that doesn't send the field).
+    // The board's `carrying` (BoardOrder.Carrying, the lift or jack state): a
+    // loaded robot is on its carry leg wherever it is, as on a multi-leg order
+    // whose one source_node never latches. false or absent (a robot with no lift
+    // reading, an older Core) falls through to the geometry below.
     if (o.carrying === true) return 'carry';
     if (!src) return 'carry';                        // no source known → carrying
     if (pickedUpByOrder[o.order_id]) return 'carry'; // latched at source earlier
@@ -918,8 +847,8 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
 
   // intentPts is an intent line, world→screen: order o's source place, the
   // route model's way from its source to its delivery along the stored rows
-  // (shared/scene-net.js sceneRoute, lead decision D9: directed, weighed by
-  // the distance driven), its delivery place. With no way there, a straight
+  // (shared/scene-net.js sceneRoute: directed, weighed by the distance
+  // driven), its delivery place. With no way there, a straight
   // two-point hint: an intent line is not a robot's route, so the hint stays.
   // An order node named as a scene point is that point; any other is its
   // place on the map (src, dst).
@@ -937,10 +866,10 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
   // laneVisible: a working robot's route draws as a static lane only where a
   // comet cannot carry it — the order is blocked/faulted (the lane says where it
   // stopped), or prefers-reduced-motion suppresses comets (the lane IS the
-  // route). A robot that has simply stood still draws none, however long: the
-  // lane once drawn for a robot still past 45 s read as a highlighted route
-  // across the map and was removed (HOP, 2026-11-12). The robot glyph and the lit
-  // destination node still say where its order is going.
+  // route). A robot that has stood still draws none, however long, since a
+  // still robot's lane reads as a highlighted route across the map; its glyph
+  // and the lit destination node say where its order is going.
+  // PIN: TestJSUnits/dashboard-map.stall.test.js (laneVisible)
   function laneVisible(blocked, reduceMotion) {
     return blocked || reduceMotion;
   }
@@ -972,7 +901,7 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
   // and the manual view controls, only refreshes the robot dots and the
   // viewport rect (updateMinimapDynamic). The container's pixel size is not in
   // the key: the viewBox scales the layer, so a resize draws nothing new.
-  // Pinned by the render pin theMinimap.
+  // PIN: TestJSUnits/dashboard-map.render.test.js (theMinimap)
   var minimapBuiltFor = '';
 
   function syncMinimap() {
@@ -1079,10 +1008,10 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
   // nodeFacts lists, in point order, the scene points the nodes layer draws,
   // as drawNodeGlyph takes them. Travel points draw nothing: they are path
   // structure, and the aisle lines carry the network. AN EMPTY BAY IS NOT
-  // DRAWN (HOP, 2026-11-12): a plant's rows of chargers and park spots were
-  // most of the marks on the map and said nothing until a robot stood on one.
-  // An occupied bay draws under its robot; a bay an order names draws as any
-  // hot node. Called by the scene view only when render's nodesKey changes.
+  // DRAWN: rows of chargers and park spots would be most of the marks on the
+  // map and say nothing until a robot stood on one. An occupied bay draws
+  // under its robot; a bay an order names draws as any hot node. Called by the
+  // scene view when render's nodesKey changes.
   function nodeFacts() {
     var out = [], docked = dockedBays();
     points.forEach(function (p) {
@@ -1195,14 +1124,14 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
     // ── routes ────────────────────────────────────────────────────────
     // Three honest visual states, so the map shows what's REALLY happening:
     //  • Moving, working order → an animated comet along the path RDS planned
-    //    for the robot (robotRoute, lead decision D10). Fetch legs draw
+    //    for the robot (robotRoute). Fetch legs draw
     //    hollow/empty dots, carry legs solid/loaded (orderLeg), so
     //    loaded-vs-empty reads at a glance. The comet lives on a PERSISTENT
     //    overlay (comets.sync below) so it glides continuously instead of
     //    restarting each SSE tick.
     //  • Blocked/faulted, or reduced-motion → a faint STATIC lane along that
     //    same path, no flow (see laneVisible). Motion means motion: a
-    //    stationary robot never animates, and a robot standing still draws no
+    //    stationary robot does not animate, and a robot standing still draws no
     //    line at all.
     //  • Pre-dispatch / staged → a dashed INTENT line source→delivery at most,
     //    along the route model's way (intentPts); nothing is driving that leg
@@ -1222,8 +1151,7 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
     // Count the moving orders first, so the busy-floor calm (more than
     // COMET_LIMIT moving orders → no comets and no intent lines, just robots,
     // unless one is focused) keys off real motion: an order moving with a
-    // robot seen moving, whether or not its path can be drawn (lead decision
-    // D10 keeps this count as it was).
+    // robot seen moving, whether or not its path can be drawn.
     var movingComets = 0;
     orders.forEach(function (o) {
       if (!MOVING_PHASE[o.status]) return;
@@ -1287,11 +1215,10 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
     cometRoutes.sort(function (a, b) { return a.sig < b.sig ? -1 : a.sig > b.sig ? 1 : 0; });
 
     // The grid and the aisles show the view, the turn (proj is
-    // turnedProjector(turnDeg)) and the scene (sceneRev, bumped by every
-    // scene load); nodeR follows from the view and the scene. The view is
-    // spelled exactly: in steady state it is the same object render to render,
-    // and a rounded key would leave the grid and the marker sizes from a view
-    // up to the rounding away.
+    // turnedProjector(turnDeg)) and the scene (sceneRev); nodeR follows from
+    // the view and the scene. The view is spelled exactly: in steady state it is
+    // the same object render to render, and a rounded key would leave the grid
+    // and marker sizes from a view up to the rounding away.
     var baseKey = view.minX + ' ' + view.minY + ' ' + view.w + ' ' + view.h + '|' + turnDeg + '|' + sceneRev;
     var robotList = Object.keys(robots).map(function (k) { return robots[k]; })
       .filter(function (r) { return isFinite(r.x) && isFinite(r.y); });
@@ -1358,8 +1285,8 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
   // faultAlarm), as the fleet words it: SEER's sentence, sometimes a format
   // string with its arguments ('["Do not find path to {1}","CP68"]'). The map
   // says it in a few words a person on the floor reads at a glance. The table
-  // is the codes HOP raised in the 30 days to 2026-11-12, by count; a code it
-  // does not hold is said as the fleet said it, shortened.
+  // holds the codes a fleet raises most; a code it does not hold is said as the
+  // fleet said it, shortened.
   var ALARM_WORDS = {
     50401: 'battery dead, shutting down',
     52503: 'battery too low',
@@ -1496,10 +1423,9 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
     if (!motionEl || !activityEl) return;
 
     // ── Active list ───────────────────────────────────────────────────
-    // EVERY ROBOT ON AN ORDER, staged ones included (HOP, 2026-11-12). A
-    // staged robot is parked at a wait point for a person to release it,
-    // which is the robot a person most needs to find on this list; it was
-    // left off "In motion" because it is not moving, and so it was nowhere.
+    // EVERY ROBOT ON AN ORDER, staged ones included: a staged robot is parked
+    // at a wait point for a person to release it, the robot a person most
+    // needs to find on this list, and it is not "In motion".
     var INACTIVE = { delivered: true, confirmed: true, cancelled: true };
     var active = orders.filter(function (o) { return !INACTIVE[o.status]; });
     active.sort(function (a, b) {
@@ -1528,7 +1454,7 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
         return '<li class="rail-row" style="border-left-color:' + color + '">' +
           '<span class="rail-row-id">' + escapeHtml(o.robot_id || '—') + '</span>' +
           '<span class="rail-row-arrow">→</span>' +
-          // No destination yet is no data, not a question mark (guide rule 4).
+          // No destination yet is no data, not a question mark.
           (o.delivery_node
             ? '<span class="rail-row-node">' + escapeHtml(o.delivery_node) + '</span>'
             : '<span class="rail-row-node text-muted" title="no destination yet">—</span>') +
@@ -1628,7 +1554,7 @@ import { COMET_LIMIT, PICKUP_RADIUS } from '/static/shared/robot-motion.js';
   }
   function noop() {}
 
-  // ── SSE via the shared onSSE bus (Q-020): ONE EventSource per tab. The bus
+  // ── SSE via the shared onSSE bus: one EventSource per tab. The bus
   // owns connection, reconnect/backoff, and build-id detection;
   // setSSEReloadOnBuild(true) reloads the kiosk on a build change.
 
