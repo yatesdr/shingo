@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -107,12 +108,11 @@ func TestClient_Subscribe_NotConnected(t *testing.T) {
 	}
 }
 
-// TestClient_EnsureConnected_RetriesWhileDown pins the reboot-wedge fix: against
-// an unreachable broker, EnsureConnected keeps retrying in the background (it does
-// not falsely report connected, and it does not give up after the first failure),
-// and Close() stops the retry goroutine cleanly. The happy-path reconnect +
-// subscription-restore is exercised live on deploy; this pins the resilience
-// contract that a disconnected boot no longer runs Kafka-dead forever.
+// TestClient_EnsureConnected_RetriesWhileDown pins that against a refused broker
+// EnsureConnected tries Connect again after a failure (a second attempt within
+// the first backoff), does not report connected, and that Close returns with
+// the retry loop running. The reconnect and the subscriptions' restore need a
+// broker and are not exercised here.
 func TestClient_EnsureConnected_RetriesWhileDown(t *testing.T) {
 	t.Parallel()
 	client := NewClient(&config.MessagingConfig{
@@ -120,11 +120,26 @@ func TestClient_EnsureConnected_RetriesWhileDown(t *testing.T) {
 		OrdersTopic:   "shingo.orders",
 		DispatchTopic: "shingo.dispatch",
 	})
+	// Each Connect attempt probes the broker once, through the client's own
+	// debug log, so the probes count the attempts.
+	var probes atomic.Int32
+	client.DebugLog = func(format string, _ ...any) {
+		if strings.HasPrefix(format, "connect: probing broker") {
+			probes.Add(1)
+		}
+	}
 	// A subscription registered before the broker is up is remembered.
 	_ = client.Subscribe("shingo.orders", func(string, []byte) {})
 
 	client.EnsureConnected() // spawns the background retry loop
-	time.Sleep(150 * time.Millisecond)
+	deadline := time.Now().Add(5 * time.Second)
+	for probes.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n := probes.Load(); n < 2 {
+		t.Fatalf("EnsureConnected made %d connect attempt(s) in 5 s against a refused broker; "+
+			"it should retry after a failed connect, or a Core that boots before its broker never connects", n)
+	}
 	if client.IsConnected() {
 		t.Fatal("must not report connected against an unreachable broker")
 	}
