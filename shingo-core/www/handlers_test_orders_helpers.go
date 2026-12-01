@@ -1,21 +1,13 @@
-// handlers_test_orders_helpers.go — the swap orders the /test-orders complex
-// forms send, shared by the Kafka and Direct submitters: one builder, so the
-// two routes cannot send different swaps.
-//
-// THE STEPS ARE THE EDGE'S. The page has no step list of its own. A swap's
-// orders are the Edge builders' steady legs for its mode, read from
-// shared/parkvectors (written from those builders by shingo-edge/engine
+// handlers_test_orders_helpers.go builds the swap orders the /test-orders
+// complex forms send, for the Kafka and Direct submitters both: one builder, so
+// the two routes cannot send different swaps. The steps are the Edge's: a
+// swap's orders are the Edge builders' steady legs for its mode, read from
+// shared/parkvectors (written from those builders,
 // TestParkVectors_AreTheBuildersShapes), with the vectors' node names put onto
-// the form's fields. The page's own lists, until 2026-11-28, were a different
-// choreography: a set-down at the line before any lift, waits with no node and
-// no owner, an empty set down inside the removal leg, and no Index Swap. Pinned
-// by TestTestOrdersSwapsAreTheEdgesShapes.
-//
-// A swap the vectors do not hold is refused by name, never built here: the
-// page sends what the Edge sends or nothing
-// (TestTestOrdersSwapRefusesWhatTheEdgeDoesNotBuild). The staging dropoffs
-// are declared exclusive because the Edge's are
-// (TestEveryWwwStagingDropoffIsDeclared walks the page's orders for them).
+// the form's fields. A swap the vectors do not hold is refused by name, not
+// built here, and the staging dropoffs are declared exclusive as the Edge's are.
+// PIN: TestTestOrdersSwapsAreTheEdgesShapes, TestTestOrdersSwapRefusesWhatTheEdgeDoesNotBuild,
+// TestEveryWwwStagingDropoffIsDeclared
 
 package www
 
@@ -30,10 +22,7 @@ import (
 )
 
 // complexSwapRequest is the /test-orders complex-order form, shared by both
-// submission routes (Kafka publish and in-process dispatch). One named type
-// rather than two anonymous ones, so the builder below can take it without
-// re-declaring the field list at every seam.
-//
+// submission routes (Kafka publish and in-process dispatch) as one named type.
 // Role and PairedCoreNode are a claim's fields of the same names: the role
 // picks fulls (consume) or empties (produce) in, and the paired core node is
 // an Index Swap's back position. Leg picks which of a mode's orders to send
@@ -92,10 +81,9 @@ func (req complexSwapRequest) formNode(name string) (field, node string, ok bool
 // pickup there names no node and Core picks the bin, as it does for a 2-Robot
 // Swap the Edge sends with no source. Every other field a swap's steps name is
 // required, the outbound destination too: Core's intake refuses a set-down
-// that names no node (dispatch/complex_intake.go, pinned by
-// TestComplexIntake_RefusesASetDownThatNamesNoNode), and the Edge refuses the
-// blank at REQUEST (requireOutboundDestination), so the form's "Core Decides"
-// there, until 2026-11-28, could only ever be refused.
+// that names no node (dispatch/complex_intake.go), and the Edge refuses the
+// blank at REQUEST (requireOutboundDestination).
+// PIN: TestComplexIntake_RefusesASetDownThatNamesNoNode
 var coreDecides = map[string]bool{"inbound_source": true}
 
 // pageLeg is one order of a page swap, as both routes send it: the direct
@@ -182,8 +170,8 @@ func buildPageSwap(req complexSwapRequest) ([]pageLeg, error) {
 // OUT read as HOME. Any other pair is not: a staging that is the source is
 // the Edge's home-staging swap, which sends no fetch to stage, where the
 // page's would set the bin down where it lifted it; two stagings, or a back
-// position on the line, are swaps the Edge's save refuses. Pinned by
-// TestTestOrdersSwapRefusesWhatTheEdgeDoesNotBuild.
+// position on the line, are swaps the Edge's save refuses.
+// PIN: TestTestOrdersSwapRefusesWhatTheEdgeDoesNotBuild
 func (req complexSwapRequest) oneNode(unit []parkvectors.Case) error {
 	fieldAt := map[string]string{} // node -> the first field that named it
 	for _, c := range unit {

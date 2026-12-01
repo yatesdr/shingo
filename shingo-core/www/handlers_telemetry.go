@@ -147,7 +147,8 @@ func (d *Doors) binLoad(req protocol.BinLoadRequest) asks.Result {
 // none of the part being loaded), 400 for an expect the door has no term for,
 // and for a replace that names no generation: a replace clears what stands
 // there, so it says which carrier it read. "" when every asserted fact holds;
-// nothing asserted passes. Pinned by TestBinLoadDoor_Arms.
+// nothing asserted passes.
+// PIN: TestBinLoadDoor_Arms
 func loadAssertionRefusal(req protocol.BinLoadRequest, b *domain.Bin) (int, string) {
 	changed := req.Epoch != 0 && b.DeltaEpoch != req.Epoch
 	switch req.Expect {
@@ -546,8 +547,8 @@ func (h *Handlers) buildEMaintReport() map[string]any {
 
 // eMaintReport is the E-Maint report's shape, apart from the clock and the id.
 // THE SHAPE IS A CONTRACT: the downloaded file is read outside Core, so every
-// key here is pinned by TestEMaintReport_ShapeIsPinned. The report moved from
-// Diagnostics to the Robots page's Fleet tab without changing a byte of it.
+// key here holds.
+// PIN: TestEMaintReport_ShapeIsPinned
 func eMaintReport(robots []fleet.RobotStatus, now time.Time, reportID string) map[string]any {
 	entries := make([]map[string]any, 0, len(robots))
 	for _, r := range robots {

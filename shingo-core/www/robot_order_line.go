@@ -14,20 +14,15 @@ import (
 	"shingocore/service"
 )
 
-// RobotOrderLine is what a robot tile says about the order it is carrying.
-//
-// The tile shows a robot's own state and has never named the order it is on,
-// which is the join an operator makes by hand when a robot stops moving. A
-// faulted order is the case where that matters most: the robot looks busy, the
-// order is stuck, and nothing on the page connects the two.
-//
-// ONE ALARM, AND ONLY ONE THAT BEGAN WITH THE FAULT. Reflector and battery
-// warnings fire constantly, so an alarm printed beside a fault reads as its
-// cause when it is usually background. FaultAlarm is therefore the robot's
-// most severe alarm that Core FIRST SAW no earlier than faultAlarmLead before
-// the fault began (faultAlarm), never one of the standing codes. Core's own
-// clock decides "first seen": a robot's alarm timestamps are its own clock,
-// which drifts by hours (SPR AMR-10, 2026-11-12, read ~20 h ahead).
+// RobotOrderLine is what a robot tile says about the order it is carrying: the
+// join an operator would make by hand when a robot stops moving, most needed
+// when the order is faulted and the robot looks busy. FaultAlarm is ONE alarm,
+// the robot's most severe that Core FIRST SAW no earlier than faultAlarmLead
+// before the fault began (faultAlarm), not one of the standing codes:
+// reflector and battery warnings fire constantly, so an alarm printed beside a
+// fault reads as its cause. Core's own clock decides "first seen": a robot's
+// alarm timestamps are its own clock, which can drift by hours (a Springfield
+// robot read about 20 h ahead).
 type RobotOrderLine struct {
 	OrderID     int64       `json:"order_id,omitempty"`
 	OrderStatus string      `json:"order_status,omitempty"`
@@ -49,9 +44,9 @@ type FaultAlarm struct {
 // fleet fails the order a few seconds to a minute after.
 const faultAlarmLead = 2 * time.Minute
 
-// standingAlarms never explain a fault: on at every plant most of the time
-// (HOP census, 30 days to 2026-11-12: 54018 reflector area 6,830 times on all
-// 14 robots) or routine (54211 battery below the warning level, 54014
+// standingAlarms never explain a fault: on most of the time (at Hopkinsville,
+// 54018 reflector area fired 6,830 times in 30 days, on all 14 robots) or
+// routine (54211 battery below the warning level, 54014
 // vibration while stationary, 57101 motor calibration interrupted by an
 // e-stop, a notice).
 var standingAlarms = map[int]bool{54018: true, 54211: true, 54014: true, 57101: true}
@@ -139,7 +134,7 @@ func (a *alarmOnsets) firstSeen(vehicleID string) map[int]time.Time {
 }
 
 // buildRobotOrderLines is what the robot feed calls. A variable only so a test
-// can count the builds per fleet tick (LC8); production never reassigns it.
+// can count the builds per fleet tick; production code should not reassign it.
 var buildRobotOrderLines = robotOrderLines
 
 // robotOrderLines maps robot id to the active order it is on.
@@ -163,13 +158,11 @@ func robotOrderLines(svc *service.OrderService, cfg *config.Config) map[string]R
 	}
 	now := clock.Now().UTC()
 
-	// Two passes so the fault clocks are ONE query for the whole page rather
-	// than one per faulted order — the same batching the health gauge does, and
-	// for the same reason: this runs on every fleet change, and the per-order
-	// form cost the most exactly when the most orders were faulted.
-	// Keyed by order id rather than holding the rows: `orders` is the local
-	// slice's name here, so the package's type is not nameable in this scope,
-	// and the second pass only needs the id → robot mapping anyway.
+	// Two passes, so the fault clocks are ONE query for the page rather than
+	// one per faulted order: this runs on every fleet change, and the
+	// per-order form costs most when most orders are faulted. Keyed by order
+	// id: `orders` is the local slice's name, so the package's type is not
+	// nameable here, and the second pass needs only the id → robot mapping.
 	faultedRobot := map[int64]string{}
 	faultedIDs := make([]int64, 0, 4)
 	for _, o := range orders {

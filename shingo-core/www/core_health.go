@@ -578,9 +578,9 @@ func (h *Handlers) dependencyState() (bool, []string) {
 	return h.probeDependencies().state()
 }
 
-// fleetPingTimeout bounds the fleet check behind the health strip (LC10). The
+// fleetPingTimeout bounds the fleet check behind the health strip. The
 // fleet client's own timeout is the RDS one (10 s by default), and an
-// unreachable fleet manager used to hold the Dashboard for that long per
+// unreachable fleet manager would hold the Dashboard for that long per
 // check. Past this the fleet counts as down and the page answers.
 const fleetPingTimeout = 3 * time.Second
 

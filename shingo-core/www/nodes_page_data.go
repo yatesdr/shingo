@@ -210,21 +210,15 @@ func getNodesPageData(db nodesPageDataStore) (*nodesPageData, error) {
 }
 
 // robotsAtNodes places each connected robot on the node its CurrentStation
-// names, from data the page has already read: the node list and the scene
-// points. No query.
-//
-// THE SAME ORDER AS service.resolvePoint, read from memory: the node's own
-// name first (the simulator reports node names), then the scene alias — a
-// GeneralLocation whose point_name is what the robot reports and whose
-// instance_name is the node (a plant reports map furniture: AP102). An alias
-// naming more than one node is skipped, as resolvePoint fails it closed.
-// Synthetic nodes are skipped (a group or _TRANSIT is not where a robot
-// stands). Unlike resolvePoint, a DISABLED node still shows its robot: this
-// says where the robot is, not where a bin may be put.
-//
-// CurrentStation only: it is empty while a robot is between points, so a
-// robot that has moved on is not left on the node it last passed
-// (LastStation). A disconnected robot's position is stale and is not drawn.
+// names, from the node list and scene points the page already read: no query.
+// It resolves as service.resolvePoint does: the node's own name first (the
+// simulator reports node names), then the scene alias (a GeneralLocation whose
+// point_name is what the robot reports and whose instance_name is the node);
+// an alias naming more than one node is skipped, and so are synthetic nodes. A
+// DISABLED node still shows its robot: this says where the robot is, not where
+// a bin may be put. CurrentStation is empty while a robot is between points, so
+// a robot that moved on is not left on the node it last passed; a disconnected
+// robot's position is stale and is not drawn.
 func robotsAtNodes(robots []fleet.RobotStatus, nodes []*domain.Node, points []*domain.ScenePoint) map[int64]nodeRobots {
 	out := map[int64]nodeRobots{}
 	if len(robots) == 0 {

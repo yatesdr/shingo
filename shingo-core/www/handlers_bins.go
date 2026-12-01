@@ -25,13 +25,13 @@ import (
 // carrying it still knows the cargo and the route. Surface those so the row
 // reads like a tracking line ("PART-1234 · SMN_001 → P400") instead of a bare
 // "_TRANSIT" with an empty payload; operators need to see what's on the carrier
-// and where it's headed (plant 2026-06-02).
+// and where it's headed.
 type binRow struct {
 	*domain.Bin
 	// UOPShown and UOPParts are the UoP cell above a ratio of 1: the whole UoP
-	// of the count, and its parts said beside it (protocol.SplitUOP; owner,
-	// 2026-11-19). UOPParts is "" at a ratio of 1, and the cell shows the count
-	// as it always did. Twin: bins-row.js uopText.
+	// of the count, and its parts said beside it (protocol.SplitUOP). UOPParts
+	// is "" at a ratio of 1, and the cell shows the count. Twin: bins-row.js
+	// uopText.
 	UOPShown       int
 	UOPParts       string
 	InTransit      bool
@@ -257,16 +257,10 @@ func (h *Handlers) handleBinCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Wake the fulfillment scanner — orders queued on missing-bin
-	// (post-06138c6) or on operator-overridden changeover preflight
-	// (Note 7) sleep in `queued` status until EventBinUpdated fires.
-	// Pre-fix, freshly-created bins did not emit this event, so a
-	// matching queued order would not replay until something else
-	// triggered the scanner (a bin move, an order completion). The
-	// emitted payload is intentionally minimal — the scanner doesn't
-	// read it, the audit handler (wireEventHandlers' EventBinUpdated
-	// subscription, engine/wiring.go) does, and we
-	// only know the bin type + node here, not the persisted IDs.
+	// Wake the fulfillment scanner: an order queued for a missing bin sleeps
+	// in `queued` until EventBinUpdated fires. The payload names only the
+	// action and the node, all a batch create knows here (no bin ids); the
+	// scanner reads none of it.
 	h.engine.EventBus().Emit(engine.Event{Type: engine.EventBinUpdated, Payload: engine.BinUpdatedEvent{
 		Action: engine.BinActionCreated,
 		NodeID: derefInt64(nodeID),
@@ -326,11 +320,9 @@ func (h *Handlers) apiBinAction(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.executeBinAction(b, req.Action, req.Params); err != nil {
-		// A REFUSAL IS LOGGED, one line: who, what, which bin, why. It was a
-		// 400 the person saw once and nothing kept (SPR ALN_011, 2026-11-12:
-		// the morning's "committed to order" refusals were reconstructed from
-		// memory). Not audited: the audit log records changes, and nothing
-		// changed.
+		// A refusal is logged, one line: who, what, which bin, why, so a 400
+		// the person saw once is kept. Not audited: the audit log records
+		// changes, and nothing changed.
 		actor := h.getUsername(r)
 		if actor == "" {
 			actor = protocol.AuditActorUI
@@ -339,11 +331,11 @@ func (h *Handlers) apiBinAction(w http.ResponseWriter, r *http.Request) {
 		h.jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	// The answer carries the bin as it now is (LC12): what the pop-up and the
-	// table row draw, without the history, so the page draws from the answer
-	// instead of reading the bin again. "status":"ok" stays for every caller
-	// that only checks it. A re-read that fails after a successful action
-	// still answers ok, bare, as before.
+	// The answer carries the bin as it now is: what the pop-up and the table
+	// row draw, without the history, so the page draws from the answer instead
+	// of reading the bin again. "status":"ok" stays for every caller that only
+	// checks it. A re-read that fails after a successful action answers ok,
+	// bare.
 	fresh, err := h.engine.BinService().GetBin(req.ID)
 	if err != nil {
 		log.Printf("bin action %s: re-read bin %d: %v", req.Action, req.ID, err)
@@ -383,7 +375,7 @@ type binDetailResponse struct {
 	Audit []*domain.AuditEntry `json:"audit"`
 }
 
-// binView is what the bin pop-up and the table row draw (LC12): the detail
+// binView is what the bin pop-up and the table row draw: the detail
 // answer without the history. The bin's audit has no limit, so it is read only
 // when someone opens the Journal.
 type binView struct {
@@ -504,11 +496,10 @@ func (h *Handlers) binDetailView(b *domain.Bin, facts binRowFacts) binView {
 	return v.withRowFacts(facts)
 }
 
-// apiBinDetail answers GET /api/bins/detail?id=N. The default answer is
-// unchanged: the bin, its manifest, template, orders and its whole audit.
-// ?history=0 is the history-free read (LC12): the same answer without the
-// audit, which is what the Bins page reads on open, on a live update and in
-// the cycle-count wizard.
+// apiBinDetail answers GET /api/bins/detail?id=N. The default answer is the
+// bin, its manifest, template, orders and its whole audit. ?history=0 is the
+// history-free read: the same answer without the audit, which is what the Bins
+// page reads on open and on a live update (bins.js readBin).
 func (h *Handlers) apiBinDetail(w http.ResponseWriter, r *http.Request) {
 	id, ok := h.parseIDParam(w, r, "id")
 	if !ok {
@@ -623,7 +614,7 @@ func (h *Handlers) apiBulkBinAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Each result carries its bin's history-free detail (LC12), flattened like
+	// Each result carries its bin's history-free detail, flattened like
 	// apiBinAction's answer, so the page repaints its rows from the answer
 	// instead of reading every bin again. An id with no bin carries none.
 	type bulkResult struct {

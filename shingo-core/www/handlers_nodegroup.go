@@ -318,7 +318,7 @@ func (h *Handlers) apiDeleteNodeGroup(w http.ResponseWriter, r *http.Request) {
 
 	// A group a station's claim or a live loader names is kept, force or not:
 	// force fails orders, it cannot re-point a claim or a loader. Asked before
-	// the orders, so a refused delete has failed nothing (census F-24).
+	// the orders, so a refused delete has failed nothing.
 	if err := h.engine.NodeService().RefuseNamedGroup(group); err != nil {
 		h.groupDeleteRefused(w, err)
 		return

@@ -11,26 +11,16 @@ import (
 	"shingocore/service"
 )
 
-// Kanban-group settings endpoints — the Kanban section of the node
-// group settings modal.
+// Kanban-group settings endpoints: the Kanban section of the node group
+// settings modal. A kanban is an NGRP whose loop of EMPTY carriers Core holds
+// near the equipment that consumes them; the level keeper
+// (engine/kanban_keeper.go) holds the levels written here (its layer rows:
+// docs/terminology.md, "Tops & Bottoms"). Nothing sources on them.
 //
-// A kanban is an NGRP whose loop of EMPTY carriers Core holds: a ready mix of each declared
-// type, at all times, near the equipment that consumes them. The level keeper (engine/kanban_keeper.go) holds the levels
-// written here. The layer wants that ride a level's save tell the unloader
-// which heights the group is short of; the one at 0 layers is the type's tops &
-// bottoms row, a cap of its own that the store caps judge a cart at 0 against.
-// Nothing sources on any of them.
-//
-// ONE WRITE ENDPOINT PER THING AN OPERATOR EDITS, rather than one save-everything
-// call. The section has independent halves — the settings, one level line, a family's pool,
-// the supported processes, the sources — and a
-// single endpoint that took all of them would have to decide what an omitted
-// field means. Omitted-means-clear silently deletes a level when the form fails
-// to populate; omitted-means-keep makes clearing impossible. Per-thing endpoints
-// have no such question to answer.
-//
-// Each carries its partial to NodeService.SaveKanban, the one write, with the
-// session's user as the actor of the audit rows it appends.
+// One write endpoint per thing an operator edits (the settings, one level
+// line, a family's pool, the supported processes, the sources), so none has to
+// decide what an omitted field means; each carries its partial to
+// NodeService.SaveKanban, the one write, the session's user its audit actor.
 
 // kanbanActor names the audit rows of this request: the session's user, or the
 // generic UI actor when there is none.
@@ -146,17 +136,12 @@ func (h *Handlers) apiKanbanProcessOptions(w http.ResponseWriter, r *http.Reques
 	h.jsonOK(w, map[string]any{"processes": opts})
 }
 
-// apiKanbanCheckTypes runs the holds-bins guard for a pending Allowed
-// Bins change WITHOUT writing anything.
-//
-// POST /api/nodes/kanban/check-types
-//
-// It exists because that control does not save through JSON — it rides the node
-// form's ordinary POST, which navigates. A 409 there would replace the page with
-// an error document instead of asking a question. So the browser asks first,
-// through this, and carries the answer into the form as force; the form handler
-// still runs the same guard, so a caller that skips the question is still
-// refused.
+// apiKanbanCheckTypes runs the holds-bins guard for a pending Allowed Bins
+// change WITHOUT writing anything: POST /api/nodes/kanban/check-types. That
+// control rides the node form's ordinary POST, which navigates, so a 409 there
+// would replace the page with an error document; the browser asks here first
+// and carries the answer into the form as force. The form handler runs the
+// same guard, so a caller that skips the question is still refused.
 func (h *Handlers) apiKanbanCheckTypes(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		NodeID     int64   `json:"node_id"`

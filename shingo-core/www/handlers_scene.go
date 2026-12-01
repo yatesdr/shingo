@@ -1,18 +1,11 @@
 package www
 
-// SEER scene-map read API, and the two handlers that trigger a scene sync.
-//
-// Split out of handlers_nodes.go (2026-08-19), which had welded three concerns
-// into ~1,021 lines: node CRUD, this, and the test-data generator. Pure code
-// movement along the existing function boundaries — no body changed, every
-// receiver is still *Handlers in package www, and no route moved. Same shape as
-// the 2026-07-23 handlers_bins.go split (dd84d33c), which has not regrown.
-//
-// What belongs here: reads of the vendor scene — points, marks, edges, areas,
-// reflectors, diffs — the robot-group list derived from it, and the sync
-// triggers. Node CRUD stays in handlers_nodes.go even where it reads a node the
-// scene created; the question this file answers is what the FLOOR looks like,
-// not what Shingo has recorded about it.
+// SEER scene-map read API, and the two handlers that trigger a scene sync:
+// reads of the vendor scene (points, marks, edges, areas, reflectors, diffs),
+// the robot-group list derived from it, and the sync triggers. Node CRUD stays
+// in handlers_nodes.go even where it reads a node the scene created; the
+// question this file answers is what the FLOOR looks like, not what Shingo has
+// recorded about it.
 
 import (
 	"fmt"
@@ -50,24 +43,13 @@ func (h *Handlers) apiScenePoints(w http.ResponseWriter, r *http.Request) {
 }
 
 // apiSceneMarks is the picker's view of the scene: the labelled points a robot
-// can be told to drive to, slimmed and searchable.
-//
-// WHY NOT /map/points, which already lists them. That endpoint answers the MAP's
-// question — it returns every column including properties_json, the raw vendor
-// property blob, because the map draws from it. A plant's scene carries a lot of
-// location marks, and a picker that has to download every one of them with its
-// property blob attached to show a dropdown is paying for a payload it discards.
-// This returns the four fields a human picks by and nothing else.
-//
-// SEARCH IS SERVER-SIDE and matches the name, the label and the class, because a
-// human looking for a waiting point knows it by whichever of those they were told.
-// The cap is a guard, not paging: a picker showing 200 candidates has already
-// failed at helping, and the honest response to "too many" is to say so and let
-// them type more, not to silently truncate.
-//
-// AN EMPTY SCENE IS NOT AN ERROR. A sim backend with no scene sync, or a plant
-// before its first sync, returns an empty list — and the picker falls back to
-// typed entry, which is also the emergency path when the marks are stale.
+// can be told to drive to, slimmed to the four fields a human picks by
+// (/map/points answers the map's question, with every column and the raw
+// properties_json). Search is server-side over the name, the label and the
+// class, whichever a person was told. The cap (200) is a guard, not paging:
+// past it the answer says so (truncated, matched) and the person types more.
+// An empty scene (a sim with no scene sync, a plant before its first) is an
+// empty list, not an error, and the picker falls back to typed entry.
 func (h *Handlers) apiSceneMarks(w http.ResponseWriter, r *http.Request) {
 	points, err := h.engine.NodeService().ListScenePoints()
 	if err != nil {

@@ -71,11 +71,10 @@ func (h *Handlers) apiClearTransitAnomaly(w http.ResponseWriter, r *http.Request
 		h.jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	// RE-ARM THE LOG. The engine keeps the last note it PRINTED per bin so a
-	// sweep repeating one sentence every pass says it once; that map has no way
-	// to know an operator just ended the episode, so without this a bin lost
-	// again in exactly the same way is re-flagged in the database and never
-	// mentioned. Here rather than in the service: RecoverTransitAnomaly holds
+	// Re-arm the log: the engine keeps the last note it PRINTED per bin, so a
+	// sweep repeating one sentence says it once, and nothing else tells it an
+	// operator ended the episode: a bin lost again the same way would be
+	// re-flagged and never mentioned. Here, since RecoverTransitAnomaly holds
 	// no engine.
 	h.engine.Recovery().ForgetStrandedNote(req.BinID)
 	h.jsonSuccess(w)

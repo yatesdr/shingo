@@ -13,7 +13,7 @@ import (
 	"shingocore/domain"
 )
 
-// InventoryInvariant is the Item 13 plant-wide running totals shape.
+// InventoryInvariant is the plant-wide running totals shape.
 // BinSum is signed because the SME lock allows bins to go negative
 // (overpack/underpack); over time the signed sum drifts in either
 // direction as production smooths out, useful as a trend indicator
@@ -28,7 +28,7 @@ type InventoryInvariant struct {
 }
 
 // apiInventoryInvariant returns the plant-wide running totals as JSON.
-// Item 13 invariant probe — dashboards verify the signed sum stays
+// The invariant probe: dashboards verify the signed sum stays
 // approximately stable (overpack/underpack wash out at the aggregate
 // level). The handler returns sums regardless of sign — clients must
 // not assume non-negative bin_sum.
@@ -229,7 +229,7 @@ func (h *Handlers) apiSourceabilityEvents(w http.ResponseWriter, r *http.Request
 }
 
 // apiInventoryAnomalySummary returns the read-only rejected-delta + stale-staged
-// rollup behind count history's alerts banner (P2-C6): reason-split drop
+// rollup behind count history's alerts banner: reason-split drop
 // counters, the count of anomaly-flagged bins whose deltas are being refused, and
 // the count of bins parked staged past their own TTL. Pure observability — no
 // behavior change, safe to poll.

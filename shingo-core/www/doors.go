@@ -1,23 +1,14 @@
 package www
 
-// doors.go — the bodies of the doors an Edge asks, wire-free. Each body takes
-// the asking station and its decoded request and returns an asks.Result in
-// the door's own terms (the status it answers with, the sentence of a
-// refusal, the response body, the rows a refusal carries). The ask
-// (protocol/ask.go) decodes the request type from the ask's body, calls the
-// body, and the ask server sends the Result as the answer. AskDoors is every
-// kind and its body; the composition root registers them
-// (cmd/shingocore/routers.go, buildAskServer). There is no HTTP door: the
-// machine doors that served the same bodies over unauthenticated HTTP are
-// gone.
-//
-// WHY HERE AND NOT IN A PACKAGE OF THEIR OWN: the bodies are the doors' code
-// as it was, over what the doors already reach — the engine's services
-// (ServiceAccess, EngineOrchestration) and Core's own pages' event hub, which
-// a body broadcasts to after a write so a Core screen redraws whoever asked.
-// Both live in www, and www already imports what the bodies need; asks
-// imports only protocol, so www importing asks for its Result makes no cycle.
-// A new package would have to take the hub from www or lose the broadcast.
+// doors.go holds the bodies of the doors an Edge asks, wire-free. Each takes
+// the asking station and its decoded request and returns an asks.Result in the
+// door's own terms (status, refusal sentence, response body, refusal rows). The
+// ask (protocol/ask.go) decodes the request, calls the body, and the ask server
+// sends the Result; AskDoors lists every kind, and the composition root
+// registers them (cmd/shingocore/routers.go, buildAskServer). The bodies live in
+// www because they reach the engine's services and Core's pages' event hub,
+// which a body broadcasts to after a write so a Core screen redraws; asks
+// imports only protocol, so www importing asks makes no cycle.
 
 import (
 	"bytes"
@@ -106,16 +97,15 @@ type AskDoor struct {
 }
 
 // AskDoors is every kind Core answers (protocol.AskKinds, in its order), each
-// over its body. Two kinds replay. The home clear authors orders and refuses a
-// second clear of a live one ("already being cleared", engine/clear_home.go),
-// so a repeat must get its first answer, not that refusal. The part create
-// writes a part: a repeat acted on again would be answered as a repeat by its
-// content (CreateFromFloor), but one that arrives expired would be told that
-// nothing was done, over a part that was made. Every other kind's repeat is
-// harmless (the reads, the reseat's re-announce) or refused by the assertion
-// fields its request carries (bin_id, epoch, expect), or bounded by the windows
-// and what is already coming (the loader retrieve: ReplenishLoader under its
-// loader's lock). Pinned by TestCensus_AskKinds.
+// over its body. Two kinds replay. The home clear refuses a second clear of a
+// live one ("already being cleared", engine/clear_home.go), so a repeat must
+// get its first answer, not that refusal. The part create writes a part: a
+// repeat that arrives expired would be told that nothing was done, over a part
+// that was made. Every other kind's repeat is harmless (the reads, the reseat's
+// re-announce), refused by the assertion fields its request carries (bin_id,
+// epoch, expect), or bounded by the windows and what is already coming (the
+// loader retrieve: ReplenishLoader under its loader's lock).
+// PIN: TestCensus_AskKinds
 func (d *Doors) AskDoors() []AskDoor {
 	return []AskDoor{
 		{protocol.AskBinLoad, d.AskBinLoad, false},

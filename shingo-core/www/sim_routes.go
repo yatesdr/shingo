@@ -164,7 +164,7 @@ func (h *Handlers) apiSimCancelFails(w http.ResponseWriter, r *http.Request) {
 	writeSimJSON(w, map[string]any{"ok": true, "cancel_fails": on})
 }
 
-// apiSimCreateFails turns fleet create refusals on or off (C1's fleet-refusal
+// apiSimCreateFails turns fleet create refusals on or off (the fleet-refusal
 // scenario: a refused create parks the order under fleet_unavailable).
 func (h *Handlers) apiSimCreateFails(w http.ResponseWriter, r *http.Request) {
 	sc, ok := h.simControl(w)

@@ -7,15 +7,11 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// Item 10 audit UI backend. Three read endpoints surface bin_uop_ledger
-// for the per-bin timeline, per-operator activity, and per-station
-// override-pattern views. Frontend (templates/audit.html, pages/audit.js,
-// nav link) is deferred — defining the JSON shape here lets the UI
-// land as a follow-up without touching backend code.
-//
-// All three accept ?limit and ?offset for paging. Limit clamps to
-// [1, 500]; defaults to 100. Offset defaults to 0. Per-handler
-// helpers parse the params so the handler bodies stay short.
+// The audit read endpoints over bin_uop_ledger: one bin's timeline
+// (apiAuditBinTimeline, which the material-flags page links) and the
+// discrepancies (apiAuditDiscrepancies). Both take ?limit and ?offset for
+// paging (parseAuditPaging); the store reads a limit outside 1..500 as 100,
+// and offset defaults to 0.
 
 func (h *Handlers) parseAuditPaging(r *http.Request) (limit, offset int) {
 	if v := r.URL.Query().Get("limit"); v != "" {

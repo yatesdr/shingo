@@ -40,11 +40,10 @@ func (h *Handlers) handlePayloadsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Containment state per payload code — the table's Containment column.
-	// The map's values are POINTERS deliberately: Go template's index on a
-	// missing key returns the element type's zero value, and a zero STRUCT is
-	// truthy — every payload without a row would render the "inactive" branch
-	// with empty fields and a form posting an empty payload_code. A missing
+	// Containment state per payload code, the table's Containment column. The
+	// values are POINTERS: a template's index on a missing key returns the zero
+	// value, and a zero STRUCT is truthy, so every payload without a row would
+	// render the "inactive" branch with an empty payload_code. A missing
 	// pointer is nil, which is what {{with}}'s else branch needs.
 	containment, err := h.engine.PayloadService().ListContainment()
 	if err != nil {

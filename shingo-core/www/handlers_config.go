@@ -102,7 +102,7 @@ func writeConfigJSON(w http.ResponseWriter, status int, v any) {
 }
 
 // configRefusal is a save or test that did not go through: a top-level
-// `error` always (L2, L5), and the field errors when there are any.
+// `error`, and the field errors when there are any.
 func configRefusal(w http.ResponseWriter, status int, msg string, errs fieldErrs) {
 	if errs == nil {
 		errs = fieldErrs{}
@@ -122,21 +122,16 @@ func readConfigBody(r *http.Request, v any) error {
 	return json.Unmarshal(raw, v)
 }
 
-// apiConfigSave is the page's one save door: PUT /api/config with
-// {section: {...}} for the dirty sections only.
-//
-// ONE SAVE PATH. Under h.configMu, held for the whole sequence: copy the live
-// config, apply the posted sections to the copy, validate, (database: ping
-// the draft, C3; it applies after a restart, R27), write the file, swap the copy into the live config field
-// by field, then reconfigure what changed. Any error before the write and
-// nothing is written and the live config is untouched. The copy is taken
-// inside the mutex and only the posted sections are applied to it, so two
-// people saving different sections both land.
-//
-// Answers: 400 {ok:false, error, errors{field: msg}} for a refused save; 500
-// {ok:false, error: "Failed to save: …"} when the file cannot be written; 200
-// {ok:true, applied, restart, failed}, where `failed` names a subsystem that
-// did not take the saved config (the file stays).
+// apiConfigSave is the page's one save door: PUT /api/config with {section:
+// {...}} for the dirty sections. Under h.configMu for the whole sequence it
+// copies the live config, applies the posted sections to the copy, validates
+// (pingConfigDatabase), writes the file, swaps the copy into the live config
+// field by field and reconfigures what changed; an error before the write
+// writes nothing. Only the posted sections are applied, so two people saving
+// different sections both land. Answers: 400 {ok:false, error, errors{field:
+// msg}} refused; 500 {ok:false, error: "Failed to save: …"} unwritten; 200
+// {ok:true, applied, restart, failed}, `failed` naming a subsystem that did not
+// take the saved config (the file stays).
 func (h *Handlers) apiConfigSave(w http.ResponseWriter, r *http.Request) {
 	var body map[string]json.RawMessage
 	if err := readConfigBody(r, &body); err != nil {
@@ -214,10 +209,10 @@ func orderedConfigSections(body map[string]json.RawMessage) (posted []string, un
 
 // pingConfigDatabase: when the posted database section changes the
 // connection, the draft is opened and pinged (bounded, no migrate) before
-// anything is written, and a database that does not answer refuses the save
-// (C3, R2). It is only a check: the new settings apply after a restart (R27),
-// because the lane lock and the ETA cache hold the *sql.DB they were built
-// with, so swapping the pool under a running Core left them on a closed one.
+// anything is written, and a database that does not answer refuses the save.
+// It is only a check: the new settings apply after a restart, because the lane
+// lock and the ETA cache hold the *sql.DB they were built with, and swapping
+// the pool under a running Core would leave them on a closed one.
 func (h *Handlers) pingConfigDatabase(live, draft *config.Config, posted []string) error {
 	for _, name := range posted {
 		if name == "database" && configSectionChanged(live, draft, name) {
@@ -280,7 +275,7 @@ func (h *Handlers) apiConfigTestDatabase(w http.ResponseWriter, r *http.Request)
 }
 
 // notificationsDraft decodes a posted notifications section over the saved
-// one (so a blank password is the saved password) for the test doors (C5).
+// one (so a blank password is the saved password) for the test doors.
 func (h *Handlers) notificationsDraft(r *http.Request) (config.NotificationsConfig, fieldErrs, error) {
 	n := h.engine.AppConfig().Clone().Notifications
 	var wire notificationsWire
@@ -314,8 +309,8 @@ func (h *Handlers) testSendDraft(w http.ResponseWriter, r *http.Request) (config
 	return n, true
 }
 
-// handleConfigTestEmail sends a plain test email with the posted draft (C5:
-// the draft, not the saved config; Enabled is not required).
+// handleConfigTestEmail sends a plain test email with the posted draft (not
+// the saved config; Enabled is not required).
 func (h *Handlers) handleConfigTestEmail(w http.ResponseWriter, r *http.Request) {
 	n, ok := h.testSendDraft(w, r)
 	if !ok {
@@ -349,7 +344,7 @@ func (h *Handlers) handleConfigTestEmail(w http.ResponseWriter, r *http.Request)
 }
 
 // handleConfigTestAlert sends one of the alert emails with the posted draft
-// (C5: the draft; Enabled is no longer required).
+// (Enabled is not required).
 func (h *Handlers) handleConfigTestAlert(w http.ResponseWriter, r *http.Request) {
 	alertType := r.URL.Query().Get("type")
 	if alertType != "fault" && alertType != "fail" && alertType != "cleared" && alertType != "chain" {
@@ -430,17 +425,11 @@ func sendTestChain(w http.ResponseWriter, n config.NotificationsConfig, addr str
 	json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": fmt.Sprintf("Test fault chain sent to %d recipient(s) — check email threading", len(n.Recipients))})
 }
 
-// handleConfigPassword rotates the logged-in admin's password.
-//
-// Core had no password-change path of any kind until this landed: the only
-// rotation available was an UPDATE against admin_users in Postgres by hand.
-// Edge has carried the store/service/handler chain since its setup page was
-// built, and this mirrors it — same old-password check, same hash-then-update
-// order, same JSON shape as the rest of core's /config POSTs.
-//
-// The current password is verified here rather than at the service layer
-// because that is where edge verifies it and where the session lives. The
-// config page's Account section calls it from its Change password modal (C8).
+// handleConfigPassword rotates the logged-in admin's password as Edge's setup
+// page does: the same old-password check, the same hash-then-update order, the
+// same JSON shape as core's other /config POSTs. The current password is
+// verified here, where the session lives, as Edge verifies it. The config
+// page's Account section calls it from its Change password modal.
 func (h *Handlers) handleConfigPassword(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 

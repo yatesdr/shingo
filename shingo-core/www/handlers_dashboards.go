@@ -265,9 +265,6 @@ func (h *Handlers) apiStations(w http.ResponseWriter, r *http.Request) {
 	h.jsonOK(w, out)
 }
 
-// apiDashboardNodeReport returns the live bin state for every node in the
-// loader referenced by a node-report dashboard's config_json. Public: the
-// chromeless kiosk reads it.
 // nodeRow is one loader home position on the node-report kiosk.
 type nodeRow struct {
 	NodeName      string `json:"node_name"`
@@ -408,6 +405,9 @@ func (h *Handlers) transitRows(allBins []*domain.Bin, payloadSet map[string]bool
 	return transit
 }
 
+// apiDashboardNodeReport returns the live bin state for every node in the
+// loader referenced by a node-report dashboard's config_json. Public: the
+// chromeless kiosk reads it.
 func (h *Handlers) apiDashboardNodeReport(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {

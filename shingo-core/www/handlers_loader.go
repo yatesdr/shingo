@@ -447,15 +447,10 @@ func (h *Handlers) apiListLoaders(w http.ResponseWriter, _ *http.Request) {
 	for _, l := range ls {
 		payloads, _ := svc.Payloads(l.ID)
 		homes, _ := svc.Homes(l.ID)
-		// The carrier mix and each window's Allowed Bin Types are configuration like
-		// everything else here, and the screen that edits them reads this list.
-		// They were writable before they were readable: the mix editor asked for
-		// a `quota` field the response had never carried, so a saved mix came
-		// back empty and looked like it had not saved.
-		//
-		// Both encode as null when empty rather than as [] / {}; the caller
-		// treats null and empty the same, and naming the store type here to
-		// build an empty one would import the store into a handler.
+		// The carrier mix (`quota`) and each window's Allowed Bin Types: the
+		// screen that edits them reads this list. Both encode as null when
+		// empty; the caller treats null and empty the same, and building an
+		// empty one would import the store type into a handler.
 		quota, _ := svc.Quotas(l.ID)
 		windowBinTypes, _ := svc.WindowBinTypes(l.ID)
 		out = append(out, map[string]any{
@@ -546,10 +541,10 @@ func (h *Handlers) apiCalculateThreshold(w http.ResponseWriter, r *http.Request)
 }
 
 // thresholdRefusal is the refill threshold's own refusal at both doors that
-// set one (set-payload, set-home): a count, 0 or more (a
-// person can never type a negative). "" when n is 0 or more. Inventory's box
-// refuses a negative before it posts; this is the door's own check, which had
-// none. Pinned by TestThresholdRefusal.
+// set one (set-payload, set-home): a count, 0 or more. "" when n is 0 or more.
+// Inventory's box refuses a negative before it posts; this is the door's own
+// check.
+// PIN: TestThresholdRefusal
 func thresholdRefusal(n int) string {
 	if n >= 0 {
 		return ""

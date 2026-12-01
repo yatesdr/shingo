@@ -147,7 +147,7 @@ func (h *Handlers) apiRobotCleaningSetup(w http.ResponseWriter, r *http.Request)
 }
 
 // apiRobotCleanNow sends one robot through the knife now. No confirmation on
-// the page (§11: nothing is deleted or lost); the refusal is CleanNowRefusal's.
+// the page (nothing is deleted or lost); the refusal is CleanNowRefusal's.
 // POST /api/robots/cleaning/clean-now {vehicle_id}
 func (h *Handlers) apiRobotCleanNow(w http.ResponseWriter, r *http.Request) {
 	var req struct {

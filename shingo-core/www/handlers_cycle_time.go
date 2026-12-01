@@ -9,18 +9,12 @@ import (
 
 // handlers_cycle_time.go — cycle time from the BinUOPDelta truth path.
 
-// cycleWindow is how far back the distributions are computed over.
-//
-// NOT A DISPLAY CONSTANT in the provenance sense — it is a query scope, stated
-// on the page in words, and no reader can mistake "the last 24 hours" for a
-// claim that 24 hours is a healthy anything. The constants the binding rule
-// covers are the ones that LOOK like knowledge.
-//
-// Twenty-four hours is chosen so a key on a 25 s takt accumulates thousands of
-// gaps while a slow key on 75 s still clears the sample floor by an order of
-// magnitude. A shorter window would put the small-n path on the majority of
-// rows; a longer one would average over shift changes and weekend stops, which
-// is the mean-of-a-heavy-tail mistake in a different costume.
+// cycleWindow is how far back the distributions are computed over: a query
+// scope, stated on the page in words, not a display constant. Twenty-four hours
+// lets a key on a 25 s takt accumulate thousands of gaps while a slow key on
+// 75 s still clears the sample floor by an order of magnitude. A shorter window
+// would put the small-n path on most rows; a longer one would average over
+// shift changes and weekend stops, the mean-of-a-heavy-tail mistake.
 const cycleWindow = 24 * time.Hour
 
 // cycleRowLimit caps how many audit rows one page load reads.

@@ -32,19 +32,15 @@ func (h *Handlers) apiFootprint(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(fp)
 }
 
-// apiRobotsFleet powers the Robot Fleet section: per-robot
-// utilization rows and the Fleet Load chart's concurrency curve, plus headline
-// fleet KPIs. The typical-day overlay is deferred (returns an empty
-// typical_series), not drawn yet.
-//
-// ONE DEFINITION OF "USED". Busy time is a robot's time on an order —
-// finished missions and open orders alike, so a robot held on an order is busy
-// for every minute of the hold. Fleet utilization is the robots' busy time over
-// robots × the elapsed window, which is the per-robot bars averaged: the card
-// and the bars under it can no longer disagree. avg_load is the same quantity
-// in robots (util × size). Peak concurrency is the most robots on an order at
-// one instant; a robot that touched an hour for 75 seconds is not "used" for
-// that hour.
+// apiRobotsFleet powers the Robot Fleet section: per-robot utilization rows,
+// the Fleet Load chart's concurrency curve and headline fleet KPIs; the
+// typical-day overlay is not drawn (typical_series is empty). Busy time is a
+// robot's time on an order, finished missions and open orders alike, so a robot
+// held on an order is busy for every minute of the hold. Fleet utilization is
+// the robots' busy time over robots × the elapsed window, the per-robot bars
+// averaged, so the card and the bars agree; avg_load is the same in robots
+// (util × size). Peak concurrency is the most robots on an order at one
+// instant.
 func (h *Handlers) apiRobotsFleet(w http.ResponseWriter, r *http.Request) {
 	f := parseMissionFilter(r)
 	now := clock.Now()
@@ -56,12 +52,10 @@ func (h *Handlers) apiRobotsFleet(w http.ResponseWriter, r *http.Request) {
 		byID[a.RobotID] = agg{a.Missions, a.BusyMS}
 	}
 
-	// Utilization window length = elapsed time, not the nominal range. The
-	// filter's Until is end-of-day, so a mid-shift "today" view would otherwise
-	// divide busy time by a full 24h at 9am and read absurdly low. Clamp the
-	// window end to min(now, until) so the denominator is the time that has
-	// actually elapsed (not shift-aware). Falls back to
-	// 24h when the filter has no explicit range.
+	// The utilization window is the elapsed time, not the nominal range: the
+	// filter's Until is end-of-day, so the end clamps to min(now, until), else
+	// a mid-shift "today" would divide busy time by a full 24h (not
+	// shift-aware). No explicit range is 24h.
 	windowMS := int64(24 * 60 * 60 * 1000)
 	if f.Since != nil && f.Until != nil {
 		end := *f.Until
@@ -111,12 +105,11 @@ func (h *Handlers) apiRobotsFleet(w http.ResponseWriter, r *http.Request) {
 		return rows[i]["util_pct"].(float64) > rows[j]["util_pct"].(float64)
 	})
 
-	// Fleet Load: on a Today-width window keep the hourly intraday concurrency
-	// curve; on a multi-day range (7d/30d) switch to a per-day peak/avg rollup
-	// so the chart honors the range selector — the curve used to always show a
-	// single day regardless of range. load_granularity tells the frontend which
-	// shape load_series carries. Only the peak is read from the series; the
-	// averages come from busy time above.
+	// Fleet Load: on a Today-width window, the hourly intraday concurrency
+	// curve; on a multi-day range (7d/30d), a per-day peak/avg rollup, so the
+	// chart honours the range selector. load_granularity tells the frontend
+	// which shape load_series carries. Only the peak is read from the series;
+	// the averages come from busy time above.
 	var (
 		loadSeries      any
 		loadGranularity string

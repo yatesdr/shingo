@@ -1,15 +1,11 @@
-// handlers_test_orders_kafka.go — synthetic order endpoints that
-// exercise the system via the real Kafka topic (envelope encode +
-// MsgClient publish). Used by the operator-facing /test-orders page
-// to drive simple orders, cancels, receipts, and complex orders
-// through the same wire path real Edge traffic uses.
-//
-// THESE DELIBERATELY CARRY NO ORIGIN and therefore land `orphan`, unlike the
-// /orders spot page (handlers_orders.go) whose six create sites all stamp
-// `no_demand`. The difference is what each page IS: a spot order is an operator
-// doing something, while these publish from station "core-test" as an EDGE, and
-// an Edge order with no origin is precisely what orphan means. Stamping them
-// no_demand would leave nothing able to reproduce the skew case on a dev box.
+// handlers_test_orders_kafka.go holds synthetic order endpoints that exercise
+// the system through the real Kafka topic (envelope encode, MsgClient
+// publish), so the /test-orders page drives simple orders, cancels, receipts
+// and complex orders through the wire path real Edge traffic uses. They carry
+// no origin and land `orphan`, unlike the /orders spot page
+// (handlers_orders.go), which stamps `no_demand`: these publish from station
+// "core-test" as an EDGE, and an Edge order with no origin is what orphan
+// means, so a dev box can reproduce the case.
 
 package www
 
@@ -194,10 +190,8 @@ func (h *Handlers) apiTestOrderReceipt(w http.ResponseWriter, r *http.Request) {
 // apiTestOrderRelease publishes a release for a Kafka test order's station
 // wait, from core-test, as an Edge releases its own: Core owns an order by its
 // sender (Dispatcher.checkOwnership), so only core-test may release
-// core-test's. Until 2026-11-28 the Kafka table's Release posted to the direct
-// route, which releases as core-direct, so Core refused every Kafka order's
-// release ("order not found or access denied") and a Kafka swap stood at its
-// first wait for good.
+// core-test's: a release from core-direct is refused ("order not found or
+// access denied") and the swap stands at its first wait.
 func (h *Handlers) apiTestOrderRelease(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		OrderUUID string `json:"order_uuid"`

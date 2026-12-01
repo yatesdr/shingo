@@ -340,7 +340,7 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 			r.Get("/inventory/invariant", h.apiInventoryInvariant)
 			r.Get("/buckets", h.apiBuckets)
 
-			// Audit (Item 10) — bin_uop_ledger read endpoints
+			// Audit: bin_uop_ledger read endpoints
 			r.Get("/audit/bin/{id}", h.apiAuditBinTimeline)
 			r.Get("/audit/discrepancies", h.apiAuditDiscrepancies)
 			r.Get("/cms-transactions", h.apiListCMSTransactions)

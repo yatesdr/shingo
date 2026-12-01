@@ -395,7 +395,7 @@ func (h *Handlers) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	// fail-the-orders cascade is not mirrored: that is its explicit choice.
 	isGroup := node.NodeTypeCode == protocol.NodeClassNGRP
 	// A group a station's claim or a live loader names is kept, as at the group
-	// door (NodeService.RefuseNamedGroup, census F-24).
+	// door (NodeService.RefuseNamedGroup).
 	if err := h.engine.NodeService().RefuseNamedGroup(node); err != nil {
 		http.Error(w, err.Error(), groupDeleteRefusalStatus(err))
 		return
@@ -415,7 +415,7 @@ func (h *Handlers) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 
 	// A group goes through the group door's delete, which gives its slots back
 	// to the grid and drops its lanes; a bare row delete of a group with
-	// children hit the parent key and answered a raw 500 (census F-80). A row
+	// children hits the parent key and answers a raw 500. A row
 	// Core keeps that names the node (its bin ledger) answers 409, saying why.
 	del := h.engine.NodeService().DeleteNode
 	if isGroup {
