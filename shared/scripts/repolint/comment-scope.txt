@@ -89,3 +89,4 @@ shared/scripts/internal/...
 shared/scripts/deadident
 shared/scripts/testcite
 shared/scripts/testcost
+shared/scripts/release
