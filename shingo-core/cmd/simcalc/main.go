@@ -1,42 +1,21 @@
-// Command simcalc is the fill/starve helper for sim plant building.
+// Command simcalc is the fill/starve helper for sim plant building, dev tooling
+// that production does not compile. Its modes:
 //
-// Two modes:
+//   - check (default): from a plant spec (plants/master.yaml) and the Edge sim
+//     tick rates (shingo-edge/shingoedge.dev.yaml), each payload's produce and
+//     consume rates: consumed faster than made STARVES, made faster than
+//     drained OVERFILLS. It exits non-zero on any imbalance (it gates a seed).
+//   - solve (-solve): anchors the lines at a reference rate and derives the
+//     tick each pure producer needs, printing a sim.processes block; -transit
+//     also sizes reorder points and bins for the floor crossing.
+//   - fleet (-fleet): the robot estimator over the same rate model (runFleet).
 //
-//   - CHECK (default): given a plant spec (plants/master.yaml) and the edge sim tick
-//     rates (shingo-edge/shingoedge.dev.yaml), compute the produce vs consume rate
-//     of every payload and flag imbalances — a payload consumed faster than it's
-//     made STARVES; one made faster than it's drained OVERFILLS. The cheap check
-//     you run after editing a plant instead of bringing the stack up for an hour
-//     and watching it jam. Exits non-zero if anything is unbalanced (gates a seed).
-//
-//   - SOLVE (-solve): don't read the tick rates — DERIVE them. Anchor the lines
-//     (cells that consume) at a reference rate and compute the tick each pure
-//     producer (press) needs so every payload balances, then print a paste-ready
-//     sim.processes block. With -transit, also sizes reorder points + bins so a
-//     cell doesn't starve waiting for a bin to cross the floor (round-2 §2.3).
-//
-//   - FLEET (-fleet): the robot estimator (round-2 §3.1 / G16). Same rate model,
-//     pointed at the AMR fleet: each cell/press swaps a bin every capacity/rate
-//     minutes, each swap occupies robots for its choreography's floor crossings ×
-//     transit, and the summed offered load (erlangs) ÷ target utilization is the
-//     recommended fleet. The dual of the fill/starve check — that sizes inventory,
-//     this sizes the fleet that moves it. Tune with -transit and -util.
-//
-// Run:  make dev-rates            (check)
-//
-//	    make dev-rates-solve      (solve)
-//	    make dev-fleet            (fleet)
-//	or: (cd shingo-core && go run ./cmd/simcalc [-solve] -plant ../plants/master.yaml \
-//	                                            -edge ../shingo-edge/shingoedge.dev.yaml)
-//
-// The rate model mirrors the engine: a PLC counter tick is applied to every node
-// of the active (process, style) EXCEPT parked A/B sides (active_pull=false are
-// skipped — see wiring_counter_delta.go). Honoring plantspec's IsActivePull()
-// gives exact per-payload rates with no special A/B math. manual_swap loaders /
-// unloaders carry no counter; they're modeled as C-push supply / end-gate drain
-// whose capacity is set by the operator cadence in the edge config.
-//
-// SIMULATION / DEV TOOLING ONLY — not compiled into or used by production.
+// Run with make dev-rates, dev-rates-solve or dev-fleet. The rate model mirrors
+// the Edge: a counter tick reaches every node of the active (process, style)
+// but a parked A/B side (shingo-edge/engine/wiring_counter_delta.go), so
+// plantspec's IsActivePull gives exact rates; manual_swap loaders and
+// unloaders carry no counter and are C-push supply and end-gate drain at the
+// operator cadence in the Edge config.
 package main
 
 import (
@@ -458,10 +437,10 @@ func runSolve(plant *plantspec.Plant, lineRate float64, transit, plantPath strin
 	}
 }
 
-// sizeFromTransit prints reorder-point + bin-size suggestions so a consume node
-// doesn't starve while a replenishment bin crosses the floor (round-2 §2.3: a bin
-// must hold more than peak_transit × pull_rate; reorder early enough to launch the
-// move before the bin empties).
+// sizeFromTransit prints reorder-point and bin-size suggestions so a consume
+// node does not starve while a replenishment bin crosses the floor: a bin holds
+// more than peak transit × pull rate, and the reorder launches the move before
+// the bin empties.
 func sizeFromTransit(plant *plantspec.Plant, rate map[string]float64, transit string) {
 	d, err := time.ParseDuration(transit)
 	if err != nil || d <= 0 {
@@ -487,29 +466,25 @@ func sizeFromTransit(plant *plantspec.Plant, rate map[string]float64, transit st
 
 // ───────────────────────────────── FLEET ─────────────────────────────────────
 //
-// The robot estimator (round-2 §3.1 / G16). Every cell and press swaps a bin on a
-// cadence set by its rate and bin capacity: a node making/consuming R parts/min
-// with a C-uop bin swaps R/C times a minute. Each swap occupies robots for the
-// loaded legs of its choreography (material_orders.go) × the per-move transit.
-// Summing swaps/min × loaded-moves × transit across every swap point gives the
-// OFFERED robot-load in erlangs (the average number of robots busy); the fleet is
-// that load divided by a target utilization so the queue doesn't blow up. This is
-// the dual of the fill/starve check: that one sizes inventory, this one sizes the
-// fleet that moves it — both fall straight out of the same rate model.
+// The robot estimator. A node making or consuming R parts/min with a C-uop bin
+// swaps R/C times a minute, and each swap occupies robots for its loaded legs
+// × the per-move transit. Summed over every swap point that is the offered
+// load in erlangs (robots busy on average); the fleet is that load over a
+// target utilization. The fill/starve check sizes inventory; this sizes the
+// fleet that moves it, from the same rate model.
 
 // fleetMovesPerSwap returns the floor-spanning loaded crossings in one swap cycle
 // and the peak concurrent robots the cycle needs, for a claim: its swap mode and,
 // on an index press, who brings the back its next carrier. A "crossing" is a
 // material-carrying leg that traverses the floor (≈ one transit); short staging
-// hops, the back↔front index hop, and empty repositioning are NOT counted — they're
-// small and fall into the util headroom. Crossing counts track the long legs of the
-// step builders in engine/material_orders.go.
+// hops, the back↔front index hop and empty repositioning are not counted, being
+// small and inside the util headroom. The counts track the long legs of the
+// Edge's step builders (shingo-edge/engine/material_orders.go).
 func fleetMovesPerSwap(c plantspec.Claim) (crossings float64, robots int) {
 	switch protocol.SwapMode(c.SwapMode) {
-	// SwapModeSimple is a legacy row's retired mode, not an operator-configurable
-	// one. The Edge refuses its REQUEST by name (no swap of its own, brief M
-	// answer 3); a spec carrying it is refused by Validate first, so this cost
-	// is never asked for a plan the Edge would run. Costed as one crossing.
+	// SwapModeSimple is a legacy row's retired mode: the Edge refuses its
+	// request by name, and plantspec.Validate refuses a spec carrying it, so
+	// no plan the Edge would run asks this cost. Costed as one crossing.
 	case protocol.SwapModeSimple:
 		return 1, 1 // one floor crossing (old out / new in folded)
 	case protocol.SwapModeSequential:
@@ -644,34 +619,11 @@ func (f *flow) verdict(loaderClearsPerMin, unloaderClearsPerMin float64) (string
 		}
 		return "DRAIN-BOUND", false, fmt.Sprintf("unloader only %.0f/min < %.0f/min made", drain, f.produce)
 	}
-	// A TICK CONSUMER AND AN UNLOADER ON THE SAME PAYLOAD. This case used to fall
-	// through to the parity arithmetic below, which subtracts only the tick
-	// consumer — so the unloader vanished from the sum and the payload was
-	// reported on the press-versus-weld balance alone.
-	//
-	// THIS IS A RECORD OF A TOOL DEFECT, NOT OF A LIVE CONFIGURATION. Run of
-	// 2026-08-31 (WALL), 81.2 sim-minutes of SIM-CLOCK, on a demo.yaml that
-	// carried two unloaders this plant no longer has:
-	//
-	//	PANEL-A  press made 13 carriers | WELD-1 took  4 | UNLOADER-B took 16
-	//	PANEL-B  press made 11 carriers | WELD-2 took  0 | UNLOADER-C took 15
-	//
-	// Both unloaders out-consumed their press, and this function reported PANEL-A
-	// "OVERFILL +3.0/min" and PANEL-B "BALANCED, buffer covers 19m" — which is
-	// the blindness being fixed. UNLOADER-B and UNLOADER-C have both since been
-	// deleted for moving material they had no business moving, so the shape is
-	// unreachable on the shipped fixture and this arm is a LINT: the demo loop now
-	// declares a tick consumer plus an unloader on one payload to be invalid as
-	// policy, and the mistake was made twice in three days. An instrument that
-	// detects a configuration the plant forbids is worth keeping.
-	//
-	// No number is quoted for the drain because there isn't an honest one: an
-	// auto-push unloader pulls whatever exists, so its capacity (uopCap ×
-	// clears/min) is an upper bound it never sustains, and subtracting it would
-	// report catastrophic starvation on every payload that has one. The
-	// STRUCTURAL statement is the true one — the press's surplus over the weld is
-	// not headroom, because the unloader takes it, and any dip below the weld's
-	// draw puts the two in direct competition for the same carriers.
+	// A tick consumer and an unloader on one payload: the press's surplus over
+	// the weld is not headroom, as the unloader takes it. No drain number is
+	// quoted: an auto-push unloader's capacity is a bound it never sustains.
+	// The demo plant forbids the shape, so this arm is a lint.
+	// PIN: TestVerdict_ATickConsumerAndAnUnloaderAreContested
 	if hasProd && hasCons && hasUnloader {
 		net := f.produce - f.consume
 		return "CONTESTED", false, fmt.Sprintf(
@@ -751,19 +703,10 @@ func sortedKeys(m map[string]*flow) []string {
 	return keys
 }
 
-// sideStr renders a produce/consume side: tick rate + the processes driving it,
-// AND the manual_swap label (C-push / drain) when both are present.
-//
-// It used to return on the tick rate alone, so a payload with both a tick
-// consumer and an unloader printed only the tick side — PANEL-A read
-// "3 (WELD-1)" while UNLOADER-B, which took four times as many carriers as
-// WELD-1 over the same window, was not on the line at all. A reader cannot
-// weigh a drain the table does not mention.
-//
-// UNLOADER-B WAS DELETED AFTER THAT MEASUREMENT (it drained PANEL-A, which
-// WELD-1 consumes), so this cites a run of 2026-08-31 (WALL) against a fixture
-// the repo no longer ships. The rendering rule stands on its own: any plant
-// that ever pairs a tick consumer with a drain needs both on the line.
+// sideStr renders a produce/consume side: tick rate and the processes driving
+// it, and the manual_swap label (C-push / drain) too when both are present: a
+// reader cannot weigh a drain the table does not mention.
+// PIN: TestVerdict_ATickConsumerAndAnUnloaderAreContested
 func sideStr(rate float64, tickProcs, manualProcs []string, manualLabel string) string {
 	if rate > 0.01 {
 		s := fmt.Sprintf("%.0f (%s)", rate, strings.Join(tickProcs, ","))
