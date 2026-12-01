@@ -1,12 +1,11 @@
 // Command discardcount counts the silent error discards in test files that
 // scripts/check-test-error-discard-ratchet.sh ratchets, and prints the count.
-//
 // Its input is that script's golangci-lint errcheck (check-blank) findings,
 // one per line as `<module>/<module-relative path>:<line>:<col>: <message>`.
 // A finding counts when its file is a *_test.go file and its source line
-// assigns to `_` in a multi-value assignment — `v, _ :=`, `v, _ =`,
-// `a, _, _ =` — the shape that reads the value afterwards. A file is linted
-// once per package it belongs to, so sites are deduplicated by (file, line).
+// assigns to `_` in a multi-value assignment (`v, _ :=`, `a, _, _ =`), the
+// shape that reads the value afterwards. Sites are deduplicated by (file,
+// line), since a file is linted once per package it belongs to.
 //
 // Usage: go run ./scripts/discardcount -root REPO FINDINGS
 package main
