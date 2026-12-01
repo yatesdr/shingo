@@ -98,3 +98,4 @@ shingo-edge/internal/lockorder
 shingo-edge/internal/testdb
 shingo-edge/testharness
 shingo-edge/engine/changeover
+shingo-edge/cmd/schemabaseline
