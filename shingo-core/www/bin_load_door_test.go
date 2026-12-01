@@ -24,15 +24,12 @@ import (
 	"shingocore/store/payloads"
 )
 
-// bin_load_door_test.go — the bin-load telemetry door answers like its
-// bin-count and bin-clear siblings (I2).
-//
-// It took binList[0] on a node holding several carriers, loaded an unknown
-// payload at uop 0 (a write that looks like a measurement of an empty bin),
-// and ran the manifest write and the confirm as two transactions with the
-// confirm's failure logged and swallowed — a set-but-unconfirmed bin reported
-// "ok". The confirm is the gate that makes a full bin a drain source, so that
-// was a bin the Edge thought it had loaded and threshold replenishment could never see.
+// bin_load_door_test.go pins that the bin-load telemetry door answers like its
+// bin-count and bin-clear siblings: it loads the bin it names, refuses a node
+// holding several carriers and an unknown payload, and writes the manifest and
+// the confirm in one transaction. The confirm is the gate that makes a full bin
+// a drain source, so a set-but-unconfirmed bin answered "ok" is one the Edge
+// thinks it loaded and threshold replenishment cannot see.
 
 func TestApiBinLoad_AmbiguousMultipleBins_Returns409(t *testing.T) {
 	t.Parallel()
@@ -138,12 +135,14 @@ func TestApiBinLoad_WritesBothLedgerRowsOnce(t *testing.T) {
 	}
 }
 
-// TestApiBinLoad_ACarrierThePartMayNotRideIsRefused — the loader window's LOAD
-// is a person's declaration (D1 item 8): on a carrier the part may not ride it
-// is refused, 409, with the carrier, the allowed types and what to do with the
-// carrier in the sentence the Edge shows. The bin is left as it was: no payload,
-// no finding. It used to land and flag, and the flagged carrier was then
-// unsourceable for good while its parts held the loader's reorder level (D33).
+// TestApiBinLoad_ACarrierThePartMayNotRideIsRefused: the loader window's LOAD
+// is a person's declaration: on a carrier the part may not ride it is refused,
+// 409, with the carrier, the allowed types and what to do with the carrier in
+// the sentence the Edge shows. The bin is left as it was: no payload, no
+// finding.
+//
+// Scar: the load landed and flagged, and the flagged carrier was then
+// unsourceable for good while its parts held the loader's reorder level.
 func TestApiBinLoad_ACarrierThePartMayNotRideIsRefused(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
@@ -210,8 +209,8 @@ var heldCases = []heldCase{
 	}, true},
 	// The rest of the order's life before delivery holds the carrier the same
 	// way: in transit, held at a wait (staged), acknowledged by the fleet, and
-	// faulted short of its drop. Delivery gives the hold up (ApplyArrival);
-	// TestLoad_ADeliveredPullsCarrierLoadsAsARestingOneDoes pins that side.
+	// faulted short of its drop. Delivery gives the hold up (ApplyArrival).
+	// PIN: TestLoad_ADeliveredPullsCarrierLoadsAsARestingOneDoes
 	claimedAt(protocol.StatusInTransit),
 	claimedAt(protocol.StatusStaged),
 	claimedAt(protocol.StatusAcknowledged),
@@ -280,12 +279,9 @@ func assertHeldAnswer(t *testing.T, db *store.DB, tc heldCase, rec *httptest.Res
 	}
 }
 
-// TestApiBinLoad_AHeldCarrierIsRefused — the loader's LOAD refuses a carrier a
-// live order holds, by hard claim or by soft hold, 409 with the owner's sentence
-// naming the order (2026-10-18: "Refuse a held bin"). The held-step clear's sim
-// found it: Core's clear zeroed a home's carrier, a queued empty pull claimed it,
-// and a LOAD half a second later set it back to 30 parts, so the pull carried a
-// full away.
+// TestApiBinLoad_AHeldCarrierIsRefused pins that the loader's LOAD refuses a
+// carrier a live order holds, by hard claim or by soft hold: 409 with the
+// sentence naming the order.
 //
 // Scar: a simulation of the held-step clear zeroed a home's carrier, a queued
 // empty pull claimed it, and a LOAD half a second later set it back to 30

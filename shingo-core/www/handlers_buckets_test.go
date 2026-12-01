@@ -13,11 +13,9 @@ import (
 	"shingocore/store"
 )
 
-// Issue 2 (lineside-buckets-investigation-2026-05-18.md): Core's
-// lineside_buckets table is populated end-to-end by the existing
-// Edge's pile levels, but no operator-facing UI surfaced it.
-// These tests pin the read-only listing endpoint that the Bins page's
-// lineside section (bins-lineside.js) consumes.
+// These tests pin the read-only listing endpoint the Bins page's lineside
+// section (bins-lineside.js) reads: Core's lineside_buckets, populated from the
+// Edges' pile levels.
 
 // TestApiBuckets_EmptyDB pins the empty-DB response: 200 + a JSON
 // array decode (possibly empty).

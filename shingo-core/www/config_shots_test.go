@@ -28,8 +28,8 @@ import (
 )
 
 // config_shots_test.go — the Core Configuration page, both themes, at
-// 1360x900 and 800 wide, plus the computed styles of its controls, for U2's
-// evidence. The page is the real template, the real static files and the real
+// 1360x900 and 800 wide, plus the computed styles of its controls, for review.
+// The page is the real template, the real static files and the real
 // handlers, on a stub engine (configPinEngine) with a synthetic config, so it
 // needs no database. Run:
 //

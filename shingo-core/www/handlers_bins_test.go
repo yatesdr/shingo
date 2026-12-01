@@ -386,9 +386,8 @@ func TestExecuteBinAction_LoadPayload_AnnouncesOnceAsAPerson(t *testing.T) {
 
 	btRaw, err := db.GetBinTypeByCode("DEFAULT")
 	bt := testutil.Must(t, btRaw, err, `db.GetBinTypeByCode("DEFAULT")`)
-	// CONVERTED (Lane 0 item 5): the bin stood at STORAGE-A1, where the load was
-	// broadcast. It is now addressed like the landing (not sent at storage), so
-	// the bin stands at the line seat a station claims.
+	// A load is addressed like the landing (not sent at storage), so the bin
+	// stands at the line seat a station claims.
 	nodeID := sd.LineNode.ID
 	claimSeatFor(t, db, "stn-www", sd.LineNode.Name)
 	cleanBin := &bins.Bin{BinTypeID: bt.ID, Label: "BIN-LOAD-BIND-1", NodeID: &nodeID, Status: "available"}
@@ -451,8 +450,8 @@ func TestExecuteBinAction_Clear_AnnouncesOnceAsAPerson(t *testing.T) {
 
 	btRaw, err := db.GetBinTypeByCode("DEFAULT")
 	bt := testutil.Must(t, btRaw, err, `db.GetBinTypeByCode("DEFAULT")`)
-	// CONVERTED (Lane 0 item 5): as the load test above, the bin stands at a
-	// seat a station claims, where the clear is still announced.
+	// As the load test above, the bin stands at a seat a station claims, where
+	// the clear is announced.
 	nodeID := sd.LineNode.ID
 	claimSeatFor(t, db, "stn-www", sd.LineNode.Name)
 	loadedBin := &bins.Bin{BinTypeID: bt.ID, Label: "BIN-CLEAR-ONCE-1", NodeID: &nodeID, Status: "available"}
@@ -754,7 +753,7 @@ func TestBinAction_Move_AForeignCarrierTypeWarnsAndMoves(t *testing.T) {
 	// twoStyles mirrors the line under two styles: activePart under the
 	// running one and idlePart under the other, or neither running when
 	// noneActive. PART-A takes only C3-NARROW (narrow); PART-ANY has no
-	// carrier rows, so it takes any type (U3: only the running part counts).
+	// carrier rows, so it takes any type (only the running part counts).
 	twoStyles := func(activePart, idlePart string, noneActive bool) func(sd *testdb.StandardData) ([]plantclaims.StyleRow, []plantclaims.ClaimRow) {
 		return func(sd *testdb.StandardData) ([]plantclaims.StyleRow, []plantclaims.ClaimRow) {
 			claim := func(style, part string) plantclaims.ClaimRow {

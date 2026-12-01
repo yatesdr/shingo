@@ -19,15 +19,14 @@ import (
 	"shingocore/store/nodes"
 )
 
-// half_loader_pins_docker_test.go — the Core doors the half loader reuses,
-// pinned before the bare bin type existed and kept with the stage-1 type
-// flagged bare: the doors do not read the flag.
+// half_loader_pins_docker_test.go pins the Core doors the half loader reuses,
+// with the stage-1 type flagged bare: the doors do not read the flag.
 //
 // Stage 1 is an unloader window: CLEAR at a full carrier sends the loader's
-// configured carrier type through apiBinClear's existing bin_type_code. Stage 2
-// is another unloader window: PUSH AS <type> is the same CLEAR on a carrier that
-// is already empty (714041ce). Both rest on apiBinClear stamping whatever
-// existing type it is told, at a loader window, with no fence in the way.
+// configured carrier type through apiBinClear's bin_type_code. Stage 2 is
+// another unloader window: PUSH AS <type> is the same CLEAR on a carrier that
+// is already empty. Both rest on apiBinClear stamping whatever existing type it
+// is told, at a loader window, with no fence in the way.
 
 // halfLoaderWindow builds a consume shared-window loader with one window and
 // returns the window. The window's carrier list, its node's Allowed Bin Types

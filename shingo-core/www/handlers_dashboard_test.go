@@ -123,9 +123,9 @@ func truncate(s string, n int) string {
 }
 
 // TestHandleDashboard_ActiveOrderRow pins what one row of the Active Orders
-// table says. U4: it names the route (From → Line → To), prints the payload
-// once and stamps Created to the second, as the orders board does — one
-// partial for both.
+// table says: it names the route (From → Line → To), prints the payload once
+// and stamps Created to the second, as the orders board does: one partial for
+// both.
 func TestHandleDashboard_ActiveOrderRow(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlersForPages(t)

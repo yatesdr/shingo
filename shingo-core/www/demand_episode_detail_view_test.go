@@ -53,18 +53,13 @@ func childOrder(id int64, status protocol.Status) *domain.Order {
 
 // ── THE RULE THIS PAGE EXISTS FOR ────────────────────────────────────────────
 
-// TestChildReadFailureIsNotZeroOrders is the detail page's guard, and it is the reason
-// the builder takes the read error as a parameter.
-//
-// An episode with zero orders against a real demand is the worst thing the
-// demand grain can show: a place asked for material and nothing was ever
-// created. An episode whose child query FAILED renders identically the moment
-// the error is dropped — an empty table under a real demand. One sends someone
-// to the floor; the other sends them to the wrong floor, and leaves the broken
-// read undiscovered because the page looks like it worked.
-//
-// The assertion is not "the error is stored somewhere". It is that the COUNT
-// itself refuses to be a number, because the count is what a reader looks at.
+// TestChildReadFailureIsNotZeroOrders pins that an episode whose child query
+// failed does not render as one with zero orders: the count itself refuses to
+// be a number, since the count is what a reader looks at. Zero orders against a
+// real demand sends someone to the floor (a place asked and nothing was
+// created); a failed read rendered as zero sends them to the wrong floor and
+// hides the broken read. The builder takes the read error as a parameter for
+// this.
 func TestChildReadFailureIsNotZeroOrders(t *testing.T) {
 	o := originFor()
 	now := openedAt().Add(10 * time.Minute)
@@ -130,11 +125,9 @@ func TestExpectedSurvivesAFailedChildRead(t *testing.T) {
 
 // ── The three absence states, on a child row ─────────────────────────────────
 
-// TestThreeAbsenceStatesOnAChildRowStayApart is the number doctrine applied one
-// level down.
-//
-// Both cells here have all three states reachable and the discriminators are
-// FACTS on the row, not guesses from the status vocabulary:
+// TestThreeAbsenceStatesOnAChildRowStayApart pins the three absence states of
+// a child row's two cells, each told apart by a fact on the row, not a guess
+// from the status vocabulary:
 //
 //	Robot  value   — a robot is recorded
 //	       n/a     — the order never reached the fleet (no vendor order id), so
@@ -145,9 +138,9 @@ func TestExpectedSurvivesAFailedChildRead(t *testing.T) {
 //	       n/a     — it is still running: a question not yet asked
 //	       no data — it is terminal with no completion time: a missing answer
 //
-// The test asserts the three are pairwise different in BOTH kind and rendered
-// text, because a distinction that survives only in a struct field the template
-// does not read is not a distinction a reader gets.
+// The three are pairwise different in both kind and rendered text: a
+// distinction only a struct field the template does not read carries is not
+// one a reader gets.
 func TestThreeAbsenceStatesOnAChildRowStayApart(t *testing.T) {
 	completed := openedAt().Add(9 * time.Minute)
 
@@ -526,14 +519,11 @@ func TestSharedCellPartialKeepsTheThreeStatesApartInMarkup(t *testing.T) {
 			t.Errorf("%s: two of the three absence states render identically\n"+
 				"  value : %s\n  nodata: %s\n  na    : %s", name, value, nodata, na)
 		}
-		// AND EACH KEEPS ITS OWN CLASS. Found by verify-red: deleting the nodata
-		// arm so it fell through to the na arm left the comparison above GREEN,
-		// because the two still differed by GLYPH ("—" versus "n/a"). They would
-		// have been styled identically — .de-nodata is --text-muted, .de-na is
-		// --sub-3 at a smaller size — so the weight distinction the style guide
-		// asks for was gone while the test said it was fine. A distinction
-		// carried only by the character is one stylesheet edit from being
-		// carried by nothing.
+		// Each keeps its own class: the two absences differ by glyph ("—" and
+		// "n/a") and by weight (.de-nodata is --text-muted, .de-na --sub-3 at a
+		// smaller size), and the comparison above sees only the glyph. A
+		// distinction carried only by the character is one stylesheet edit from
+		// being carried by nothing.
 		if !strings.Contains(nodata, "de-nodata") {
 			t.Errorf("%s: the no-data state lost its own class: %s", name, nodata)
 		}

@@ -243,7 +243,7 @@ func TestApiRequestBinTransport_ClaimedBinReturns409(t *testing.T) {
 	sd := testdb.SetupStandardData(t, db)
 	bin := testdb.CreateBinAtNode(t, db, sd.Payload.Code, sd.StorageNode.ID, "BIN-TRANSPORT-CLAIMED")
 
-	// Seed a claim via an existing order (C1.5: dispatched, since a hard claim
+	// Seed a claim via an existing order (dispatched, since a hard claim
 	// is a committed robot's; the row names the fleet's job).
 	priorOrder := testdb.CreateOrder(t, db, testdb.FleetHas("sg-xport-prior-1"), func(o *orders.Order) {
 		o.EdgeUUID, o.StationUID, o.OrderType = "xport-prior-1", "line-1", "move"

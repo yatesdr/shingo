@@ -13,17 +13,12 @@ import (
 	"shingocore/store/nodes"
 )
 
-// TestBinMove_RefusesMovingABinToWhereItAlreadyIs pins that asking to move a bin
-// to the node it is already sitting on is refused, and says so.
-//
-// The engineer's door has always refused this. The operator's door never checked.
-// The plant has five other places that refuse it, and the wire protocol reserves
-// a terminal code for it, so the judgement is settled everywhere except here.
-//
-// The occupancy gate does catch most of it incidentally — the bin is at the
-// destination, so the destination counts as occupied — but the message it gives
-// is "that spot is taken", which sends someone to go clear a node that does not
-// need clearing. The specific check runs first so the specific message wins.
+// TestBinMove_RefusesMovingABinToWhereItAlreadyIs pins that asking to move a
+// bin to the node it is already sitting on is refused, and says so, at the
+// operator's door as at the engineer's. The occupancy gate would catch most of
+// it (the bin's node counts as occupied), but its message, "that spot is
+// taken", sends someone to clear a node that needs no clearing: the specific
+// check runs first so the specific message wins.
 func TestBinMove_RefusesMovingABinToWhereItAlreadyIs(t *testing.T) {
 	t.Parallel()
 	sim := simulator.New()

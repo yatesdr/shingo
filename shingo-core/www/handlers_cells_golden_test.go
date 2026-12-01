@@ -48,14 +48,12 @@ func stripIDs(v any) any {
 	return v
 }
 
-// TestCellsAPI_Golden (P7) pins the three heartbeat read endpoints over a
-// seeded fixture, for an id that is no catalog cell (the station grain):
-// /api/cells/{id}/heartbeat and /stops over
-// HTTP with an explicit window, and the /state payload through the same
-// service call the handler makes, at a fixed "now" (the handler reads the wall
-// clock, which a golden cannot). A catalog cell through the same surfaces is
-// TestCellsAPI_CatalogCellWithNoConfigRow; the configured cell this pinned went
-// with cell_config (v189).
+// TestCellsAPI_Golden pins the three heartbeat read endpoints over a seeded
+// fixture, for an id that is no catalog cell (the station grain):
+// /api/cells/{id}/heartbeat and /stops over HTTP with an explicit window, and
+// the /state payload through the same service call the handler makes, at a
+// fixed "now" (the handler reads the wall clock, which a golden cannot). A
+// catalog cell is TestCellsAPI_CatalogCellWithNoConfigRow.
 //
 // The fixture rows go in by plain SQL naming only the columns every shape of
 // cell_part_events has. The stream carries a delta = 3 tick and a jump, so a
@@ -166,9 +164,8 @@ func TestCellState_TargetIsTheStreamMedianWithNoTargetRow(t *testing.T) {
 }
 
 // TestCellsAPI_CatalogCellWithNoConfigRow pins what every cell surface answers
-// for a cell no one configured: the catalog cell an Edge reported (edge_cells),
-// with no cell_config row anywhere. Each read is made as its page makes it, at a
-// fixed "now":
+// for a catalog cell an Edge reported (edge_cells) with no cell_config row,
+// each read made as its page makes it, at a fixed "now":
 //
 //   - the heartbeat wall and Missions' cells list: GET /api/cells;
 //   - a heartbeat board's cells: GET /api/dashboards/{id}/cells, for a
@@ -178,16 +175,13 @@ func TestCellState_TargetIsTheStreamMedianWithNoTargetRow(t *testing.T) {
 //   - the wall's rhythm seed and the cell drill: GET /api/cells/{id}/heartbeat,
 //     with ?since= (two minutes back) and with no window (the drill's eight
 //     hours);
-//   - GET /api/cells/{id}/stops (no page reads it today).
+//   - GET /api/cells/{id}/stops (no page reads it).
 //
-// The catalog carries the cases a resolve can split on: a cell with a primary
-// and a sub process, a single-process cell, one with three processes, a stale
-// cell and a cell with no bindings (neither listed; their ids fall back to the
-// station grain), and one label on two stations (both listed; the id resolves
-// to the first station by name). The fixture rows go in by plain SQL naming
-// only the columns every shape of edge_cells and cell_part_events has.
-//
-// Not parallel: it swaps the default clock, which the parallel tests read.
+// The catalog holds the cases a resolve splits on: a primary and a sub
+// process, one process, three, a stale cell and one with no bindings (neither
+// listed; ids fall back to the station grain), one label on two stations (both
+// listed; the first by name). Fixture rows name only the columns every shape
+// of edge_cells and cell_part_events has. Not parallel: it swaps the clock.
 func TestCellsAPI_CatalogCellWithNoConfigRow(t *testing.T) {
 	h, db := testHandlersForPages(t)
 	t0 := time.Date(2026, 1, 20, 8, 0, 0, 0, time.UTC)

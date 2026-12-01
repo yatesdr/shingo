@@ -32,7 +32,7 @@ func seedCursor(t *testing.T, db *store.DB, station string, binID, epoch, seq, n
 
 // claimSeatFor records station as claiming node in the plant-claims mirror, as
 // its plant.claims report would. A count's or a reset's announcement is
-// addressed like the landing (Lane 0 item 5): to the station that claims the
+// addressed like the landing: to the station that claims the
 // seat, and not at all at a storage node.
 func claimSeatFor(t *testing.T, db *store.DB, station, node string) {
 	t.Helper()
@@ -53,9 +53,8 @@ func claimSeatFor(t *testing.T, db *store.DB, station, node string) {
 func TestAdminCount_BroadcastsCoresNumberFenced(t *testing.T) {
 	t.Parallel()
 	h, db, sd, _ := setupBinForAction(t)
-	// CONVERTED (Lane 0 item 5): the bin stood at STORAGE-A1, where the count was
-	// broadcast. It is now addressed like the landing (not sent at storage), so
-	// the bin stands at the line seat the counting station claims.
+	// A count is addressed like the landing (not sent at storage), so the bin
+	// stands at the line seat the counting station claims.
 	bin := testdb.CreateBinAtNode(t, db, sd.Payload.Code, sd.LineNode.ID, "BIN-ADMIN-COUNT")
 	claimSeatFor(t, db, "stn-www", sd.LineNode.Name)
 	seedCursor(t, db, "stn-www", bin.ID, bin.DeltaEpoch, 4, -12)
@@ -81,20 +80,17 @@ func TestAdminCount_BroadcastsCoresNumberFenced(t *testing.T) {
 	}
 }
 
-// TestLineCount_BroadcastsFencedAndRepliesWithTheFence is the inverted
-// TestPin_LineCount_BroadcastsNothing (flint's finding). The count from the
-// line now broadcasts like the bins-page count, so a second station modelling
-// the node hears it, and the reply carries the asking station's own fence, the
-// one the announcement to it carries, so the station that took the count
-// rebases on it rather than writing Core's number over the ticks it consumed
-// while the request was out.
+// TestLineCount_BroadcastsFencedAndRepliesWithTheFence pins that the count
+// from the line broadcasts like the bins-page count, so a second station
+// modelling the node hears it, and that the reply carries the asking station's
+// own fence (the one the announcement to it carries), so that station rebases
+// on it. The fixture counts through the ask, whose sender is the asking station
+// (the HTTP adapter names none, and its reply carries no fence); a station with
+// no cursor in the generation is fenced at net 0, seq 0, in both.
 //
-// Through the ask, whose sender is the asking station (the HTTP adapter names
-// none, and its reply carries no fence). A station with no cursor in the
-// generation is fenced at net 0, seq 0, in the reply and the announcement
-// alike: every count Core states is fenced per station. It used to go out
-// unfenced in both, and a station that took the reply after the announcement
-// wrote Core's number over the windows it had on the wire.
+// Scar: the count went out unfenced in the reply and the announcement, and a
+// station that took the reply after the announcement wrote Core's number over
+// the windows it had on the wire.
 func TestLineCount_BroadcastsFencedAndRepliesWithTheFence(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -108,10 +104,8 @@ func TestLineCount_BroadcastsFencedAndRepliesWithTheFence(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newDoorFix(t)
-			// CONVERTED (Lane 0 item 5): the bin stood at STORAGE-A1, where the
-			// count was broadcast. It is now addressed like the landing (not sent
-			// at storage), so the bin stands at the line seat the counting
-			// station claims.
+			// A count is addressed like the landing (not sent at storage), so
+			// the bin stands at the line seat the counting station claims.
 			bin := testdb.CreateBinAtNode(t, f.db, f.sd.Payload.Code, f.sd.LineNode.ID, "BIN-LINE-COUNT")
 			claimSeatFor(t, f.db, "stn-line", f.sd.LineNode.Name)
 			if tc.cursor {

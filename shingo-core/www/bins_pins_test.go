@@ -23,24 +23,15 @@ import (
 	"shingocore/store/bins"
 )
 
-// bins_pins_test.go — P0 pins for the Core Bins page's server side (lane F's
-// Bins items and LC12), taken at 5c0beb74 before either lane changes source.
-//
-// Each pin states what the server answers TODAY. The predicted post-change
-// value of every case is in the evidence folder's predictions/p0-bins-f.md;
-// a case that moves must move under its label (LC12, or the cycle-count bug),
-// never for any other reason.
-//
-// What these pin, in one place:
-//   - apiBinAction x all 16 verbs: input -> stored row -> response. Pinned bare
-//     {"status":"ok"} at 5c0beb74; LC12 moved it: the answer keeps
-//     "status":"ok" and carries the bin's history-free detail (no audit).
-//   - apiBulkBinAction: {"results":[{id, ok, error}]}; LC12 adds each existing
-//     bin's history-free detail to its result.
-//   - apiBinDetail: the key set, and that `audit` is the bin's whole history
-//     (unchanged by LC12); ?history=0 is the same answer without the audit.
-//     The live table adds `process` and `has_notes`, each absent
-//     when empty: a bin with notes carries has_notes.
+// bins_pins_test.go pins what the Core Bins page's server side answers:
+//   - apiBinAction x all 16 verbs: input -> stored row -> response. The answer
+//     keeps "status":"ok" and carries the bin's history-free detail (no audit).
+//   - apiBulkBinAction: {"results":[{id, ok, error}]}, each existing bin's
+//     result carrying its history-free detail.
+//   - apiBinDetail: the key set, and that `audit` is the bin's whole history;
+//     ?history=0 is the same answer without the audit. The live table adds
+//     `process` and `has_notes`, each absent when empty: a bin with notes
+//     carries has_notes.
 //   - apiBinRows: the rows the live table repaints from (TestPinBins_Rows).
 //   - record_count: a typed value, a stale value (the count moved after the page
 //     loaded) and a refused bin.
@@ -125,13 +116,12 @@ func pinCountBinUpdates(h *Handlers, id int64, fn func()) int {
 }
 
 // pinHistoryFreeKeys is the key set of a history-free answer for a bin with a
-// payload, notes and no claim (LC12): the detail's keys without `audit`. The
-// live table added has_notes, present because the pin's bin has
-// notes.
+// payload, notes and no claim: the detail's keys without `audit`. has_notes is
+// present because the pin's bin has notes.
 const pinHistoryFreeKeys = "bin,has_notes,manifest,recent_orders,template"
 
-// pinRequireBinAnswer is what every successful verb answers since LC12: the
-// "status":"ok" it always carried, plus the bin as it now is, without history.
+// pinRequireBinAnswer is what every successful verb answers: "status":"ok",
+// plus the bin as it now is, without history.
 // The answer's bin must be the stored row (id, status, count, label).
 func pinRequireBinAnswer(t *testing.T, db *store.DB, id int64, raw string) {
 	t.Helper()
@@ -175,8 +165,7 @@ func pinEmptyBin(t *testing.T, db *store.DB, nodeID int64, label string) *bins.B
 
 // TestPinBins_ActionEveryVerb is the 16-verb table. Each row prepares the bin,
 // posts the verb through the HTTP door, and pins the stored row and the
-// response. The response was the bare ok for all 16; LC12 moved it to ok plus
-// the bin's history-free detail.
+// response: ok plus the bin's history-free detail.
 func TestPinBins_ActionEveryVerb(t *testing.T) {
 	t.Parallel()
 
@@ -342,8 +331,7 @@ func TestPinBins_ActionEveryVerb(t *testing.T) {
 			if code != http.StatusOK {
 				t.Fatalf("status = %d, want 200; body %s", code, raw)
 			}
-			// LC12: was the bare ok with no bin; now ok plus the bin as stored,
-			// without history.
+			// ok plus the bin as stored, without history.
 			if body["status"] != "ok" {
 				t.Errorf("status = %v, want ok", body["status"])
 			}
@@ -383,9 +371,10 @@ func TestPinBins_ActionRefusals(t *testing.T) {
 }
 
 // TestPinBins_BulkAction pins apiBulkBinAction's answer: one result per id,
-// {id, ok} or {id, error}; since LC12 each result of a bin that exists also
-// carries that bin's history-free detail (an unknown id carries none). A locked bin is refused per row unless the verb
-// is unlock; an unknown id is "not found"; more than 100 ids is refused whole.
+// {id, ok} or {id, error}; each result of a bin that exists also carries that
+// bin's history-free detail (an unknown id carries none). A locked bin is
+// refused per row unless the verb is unlock; an unknown id is "not found"; more
+// than 100 ids is refused whole.
 func TestPinBins_BulkAction(t *testing.T) {
 	t.Parallel()
 	h, db, sd, b := setupBinForAction(t)
@@ -398,10 +387,9 @@ func TestPinBins_BulkAction(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("bulk status = %d, want 200; body %s", rec.Code, rec.Body.String())
 	}
-	// Was exactly {"results":[{"id":A,"ok":true},{"id":B,"ok":false,"error":
-	// "locked by pin-holder"},{"id":999999,"ok":false,"error":"not found"}]}.
-	// LC12: the same id/ok/error per row, in the same order, and the two bins
-	// that exist carry their detail; the unknown id is byte-identical.
+	// {"results":[{"id":A,"ok":true,...},{"id":B,"ok":false,"error":"locked by
+	// pin-holder",...},{"id":999999,"ok":false,"error":"not found"}]}: the two
+	// bins that exist carry their detail; the unknown id carries only the three.
 	var bulk struct {
 		Results []map[string]json.RawMessage `json:"results"`
 	}
@@ -468,9 +456,8 @@ func TestPinBins_BulkAction(t *testing.T) {
 // TestPinBins_DetailKeysAndFullAudit pins apiBinDetail's JSON: the key set for
 // an unclaimed bin with a payload, and a claimed one; and that `audit` is the
 // bin's WHOLE history, no limit (apiBinDetail, handlers_bins.go; ListForEntity,
-// store/audit/audit.go).
-// The default answer must not change under LC12 (GET /api/bins/detail is
-// public); the history-free read is an added query parameter.
+// store/audit/audit.go). GET /api/bins/detail is public, so its default answer
+// keeps its keys; the history-free read is a query parameter.
 func TestPinBins_DetailKeysAndFullAudit(t *testing.T) {
 	t.Parallel()
 	h, db, sd, b := setupBinForAction(t)
@@ -532,7 +519,7 @@ func TestPinBins_DetailKeysAndFullAudit(t *testing.T) {
 	}
 }
 
-// TestPinBins_DetailHistoryFree pins LC12's added read: GET
+// TestPinBins_DetailHistoryFree pins the history-free read: GET
 // /api/bins/detail?id=N&history=0 is the default answer without `audit`, every
 // other key byte-identical to the default answer's.
 func TestPinBins_DetailHistoryFree(t *testing.T) {
@@ -648,8 +635,7 @@ func TestPinBins_Rows(t *testing.T) {
 }
 
 // TestPinBins_RecordCount pins the record_count door (the bin pop-up's Record
-// Count posts it through /api/bins/action; the cycle-count wizard that also
-// posted it was removed on the owner's ruling, 2026-11-19):
+// Count posts it through /api/bins/action, its one sender):
 //   - typed: the typed value is stored, the audit says expected -> typed;
 //   - stale: the page loaded at 100, the count then moved to 80, and a client
 //     posts the page-load 100. The server takes it: stored 100, expected read
@@ -665,7 +651,7 @@ func TestPinBins_RecordCount(t *testing.T) {
 		if code != http.StatusOK {
 			t.Fatalf("typed = %d %q, want 200 ok", code, raw)
 		}
-		pinRequireBinAnswer(t, db, b.ID, raw) // LC12: ok + the bin at 77
+		pinRequireBinAnswer(t, db, b.ID, raw) // ok + the bin at 77
 		if got := testdb.RequireBin(t, db, b.ID); got.UOPRemaining != 77 {
 			t.Errorf("stored uop = %d, want 77", got.UOPRemaining)
 		}
@@ -683,7 +669,7 @@ func TestPinBins_RecordCount(t *testing.T) {
 		if code != http.StatusOK {
 			t.Fatalf("stale = %d %q, want 200 ok (the server still takes a stale match; the wizard no longer sends one)", code, raw)
 		}
-		pinRequireBinAnswer(t, db, b.ID, raw) // LC12: ok + the bin at 100
+		pinRequireBinAnswer(t, db, b.ID, raw) // ok + the bin at 100
 		if got := testdb.RequireBin(t, db, b.ID); got.UOPRemaining != 100 {
 			t.Errorf("stored uop = %d, want 100 (the stale page value overwrote 80)", got.UOPRemaining)
 		}

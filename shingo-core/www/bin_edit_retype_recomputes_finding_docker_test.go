@@ -13,20 +13,17 @@ import (
 	"shingocore/store/bins"
 )
 
-// TestBinEdit_ReTypeOfALoadedBinRecomputesUndeclaredCarrier: the Bins page's
-// edit (apiBinAction "update") that changes a loaded bin's type re-derives
-// bins.undeclared_carrier_at against the new type, both ways.
+// TestBinEdit_ReTypeOfALoadedBinRecomputesUndeclaredCarrier pins that the Bins
+// page's edit (apiBinAction "update") changing a loaded bin's type re-derives
+// bins.undeclared_carrier_at against the new type, both ways, as every other
+// writer of the pair (payload, type) does in its own transaction:
+// writeProductionTx, ClearForReuseTx and payloads.SetBinTypes. The re-type is
+// in the ledger with its from and to types, as the CLEAR records a re-stamp; a
+// label edit writes no ledger row.
 //
-// The finding says "the payload this carrier holds is not declared to travel
-// in it". It is a statement about the pair (payload, type), and every other
-// writer of either half keeps it true in the same transaction: the produce
-// door (writeProductionTx), the clear (ClearForReuseTx) and the payload rule's
-// edit (payloads.SetBinTypes). The admin edit wrote the type through
-// store.UpdateBin and left the finding as it was, so a re-type onto a type the
-// part may not ride raised nothing, and a re-type that fixed one left the bin
-// on the operator's list with nothing left to fix. The re-type is also in the
-// ledger, with its from and to types as the CLEAR records a re-stamp; a label
-// edit writes no ledger row.
+// Scar: the edit wrote the type through store.UpdateBin and left the finding
+// as it was, so a re-type onto a type the part may not ride raised nothing,
+// and a re-type that fixed one left the bin on the operator's list.
 func TestBinEdit_ReTypeOfALoadedBinRecomputesUndeclaredCarrier(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)

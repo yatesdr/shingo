@@ -23,9 +23,9 @@ func TestReleasePointsDoor_Arms(t *testing.T) {
 		return protocol.ReleasePoint{OrderUUID: uuid, Enters: []string{}, AwaitsLift: []protocol.LiftDependency{}}
 	}
 	// The answer an arm returns is called by the door's subtest and by its
-	// parallel twin through the ask (runDoorArms), so it reads pts and never
-	// writes it: writing nil to an empty list in place was a data race between
-	// the two (GitHub's docker-race shard, 2026-11-24).
+	// parallel twin through the ask (runDoorArms), so it reads pts and does
+	// not write it: writing nil to an empty list in place is a data race
+	// between the two.
 	points := func(pts ...protocol.ReleasePoint) func(*testing.T, *doorFix) (int, string) {
 		return func(t *testing.T, _ *doorFix) (int, string) {
 			out := pts

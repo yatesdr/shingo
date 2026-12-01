@@ -1,19 +1,14 @@
 package www
 
-// U0 pins for Core's config save door, re-pointed by U2 at the new door
-// (BRIEF-lead-ui-config-and-cleanup-2026-10-07, Part 1). At 5c0beb74 they
-// pinned the form door, POST /config/save; U2 deleted it (R4) and each case
-// now sends the same input to PUT /api/config as JSON and asserts the "after"
-// value the evidence folder's predictions/u0-core.md wrote beside it. Every
-// assertion that moved carries its label (C1-C9, R4, L1, "one save path").
-// Case names are kept from U0 so each can be found against its prediction,
-// even where the name describes the old behaviour.
+// Pins for Core's config save door, PUT /api/config: each case sends JSON a
+// page could send and asserts what the save stores, refuses and reloads. Some
+// case names still describe the form door this one replaced (POST
+// /config/save); the assertions are the rule.
 //
 // No database: the engine is a stub that answers AppConfig/ConfigPath and
-// records the database ping (R27) and the Reconfigure* calls, so each case can
-// say what the save would have checked and reloaded without a real database.
-// The password door needs the admin store and is pinned in
-// handlers_config_pins_docker_test.go.
+// records the database ping and the Reconfigure* calls, so each case can say
+// what the save would have checked and reloaded without a real database. The
+// password door needs the admin store: handlers_config_pins_docker_test.go.
 
 import (
 	"encoding/json"
@@ -60,7 +55,7 @@ func (e *configPinEngine) HealthService() *service.HealthService {
 }
 
 // fileState says whether the config file still holds the seed, so a call can
-// be recorded with where it ran relative to the write (C3: the database is
+// be recorded with where it ran relative to the write (the database is
 // pinged before the write).
 func (e *configPinEngine) fileState() string {
 	if raw, err := os.ReadFile(e.path); err == nil && string(raw) == configPinSeed {
@@ -69,8 +64,7 @@ func (e *configPinEngine) fileState() string {
 	return "written"
 }
 
-// ping is the save door's database check (R27: ping only, no prepare, no
-// swap).
+// ping is the save door's database check: a ping only, no prepare, no swap.
 func (e *configPinEngine) ping(config.DatabaseConfig) error {
 	e.calls = append(e.calls, "ping-database@"+e.fileState())
 	return e.pingErr
@@ -349,7 +343,7 @@ const (
 	rsDispatch = "Dispatch topic"
 )
 
-// rsDatabase: every database field applies after a restart (R27).
+// rsDatabase: every database field applies after a restart.
 var rsDatabase = []string{
 	"Database server", "Database name", "Database sign-in",
 	"Database encryption (SSL mode)", "Database connection pool",
@@ -369,7 +363,7 @@ func TestPinConfig_Database(t *testing.T) {
 		"max_idle_conns", "7",
 		"conn_max_lifetime", "1h0m0s",
 	)
-	// C3 + R27: the draft is pinged before the file is written; nothing is
+	// The draft is pinged before the file is written; nothing is
 	// prepared, migrated or swapped in, and every database field waits for a
 	// restart.
 	prepared := []string{"ping-database@unwritten"}
@@ -402,12 +396,12 @@ func TestPinConfig_Database(t *testing.T) {
 			},
 		},
 		{
-			// C2: a non-numeric port is a field error; nothing written.
+			// A non-numeric port is a field error; nothing written.
 			name: "NonNumericPort", body: with(full, "port", "54x2"),
 			wantStatus: http.StatusBadRequest, wantErrors: []string{"pg_port"},
 		},
 		{
-			// C4: blank keeps the saved password, today and after.
+			// Blank keeps the saved password.
 			name: "BlankPasswordKeeps", body: with(full, "password", ""),
 			wantStatus: http.StatusOK, wantCalls: prepared, wantWritten: true, wantApplied: saved, wantRestart: restart,
 			wantCfg: func(t *testing.T, c *config.Config) {
@@ -416,7 +410,7 @@ func TestPinConfig_Database(t *testing.T) {
 			wantYAML: map[string]string{"database.postgres.password": "old-pg-secret"},
 		},
 		{
-			// C4 (rule 8): the Remove control clears a saved secret.
+			// The Remove control clears a saved secret.
 			name: "RemoveClearsPassword", body: with(full, "password", "", "clear_password", true),
 			wantStatus: http.StatusOK, wantCalls: prepared, wantWritten: true, wantApplied: saved, wantRestart: restart,
 			wantCfg: func(t *testing.T, c *config.Config) {
@@ -424,35 +418,35 @@ func TestPinConfig_Database(t *testing.T) {
 			},
 		},
 		{
-			// C2: SSL mode is one of the four.
+			// SSL mode is one of the four.
 			name: "SSLModeGarbage", body: with(full, "sslmode", "banana"),
 			wantStatus: http.StatusBadRequest, wantErrors: []string{"pg_sslmode"},
 		},
 		{
-			// C2: an unparseable duration is a field error.
+			// An unparseable duration is a field error.
 			name: "UnparseableLifetime", body: with(full, "conn_max_lifetime", "forever"),
 			wantStatus: http.StatusBadRequest, wantErrors: []string{"pg_conn_max_lifetime"},
 		},
 		{
-			// C2: zero fails the same > 0 guard, now visibly.
+			// Zero fails the > 0 guard, as a field error.
 			name: "ZeroLifetime", body: with(full, "conn_max_lifetime", "0s"),
 			wantStatus: http.StatusBadRequest, wantErrors: []string{"pg_conn_max_lifetime"},
 		},
 		{
-			// C2: non-numeric and zero connection counts.
+			// Non-numeric and zero connection counts.
 			name: "BadConnCounts", body: with(full, "max_open_conns", "lots", "max_idle_conns", "0"),
 			wantStatus: http.StatusBadRequest, wantErrors: []string{"pg_max_idle_conns", "pg_max_open_conns"},
 		},
 		{
-			// An empty section: every ruled field is a field error (C2);
+			// An empty section: every ruled field is a field error;
 			// nothing is prepared or written.
 			name: "OnlySectionPosted", body: map[string]any{"database": map[string]any{}},
 			wantStatus: http.StatusBadRequest,
 			wantErrors: []string{"pg_conn_max_lifetime", "pg_max_idle_conns", "pg_max_open_conns", "pg_port", "pg_sslmode"},
 		},
 		{
-			// L1: host, database and user left out are written blank, as the
-			// form door did (subject to C3's ping, which the stub passes).
+			// Host, database and user left out are written blank (subject to
+			// the ping, which the stub passes).
 			name: "HostDatabaseUserAbsentStoredBlank", body: with(full, "host", nil, "database", nil, "user", nil),
 			wantStatus: http.StatusOK, wantCalls: prepared, wantWritten: true, wantApplied: saved, wantRestart: restart,
 			wantCfg: func(t *testing.T, c *config.Config) {
@@ -464,7 +458,7 @@ func TestPinConfig_Database(t *testing.T) {
 			wantYAML: map[string]string{"database.postgres.host": ""},
 		},
 		{
-			// C3/R2 (R27 keeps it): the ping fails (dead host): 400 with the
+			// The ping fails (dead host): 400 with the
 			// driver error; the yaml and the live config are untouched.
 			name: "PingFails", body: full,
 			engine: func(e *configPinEngine) {
@@ -474,7 +468,7 @@ func TestPinConfig_Database(t *testing.T) {
 			wantCalls: []string{"ping-database@unwritten"},
 		},
 		{
-			// C3: an unchanged database section pings nothing and waits on
+			// An unchanged database section pings nothing and waits on
 			// no restart.
 			name: "UnchangedPingsNothing",
 			body: sect("database", "host", "db-old.test", "port", 5432, "database", "olddb", "user", "olduser",
@@ -485,7 +479,7 @@ func TestPinConfig_Database(t *testing.T) {
 	runConfigSaveCases(t, cases)
 }
 
-// R27: the save fails after the ping: 500, nothing else ran (there is no
+// The save fails after the ping: 500, nothing else ran (there is no
 // prepared pool to discard, nothing was migrated), and the live config is
 // unchanged.
 func TestPinConfig_DatabaseSaveFailsAfterPing(t *testing.T) {
@@ -520,7 +514,7 @@ func TestPinConfig_General(t *testing.T) {
 	saved := []string{"fleet"}
 	cases := []configSaveCase{
 		{
-			// C7: poll interval and fault grace are named in the restart list.
+			// Poll interval and fault grace are named in the restart list.
 			name: "HappyPath", body: full,
 			wantStatus: http.StatusOK, wantCalls: []string{"fleet"}, wantWritten: true,
 			wantApplied: saved, wantRestart: []string{rsPoll, rsGrace},
@@ -538,23 +532,23 @@ func TestPinConfig_General(t *testing.T) {
 			},
 		},
 		{
-			// C2: unparseable durations are field errors; nothing applied.
+			// Unparseable durations are field errors; nothing applied.
 			name: "UnparseableDurations", body: with(full, "poll_interval", "ten seconds", "timeout", "45m0", "fault_grace", "soon"),
 			wantStatus: http.StatusBadRequest,
 			wantErrors: []string{"fleet_fault_grace", "fleet_poll_interval", "fleet_timeout"},
 		},
 		{
-			// C2: blank is not a duration (the page always sends the box).
+			// Blank is not a duration (the page always sends the box).
 			name: "BlankGraceKeeps", body: with(full, "fault_grace", ""),
 			wantStatus: http.StatusBadRequest, wantErrors: []string{"fleet_fault_grace"},
 		},
 		{
-			// C2: a zero grace stays refused, now visibly.
+			// A zero grace is refused, as a field error.
 			name: "ZeroGraceKeeps", body: with(full, "fault_grace", "0s"),
 			wantStatus: http.StatusBadRequest, wantErrors: []string{"fleet_fault_grace"},
 		},
 		{
-			// L1: a zero poll interval or timeout is stored as 0s, as today.
+			// A zero poll interval or timeout is stored as 0s.
 			name: "ZeroPollAndTimeoutStored", body: with(full, "poll_interval", "0s", "timeout", "0"),
 			wantStatus: http.StatusOK, wantCalls: []string{"fleet"}, wantWritten: true,
 			wantApplied: saved, wantRestart: []string{rsPoll, rsGrace},
@@ -576,16 +570,15 @@ func TestPinConfig_General(t *testing.T) {
 			wantYAML: map[string]string{"rds.base_url": ""},
 		},
 		{
-			// R4: the form door's "no base URL key applies nothing" is gone
-			// with it. The JSON section is the whole section: a post without
-			// base_url and timeout is refused on the timeout (C2) and nothing
-			// is applied or written.
+			// The JSON section is the whole section: a post without base_url
+			// and timeout is refused on the timeout and nothing is applied or
+			// written.
 			name:       "NoBaseURLKeyAppliesNothing",
 			body:       sect("fleet", "poll_interval", "10s", "fault_grace", "30m0s"),
 			wantStatus: http.StatusBadRequest, wantErrors: []string{"fleet_timeout"},
 		},
 		{
-			// R4: `fleet` is the section's real name now; there is no alias.
+			// `fleet` is the section's name; there is no alias.
 			name: "FleetAlias", body: full,
 			wantStatus: http.StatusOK, wantCalls: []string{"fleet"}, wantWritten: true,
 			wantApplied: saved, wantRestart: []string{rsPoll, rsGrace},
@@ -594,7 +587,7 @@ func TestPinConfig_General(t *testing.T) {
 			},
 		},
 		{
-			// R4: the `general` wrapper is gone.
+			// There is no `general` wrapper.
 			name: "GeneralSectionGone", body: sect("general", "base_url", "http://x"),
 			wantStatus: http.StatusBadRequest, wantError: "unknown section",
 		},
@@ -613,7 +606,7 @@ func TestPinConfig_Services(t *testing.T) {
 	restart := []string{rsOrders, rsDispatch}
 	cases := []configSaveCase{
 		{
-			// C7: the two topics are named in the restart list.
+			// The two topics are named in the restart list.
 			name:       "HappyPath",
 			body:       post("kafka-a.test:9092", "kafka-b.test:9093"),
 			wantStatus: http.StatusOK, wantCalls: []string{"messaging"}, wantWritten: true,
@@ -632,17 +625,17 @@ func TestPinConfig_Services(t *testing.T) {
 			},
 		},
 		{
-			// C2: a broker with a blank port is a field error on its row.
+			// A broker with a blank port is a field error on its row.
 			name: "BlankBrokerPort", body: post("kafka-a.test:"),
 			wantStatus: http.StatusBadRequest, wantErrors: []string{"kafka_broker_0"},
 		},
 		{
-			// C2: a non-numeric port too.
+			// A non-numeric port too.
 			name: "NonNumericBrokerPort", body: post("kafka-a.test:abc"),
 			wantStatus: http.StatusBadRequest, wantErrors: []string{"kafka_broker_0"},
 		},
 		{
-			// C1: the first row removed, the rest are kept.
+			// The first row removed, the rest are kept.
 			name:       "IndexGapRemoveFirst",
 			body:       post("kafka-b.test:9092", "kafka-c.test:9092"),
 			wantStatus: http.StatusOK, wantCalls: []string{"messaging"}, wantWritten: true,
@@ -653,7 +646,7 @@ func TestPinConfig_Services(t *testing.T) {
 			wantYAML: map[string]string{"messaging.kafka.brokers": "[kafka-b.test:9092 kafka-c.test:9092]"},
 		},
 		{
-			// C1: a middle row removed, both others kept.
+			// A middle row removed, both others kept.
 			name:       "IndexGapMiddle",
 			body:       post("kafka-a.test:9092", "kafka-c.test:9092"),
 			wantStatus: http.StatusOK, wantCalls: []string{"messaging"}, wantWritten: true,
@@ -663,7 +656,7 @@ func TestPinConfig_Services(t *testing.T) {
 			},
 		},
 		{
-			// L1: group and topics left out are stored blank, as today.
+			// Group and topics left out are stored blank.
 			name:       "TopicsAbsentStoredBlank",
 			body:       sect("messaging", "brokers", []string{"kafka-a.test:9092"}),
 			wantStatus: http.StatusOK, wantCalls: []string{"messaging"}, wantWritten: true,
@@ -676,7 +669,7 @@ func TestPinConfig_Services(t *testing.T) {
 			wantYAML: map[string]string{"messaging.orders_topic": ""},
 		},
 		{
-			// R4: `messaging` is the section's real name now.
+			// `messaging` is the section's name.
 			name:       "MessagingAlias",
 			body:       post("kafka-a.test:9092"),
 			wantStatus: http.StatusOK, wantCalls: []string{"messaging"}, wantWritten: true,
@@ -686,7 +679,7 @@ func TestPinConfig_Services(t *testing.T) {
 			},
 		},
 		{
-			// R4: the `services` wrapper is gone.
+			// There is no `services` wrapper.
 			name: "ServicesSectionGone", body: sect("services", "brokers", []string{"kafka-a.test:9092"}),
 			wantStatus: http.StatusBadRequest, wantError: "unknown section",
 		},
@@ -727,7 +720,7 @@ func TestPinConfig_FireAlarm(t *testing.T) {
 			wantYAML: map[string]string{"fire_alarm.enabled": "true", "fire_alarm.auto_resume_default": "true"},
 		},
 		{
-			// R4 (shape only): left out is false.
+			// Left out is false.
 			name: "AbsentIsOff", body: map[string]any{"fire_alarm": map[string]any{}},
 			wantStatus: http.StatusOK, wantWritten: true, wantApplied: saved,
 			wantCfg: func(t *testing.T, c *config.Config) {
@@ -737,8 +730,8 @@ func TestPinConfig_FireAlarm(t *testing.T) {
 			wantYAML: map[string]string{"fire_alarm.enabled": "false", "fire_alarm.auto_resume_default": "false"},
 		},
 		{
-			// R4: the form's "only `on` counts" is gone; the wire is JSON
-			// booleans, and a string is not one: the section is refused.
+			// The wire is JSON booleans, and a string is not one: the section
+			// is refused.
 			name: "TrueIsNotOn", body: sect("fire_alarm", "enabled", "true", "auto_resume_default", "1"),
 			mutate:     off,
 			wantStatus: http.StatusBadRequest, wantErrors: []string{"fire_alarm"},
@@ -791,7 +784,7 @@ func TestPinConfig_Notifications(t *testing.T) {
 			},
 		}),
 		ok(configSaveCase{
-			// C4: blank now KEEPS the saved SMTP password (it erased it).
+			// Blank KEEPS the saved SMTP password.
 			name: "BlankSMTPPasswordErases", body: with(full, "smtp_password", ""),
 			wantCfg: func(t *testing.T, c *config.Config) {
 				pinEq(t, "password", c.Notifications.SMTPPassword, "old-smtp-secret")
@@ -799,24 +792,24 @@ func TestPinConfig_Notifications(t *testing.T) {
 			wantYAML: map[string]string{"notifications.smtp_password": "old-smtp-secret"},
 		}),
 		ok(configSaveCase{
-			// C4 (rule 8): the Remove control clears it.
+			// The Remove control clears it.
 			name: "RemoveClearsSMTPPassword", body: with(full, "smtp_password", "", "clear_smtp_password", true),
 			wantCfg: func(t *testing.T, c *config.Config) {
 				pinEq(t, "password", c.Notifications.SMTPPassword, "")
 			},
 		}),
 		{
-			// C2: a non-numeric SMTP port is a field error.
+			// A non-numeric SMTP port is a field error.
 			name: "NonNumericSMTPPort", body: with(full, "smtp_port", "smtp"),
 			wantStatus: http.StatusBadRequest, wantErrors: []string{"notif_smtp_port"},
 		},
 		{
-			// C2: a zero throttle is a field error.
+			// A zero throttle is a field error.
 			name: "BadThrottle", body: with(full, "throttle_minutes", "0"),
 			wantStatus: http.StatusBadRequest, wantErrors: []string{"notif_throttle_minutes"},
 		},
 		ok(configSaveCase{
-			// C1: the first row removed, the rest are kept.
+			// The first row removed, the rest are kept.
 			name: "IndexGapRemoveFirst", body: with(full, "recipients", []string{"r1@test.invalid", "r2@test.invalid"}),
 			wantCfg: func(t *testing.T, c *config.Config) {
 				pinEqList(t, "recipients", c.Notifications.Recipients, []string{"r1@test.invalid", "r2@test.invalid"})
@@ -824,7 +817,7 @@ func TestPinConfig_Notifications(t *testing.T) {
 			wantYAML: map[string]string{"notifications.recipients": "[r1@test.invalid r2@test.invalid]"},
 		}),
 		ok(configSaveCase{
-			// R4 (shape only): JSON booleans; left out is false.
+			// JSON booleans; left out is false.
 			name: "CheckboxesAbsentAreOff", body: with(full, "enabled", nil, "smtp_tls", false),
 			wantCfg: func(t *testing.T, c *config.Config) {
 				pinEq(t, "enabled", c.Notifications.Enabled, false)
@@ -836,12 +829,12 @@ func TestPinConfig_Notifications(t *testing.T) {
 	runConfigSaveCases(t, cases)
 }
 
-// --- plant (C9; new, nothing to pin at 5c0beb74) ----------------------------
+// --- plant ------------------------------------------------------------------
 
 func TestConfigSave_Plant(t *testing.T) {
 	runConfigSaveCases(t, []configSaveCase{
 		{
-			// C9: a known zone is saved; restart-only, so it is in the
+			// A known zone is saved; restart-only, so it is in the
 			// notice; no subsystem is reconfigured.
 			name: "KnownZone", body: sect("plant", "timezone", "America/Chicago"),
 			wantStatus: http.StatusOK, wantWritten: true,
@@ -850,7 +843,7 @@ func TestConfigSave_Plant(t *testing.T) {
 			wantYAML: map[string]string{"timezone": "America/Chicago"},
 		},
 		{
-			// C9: time.LoadLocation refuses it before the save.
+			// time.LoadLocation refuses it before the save.
 			name: "UnknownZone", body: sect("plant", "timezone", "Mars/Olympus"),
 			wantStatus: http.StatusBadRequest, wantErrors: []string{"timezone"},
 		},
@@ -896,7 +889,7 @@ func TestConfigSave_TwoSectionsOneWrite(t *testing.T) {
 func TestPinConfig_UnknownSection(t *testing.T) {
 	runConfigSaveCases(t, []configSaveCase{
 		{
-			// R4: the words `unknown section` stay (L2).
+			// The words `unknown section` stay.
 			name: "NoSuchSection", body: sect("no-such", "host", "x"),
 			wantStatus: http.StatusBadRequest, wantError: "unknown section",
 			wantCfg: func(t *testing.T, c *config.Config) {
@@ -910,9 +903,9 @@ func TestPinConfig_UnknownSection(t *testing.T) {
 	})
 }
 
-// "One save path": a failed Save answers 500 and the live config is NOT
-// mutated (copy, validate, write, then swap). At 5c0beb74 it already held the
-// posted values.
+// TestPinConfig_SaveFailsLiveConfigAlreadyMutated pins that a failed Save
+// answers 500 and the live config is NOT mutated (copy, validate, write, then
+// swap); the name is the behaviour this replaced.
 func TestPinConfig_SaveFailsLiveConfigAlreadyMutated(t *testing.T) {
 	cfg := pinBaselineConfig()
 	h, eng := newConfigPinHandlers(t, cfg)
@@ -983,7 +976,7 @@ func TestConfigSave_NoSnapshotNoNotice(t *testing.T) {
 	}
 }
 
-// --- test-database (C3's Test connection) -----------------------------------
+// --- test-database (the Test connection button) ----------------------------
 
 func TestConfigTestDatabase(t *testing.T) {
 	// A loopback port nothing listens on: the dial is refused at once.
@@ -1071,7 +1064,7 @@ type testSendCase struct {
 	name  string
 	query string // test-alert only
 	// mutate adjusts the SAVED config; draft adjusts the POSTED draft, which
-	// starts as the saved config's (after mutate). C5: the doors use the draft.
+	// starts as the saved config's (after mutate). The doors use the draft.
 	mutate  func(c *config.Config, host string, port int)
 	draft   func(d map[string]any, host string, port int)
 	status  int
@@ -1144,14 +1137,14 @@ func TestPinConfig_TestEmail(t *testing.T) {
 	missing := "SMTP host, from address, and at least one recipient are required"
 	runTestSendCases(t, func(h *Handlers) http.HandlerFunc { return h.handleConfigTestEmail }, "/config/test-email", []testSendCase{
 		{
-			// C5: Enabled is not required (unchanged); the send is attempted
+			// Enabled is not required; the send is attempted
 			// with the draft and its failure is a 200 with ok:false.
 			name:   "DisabledStillSends",
 			draft:  func(d map[string]any, _ string, _ int) { d["enabled"] = false },
 			status: http.StatusOK, ok: false, message: "smtp client", json: true,
 		},
 		{
-			// C5: the SMTP-fields check runs against the posted draft.
+			// The SMTP-fields check runs against the posted draft.
 			name:   "BlankHost",
 			draft:  func(d map[string]any, _ string, _ int) { d["smtp_host"] = "" },
 			status: http.StatusBadRequest, ok: false, message: missing, json: true,
@@ -1167,7 +1160,7 @@ func TestPinConfig_TestEmail(t *testing.T) {
 			status: http.StatusBadRequest, ok: false, message: missing, json: true,
 		},
 		{
-			// C5: the draft is used. The SAVED host is blank; the posted
+			// The draft is used. The SAVED host is blank; the posted
 			// draft has one, so this case sends.
 			name:   "PostedDraftIgnored",
 			mutate: func(c *config.Config, _ string, _ int) { c.Notifications.SMTPHost = "" },
@@ -1175,7 +1168,7 @@ func TestPinConfig_TestEmail(t *testing.T) {
 			status: http.StatusOK, ok: false, message: "smtp client", json: true,
 		},
 		{
-			// C5: the draft is validated like a save.
+			// The draft is validated like a save.
 			name:   "BadDraftPort",
 			draft:  func(d map[string]any, _ string, _ int) { d["smtp_port"] = "smtp" },
 			status: http.StatusBadRequest, ok: false, message: "port", json: true,
@@ -1195,13 +1188,13 @@ func TestPinConfig_TestAlert(t *testing.T) {
 			status: http.StatusBadRequest, message: "type must be fault, fail, cleared, or chain",
 		},
 		{
-			// C5: Enabled is no longer required; it sends with the draft.
+			// Enabled is not required; it sends with the draft.
 			name: "DisabledRefused", query: "?type=fault",
 			draft:  func(d map[string]any, _ string, _ int) { d["enabled"] = false },
 			status: http.StatusOK, ok: false, message: "smtp client", json: true,
 		},
 		{
-			// C5: with Enabled not checked, the draft's SMTP fields answer.
+			// With Enabled not checked, the draft's SMTP fields answer.
 			name: "DisabledAndBlankHost", query: "?type=fault",
 			draft: func(d map[string]any, _ string, _ int) {
 				d["enabled"] = false
@@ -1224,7 +1217,7 @@ func TestPinConfig_TestAlert(t *testing.T) {
 			status: http.StatusOK, ok: false, message: "Fault email failed: smtp client", json: true,
 		},
 		{
-			// C5: the draft is used: saved Enabled off, posted on, it sends.
+			// The draft is used: saved Enabled off, posted on, it sends.
 			name: "PostedDraftIgnored", query: "?type=fault",
 			mutate: func(c *config.Config, _ string, _ int) { c.Notifications.Enabled = false },
 			draft:  func(d map[string]any, _ string, _ int) { d["enabled"] = true },

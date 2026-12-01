@@ -30,25 +30,18 @@ func claimForRobot(t *testing.T, db *store.DB, orderID, binID int64) {
 }
 
 // A bin is held in two stages: a soft reservation taken at planning, and a hard
-// claim taken immediately before dispatch. The person is authoritative over the
-// first and never over the second (the orc's Q1 ruling, 2026-09-26; v4 §2.7): a
-// person's move TAKES a bin another order has only promised itself, explicitly
-// and with the trail, and REFUSES one a robot's order has claimed.
-//
-// Both used to be a 409. The soft half was a refusal on the argument that
-// somebody else had it; under Q1 it is a take, because the holder can always
-// re-find and a person standing at the bin cannot.
+// claim taken immediately before dispatch. A person is authoritative over the
+// first and not over the second: a person's move TAKES a bin another order has
+// only promised itself, explicitly and with the trail, and REFUSES one a
+// robot's order has claimed. The holder can re-find a bin; a person standing
+// at it cannot.
 
 // TestBinMove_TakesABinAnotherOrderOnlyReserved: the operator's move goes, the
 // holder's promise is gone, and the take is on the holder's history naming the
 // move. The door then triggers a scan pass (engine/bin_move.go), which re-asks
 // the holder a moment later: with no other bin of its part here it waits, alive,
-// under the finder's own sentence, not the take's.
-//
-// Converted (post-review C3): this asserted the holder still waiting with the
-// bin-taken cause after the move, which pinned that nothing re-asked it until
-// the 60 s floor. The holder now carries a part, as a real one does; the
-// fixture's part-less order failed when re-asked.
+// under the finder's own sentence, not the take's. The holder carries a part,
+// as a real one does: a part-less order fails when re-asked.
 func TestBinMove_TakesABinAnotherOrderOnlyReserved(t *testing.T) {
 	t.Parallel()
 	sim := simulator.New()
@@ -85,28 +78,16 @@ func TestBinMove_TakesABinAnotherOrderOnlyReserved(t *testing.T) {
 	}
 }
 
-// TestBinMove_RefusesABinARobotHasClaimed: a hard claim is a robot's, and a
-// person's move is refused with the bin and the holder named and no row written.
+// TestBinMove_RefusesABinARobotHasClaimed pins that a person's move of a bin a
+// robot's order has hard-claimed is a 409 naming the bin and the holder, with
+// no order row written: wanting a bin somebody else already has is two people
+// wanting the same thing, and "somebody just took it, try again" is the answer
+// a person can act on, not a server error.
 //
-// It replaces TestBinMove_LosingTheBinIsNotAServerError, which pinned the same
-// operator-visible contract on the same fixture: wanting a bin somebody else
-// already has is a conflict with an actionable message and no wreckage, never a
-// server error.
-//
-// Losing a bin to another order is not a fault. It is two people wanting the
-// same thing at the same time, and the answer a person can act on is "somebody
-// just took it, try again". Both doors returned a 500 instead — the server
-// reporting itself broken because a colleague was quicker.
-//
-// The engineer's door looked like it handled this. It spliced the words
-// "transient reservation conflict, retry" into the error text, with a comment
-// beside it saying that was done "so the caller can retry rather than surface a
-// hard 500". Nothing can read a phrase inside a string, so the caller never did,
-// and it surfaced as a hard 500 with the instruction buried in it.
-//
-// Both doors also left the order row behind. The row is created before the bin
-// is reserved, so the losing request wrote an order that would sit pending
-// forever with nothing to dispatch, fail or clean it up. One per lost race.
+// Scar: both doors answered a lost race with a 500 (the engineer's spliced
+// "transient reservation conflict, retry" into the error text, which nothing
+// reads) and left the order row, created before the bin was reserved, to sit
+// pending forever: one per lost race.
 func TestBinMove_RefusesABinARobotHasClaimed(t *testing.T) {
 	t.Parallel()
 	sim := simulator.New()

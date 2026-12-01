@@ -10,7 +10,7 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// The by=robot breakdown response contract (U3).
+// The by=robot breakdown response contract.
 //
 // Three fields carry decisions the client cannot make for itself, and each one
 // exists because the alternative is a wrong render rather than a missing one:

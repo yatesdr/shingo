@@ -14,8 +14,8 @@ import (
 	"shingocore/store/orders"
 )
 
-// W4 (ui-cleanup 2026-10-07): the Dashboard's Active Orders card is swapped in
-// from GET /dashboard-active-orders on order-update. A refreshed card must be
+// The Dashboard's Active Orders card is swapped in from GET
+// /dashboard-active-orders on order-update. A refreshed card must be
 // the reloaded one, byte for byte, and the count the answer carries must be
 // the strip's "Active orders" figure, or the two disagree after the first swap.
 
@@ -63,10 +63,8 @@ func TestDashboardActiveOrders_RefreshedCardIsTheReloadedCard(t *testing.T) {
 		DeliveryNode: "UTN_013", PayloadCode: "SHIM",
 	}
 	testutil.MustNoErr(t, db.CreateOrder(moving), "create moving order")
-	// Queued, not sourcing: C1 retired sourcing as a status (v148), so on this
-	// stream a parked order waits as queued with its cause, and its wait clock
-	// reads that episode. CONVERTED at rebase 7 (main's 68a5293a parked it
-	// sourcing).
+	// Queued, not sourcing: sourcing is no status (v148), so a parked order
+	// waits as queued with its cause, and its wait clock reads that episode.
 	parked := parkOrder(t, db, "w4-parked", protocol.StatusQueued,
 		protocol.QueueWaitingForMaterial, "Waiting for material: PART-A")
 	_, err := db.DB.Exec(`UPDATE order_history SET created_at = NOW() - INTERVAL '20 minutes' WHERE order_id=$1`, parked.ID)

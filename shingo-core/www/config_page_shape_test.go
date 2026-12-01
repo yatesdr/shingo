@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// The Core config page is built from the shared settings shape only (U2,
-// docs/ui-style-guide/33-settings-pages.md): no inline styles, no native
+// The Core config page is built from the shared settings shape only
+// (docs/ui-style-guide/33-settings-pages.md): no inline styles, no native
 // <select>, no hex colours, no old .form-/.btn controls, and the save goes to
 // the one JSON door.
 func TestConfigPage_SettingsShapeOnly(t *testing.T) {

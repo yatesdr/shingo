@@ -74,25 +74,13 @@ func testHandlersWithSim(t *testing.T, sim *simulator.SimulatorBackend) (*Handle
 
 // testHandlersForRendering builds the page handlers over an engine that is
 // constructed but never Started, for tests that assert what the orders board
-// RENDERS rather than what the plant does.
-//
-// Start() launches the boot scan on its own goroutine (Engine.startBootScan,
-// engine_lifecycle.go) and does not wait for it. A rendering test seeds order
-// state by writing it straight to the database, so the two race: when the
-// goroutine happens to land after the seeding, the scanner finds the seeded
-// order in the acquiring set, re-derives its wait from a database that holds no
-// bins at all, and rewrites queue_reason to "Waiting for material" via
-// dispatch.WriteQueueDetail. That is the scanner behaving correctly — a wait's
-// cause is meant to say why the order is waiting NOW — against a fixture that
-// asserts a cause nothing in this database supports. It turned CI red on a
-// loaded runner while passing 65 consecutive local runs.
-//
-// Awaiting the boot scan would only sequence the race. Not starting the engine
-// removes it: with no Start there is no scanner, no periodic sweep and no event
-// triggers, so nothing exists that can rewrite a seeded row. New wires
-// orderService and nodeService (engine.go), which is everything the read path
-// through handleOrders touches, so the page renders exactly as it does in
-// production.
+// RENDERS rather than what the plant does. Start() launches the boot scan on
+// its own goroutine (Engine.startBootScan) without waiting, and a rendering
+// test seeds order state straight into the database, so the scanner could
+// re-derive a seeded order's wait from a database with no bins and rewrite its
+// queue_reason. With no Start there is no scanner, sweep or event trigger to
+// rewrite a seeded row; New wires orderService and nodeService, everything the
+// read path through handleOrders touches, so the page renders as in production.
 func testHandlersForRendering(t *testing.T) (*Handlers, *store.DB) {
 	t.Helper()
 
@@ -296,9 +284,8 @@ func TestSubmitSpotRetrieveSpecific_HappyPath(t *testing.T) {
 
 // TestSubmitSpotRetrieveSpecific_FleetRefusalWaits: the operator's move the
 // fleet refuses is a real order that waits under fleet_unavailable and keeps
-// its bin, answered 200 with status queued and the sentence (the orc's Q2
-// ruling, v4 §2.1). It used to be failed and its claim rolled back; the door no
-// longer dispatches, and acquiring's disposition for a fleet refusal is to wait.
+// its bin, answered 200 with status queued and the sentence: the door does not
+// dispatch, and acquiring's disposition for a fleet refusal is to wait.
 func TestSubmitSpotRetrieveSpecific_FleetRefusalWaits(t *testing.T) {
 	t.Parallel()
 	sim := simulator.New(simulator.WithCreateFailure())
@@ -378,9 +365,8 @@ func TestSubmitSpotRetrieveSpecific_BinAlreadyClaimed(t *testing.T) {
 	sd := testdb.SetupStandardData(t, db)
 	bin := testdb.CreateBinAtNode(t, db, sd.Payload.Code, sd.StorageNode.ID, "BIN-RS-CLAIMED")
 
-	// Stand up a prior order and have it claim the bin.
-	// (C1.5: the prior order is dispatched, naming its job; a hard claim is a
-	// committed robot's.)
+	// Stand up a prior order and have it claim the bin (dispatched, naming its
+	// job: a hard claim is a committed robot's).
 	prior := testdb.CreateOrder(t, db, testdb.FleetHas("sg-prior-claim-1"), func(o *orders.Order) {
 		o.EdgeUUID = "prior-claim-1"
 		o.OrderType = "move"
@@ -401,10 +387,7 @@ func TestSubmitSpotRetrieveSpecific_BinAlreadyClaimed(t *testing.T) {
 	}
 }
 
-// --- the orders board as an operator reads it (U4 pins) ---------------------
-//
-// Pinned at the tree before the table change, then moved to what the change
-// predicts; each moved expectation names its brief item in the U4 notes.
+// --- the orders board as an operator reads it ---------------------------------
 
 // seedBoardOrder writes one order straight to the database with the fields the
 // board renders, and backdates created_at to a fixed instant when one is given
@@ -479,11 +462,11 @@ func routeText(row string) string {
 	return visibleText(rest[:strings.Index(rest, "</td>")])
 }
 
-// U4: the route strip in place of the UUID column, the payload printed once,
-// and Created with seconds (rows share a minute). An order in transit that has
+// TestOrdersBoard_RowColumns: the route strip, the payload printed once, and
+// Created with seconds (rows share a minute). An order in transit that has
 // finished no block is on its way to its origin: the arrow before it. An order
 // with no steps draws its pickup and its drop; the press it serves (ALN_003)
-// is no stop, where it drew a +1 between them (domain.RouteView).
+// is no stop, and draws no +1 between them (domain.RouteView).
 func TestOrdersBoard_RowColumns(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlersForRendering(t)
@@ -520,8 +503,8 @@ func TestOrdersBoard_RowColumns(t *testing.T) {
 	}
 }
 
-// U4: the line node is omitted when it repeats an end; an end not chosen yet is
-// a dash that says so, not a blank.
+// TestOrdersBoard_RouteOmitsARepeatedNode: the line node is omitted when it
+// repeats an end; an end not chosen yet is a dash that says so, not a blank.
 func TestOrdersBoard_RouteOmitsARepeatedNode(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlersForRendering(t)
@@ -549,9 +532,8 @@ func TestOrdersBoard_RouteOmitsARepeatedNode(t *testing.T) {
 	}
 }
 
-// U4: real paging in place of the ?limit= notice. Both directions of the old
-// honesty pin survive: the board says what it holds back, and says nothing
-// when it holds back nothing.
+// TestOrdersBoard_Paging: real paging. The board says what it holds back, and
+// says nothing when it holds back nothing.
 func TestOrdersBoard_Paging(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlersForRendering(t)
@@ -599,8 +581,8 @@ func TestOrdersBoard_Paging(t *testing.T) {
 	}
 }
 
-// U4: the filter box queries the server, so it finds an order that is not on
-// the page in front of it.
+// TestOrdersBoard_SearchQueriesTheServer: the filter box queries the server,
+// so it finds an order that is not on the page in front of it.
 func TestOrdersBoard_SearchQueriesTheServer(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlersForRendering(t)
@@ -633,8 +615,8 @@ func TestOrdersBoard_SearchQueriesTheServer(t *testing.T) {
 	}
 }
 
-// U4: ?ids= (the Overview alert line) is exactly those orders, whatever their
-// status now.
+// TestOrdersBoard_IDsFilter: ?ids= (the Overview alert line) is exactly those
+// orders, whatever their status now.
 func TestOrdersBoard_IDsFilter(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlersForRendering(t)
@@ -661,8 +643,8 @@ func TestOrdersBoard_IDsFilter(t *testing.T) {
 	}
 }
 
-// U4: a chip for every status an order can hold — staged, cancelled and
-// skipped added; reshuffling kept (BeginReshuffle writes it).
+// TestOrdersBoard_StatusChips: a chip for every status an order can hold,
+// reshuffling among them (BeginReshuffle writes it).
 func TestOrdersBoard_StatusChips(t *testing.T) {
 	t.Parallel()
 	h, _ := testHandlersForRendering(t)
@@ -673,7 +655,7 @@ func TestOrdersBoard_StatusChips(t *testing.T) {
 			t.Errorf("there is no %s chip", s)
 		}
 	}
-	// Sourcing is history only since C1: no order can hold it, so no chip filters for it.
+	// Sourcing is history only: no order can hold it, so no chip filters for it.
 	if strings.Contains(body, `href="/orders?status=sourcing"`) {
 		t.Error("there is a sourcing chip; sourcing left the ladder in C1")
 	}

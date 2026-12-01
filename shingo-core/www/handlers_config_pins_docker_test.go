@@ -2,12 +2,11 @@
 
 package www
 
-// U0 pins for Core's password door (handleConfigPassword) at 5c0beb74. Split
-// from handlers_config_pins_test.go because the door reads the admin store,
-// which needs the Postgres test container. Uses the helpers in
+// Pins for Core's password door (handleConfigPassword), apart from
+// handlers_config_pins_test.go because the door reads the admin store, which
+// needs the Postgres test container. Uses the helpers in
 // handlers_config_test.go (testHandlersWithConfigPath, loggedInSession,
-// postPassword). The door stays after U2 (C8 only gives it a page caller), so
-// every case here is predicted unchanged.
+// postPassword).
 
 import (
 	"encoding/json"

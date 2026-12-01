@@ -17,17 +17,13 @@ import (
 
 // TestEveryClockPageCarriesGlobals is Core's half of the shared rule: a full
 // page whose scripts reach a clock function in shared/clock.js must carry
-// window.PLANT_TZ and window.SHINGO_CLOCK.
+// window.PLANT_TZ and window.SHINGO_CLOCK. The audit lives in
+// shingo/shared/clockglobals, beside clock.js, so both trees run one rule.
 //
-// The audit lives in shingo/shared/clockglobals because the contract does —
-// clock.js is shipped from that module and read by both trees, and one rule
-// implemented twice is how the halves drift apart. See that package for what
-// this catches and why nothing failed while it was broken.
-//
-// Core had four pages in that state: dashboard-display, dashboard-map,
-// dashboard-node-report and heartbeat are standalone full pages that do not
-// render through layout.html, so they never picked up the inlines that lived
-// in it — the big display board included.
+// Scar: dashboard-display, dashboard-map, dashboard-node-report and heartbeat
+// are standalone full pages that do not render through layout.html, so they
+// never picked up the globals that lived in it, the big display board
+// included.
 func TestEveryClockPageCarriesGlobals(t *testing.T) {
 	static, err := fs.Sub(staticFS, "static")
 	testutil.MustNoErr(t, err, "sub static")
@@ -87,10 +83,12 @@ func pageJS(t *testing.T) map[string]string {
 	return out
 }
 
-// stripLineComments drops // comments so a guard reads code, not the prose
-// that explains why the code no longer does the thing.
+// lineComment is a // comment to the end of its line, unless a colon, a quote
+// or a backslash stands just before it (a URL, a string).
 var lineComment = regexp.MustCompile(`(?m)(^|[^:'"\\])//.*$`)
 
+// stripLineComments drops // comments so a guard reads code, not the prose
+// that explains why the code no longer does the thing.
 func stripLineComments(src string) string { return lineComment.ReplaceAllString(src, "$1") }
 
 // TestNoPageModuleReadsTheBrowserCalendar: a page module may not take a date

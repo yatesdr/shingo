@@ -23,17 +23,16 @@ import (
 	"shingocore/store/orders"
 )
 
-// actor_station_readers_pins_docker_test.go — characterisation pins taken on
-// the unchanged base (v0.16.0, e06b29b0) before Core's order station column is
-// split into a station and an actor (requested_by): what the pages a person
-// reads show for five orders. The engine package's
+// actor_station_readers_pins_docker_test.go pins what the pages a person reads
+// show for five orders, now that an order carries its station and its actor
+// (requested_by) apart. The engine package's
 // actor_station_readers_pins_docker_test.go pins the board scope, the scope
 // picker, the missions filter and the delivered notice for the same five.
 //
 // THE FIVE ORDERS (wwwActorOrders) are each born through the door their
 // sender really uses, never by writing a station into a row:
 //
-//	edge      an Edge's retrieve from stn-aaaa1111: the Kafka intake
+//	edge      an Edge's retrieve from pinStation: the Kafka intake
 //	          (Dispatcher.HandleOrderRequest);
 //	operator  the orders page's Manual Order: apiManualOrderSubmit, a retrieve;
 //	direct    the test-orders page's direct tab: apiDirectOrderSubmit;
@@ -191,17 +190,15 @@ func TestPinActorReaders_OrdersBoardStationLabel(t *testing.T) {
 }
 
 // TestPinActorReaders_ByStationReads pins the two other reads that find an
-// order by its station: the test-orders page's two lists
-// (apiTestOrdersList, apiDirectOrdersList over ListOrdersByStation) and the
-// orders board's search box (?q=, ListFiltered's searchColumns, which carry
-// station_id). Today each test-page list shows its own actor's orders and
-// nothing else, and a search for a station's stored value (an actor's name,
-// an Edge's uid) finds that order; a search for a label finds nothing, since
-// the label is never stored.
+// order by its requester: the test-orders page's two lists (apiTestOrdersList,
+// apiDirectOrdersList over ListOrdersByStation) and the orders board's search
+// box (?q=, whose searchColumns carry station_uid and requested_by). Each
+// test-page list shows its own actor's orders and nothing else; a search for a
+// stored value (an actor's name, an Edge's uid) finds that order, and a search
+// for a label finds nothing, since no label is stored.
 //
-// Red when a test-page list goes empty (the read keyed on a station the actor
-// has left) or picks up another order, or when the search stops finding an
-// order by its actor.
+// Red when a test-page list goes empty or picks up another order, or when the
+// search stops finding an order by its actor.
 func TestPinActorReaders_ByStationReads(t *testing.T) {
 	t.Parallel()
 	h, _, ids := wwwActorOrders(t)

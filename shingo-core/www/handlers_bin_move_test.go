@@ -82,10 +82,9 @@ func TestBinMove_OperatorDoorRefusesAnOccupiedDestination(t *testing.T) {
 // TestBinMove_TestPageDoorRefusesAnOccupiedDestination is the same gate on the
 // /test-orders direct tab.
 //
-// That door is a test harness, which is an argument for exempting it and the
-// owner ruled against: the page is used occasionally and its orders move real
+// That door is a test harness, but the page is used and its orders move real
 // bins with real robots, so they go through the same gates. An exemption here
-// would also be the kind that outlives the reason for it.
+// would be the kind that outlives the reason for it.
 func TestBinMove_TestPageDoorRefusesAnOccupiedDestination(t *testing.T) {
 	t.Parallel()
 	sim := simulator.New()

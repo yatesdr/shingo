@@ -204,11 +204,9 @@ func TestRobotsPage_TabsAndTheirDoors(t *testing.T) {
 	}
 	// The panels must be SIBLINGS of the .tabs bar: switchTab (shared/dom.js)
 	// shows a panel by walking the bar's parent's children, so a panel nested
-	// anywhere else is a tab that blanks the page when clicked — every panel
-	// hides and none shows. The Device Config panel shipped outside the
-	// wrapper for one release (v0.17.0) because this test only checked the
-	// panel's id appears SOMEWHERE in the file; a string-contains check cannot
-	// see nesting, a parser can.
+	// elsewhere blanks the page when clicked. A string-contains check cannot
+	// see nesting, a parser can: the Device Config panel shipped outside the
+	// wrapper for one release under one.
 	doc, err := html.Parse(strings.NewReader(string(page)))
 	testutil.MustNoErr(t, err, "parse robots.html")
 	var findBar func(n *html.Node) *html.Node
