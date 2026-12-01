@@ -81,8 +81,8 @@ The Edge-side mutator. Holds:
 - Narrow store interfaces (`store_iface.go`: `runtimeWriter`, `bucketStore`) so the package never imports engine.
   `*store.DB` satisfies both at the composition root.
 - `archtest_test.go` — CI tests: no production file outside `uop/` records a delta directly (every emission routes
-  through a named verb), and only the known files write `node_lineside_bucket` (the pile store, process delete and
-  the migrations), so every pile write marks its level.
+  through a named verb), and only the known files write `node_lineside_bucket` (the pile store, and the process
+  store's process and node deletes, whose levels the node retire sends), so every pile write marks its level.
 
 ### `shingo-core/uop/`
 
@@ -111,7 +111,7 @@ Engine and other callers route every UOP state mutation through a named verb on 
 | **Ticker** | the PLC tick path's delta emission (`tick.go`), called from `wiring_counter_delta.go` | `Consumed` (active pile drained first, then a `consume_tick` bin delta), `Produced` (`produce_tick`, bin only), `Fallthrough` (pile drains, then `ab_fallthrough` when no active-pull consume node is visible) |
 | **SlotWriter** | `process_node_runtime_states` writes, one store statement each | `Land` (bind the carrier Core placed, refusing an older placement: `processes.BindLanding`), `BindActiveBin`, `BindFromCore` (Core's word on carrier, count and generation), `BindStagedUnlessDeparted`, `ClearActiveBin` (pointer and count together; claim and `active_order_id` left alone), `LeaveAtPickup`, `SetClaim` (the claim only, never the count), `SetClaimCountAndEpoch` (the clear shape), `ManualLoad` (a LOAD, with Core's count) |
 | **Capturer** | the release's capture (`capture.go`) | `CaptureToLineside`: add each part's qty to its active pile (never a stranded one), mark its level, and emit the paired `capture_reduction` bin delta |
-| **Piles** | pile writes made outside the capture and the tick (`piles.go`) | `PilesChanged` (the caller wrote the rows — the cutover's strand, the admin Clear, a process delete), `ResendLevels` (boot: every row's level, unconditionally) |
+| **Piles** | pile writes made outside the capture and the tick (`piles.go`) | `PilesChanged` (the caller wrote the rows — the cutover's strand, the admin Clear, a node retire and so a process delete), `ResendLevels` (boot: every row's level, unconditionally) |
 | **Pickup** | the robot's lift | `TakeAfterLift` (take back windows counted after the lift), `OnBinPickedUp` (flush so in-flight ticks attribute to the lifted bin) |
 | **Boundary** | non-UOP orchestration boundaries | `MarkAttributionBoundary` (flush before the A/B active-pull flip, `commitFlip`; engine owns the flip, UOP owns the flush) |
 
