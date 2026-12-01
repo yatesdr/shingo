@@ -28,22 +28,15 @@ import (
 	"shingoedge/www"
 )
 
-// running_cost_test.go — what Core's order updates cost each board on a
-// running plant, and the pin that a board rebuilds only for the orders it
-// draws.
-//
-// Two boards on one Edge: the 22-home loader board and a press board seeded
-// from a real plant's setup. Core sends order updates, half for orders at the
-// loader's homes and half for orders at the press's positions, through the
-// real inbound table. Each board decides whether to rebuild with its own
-// predicate (operator.js stationEvents, operator-state.js eventConcerns, run in
-// node), one decision per update (the board's 500 ms debounce folds the frames
-// of one update into one build). A board must rebuild for every update of an
-// order it draws and for no other.
-//
-// The cost is logged per board: builds per update, and the statements those
-// builds send (one 304 view GET's statements each, measured on the counting
-// store).
+// TestRunningCost_ABoardRebuildsOnlyForItsOrders: on a running plant, a board
+// rebuilds for every update of an order it draws and for no other. Two boards
+// on one Edge (the 22-home loader board, and a press board seeded from a real
+// plant's setup) get Core's order updates, half for each, through the real
+// inbound table; each decides with its own predicate (operator.js
+// stationEvents, operator-state.js eventConcerns, run in node), once per
+// update (the board's 500 ms debounce folds an update's frames into one
+// build). The cost is logged per board: builds per update, and the statements
+// they send (one 304 view GET's each, on the counting store).
 func TestRunningCost_ABoardRebuildsOnlyForItsOrders(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node not on PATH: the board's eventConcerns runs in node")

@@ -9,10 +9,10 @@ import (
 	"shingoedge/domain"
 )
 
-// door_walk_fixtures_test.go — one fixture per door the walk runs
-// (door_walk_test.go). A fixture reaches its write where the walk's plant
-// lets it: Core is unreachable on purpose (core.invalid), so a door that must
-// ask Core first answers its refusal, and is pinned at that status.
+// One fixture per door the walk runs (door_walk_test.go). A fixture reaches its
+// write where the walk's plant lets it: Core is unreachable on purpose
+// (core.invalid), so a door that must ask Core first answers its refusal, and
+// its fixture expects that status.
 
 // at is a fixed request.
 func at(path string, body any) func(*walk) (string, any) {

@@ -18,16 +18,12 @@ import (
 	"shingoedge/messaging"
 )
 
-// main_feedspin_test.go — source-shape pins of the inbound subject closures
-// the versioned feeds change: which steps each one calls, in order, as main.go
-// writes them. The closures are built by buildInboundRouter, which needs the
-// engine, its order handler and a heartbeater but no Kafka client; the door
-// walk dispatches every inbound key through it (door_walk_test.go). The walk
-// asserts that a closure's writes reach the boards, not which calls it makes,
-// so the call lists are pinned here as written. What main.go hands
-// messaging.NewHeartbeater is the compiler's to check (its arity and types);
-// what the heartbeat carries is pinned in messaging/heartbeat_feedspin_test.go.
-// One closure is also run, not parsed: what the registered reply asks of the
+// Source-shape tests of the inbound subject closures the versioned feeds
+// change: which steps each one calls, in order, as main.go writes them. The
+// door walk (door_walk_test.go) asserts that a closure's writes reach the
+// boards, not which calls it makes, so the call lists are held here as
+// written. What the heartbeat carries is messaging/heartbeat_feedspin_test.go's.
+// One closure is run, not parsed: what the registered reply asks of the
 // heartbeater (TestBootAsks_TheRegisteredReplyAsksOnlyPastThirtySeconds).
 
 // subjectClosures parses main.go and returns, for each subject registered with
@@ -68,11 +64,11 @@ func mainFunc(t *testing.T, name string) *ast.BlockStmt {
 
 // TestBootWiring_TheHooksAWebHandlerCallsAreSetBeforeTheBurst: in
 // setupKafkaSubscribers, the three hooks a web handler calls through (the
-// Messaging save's reconnect, the two Sync buttons) are set before
-// hb.Start(). Start sends the boot burst on the caller, five messages at three
-// tries each: with the broker down, 70 s and more in which the Sync buttons,
-// set after it, answered ok and asked nothing (docket D31, ruling R53: the
-// two lines move up inside this function; nothing else in main's order).
+// Messaging save's reconnect, the two Sync buttons) are set before hb.Start,
+// which sends the boot burst on the caller, five messages at three tries each.
+//
+// Scar: set after it, the Sync buttons answered ok and asked nothing for the
+// whole burst, 70 s and more with the broker down.
 func TestBootWiring_TheHooksAWebHandlerCallsAreSetBeforeTheBurst(t *testing.T) {
 	t.Parallel()
 	steps := topLevelCalls(mainFunc(t, "setupKafkaSubscribers"))
@@ -98,7 +94,7 @@ func TestBootWiring_TheHooksAWebHandlerCallsAreSetBeforeTheBurst(t *testing.T) {
 	}
 }
 
-// TestBootWiring_ABootThatMetNoBrokerOwesItsReconcile (docket B14): the boot's
+// TestBootWiring_ABootThatMetNoBrokerOwesItsReconcile: the boot's
 // order reconcile runs once, after the burst, and the first ack after a boot
 // is not a gap (engine TestOnCoreAck_GapReconciles), so a reconcile the broker
 // refused was not run again. setupKafkaSubscribers hands it to the heartbeater
@@ -146,11 +142,12 @@ func TestBootWiring_ABootThatMetNoBrokerOwesItsReconcile(t *testing.T) {
 // TestBootWiring_TheWarningPrintsOnlyWhenConnectFails: main's boot WARNING
 // that the Edge runs deaf sits in the kafka-connect-retry goroutine's
 // `if err := msgClient.Connect(); err != nil` branch and nowhere else, and the
-// line before the wiring says the writer was built. Connect builds the writer
-// and contacts no broker (messaging Client.Connect), so the old condition,
-// IsConnected() before any Connect, held on every boot: the warning printed on
-// every healthy one, and "kafka connect succeeded" printed with the broker
-// down (docket D31). A source pin: main itself cannot be run here.
+// line before the wiring says the writer was built. It reads main's source:
+// main itself cannot be run here.
+//
+// Scar: the warning once hung on IsConnected() before any Connect, which held
+// on every boot (Connect contacts no broker), so it printed on every healthy
+// boot, and "kafka connect succeeded" printed with the broker down.
 func TestBootWiring_TheWarningPrintsOnlyWhenConnectFails(t *testing.T) {
 	t.Parallel()
 	body := mainFunc(t, "main")
@@ -319,17 +316,13 @@ func (a *askCounter) RequestNodeSync()    { a.nodeAsks++ }
 func (a *askCounter) RequestCatalogSync() { a.catalogAsks++ }
 
 // TestBootAsks_TheRegisteredReplyAsksOnlyPastThirtySeconds runs the registered
-// closure itself, through buildInboundRouter, before any ack, or after an ack
-// from a Core that answers feeds or from an older one. Inside an Edge's first
-// 30 s (a boot: Core's reply lands within a round trip of the burst, before
-// the first ack) it asks for no node list and no catalog, whatever Core is, so
-// one boot's asks are the burst's
-// (TestScenario_OneEdgeBootAgainstAFeedsCore_NodeListAndCatalogCounts). Past
-// 30 s (a re-register: Core restarted, asked for it, or marked the Edge stale)
-// it asks for both only while the Edge does not know Core answers feeds: an
-// older Core, or no ack yet. A Core that answers feeds sends them when the next
-// heartbeat quotes a digest it does not hold. The past-30-s cases stand an
-// engine that was never started, whose Uptime reads past 30 s.
+// closure through buildInboundRouter, before any ack and after one from either
+// kind of Core. Inside an Edge's first 30 s (a boot: the reply lands before
+// the first ack) it asks for no node list and no catalog, so one boot's asks
+// are the burst's (TestScenario_OneEdgeBootAgainstAFeedsCore_NodeListAndCatalogCounts).
+// Past 30 s (a re-register) it asks for both only while the Edge does not
+// know Core answers feeds: an older Core, or no ack yet. The past-30-s cases
+// stand an engine never started, whose Uptime reads past 30 s.
 func TestBootAsks_TheRegisteredReplyAsksOnlyPastThirtySeconds(t *testing.T) {
 	t.Parallel()
 	const (

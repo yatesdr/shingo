@@ -6,23 +6,16 @@ import (
 	"strings"
 )
 
-// statementName names a statement by its verb and PRINCIPAL table: the FROM of
-// the outermost SELECT, or the target of an INSERT / REPLACE / UPDATE / DELETE.
-//
-// It reads the SQL as tokens with parenthesis depth rather than as a regular
-// expression, because the Edge store's statements nest: every claim read
-// carries `COALESCE((SELECT pc.uop_capacity FROM payload_catalog pc ...))` in
-// its select list, and the plant-claims publisher's styles read carries a
-// sub-select whose own FROM is a sub-query. A first-FROM rule names the former
-// payload_catalog and the latter process_nodes, so the work lands on a table
-// that was only consulted. Here only a FROM at the outermost depth counts; a
-// FROM sub-query is followed to its own principal table, and a CTE name is
-// resolved to its body's principal table. Comments and string literals are
-// dropped before tokenising so a word inside them is never read as a keyword.
-//
-// Table names are lower-cased (SQLite identifiers are case-insensitive) and a
-// schema qualifier ("main.") is dropped. A SELECT with no FROM is named "-". A
-// statement that is none of the five verbs is "OTHER" and its first word.
+// statementName names a statement by its verb and principal table: the FROM of
+// the outermost SELECT, or the target of an INSERT, REPLACE, UPDATE or DELETE.
+// It reads the SQL as tokens with parenthesis depth, not a regular
+// expression, because the store's statements nest (a claim read's COALESCE
+// sub-select, a FROM sub-query) and a first-FROM rule would charge a table
+// only consulted: only an outermost FROM counts, a FROM sub-query and a CTE
+// name resolve to their bodies' principal tables, and comments and strings go
+// before tokenising. Names are lower-cased and lose a "main." qualifier; a
+// SELECT with no FROM is "-", and a statement of none of the five verbs is
+// "OTHER" and its first word.
 func statementName(q string) (verb, table string) {
 	return nameTokens(sqlTokens(q), nil, 0)
 }

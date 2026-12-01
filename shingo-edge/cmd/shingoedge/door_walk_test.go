@@ -35,30 +35,16 @@ import (
 	"shingoedge/www"
 )
 
-// door_walk_test.go — every door that can change a station view says so.
+// Every door that can change a station view says so. The station board does
+// not poll (operator.js): it refetches on an event it takes that names what it
+// draws (operator-state.js eventConcerns), on connect, on a gap and on
+// becoming visible, so a write to an input of the view with no such event
+// leaves the board stale. The walk drives each door such a write can come
+// through against a real engine and the real stream:
 //
-// The station board does not poll (operator.js). It refetches when the
-// stream brings it an event it takes and that names something it draws
-// (operator-state.js eventConcerns), on every connect, on a gap and on
-// becoming visible. So any write to an input of the view that reaches the
-// glass with no such event leaves the board stale until something else
-// happens. This walks every door through which such a write can arrive:
-//
-//   - every non-GET route of the REAL router (chi.Walk over www.NewRouter),
-//   - every envelope type and every Data subject of the REAL inbound
-//     dispatch table (buildInboundRouter, the one setupKafkaSubscribers runs),
-//
-// each through its fixture, against a real engine and the real stream. Before
-// and after each door it reads every station's view ETag; if one moved, the
-// frames the stream carried during the door must include one the station
-// subscribes to (operator.js stationEvents) and accepts for the view it held
-// (eventConcerns, run in node). A route or subject with no fixture fails, and
-// so does a fixture whose door no longer exists: a new door cannot be added
-// without being walked.
-//
-// Each fixture also declares the status it answers and whether it moves a
-// station view, so a fixture that stops reaching its write fails rather than
-// passing on nothing.
+//   - every non-GET route of the real router (chi.Walk over www.NewRouter),
+//   - every envelope type and every Data subject of the real inbound
+//     dispatch table (buildInboundRouter, the one setupKafkaSubscribers runs).
 
 // The walk's router runs both of its coalescing windows at walkNudgeWindow
 // (www.WithCoalescingWindows) instead of the shipped 250 ms, and every wait
@@ -71,26 +57,15 @@ import (
 //   - a nudge is broadcast a window after the FIRST Nudge of its burst, so an
 //     act whose nudges are more than a window apart sends two (a node list
 //     nudges once for the loaders and again for the bin types). The last is
-//     broadcast at most walkNudgeWindow after the act returned.
+//     broadcast at most walkNudgeWindow after the act returned;
+//   - the plant-claims window sends no frame here (its hooks are unwired); it
+//     is short so that no loop the router runs outlasts a door.
 //
-// So walkNudgeWindow after the act, everything the door sent is on its way and
-// what is left is delivery: a few milliseconds here, measured with the rest of
-// the Edge's unit tests running beside the walk. A door that nudged stops
-// collecting once its nudge is in and walkSettle has passed (two windows of
-// delivery for a second burst); a door that did not is waited walkWindow (four
-// windows past the nudge's, the margin a nudge that never came would have had).
-// The shipped windows had the same shape: a 250 ms nudge and a 450 ms wait.
-// The plant-claims window sends no frame here (its hooks are unwired); it is
-// short so that no loop the router runs outlasts a door.
-//
-// A LATE FRAME IS NOT A MISSING ONE. Under the dev gate's load (the other
-// packages' tests beside the walk) a door's frame has arrived past walkWindow,
-// and the judge read "the stream carried nothing" for a door that did announce
-// (2026-11-29, census F-55: PUT /api/operator-stations/{id}, which passed 4 of
-// 4 alone). So a door that moved a view and has no frame of a type the board
-// takes is given up to walkLate more before its case is judged; a door that
-// has one, or moved nothing, is not. Seen red with every frame delivered 60 ms
-// late (24 doors read "frames: []"), green with walkLate.
+// So walkNudgeWindow after the act everything the door sent is on its way. A
+// door that nudged stops collecting once its nudge is in and walkSettle has
+// passed (two windows for a second burst); one that did not waits walkWindow
+// (four windows past the nudge's). A door that moved a view and has no frame
+// the board takes gets up to walkLate more before it is judged.
 const (
 	walkNudgeWindow = 10 * time.Millisecond
 	walkSettle      = 3 * walkNudgeWindow
@@ -185,24 +160,31 @@ func (w *walk) uniq(prefix string) string {
 	return fmt.Sprintf("%s-%d", prefix, w.seq)
 }
 
+// TestDoorWalk_EveryWriteToAStationViewIsAnnounced runs every door through its
+// fixture, reading every station's view ETag before and after: if one moved,
+// the frames the stream carried during the door must include one the station
+// subscribes to (operator.js stationEvents) and accepts for the view it held
+// (eventConcerns, run in node). A route or subject with no fixture fails, and
+// so does a fixture whose door no longer exists, so a new door cannot be added
+// without being walked. Each fixture declares its status and whether it moves
+// a view, so one that stops reaching its write fails rather than passing on
+// nothing.
+//
+// Scar: under the dev gate's load a door's frame arrived past walkWindow and
+// the judge read "the stream carried nothing" for a door that did announce
+// (PUT /api/operator-stations/{id}, green alone). Hence walkLate: seen red
+// with every frame delivered 60 ms late (24 doors read "frames: []").
 func TestDoorWalk_EveryWriteToAStationViewIsAnnounced(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node not on PATH: the station's eventConcerns runs in node")
 	}
 	w := newWalk(t)
 
-	// An idle Edge says nothing: the walk attributes each frame to the door
-	// that ran, so a background frame would be credited to a door that sent
-	// none. (It is also the board's idle cost: no frame, no fetch.)
-	//
-	// An absence, so the wait is set by what could speak, not by the walk's
-	// windows: the engine's shortest loops are the CATID monitor's 500 ms poll
-	// (plcPollInterval) and the PLC counter poll (cfg.PollRate, 1 s by
-	// default), and 1.5 s sees each of them tick at least once. The router's
-	// nudge loop speaks only after a Nudge, within walkNudgeWindow. The
-	// release intent floor (15 s) and the 60 s lineside, stranded and demand
-	// loops are longer than any wait a walk can afford; a frame from one of
-	// them would be credited to the door it lands in.
+	// An idle Edge says nothing (each frame is credited to the door that ran,
+	// so a background one would be miscredited). 1.5 s sees the shortest loops
+	// tick: the CATID monitor's 500 ms poll and the 1 s counter poll. The
+	// router nudges only after a Nudge; the release-intent floor (15 s) and the
+	// 60 s loops are longer than any wait a walk can afford.
 	if got := w.collect(1500 * time.Millisecond); len(got) != 0 {
 		t.Fatalf("the idle Edge sent %d frames in 1.5 s (%v): the walk cannot attribute frames", len(got), got)
 	}

@@ -21,16 +21,13 @@ const (
 
 // callerPattern is one row of the classification table. A row matches a frame
 // by function name (fn) or by module-relative source file (file); exactly one
-// of the two is set. A row with no tag is a pass-through: the frame it matches
-// decides nothing and the walk continues outward.
-//
-// fn is either a whole function name, which also matches that function's
-// closures ("....handleCounterDelta" matches "....handleCounterDelta.func1"
-// but not "....handleCounterDeltaX"), or a package / receiver prefix ending
-// in "." ("shingoedge/orders." is every function of the order manager).
-//
-// file is a prefix of the frame's file as "pkgdir/base.go" relative to its
-// module ("engine/operator_" is every operator action file).
+// is set. A row with no tag is a pass-through: the frame decides nothing and
+// the walk continues outward. fn is a whole function name, which also matches
+// its closures ("....handleCounterDelta" matches "....handleCounterDelta.func1"
+// but not "....handleCounterDeltaX"), or a package or receiver prefix ending
+// in "." ("shingoedge/orders." is every function of the order manager). file
+// is a prefix of the frame's "pkgdir/base.go" relative to its module
+// ("engine/operator_" is every operator action file).
 type callerPattern struct {
 	tag  string
 	fn   string
