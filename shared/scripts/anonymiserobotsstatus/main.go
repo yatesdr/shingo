@@ -1,48 +1,26 @@
-// Command anonymiserobotsstatus derives a committable /robotsStatus fixture.
+// Command anonymiserobotsstatus derives a committable /robotsStatus fixture
+// for shingo-core/fleet/seerrds/testdata/ from a capture held outside the repo
+// (`go run ./shared/scripts/anonymiserobotsstatus --in <capture.json> --out
+// <fixture.json>` from the root), so no plant data is committed. Its output is
+// a fixed point (a self-check on every run), indented one space per level with
+// sorted keys and ASCII-only strings (internal/fixturejson); exit 0 written, 1
+// a failed check or run, 2 bad arguments. It keeps the shape wiredrift_test.go
+// watches and replaces the rest, deterministically in order of first appearance:
 //
-// Sibling of anonymiseplantpull, for the two wire-drift fixtures under
-// shingo-core/fleet/seerrds/testdata/. Those were /robotsStatus captures and
-// carried each plant's robot addresses, the fleet server's address in every
-// lock record, robot and map names, order ids, coordinates, battery and
-// temperature readings and timestamps. Owner ruling 2026-09-13: no plant data
-// in the repo. From the repo root:
-//
-//	go run ./shared/scripts/anonymiserobotsstatus --in <capture.json> --out <fixture.json>
-//
-// THIS PROGRAM CARRIES NO DATA and its input stays outside the repo. Running it
-// on its own output is a no-op diff (the self-check below proves that on every
-// run), so a committed fixture can be regenerated from itself.
-//
-// KEPT VERBATIM — the shape wiredrift_test.go exists to watch:
-//
-//   - EVERY KEY PATH, at every depth, including inside nested objects and
-//     arrays (the vendor's alarm-code keys too: they are the vendor's codes,
-//     not the site's). A vendor field added or removed must still show as a
-//     diff.
-//   - Array lengths, and the JSON kind of every value (string, integer, float,
-//     bool, null, array, object), so the payload decodes into
-//     rds.RobotsStatusResponse exactly as the capture did.
-//   - Booleans and nulls: flags, not facts about a site.
-//   - Which strings were EMPTY. mapSceneState drops blank disabled-path ids, so
-//     blank-vs-not is behaviour.
-//   - Equality between values: every distinct value maps to one synthetic
-//     value, so "the same address in every lock record" stays the same address.
-//
-// REPLACED, deterministically (no RNG; order of first appearance):
-//
+//   - kept: every key path at every depth (the vendor's alarm-code keys too),
+//     so a vendor field added or removed shows as a diff;
+//   - kept: array lengths and every value's JSON kind, so the payload decodes
+//     into rds.RobotsStatusResponse as the capture did; booleans and nulls;
+//     which strings were empty (mapSceneState drops blank disabled-path ids);
+//     equality between values (one distinct value, one synthetic value);
 //   - numbers -> 0 (integers stay integers, floats stay floats)
 //   - IPv4 strings -> TEST-NET-1, 192.0.2.<n> (RFC 5737), never a private range
-//   - timestamps shaped like RFC 3339 -> 2000-01-01T00:00:00Z
+//   - timestamps shaped like RFC 3339 -> one fixed instant (scrubber.str)
 //   - 32-hex strings (scene_md5, model_md5) -> md5 of "<key>-<n>"
 //   - all-digit strings -> "0"
 //   - disabled-path/point ids "A-B" -> "LM<i>-LM<j>" per map-point token, so
-//     the "A-B" next to "B-A" pairing survives (the count the scene-state test
-//     reads)
+//     the "A-B" beside "B-A" pairing the scene-state test counts survives
 //   - every other non-empty string -> "<key>-<n>" (e.g. vehicle_id-3)
-//
-// The output is indented one space per level with sorted keys and ASCII-only
-// strings (shared/scripts/internal/fixturejson). Exit 0 = written; 1 = a
-// self-check or the run failed; 2 = bad arguments.
 package main
 
 import (
