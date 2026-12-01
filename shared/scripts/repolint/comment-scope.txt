@@ -103,3 +103,4 @@ shingo-edge/cmd/defaultssnapshot
 shingo-edge/internal/schemadump
 shingo-edge/backup
 shingo-edge/release
+shingo-edge/config
