@@ -1,15 +1,12 @@
-// shingoedge.refresh.test.js — the Edge hub's refreshOnEvents: an htmx
-// partial's "sse:<type>" triggers fired from the page's one bus stream, for
-// the three partials that carry them (Production, Changeover, Orders).
-//
-// refreshOnEvents and sseTriggerTypes are cut out of shingoedge.js and run in
-// a vm context with a stub document, a recording onSSE (the page passes
-// shared/bus.js's) and a recording htmx. Each partial's hx-trigger is read off
-// its template, so a trigger added there is subscribed here without a list to
-// keep in step: each sse: name must become one subscription, in the
-// template's order, and each frame of that type one htmx.trigger(element,
-// 'sse:<type>', data) — the DOM event the hx-trigger listens for. htmx-sse.js
-// used to do this from a second stream it opened on the element.
+// shingoedge.refresh.test.js, run by TestProductionRefreshJS: the Edge hub's
+// refreshOnEvents fires an htmx partial's "sse:<type>" triggers from the
+// page's one bus stream, for the three partials that carry them (Production,
+// Changeover, Orders). refreshOnEvents and sseTriggerTypes are cut out of
+// shingoedge.js and run in a vm context with a stub document, a recording
+// onSSE (the page passes shared/bus.js's) and a recording htmx. Each partial's
+// hx-trigger is read off its template: each sse: name must become one
+// subscription, in the template's order, and each frame of that type one
+// htmx.trigger(element, 'sse:<type>', data), the event hx-trigger listens for.
 
 const fs = require('fs');
 const path = require('path');
