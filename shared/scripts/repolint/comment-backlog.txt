@@ -60,9 +60,3 @@ shingo-edge/www/static/js/pages/processes-desktop.js comment-outside-refs 77
 shingo-edge/www/static/operator-station/composer-model.js comment-dates 23
 shingo-edge/www/static/operator-station/composer-model.js comment-outside-refs 35
 shingo-edge/www/static/operator-station/composer-render.js comment-dates 3
-shingo-edge/www/testdata/process-setup-harness/cold-start.js comment-outside-refs 24
-shingo-edge/www/testdata/process-setup-harness/s4-table.js comment-outside-refs 8
-shingo-edge/www/testdata/static/js/pages/processes-desktop.popover-acts.test.js comment-outside-refs 30
-shingo-edge/www/testdata/static/operator-station/composer-modal.test.js comment-dates 2
-shingo-edge/www/testdata/static/operator-station/composer-model.test.js comment-dates 14
-shingo-edge/www/testdata/static/operator-station/composer-model.test.js comment-outside-refs 12
