@@ -75,3 +75,4 @@ shared/swapwords
 shared/fedshape
 shared/comingvectors
 shared/parkvectors
+shared/loadervectors
