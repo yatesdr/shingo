@@ -1,14 +1,14 @@
+// Package release decides the Edge's releases with no I/O of its own: a
+// door's act (Origin) is planned over the facts a loader reads on request
+// (Need), and every verdict is a row of the gate table (Gates) deciding,
+// which the Plan functions apply. Adding a gate is one row here, its
+// facts in the snapshot, its read in the loader and its matrix cells:
+// TestEveryGateHasAMatrixRow (engine) fails until a cell exercises the row.
+// The act's gates read Core's point (releasePoints) and hold with an intent
+// rather than refuse: G1 for a leg not yet at its wait whose partner goes, G3
+// with no point, G6 on a live curtain, G7 on a lift dependency.
+// PIN: TestReleaseIsPure
 package release
-
-// The gate table (SHAPE §3.3). Every verdict a release makes is one of these
-// rows deciding, and Plan is the only code that applies them. Adding a gate
-// is one row here, its facts in the snapshot and its read in the loader, and
-// its matrix cells: TestEveryGateHasAMatrixRow (engine) fails until a cell
-// exercises the row.
-//
-// S5: the act's gates read Core's point (releasePoints) and hold with an
-// intent rather than refuse: G1 for a leg not yet at its wait whose partner
-// goes, G3 with no point, G6 on a live curtain, G7 on a lift dependency.
 
 // Gate ids.
 const (

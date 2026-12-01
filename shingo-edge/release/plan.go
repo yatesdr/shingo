@@ -42,7 +42,8 @@ const (
 const ModeCaptureLineside = "capture_lineside"
 
 // Releasable reports whether Core will accept a release for an order in this
-// status: staged, or in_transit (TestReleasable pins it against Core).
+// status: staged, or in_transit.
+// PIN: TestReleasable
 func Releasable(s protocol.Status) bool {
 	return s == protocol.StatusStaged || s == protocol.StatusInTransit
 }
@@ -129,8 +130,8 @@ func PlanLeg(a Act, l Leg) LegPlan {
 		}
 		return withFlip(a, l, LegPlan{Verdict: Go, Arm: ArmDrop, Finalize: l.Departs})
 	case !l.ClaimResolved:
-		// No claim to reset against: the disposition is dropped, and said so
-		// before anything else is decided (the ALN_002 breadcrumb).
+		// No claim to reset against: the disposition is dropped, and the
+		// release log says so before anything else is decided.
 		p := withFlip(a, l, LegPlan{Verdict: Go, Arm: ArmNoClaim})
 		p.Logs = append([]Log{{SinkRelease, fmt.Sprintf("order %d on node %s — toClaim is nil (runtime.ActiveClaimID=%s), skipping manifest sync; disposition %q dropped",
 			l.OrderID, l.NodeName, l.ActiveClaim, l.Mode)}}, p.Logs...)
@@ -203,8 +204,8 @@ func withFlip(a Act, l Leg, p LegPlan) LegPlan {
 }
 
 // ErrRuntimeMissing is the loader's mark for a runtime row that read as
-// absent with no error: the refusal prints the nil error the read returned,
-// as it always has.
+// absent with no error: the refusal prints the nil error the read returned
+// (unwrapNil).
 var ErrRuntimeMissing error = runtimeMissing{}
 
 type runtimeMissing struct{}
@@ -302,12 +303,12 @@ func PlanPair(p Pair) PairPlan {
 	}
 	switch {
 	case p.TaskEvac != p.TaskSupply:
-		// One leg on one robot: not a swap pair (N1-d).
+		// One leg on one robot: not a swap pair.
 		return PairPlan{Route: true}
 	case p.TaskEvac && p.TaskSupply:
 		// Both legs: a two-robot swap stays on the pair path, which releases
 		// both at the click. Any other mode, or a node with no claim, is the
-		// changeover act's (§6.4): the pair path would refuse it.
+		// changeover act's: the pair path would refuse it.
 		if !p.Loaded.Has(NeedActive) {
 			return PairPlan{Need: NeedActive}
 		}
@@ -396,21 +397,15 @@ type ChangeoverPlan struct {
 }
 
 // PlanChangeover decides which tasks a changeover release covers. A task that
-// is `unchanged`, or not the clicked node, is out of scope. A sweep declines a
-// position the line pulls from (G5), or whose pull state cannot be read, and
-// names it; a click aimed at the node leaves it to the trunk, which moves the
-// line. Each covered task's legs are then the act's (PlanAct): the evac goes
-// at the click, and the paired supply goes with it when they co-release or
-// holds until the evac's lift (G7), at the wait the act's purpose names.
-//
-// THE COUNT RIDES THE LEG THAT LIFTS THE LINE'S CART, where a release ships a
-// count (Slot.Count): a leg whose release lifts the cart on the task's node
-// (Task.Lifts), whichever pointer it is under, carries it; every other leg
-// carries none. A produce release ships no count (Task.Produce: the ingest is
-// the bin's count), so a produce task's legs keep what their pointer gives
-// them, the evac the count and the supply none: the count reaches nothing
-// there but U1, and a supply's U1 would ask for the order's part, which on a
-// sequential press's parked position is the incoming style's.
+// is `unchanged`, or not the clicked node, is out of scope. A sweep declines,
+// and names, a position the line pulls from (G5) or whose pull state cannot be
+// read; a click at the node leaves it to the trunk, which moves the line. Each
+// covered task's legs are then the act's (PlanAct). The count (Slot.Count)
+// rides the leg whose release lifts the cart on the task's node (Task.Lifts),
+// whichever pointer it is under. A produce release ships no count (its ingest
+// is the bin's count), so a produce task's evac keeps the count and its supply
+// none: there the count reaches only U1, and a supply's U1 would ask for the
+// order's part, on a sequential press's parked position the incoming style's.
 func PlanChangeover(c Changeover) ChangeoverPlan {
 	if c.ReadErr != nil {
 		return ChangeoverPlan{Refusal: c.ReadErr}
@@ -457,8 +452,8 @@ type MaterialPlan struct {
 
 // PlanMaterial decides a Material-page release: G4 the node, the count, its
 // claim and its outbound destination; G6 the curtain at the node the bin
-// leaves; G8 one robot per bin. The door is not line-pull guarded (owner,
-// 2026-08-28: an admin release).
+// leaves; G8 one robot per bin. The door is not line-pull guarded: it is an
+// admin release.
 func PlanMaterial(m Material) MaterialPlan {
 	if !m.Loaded.Has(NeedActive) {
 		return MaterialPlan{Need: NeedActive}
@@ -496,8 +491,8 @@ func PlanMaterial(m Material) MaterialPlan {
 }
 
 // CommitFailure renders an error the commit hit after every gate passed (an
-// I/O failure: a flush, a write, the outbox) in the door's words, as the
-// trunk's own errors always were.
+// I/O failure: a flush, a write, the outbox) in the door's words, as
+// legRefusal renders the trunk's own.
 func CommitFailure(a Act, l Leg, err error) LegPlan {
 	return legRefusal(a, l, "", err)
 }

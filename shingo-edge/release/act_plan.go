@@ -78,7 +78,7 @@ func PointOf(status protocol.Status, stationWait *int, waitKind string, intent *
 
 // ── The fetched point and the act ─────────────────────────────────────────
 
-// LiftDep is one lift dependency (SHAPE §3.4): this leg sets a bin down on
+// LiftDep is one lift dependency: this leg sets a bin down on
 // Node, which holds a bin now, and Lifter — its Core sibling — lifts from Node
 // before any drop of its own there. CoRelease: Core's answer that the lifter
 // is staged at the wait whose next segment lifts there, and this leg fetches
@@ -139,7 +139,7 @@ type Decision struct {
 	Point    StaticPoint
 	Logs     []Log
 	// DropIntent: the hold ends the leg's intent (a system-created hold at a
-	// live curtain, Q8); the next RELEASE press writes a new one.
+	// live curtain); the next RELEASE press writes a new one.
 	DropIntent bool
 }
 
@@ -213,7 +213,9 @@ var purposeOrder = []Purpose{PurposeReady, PurposeToolingDone, PurposeSwap}
 // buttons.
 func PurposeOrder() []Purpose { return append([]Purpose(nil), purposeOrder...) }
 
-// PlanAct decides an act over its leg set (SHAPE §3.3-3.5):
+// PlanAct decides an act over its leg set. An operator act is refused at the
+// first refusal-class verdict and nothing is recorded; a re-evaluation turns
+// a refusal into a hold that waits for a click:
 //
 //  1. scope: a leg is covered when its current or next station wait carries
 //     the act's purpose (an act with no purpose takes the earliest decision
@@ -226,10 +228,6 @@ func PurposeOrder() []Purpose { return append([]Purpose(nil), purposeOrder...) }
 //  5. G6: a curtained node on the point holds (the press is remembered);
 //  6. G7: a lift dependency holds unless its lifter goes in this act and Core
 //     says they co-release; holds propagate to a fixed point.
-//
-// An operator act is refused at the first refusal-class verdict and nothing
-// is recorded; a re-evaluation turns a refusal into a hold that waits for a
-// click.
 func PlanAct(a Act, f ActFacts, legs []ActLeg) ActPlan {
 	for i := range legs {
 		if !legs[i].Leg.Loaded.Has(NeedOrder) {
@@ -347,8 +345,8 @@ func gatesOnThePoint(a Act, f ActFacts, legs []ActLeg, decisions []Decision) *Ac
 		if c := legs[i].Leg.Curtain; c != nil {
 			d.Verdict, d.Gate, d.Wake = Hold, G6, WakeCurtain
 			d.Sentence = curtainHoldSentence(c)
-			// Q8: a system-created hold has no press to remember. It is
-			// dropped, and the chip asks for one in the curtain's own words.
+			// A system-created hold has no press to remember. It is dropped,
+			// and the chip asks for one in the curtain's own words.
 			if in := legs[i].Leg.Intent; a.Reevaluation && in != nil && in.System {
 				d.DropIntent, d.Wake = true, WakeClick
 				d.Sentence = c.Error()
@@ -360,12 +358,12 @@ func gatesOnThePoint(a Act, f ActFacts, legs []ActLeg, decisions []Decision) *Ac
 	return nil
 }
 
-// covered is the act's scope (SHAPE §3.5). An act that names its purpose
-// covers a leg at, or heading to, a wait carrying it. An act that does not
-// (today's single button) takes its purpose from the legs at a wait or not yet
-// released past one, and covers only those: a leg released past a wait and
-// driving to a later one is covered only by an act naming that wait's purpose
-// — never by a second press of the first (N-a).
+// covered is the act's scope. An act that names its purpose covers a leg at,
+// or heading to, a wait carrying it. An act that does not (the board's single
+// button) takes its purpose from the legs at a wait or not yet released past
+// one, and covers only those: a leg released past a wait and driving to a
+// later one is covered only by an act naming that wait's purpose, not by a
+// second press of the first.
 func covered(a Act, purpose Purpose, explicit bool, l ActLeg) bool {
 	if protocol.IsTerminal(l.Leg.Status) {
 		return false
@@ -433,8 +431,8 @@ func anyGoOrHold(ds []Decision) bool {
 	return false
 }
 
-// curtainHoldSentence is Q8's: the press is remembered and the robot goes
-// when the curtain clears.
+// curtainHoldSentence is a curtain hold's sentence: the press is remembered
+// and the robot goes when the curtain clears.
 func curtainHoldSentence(err error) string {
 	if held, ok := err.(*CurtainHeldError); ok && held.Node != "" &&
 		strings.HasPrefix(held.Sentence, "Release the light curtain") {
@@ -443,7 +441,7 @@ func curtainHoldSentence(err error) string {
 	return err.Error()
 }
 
-// liftDependencies is G7 (SHAPE §3.4): a leg that would go, whose next
+// liftDependencies is G7: a leg that would go, whose next
 // segment sets a bin down on a node its sibling must lift from first, goes
 // only when the lifter goes in this act and Core says they co-release. A
 // held lifter holds its placer, and a placer's co-release partner that is not

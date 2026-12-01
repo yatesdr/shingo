@@ -36,11 +36,10 @@ func renderFacts(f Facts) string {
 }
 
 // TestFactsFromSteps pins the facts for the shapes the step builders produce
-// (material_orders.go): the answers the release questions read. Places is
-// protocol.PlacesBinAt by construction; Departs is "the segment after the first station
-// wait lifts a bin at the node"; Touches is "every pickup and dropoff after the
-// first station wait" — the definitions the doors used before the facts were
-// stored (segmentAfterFirstStationWaitLifts, binTouchesAfterFirstStationWait).
+// (engine/material_orders.go): the answers the release questions read. Places
+// is protocol.PlacesBinAt by construction; Departs is "the segment after the
+// first station wait lifts a bin at the node"; Touches is "every pickup and
+// dropoff after the first station wait".
 func TestFactsFromSteps(t *testing.T) {
 	t.Parallel()
 	S := protocol.WaitKindStation
