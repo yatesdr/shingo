@@ -1,21 +1,18 @@
 // runtime_uop_binding_test.go — regression coverage for the runtime
-// UOP cache binding model (hold-and-replay). Pins the contract:
+// UOP cache binding model. Its cases hold the contract:
 //
 //   - Cache writes happen at operator action (release-click finalizes the
-//     OLD bin per disposition; FinalizeProduceNode) and at delivered (the
-//     OrderDelivered envelope seeds active_bin_id + count + epoch). NEVER
-//     at confirm.
+//     OLD bin per disposition; FinalizeProduceNode) and at the landing
+//     (protocol.BinLanded seeds active_bin_id + count + epoch; the delivered
+//     that follows only checks). NEVER at confirm.
 //   - Release does NOT pre-load the incoming bin or stamp a second pointer;
-//     the new bin's count+epoch arrive on its OrderDelivered envelope.
+//     the new bin's count+epoch arrive on its landing.
 //   - PLC ticks attribute to the bin physically at the slot (active_bin_id).
-//     When no bin is bound (the pickup→delivery gap) the bin portion of each
-//     tick is HELD in pending_uop_delta (durable) and replayed onto the next
-//     bin when it binds; lineside still drains every tick.
+//     When no bin is bound (the pickup→delivery gap) a consume seat's share
+//     of each tick is logged in the ledger and the next bin starts fresh;
+//     lineside still drains every tick.
 //   - Manual_swap nodes are skipped in the PLC tick path entirely
 //     (forklift-managed, no PLC tags).
-//
-// Companion to the ALN_002 incident writeup
-// (C:\Users\stephen.brown\GitHub\runtime-uop-binding-brief.md).
 
 package engine
 
@@ -111,9 +108,9 @@ func TestRuntimeBinding_ReleaseDoesNotPreloadIncomingBin(t *testing.T) {
 // Delivered-event contract
 // ─────────────────────────────────────────────────────────────────────────
 
-// TestRuntimeBinding_DeliveredFlipsCacheAndPointers pins §2: bin
-// physically arrives, the delivered handler binds active_bin_id and sets
-// cache + epoch to the values carried on the OrderDelivered envelope.
+// TestRuntimeBinding_DeliveredFlipsCacheAndPointers: the bin physically
+// arrives, its landing binds active_bin_id and sets cache + epoch to the values
+// it carries, and the delivered that follows keeps them.
 func TestRuntimeBinding_DeliveredFlipsCacheAndPointers(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -133,9 +130,9 @@ func TestRuntimeBinding_DeliveredFlipsCacheAndPointers(t *testing.T) {
 	bid := deliveredBinID
 	db.UpdateOrderBinID(orderID, &bid)
 
-	// CONVERTED with Lane H (H.5): the seed rides the landing (Core's count
-	// and generation, read in the arrival's own transaction), which binds; the
-	// delivered that follows only checks. No HTTP pull.
+	// The seed rides the landing (Core's count and generation, read in the
+	// arrival's own transaction), which binds; the delivered that follows only
+	// checks. No HTTP pull.
 	eng.HandleBinLanded(protocol.BinLanded{
 		BinID: bid, CoreNodeName: "DEL-FLIP-NODE", Count: deliveredBinUOP, Epoch: deliveredEpoch, PlacedSeq: 1,
 	})
@@ -152,7 +149,7 @@ func TestRuntimeBinding_DeliveredFlipsCacheAndPointers(t *testing.T) {
 		t.Errorf("cache = %d, want %d (bin uop from delivery envelope)", rt.RemainingUOPCached, deliveredBinUOP)
 	}
 	// The epoch must land on the runtime so binAtNode stamps tick deltas
-	// with the right generation (the R68 / always-0 fix).
+	// with the right generation, not 0.
 	if rt.ActiveBinEpoch != deliveredEpoch {
 		t.Errorf("ActiveBinEpoch = %d, want %d (epoch from delivery envelope)", rt.ActiveBinEpoch, deliveredEpoch)
 	}
@@ -162,7 +159,7 @@ func TestRuntimeBinding_DeliveredFlipsCacheAndPointers(t *testing.T) {
 	_ = claimID
 }
 
-// TestRuntimeBinding_RemovalOnlyOrderDoesNotResetCache pins the §2
+// TestRuntimeBinding_RemovalOnlyOrderDoesNotResetCache pins the delivered
 // gate: orders whose DeliveryNode is the supermarket (Order B in
 // two-robot consume, sequential-removal step, etc.) flow through
 // EventOrderDelivered too, but the handler no-ops because the gate is
@@ -230,7 +227,7 @@ func TestRuntimeBinding_PLCTicksWithNoBinAreLoggedTheNextBinStartsFresh(t *testi
 	eng.wireEventHandlers()
 
 	// Three ticks during the gap — no bin to attribute to. They are logged
-	// in the ledger (durable, decision 55), not dropped, and do not touch the
+	// in the ledger (durable), not dropped, and do not touch the
 	// cache.
 	for i := 0; i < 3; i++ {
 		eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{

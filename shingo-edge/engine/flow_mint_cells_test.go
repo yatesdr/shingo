@@ -261,13 +261,13 @@ func TestMintStyle_WeldOneTwoRobotConsumeAndProduce(t *testing.T) {
 	f.checkMinted(t, res, "PANEL-Q/ASSY-Q", map[string]string{"ALN_001": "PANEL-Q", "ALN_002": "ASSY-Q"}, "ALN_002")
 }
 
-// TestMintStyle_KeepsALaneTheSpotsStepHides pins "hide, never clear" (the
-// owner's fifth answers rule 3) on the HMI composer: an Index Swap's outbound
-// staging, which no style minted from a recipe reads and the Spots step leaves
-// off (domain.RecipeSpots), is minted onto the new claim as the recipe holds
-// it; and once that claim marks its positions with the carry-over Out and back
-// (on the desktop), a tool change into a style running the same part walks
-// the bin out to it and back (planToolingChangeover reads it).
+// TestMintStyle_KeepsALaneTheSpotsStepHides pins "hide, never clear" on the HMI
+// composer: an Index Swap's outbound staging, which no style minted from a
+// recipe reads and the Spots step leaves off (domain.RecipeSpots), is minted
+// onto the new claim as the recipe holds it; and once that claim marks its
+// positions with the carry-over Out and back (on the desktop), a tool change
+// into a style running the same part walks the bin out to it and back
+// (planToolingChangeover reads it).
 func TestMintStyle_KeepsALaneTheSpotsStepHides(t *testing.T) {
 	t.Parallel()
 	f := seedMintCell(t, mintCell{

@@ -168,11 +168,12 @@ func TestSimOperator_AChangeoverLegGoesWithPartsLeft(t *testing.T) {
 	}
 }
 
-// TestSimOperator_ACommonPositionsSwapWaitsThroughAChangeover — decision 50.
-// With a changeover open, a staged swap at a position both styles run for the
-// same part (its task unchanged) is not the changeover's: the operator leaves
-// it staged until its cart is done, as a person runs a common cart down.
-// Before, any open changeover sent it back with its parts.
+// TestSimOperator_ACommonPositionsSwapWaitsThroughAChangeover: with a
+// changeover open, a staged swap at a position both styles run for the same
+// part (its task unchanged) is not the changeover's: the operator leaves it
+// staged until its cart is done, as a person runs a common cart down.
+//
+// Scar: any open changeover sent such a swap back with its parts.
 func TestSimOperator_ACommonPositionsSwapWaitsThroughAChangeover(t *testing.T) {
 	t.Parallel()
 	w := newBinDoneWorld(t, 15, false)

@@ -188,8 +188,8 @@ func TestSaveFlow_AMemberWhereCorePicks(t *testing.T) {
 	}
 }
 
-// TestSaveFlow_NoStagingOnA2RobotSwap is the save's No-staging rule (brief J
-// J1) through the flow composer's save, with Core's list read: a 2-Robot Swap
+// TestSaveFlow_NoStagingOnA2RobotSwap is the save's No-staging rule through
+// the flow composer's save, with Core's list read: a 2-Robot Swap
 // may leave its staging blank, and blank is what is stored, a staging equal to
 // the source included. Blank is refused, on the staging field and naming the
 // source, where the supply would have nowhere to wait: no source, or a

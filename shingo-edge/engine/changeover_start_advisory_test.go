@@ -53,12 +53,9 @@ func verdict(s protocol.SourcingState) func(eng *Engine) {
 }
 
 // TestStartChangeover_TheStockGateReadsTheFeed is the changeover start's stock
-// gate on the sourcing feed (owner's ruling, cleanup brief Phase 3). It asks
-// Core nothing and never refuses, where it refused when Core did not answer
-// its preflight ask (the arm the previous commit pinned at the base):
-//   - a red verdict naming the missing payload starts with that advisory, as
-//     the 2026-06-04 change made it (Springfield NF SPOT 3: refusing dead-ended
-//     the operator with idle robots); the supply legs queue as Awaiting Stock;
+// gate on the sourcing feed. It asks Core nothing and never refuses:
+//   - a red verdict naming the missing payload starts with that advisory;
+//     the supply legs queue as Awaiting Stock;
 //   - no verdict for the style, and a verdict from a copy past CurrentAt, start
 //     with "stock not checked";
 //   - a green verdict from a current copy starts with neither.

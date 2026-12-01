@@ -22,9 +22,7 @@ import (
 //
 //   - A window or home Core adds goes on the one screen holding the loader's
 //     other windows, so it is a tile: the tiles are the screen's process_nodes
-//     (adoptChangeoverParticipants reads ListProcessNodesByStation). Before
-//     round 10 Core's send wrote none and the new window had no tile (round 8,
-//     shots 01-04).
+//     (adoptChangeoverParticipants reads ListProcessNodesByStation).
 //   - A dedicated loader's buffer spot Core adds is on the board at once: the
 //     strip is read from the loader itself (bufferStrip), not from positions,
 //     and the take never makes one a position.
@@ -163,7 +161,7 @@ func TestCoreLoaderChange_ASharedBoardDrawsItsScreensWindows(t *testing.T) {
 // position write marks it too), and the mark keeps the process Core's
 // (CoreBoardProcesses) while a window Core removed is still on its screen:
 // here, kept there by a running order. CoreLoaderChanges names it. Without
-// the mark the removal made the process a line (round 8, shot 03).
+// the mark the removal would make the process a line.
 func TestCoreLoaderChange_AWindowCoreRemovesKeepsItsProcessALoaders(t *testing.T) {
 	t.Parallel()
 	eng, db, sid := loaderChangePlant(t, "LWC-W1", "LWC-W2")
@@ -263,8 +261,7 @@ func TestCoreLoaderChange_BuffersOtherProcessesAndPressesAreNotChanges(t *testin
 // like any member (Loader.Contains), so it is drawn as a tile with no part
 // (LoadablePayloadCodesAt: a buffer pins none; on the board its sheet says "No
 // payloads configured" and offers only CLOSE), and it is in the buffer strip
-// as well, read from the loader. "Make a screen" put every member on the new
-// screen until round 9 (rig, shots 03-06 of setup-round9).
+// as well, read from the loader.
 func TestCoreLoaderChange_ABufferSpotOnTheScreenIsASecondEmptyTile(t *testing.T) {
 	t.Parallel()
 	eng, _, sid := loaderChangePlant(t, "LWC-H1", "LWC-B1")
@@ -325,14 +322,14 @@ func TestBoardWindows_TheCacheAndTheAggregateAgree(t *testing.T) {
 	}
 }
 
-// TestCoreLoaderChange_AGroupedHomeKeepsItsBoardAndItsBinding (brief M eighth
-// answers, step 6, N11): once a plant saves a dedicated loader, Core stands its
-// homes and buffer in the loader's group, and a station-scoped node list names
-// each "Group.Child" (messaging nodeInfos). The Edge keys bare names, so the
-// screen keeps every tile, its buffer strip and each home's position on the
-// process (the same process_nodes row, by its bare name), a home re-bound by a
-// person is still a node Core knows, and the home reads as a member of the
-// loader's group. No write: the node list changes nothing a person set.
+// TestCoreLoaderChange_AGroupedHomeKeepsItsBoardAndItsBinding: once a plant
+// saves a dedicated loader, Core stands its homes and buffer in the loader's
+// group, and a station-scoped node list names each "Group.Child" (messaging
+// nodeInfos). The Edge keys bare names, so the screen keeps every tile, its
+// buffer strip and each home's position on the process (the same process_nodes
+// row, by its bare name), a home re-bound by a person is still a node Core
+// knows, and the home reads as a member of the loader's group. No write: the
+// node list changes nothing a person set.
 func TestCoreLoaderChange_AGroupedHomeKeepsItsBoardAndItsBinding(t *testing.T) {
 	t.Parallel()
 	eng, db, sid := loaderChangePlant(t, "LWC-H1", "LWC-H2")

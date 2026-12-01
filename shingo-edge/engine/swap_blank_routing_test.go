@@ -10,20 +10,16 @@ import (
 )
 
 // A SWAP'S BLANK ROUTING AT REQUEST. Two blanks a builder can be
-// handed, every mode pinned:
+// handed, in every mode:
 //
 //   - A blank outbound destination is where the old carrier goes. Every swap
 //     mode's steps drop it there, and buildStep makes a dropoff with NO NODE
 //     of a blank, which Core reads as a deliberate deferred destination (the
-//     dedicated-loader form) and cannot refuse. 2-Robot Swap refused it since
-//     Springfield 2026-06-23 and Index Swap since it was written; Sequential
-//     A/B and 1-Robot Swap sent the robot a dropoff with no node. Now every
-//     mode refuses it with the same words.
+//     dedicated-loader form) and cannot refuse. Every mode refuses it in one
+//     sentence that names the mode.
 //   - A blank inbound source on a produce position is allowed (Core picks the
-//     bin). The refill pickup then names no node, and it went without its
-//     Empty flag, so Core was asked for a FULL bin of the part where the
-//     position needs an empty to fill. It now asks for an empty whether or not
-//     the source is picked.
+//     bin). The refill pickup then names no node, and asks for an empty
+//     whether or not the source is picked.
 
 // swapModes is every mode BuildSwapDispatch builds.
 var swapModes = []protocol.SwapMode{
@@ -33,6 +29,11 @@ var swapModes = []protocol.SwapMode{
 	protocol.SwapModeSequential,
 }
 
+// TestBuildSwapDispatch_EveryModeRefusesABlankOutboundDestination: each swap
+// mode, for both roles, refuses a blank outbound destination in one sentence
+// that names the mode.
+//
+// Scar: Sequential A/B and 1-Robot Swap sent the robot a dropoff with no node.
 func TestBuildSwapDispatch_EveryModeRefusesABlankOutboundDestination(t *testing.T) {
 	t.Parallel()
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleProduce, protocol.ClaimRoleConsume} {

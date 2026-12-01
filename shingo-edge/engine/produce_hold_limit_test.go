@@ -11,11 +11,6 @@ import (
 // produce_hold_limit_test.go — a strict claim's hold limit (hold_limit): the
 // most its seat sets aside off the cart, what the line's packer, conveyor or
 // accumulator holds while the cart is full or swapping.
-//
-// SPR ALN_011 2026-11-19: the limit was one pack (132). Each cart's wait made a
-// pile of 117 to 119, under it, which the next cart took on its first stroke,
-// so the count read 132 minutes after a swap and auto-reorder asked for the
-// next one at once.
 
 const holdLimit = 20
 

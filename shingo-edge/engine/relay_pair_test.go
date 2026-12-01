@@ -13,11 +13,9 @@ import (
 //
 // A relay is two legs where one sets a carrier down at a one-bin node before its
 // first wait and the other picks up there. Core runs siblings as one job, so a
-// relay sent as siblings could never go (census 24, bcbde0d2), and the Edge
-// carried such pairs unpaired with a partner-death rule of its own (census 27).
-// The only builder that made one, the single-robot changeover, is one order
-// since 2026-10-16, and that Edge code is deleted. What stays: the census that no
-// builder makes the shape, and the pin that a real pair's unwinding is Core's.
+// relay sent as siblings could never go. What this file holds: the census that
+// no builder makes the shape, and the pin that a real pair's unwinding is
+// Core's.
 
 // startSwapChangeover starts a changeover on the phase-3 fixture in the given
 // mode and returns the node task's two legs.
@@ -60,14 +58,11 @@ func cancelSentFor(t *testing.T, db *store.DB, uuid string) bool {
 	return false
 }
 
-// NO BUILDER MAKES A RELAY PAIR (since 2026-10-16). A relay is two legs where
-// one sets a carrier down at a one-bin node before its first wait and the other
-// picks up there: the single-robot changeover's stage leg and swap leg were the
-// only one. That changeover is one order now, which parks and collects its own
-// carrier (swap.singleRobot), and the Edge code that carried a
-// relay — sent to Core unpaired, its partner's death taken at the Edge — went
-// with it. This census keeps the shape unreached; a builder that makes it again
-// needs that code back, and its pins, from b07919aa's history.
+// NO BUILDER MAKES A RELAY PAIR. The single-robot changeover is one order, which
+// parks and collects its own carrier (swap.singleRobot). The Edge has no code
+// to carry a relay (sent to Core unpaired, its partner's death taken at the
+// Edge), so this census keeps the shape unreached: a builder that makes one
+// needs that code, and its pins, back from git history.
 func TestRelayPair_NoBuilderMakesOne(t *testing.T) {
 	t.Parallel()
 	node := &processes.Node{ID: 1, Name: "LINE", CoreNodeName: "LINE"}

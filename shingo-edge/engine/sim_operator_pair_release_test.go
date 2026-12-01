@@ -23,11 +23,12 @@ import (
 // disposition split.
 // ---------------------------------------------------------------------------
 
-// TestSimOperator_SwapReleaseDelayIsConfigurable pins the knob. The default is
-// a good imitation of a person and a poor instrument: a scenario built to
-// observe a HELD release has three seconds to look before the operator releases
-// anyway, and a run against the round-4 collision gate lost that window 480
-// times to this timer.
+// TestSimOperator_SwapReleaseDelayIsConfigurable pins the knob: unset, the
+// delay is the default; set, it is the configured one.
+//
+// Scar: a scenario built to observe a HELD release had three seconds to look
+// before the operator released anyway; a run against a collision gate lost
+// that window 480 times to this timer and reported the gate as never firing.
 func TestSimOperator_SwapReleaseDelayIsConfigurable(t *testing.T) {
 	t.Parallel()
 	op := newTestSimOperator(nil)

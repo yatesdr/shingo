@@ -77,9 +77,9 @@ func TestReleaseMatrixSim(t *testing.T) {
 			want:  "ok | evac=in_transit supply=in_transit | rel=evac,supply | ingest=1 capred=0 | stamp:q=42",
 			build: withTolerance(5, strictPackAt(100, true, pairAt(pairSpec{mode: protocol.SwapModeTwoRobot}, "evac", S, "supply", S))),
 			act:   simPairDoor("evac"), probe: pStamp},
-		// The 2026-08-28 incident's shape: the sim pressed RELEASE on the side
-		// the line was pulling from. fact-owners Lane G flips onto a ready
-		// partner and releases.
+		// An incident's shape: the sim pressed RELEASE on the side the line
+		// was pulling from. The release flips onto a ready partner and
+		// releases.
 		{name: "d11/sequential pulled side, partner ready",
 			want: "ok | removal=in_transit | rel=removal | ingest=0 capred=0 | pull=SYN-PRESS-B",
 			build: func(h *relHarness) {

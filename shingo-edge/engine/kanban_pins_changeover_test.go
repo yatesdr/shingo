@@ -16,10 +16,8 @@ import (
 	"shingoedge/store/processes"
 )
 
-// kanban_pins_changeover_test.go — characterization pins of the Edge's changeover
-// at main 26a82fdf, taken before the Kanban build. Each test states what the tree
-// does now, not what it should do; the build's PINS.md says which unit changes
-// which pin and what the test becomes.
+// kanban_pins_changeover_test.go — characterization pins of the Edge's
+// changeover. Each test states what the tree does, not what it should do.
 
 // kpPress is a two-position press-index process whose two styles ride different
 // bin types, so the start fans out one per-position order per position. The
@@ -512,10 +510,10 @@ func kpOneBinType(p *kpPress) {
 	})
 }
 
-// TestKanbanPin_CancelReachesEveryLegOfEverySwapMode: DECISIONS D2's claim, per
-// shape. Whatever a START creates in each swap mode, no leg of it is live after
-// the cancel. The keep-staged spot's own return is abortSpotOrdersNotFlown's and
-// is pinned at TestKeepStagedChangeover_CancelCountsAReturnAlreadyFlying.
+// TestKanbanPin_CancelReachesEveryLegOfEverySwapMode: whatever a START creates
+// in each swap mode, no leg of it is live after the cancel. The keep-staged
+// spot's own return is abortSpotOrdersNotFlown's and is pinned at
+// TestKeepStagedChangeover_CancelCountsAReturnAlreadyFlying.
 func TestKanbanPin_CancelReachesEveryLegOfEverySwapMode(t *testing.T) {
 	t.Parallel()
 	seeded := func(mode protocol.SwapMode) func(t *testing.T) (*store.DB, *Engine, int64, int64) {

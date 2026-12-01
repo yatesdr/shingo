@@ -13,13 +13,10 @@ import (
 // A PLC tick reads every node's runtime row once (counterDeltaRows) and takes
 // countMu only to write. A release's count, a pickup's leave or an operator's
 // count can land, each under countMu, between that read and the tick's lock.
-// The tick used to write the count it computed from the row it read, which
-// overwrote what landed in between and charged the tick to the bin it read.
-// Each pin plays one such write into the window: the tick is handed the row as
-// it was read before the write, as handleCounterDelta hands it.
-//
-// RED at b9de92fe (pins/count-window-red-b9de92fe.log): every case but the
-// cost, which reads 2 there too.
+// A tick that wrote the count it computed from the row it read would overwrite
+// what landed in between and charge the tick to the bin it read. Each pin
+// plays one such write into the window: the tick is handed the row as it was
+// read before the write, as handleCounterDelta hands it.
 
 // windowWorld is fenceFixture's seat (bin 4401 at epoch 3, count 25, the real
 // accumulator) and the row a tick read before anything else landed.
@@ -142,8 +139,9 @@ func TestCountWindow_AnOperatorsCountInTheWindowStands(t *testing.T) {
 	}
 }
 
-// A tick whose row is still the seat costs what it cost at b9de92fe, 2: the
-// pile read and the count write. No re-read (a read per tick is a stop).
+// TestCountWindow_AnUnchangedSeatIsOneWrite: a tick whose row is still the
+// seat costs 2 statements, the pile read and the count write. No re-read (a
+// read per tick is a stop).
 func TestCountWindow_AnUnchangedSeatIsOneWrite(t *testing.T) {
 	t.Parallel()
 	eng, counter := newCountingCoverageEngine(t)

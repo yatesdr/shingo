@@ -511,8 +511,8 @@ func tickOutcomes(t *testing.T, db *store.DB, f *walkerFixture) map[string]tickO
 //	                                         sweep, and the difference is the point
 //	PARKEDPRO  produce, paired, not active — SKIPPED (inactive_produce)
 //
-// CONSUME IS PAIRED WITH PARKEDCON DELIBERATELY. The A/B fallthrough net only
-// stands down when a PAIRED consume side took the tick (pairedConsumeHandled),
+// CONSUME IS PAIRED WITH PARKEDCON DELIBERATELY. The A/B fallthrough net
+// stands down for a pair when the pair's lit side took the tick (abPairTick),
 // so with an unpaired active consume node the net fires and PARKEDCON absorbs
 // the count instead of being skipped. That behaviour has its own test below;
 // here the pair is closed so the skip rung is the one being read.

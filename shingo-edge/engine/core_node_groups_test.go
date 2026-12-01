@@ -59,8 +59,8 @@ func TestSetCoreNodes_RetainsGroupMembership(t *testing.T) {
 
 // TestCoreNodeKinds_DerivedOncePerList: the node list's kinds are derived when
 // the list arrives (SetCoreNodes) and handed out as they are, so a REQUEST that
-// asks rule 6 whether a source is one spot copies no part of Core's list (brief
-// M, M3: the request path gains no copy). The answer is the one CoreNodeKindsOf
+// asks rule 6 whether a source is one spot copies no part of Core's list (the
+// request path gains no copy). The answer is the one CoreNodeKindsOf
 // gives for the list held, a later list replaces it, and a reader holding the
 // earlier answer keeps its own.
 //
@@ -111,7 +111,7 @@ func TestCoreNodeKinds_DerivedOncePerList(t *testing.T) {
 // bare name of a group child kept qualified because two children collided)
 // keeps its reading; a vacant name Core does not know reads occupied. It runs
 // under the cell's lock on every REQUEST, so its cost must not grow with Core's
-// list (brief M, M3): the same allocations for a list of 4 nodes and of 400.
+// list: the same allocations for a list of 4 nodes and of 400.
 //
 // Not parallel: testing.AllocsPerRun refuses a parallel test.
 func TestOccupancyKnownNodesOnly_ReadsTheListHeld(t *testing.T) {

@@ -543,9 +543,8 @@ func TestCoreWord_CoresEndToastsAndHoldsOnceAtTheLiveToTerminalEdge(t *testing.T
 // never expires or dead-letters it): it moves the row and sends nothing. A
 // reconcile that finds Core holding the order live once the cancel is older
 // than an ask's life sends it again, with its reason, asking. Core's
-// cancelled ends it: no toast, no hold. Until 2026-11-25 the row ended at the
-// tap, and S3t kept the ended row and sent the cancel again on any newer live
-// word (resendCancel, now only for a row ended at the tap).
+// cancelled ends it: no toast, no hold. A row ended at the tap is
+// resendCancel's (TestCoreWord_ACancelEndedAtTheTapIsSentAgainOnALiveWord).
 func TestCoreWord_AnOperatorsCancelCoreStillHoldsLiveIsSentAgain(t *testing.T) {
 	t.Parallel()
 	r := newWordRig(t)
@@ -612,8 +611,7 @@ func TestCoreWord_AnOperatorsCancelCoreStillHoldsLiveIsSentAgain(t *testing.T) {
 // order no versioned word of Core's had reached ends the row at the tap (the
 // one door's old body). Core's first versioned word that the order is live
 // finds the row ended: the row stays cancelled and the cancel goes again
-// with the reason the row ended on (S3t's arm, resendCancel, kept one release
-// for rows ended at the tap).
+// with the reason the row ended on (resendCancel).
 func TestCoreWord_ACancelEndedAtTheTapIsSentAgainOnALiveWord(t *testing.T) {
 	t.Parallel()
 	r := newWordRig(t)
@@ -1132,7 +1130,7 @@ func TestCoreWord_AReconcileSendsAnUnansweredCancelAgain(t *testing.T) {
 				// Young is stamped here, on the clock the resend reads, and not
 				// when the parent test starts: a parallel subtest can wait longer
 				// than the resend's 35 s for a slot under load, and a stamp taken
-				// before that wait reads old (the push gate of 2026-11-25).
+				// before that wait reads old.
 				if tc.young {
 					in.SentAt = clock.Now().UTC().Format(time.RFC3339Nano)
 				}

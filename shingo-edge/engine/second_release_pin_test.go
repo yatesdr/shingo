@@ -26,8 +26,8 @@ func secondReleaseWorld(t *testing.T, mode protocol.SwapMode, count int) *relHar
 	return h
 }
 
-// A release for a leg already past its station wait declares nothing (order 337
-// in the run at 1f623a65): the per-order door refuses it, and no envelope goes.
+// A release for a leg already past its station wait declares nothing: the
+// per-order door refuses it, and no envelope goes.
 // The leg's own release is out; a second press, here the sim operator's other
 // scheduler 160 ms later with the count it read before the pull, would carry a
 // partial for a bin the first press emptied.

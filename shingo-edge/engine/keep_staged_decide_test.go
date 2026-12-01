@@ -164,11 +164,14 @@ func TestKeepStagedKeeper_ResumeRefillsWithoutASwap(t *testing.T) {
 	}
 }
 
-// A RESUME tap that meets the cell being decided (here a holder on another
+// TestKeepStagedKeeper_AResumeThatMeetsTheCellDecidedRunsOnceItIsFree: a
+// RESUME tap that meets the cell being decided (here a holder on another
 // goroutine, as a REQUEST, a SEND BACK or a save holds it) answers ok and takes
 // effect once the cell is free: the tap's pass is turned away and run then
-// (runTurnedAway). Docket B6: the tap's pass was logged and dropped, so it did
-// nothing, and only the next level sweep, up to a minute on, refilled the spot.
+// (runTurnedAway).
+//
+// Scar: the tap's pass was logged and dropped, so it did nothing, and only the
+// next level sweep, up to a minute on, refilled the spot.
 func TestKeepStagedKeeper_AResumeThatMeetsTheCellDecidedRunsOnceItIsFree(t *testing.T) {
 	t.Parallel()
 	eng, db, nodeID := keeperCell(t)

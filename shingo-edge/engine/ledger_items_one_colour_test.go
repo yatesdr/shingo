@@ -1,9 +1,8 @@
-// ledger_items_one_colour_test.go — decision 55, the strip: every row of the
-// ledger is a count a person clears, so its items are one colour, info. A
-// share ("N held on CATID V", strokes counted on a part no cart of which
-// stands for them) reads like a no-cart row; red stays the wrong-part item's,
-// the PLC on a part the active style does not run with parts counted on it.
-// RED at the overpack commit: the share item was red.
+// ledger_items_one_colour_test.go — the strip: every row of the ledger is a
+// count a person clears, so its items are one colour, info. A share ("N held on
+// CATID V", strokes counted on a part no cart of which stands for them) reads
+// like a no-cart row; red stays the wrong-part item's, the PLC on a part the
+// active style does not run with parts counted on it.
 package engine
 
 import (

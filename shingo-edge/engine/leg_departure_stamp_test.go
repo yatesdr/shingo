@@ -167,7 +167,7 @@ func (f *stampFixture) departureLogs() []string {
 // off-cell tail, the only shape a BinPickedUp can stamp, and fires the pickup
 // event at each cell pickup in plan order: the stamp lands on the last one, on
 // none before it, and once. single_robot's press pickup is five steps before the
-// leg is done with the cell. The re-fire at the end is the Core-restart pin:
+// leg is done with the cell. The re-fire at the end is the Core-restart case:
 // blockStates is in-memory, so a restart re-fires every finished block once,
 // and a second stamp would move the instant and read as a second departure.
 func TestBinPickedUp_StampsOnTheProofStepAndNoEarlierOne(t *testing.T) {

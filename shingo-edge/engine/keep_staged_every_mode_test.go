@@ -294,16 +294,14 @@ func TestKeepStagedNode_TheChangeoverLegTakesTheSpareAsRequestDoes(t *testing.T)
 	}
 }
 
-// A RIGHT SPARE STARTS THE SWAP MID-ORDER, IN EVERY MODE (owner, 2026-10-16:
-// "keep staged basically just makes robot swap modes start mid-order"). With a
-// right spare standing, the fresh carrier is already where the swap would have
-// staged it, so no leg sets a carrier down on the spot: there is one pickup
-// there, naming the part (Empty on a produce line), and the next step sets that
-// carrier on the line side.
-// The single robot lifts the line's bin first — old out, then spot to line.
-// Steady swap and changeover, both roles, every press geometry; the spot is
-// the inbound staging in the two modes that stage, a node of its own in the
-// two that do not.
+// A RIGHT SPARE STARTS THE SWAP MID-ORDER, IN EVERY MODE. With a right spare
+// standing, the fresh carrier is already where the swap would have staged it,
+// so no leg sets a carrier down on the spot: there is one pickup there, naming
+// the part (Empty on a produce line), and the next step sets that carrier on
+// the line side. The single robot lifts the line's bin first — old out, then
+// spot to line. Steady swap and changeover, both roles, every press geometry;
+// the spot is the inbound staging in the two modes that stage, a node of its
+// own in the two that do not.
 func TestKeepStagedNode_ARightSpareStartsMidOrder(t *testing.T) {
 	t.Parallel()
 	node := &processes.Node{ID: 1, Name: "LINE", CoreNodeName: "LINE"}

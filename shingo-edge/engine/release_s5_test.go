@@ -138,7 +138,7 @@ func TestReleaseS5Pins(t *testing.T) {
 			act: seq(pairClick(dispEmpty), func(h *relHarness) error { h.restart(); return nil },
 				stagesAt("supply", 0), lifts("evac", fxPress)),
 			probe: pIntents},
-		// N-b: R2 staged, R1 still driving to its wait. Both hold (R2 waits on
+		// R2 staged, R1 still driving to its wait. Both hold (R2 waits on
 		// R1's lift, R1's co-release partner is not going); they go together
 		// when R1 parks.
 		{name: "S5/press-index unflipped, R1 driving: both hold, then go together when R1 parks",
@@ -353,7 +353,7 @@ func TestIntentWorker_AStoppedEngineReleasesNothing(t *testing.T) {
 // owner's, and the flush the owner runs after Stop carries every count the
 // engine took before it (cmd/shingoedge main stops the engine, then the
 // deferred accumulator stop flushes, uop.Mutator.Stop). A characterisation of
-// what the stop's join must keep (synth study-round5 section 5, point 3).
+// what the stop's join must keep.
 func TestEngineStop_TheLastFlushCarriesEveryCount(t *testing.T) {
 	t.Parallel()
 	h := newRelHarness(t)

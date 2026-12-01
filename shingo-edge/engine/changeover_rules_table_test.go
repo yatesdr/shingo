@@ -764,7 +764,7 @@ func rulesSaves(c domain.NodeClaim) string {
 }
 
 // rulesRender is the preview's answer on one line: the refusal, or each
-// action's node, situation and legs (or its error). The J-study's rendering.
+// action's node, situation and legs (or its error).
 func rulesRender(plan changeover.Plan, err error) string {
 	if err != nil {
 		return "REFUSED: " + err.Error()

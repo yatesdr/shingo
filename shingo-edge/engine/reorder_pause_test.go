@@ -31,8 +31,7 @@ func sweptOrder(t *testing.T, eng *Engine) *storeorders.Order {
 }
 
 // TestReask_AfterEachKindOfEnd: an armed cell at 0 is asked for, the order
-// ends, and the next sweep re-asks unless the end held the position. At
-// aea6321d every row re-asked (2 orders); the four that hold moved to 1.
+// ends, and the next sweep re-asks unless the end held the position.
 func TestReask_AfterEachKindOfEnd(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -221,7 +220,7 @@ func TestGo_TurningAutoReorderOnInProcesses(t *testing.T) {
 // TestArming_TheSweepDoesNotAskOnACountThatCannotBeTheClaims: a breached,
 // armed cell whose count cannot be its claim's (produce past two packs,
 // consume past one) is not asked for; at two packs, or a negative consume
-// count, it is. At aea6321d every node asked.
+// count, it is.
 func TestArming_TheSweepDoesNotAskOnACountThatCannotBeTheClaims(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

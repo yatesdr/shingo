@@ -160,7 +160,7 @@ func TestAssertParticipantsResolve_NamesMissingRows(t *testing.T) {
 // TestStartChangeover_UnresolvedParticipantsAreAdvisoryOnly pins that the
 // assertion never refuses. A plant whose press positions have never had
 // process_nodes rows must still be able to run a changeover — a guard the floor
-// cannot work around gets disabled rather than fixed (Springfield, 2026-06-03).
+// cannot work around gets disabled rather than fixed (Springfield).
 func TestStartChangeover_UnresolvedParticipantsAreAdvisoryOnly(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

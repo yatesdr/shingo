@@ -135,9 +135,8 @@ func TestRobotWatch_SentOnlyWhileShownAndNamed(t *testing.T) {
 	})
 	// And again on the interval while shown: two resends with no change. Waited
 	// for (eventually's 2 s, about 65 intervals), not counted over a fixed 150
-	// ms: under the dev gate's load the timer has fired once in 150 ms
-	// (2026-11-29, census F-78), which read as "not resent". A loop that stops
-	// resending still fails here (seen red with the interval set to 10 s).
+	// ms: under a gate's load the timer can fire once in 150 ms, which reads as
+	// "not resent". A loop that stops resending still fails here.
 	_, _, before := link.state()
 	eventually(t, "two watches resent on the interval with nothing changed", func() bool {
 		_, _, after := link.state()

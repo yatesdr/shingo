@@ -384,8 +384,8 @@ var wallClock = regexp.MustCompile(`\btime\.(Now|NewTicker|Since)\(|datetime\('n
 
 // noWallClock: the monitor's files take their times and tickers from the
 // process clock, and the counters' store stamps its rows with it (its
-// reporting point's last poll is differenced against a station counter's,
-// decision 48): neither Go's wall nor SQLite's datetime('now').
+// reporting point's last poll is differenced against a station counter's):
+// neither Go's wall nor SQLite's datetime('now').
 func noWallClock(t *testing.T) {
 	for _, f := range []string{"plc_catid_monitor.go", "catid_attribute.go", "catid_holds.go", "admin_style_switch.go",
 		"catid_post_cutover.go", "catid_slot_watch.go", "../store/counters/counters.go"} {

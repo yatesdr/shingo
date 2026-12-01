@@ -10,12 +10,12 @@ import (
 
 // The Edge's active_bin_epoch is a copy of Core's bins.delta_epoch, and
 // messages do not arrive in the order Core sent them: the outbox drainer
-// publishes in id order but retries a failed message in place, so one failure
-// reorders everything behind it, and a stamp that walked back would make Core
-// discard every count the Edge reports after as stale. The rule: for the same
-// bin the epoch goes forward only. When the bin at the slot changes, any epoch
-// binds: each bin owns its generation counter, so bin B at 4 is not older than
-// bin A at 9, it is unrelated.
+// publishes in id order, but a failed message stays pending while the rows
+// behind it go in the same pass, so it arrives after them, and a stamp that
+// walked back would make Core discard every count the Edge reports after as
+// stale. The rule: for the same bin the epoch goes forward only. When the bin
+// at the slot changes, any epoch binds: each bin owns its generation counter,
+// so bin B at 4 is not older than bin A at 9, it is unrelated.
 
 func TestActiveBinEpoch_NeverGoesBackwardForTheSameBin(t *testing.T) {
 	t.Parallel()
@@ -86,7 +86,7 @@ func TestActiveBinEpoch_ZeroIsSimplyNotGreater(t *testing.T) {
 // UOPAdjustment and BinEpochRefresh are NoExpiry, so an announcement can
 // arrive hours late, behind newer ones, and no write either handler reaches
 // may walk a carrier's stamp backward. Each HandleUOPAdjustment branch that
-// writes an epoch is pinned here: the bind of a staged carrier into an empty
+// writes an epoch has its case here: the bind of a staged carrier into an empty
 // slot and the count correction of the carrier already bound write through
 // epochAssignOnBind, so for the same bound bin the stamp only moves forward.
 // The empty-slot bind has no bound bin to compare with; its pins are below.

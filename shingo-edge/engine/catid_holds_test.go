@@ -489,8 +489,7 @@ func (s *strokeOnConsume) Consumed(ev uop.TickEvent) error {
 // TestHold_ReleaseChargesWhatItLatched: two holds a person Charges in turn; a
 // stroke grows the second while the first is charged, after the Charge's
 // preview read it. The second is charged the quantity its latch resolved, and
-// the stroke's own draw opens a row of its own. (Pinned on the landing release
-// until decision 55 deleted it.)
+// the stroke's own draw opens a row of its own.
 func TestHold_ReleaseChargesWhatItLatched(t *testing.T) {
 	t.Parallel()
 	eng, pid, _, _, _ := holdRig(t, "1003")

@@ -20,7 +20,7 @@ import (
 //     answers it with a different, richer sentence that names the offending
 //     mode, and it requires an operator station on the node before it gets
 //     that far. It keeps its own check and its own message.
-//   - Loader.SynthClaim's stamp is already pinned, twice, by
+//   - Loader.SynthClaim's stamp has its tests in
 //     domain/loader_synthclaim_test.go and engine/loader_synthclaim_test.go.
 //   - guardStyleTransition and guardCatidMismatch have loader-exemption
 //     coverage in guard_style_transition_test.go and guard_catid_mismatch_test.go;

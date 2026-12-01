@@ -11,7 +11,7 @@ import (
 	"shingoedge/internal/testdb"
 )
 
-// station_view_read_set_test.go: the tables a station view reads, pinned. The
+// station_view_read_set_test.go: the tables a station view reads. The
 // board refetches when a door that writes one of its inputs says so (the /api
 // nudge, EventBoardNudge, the scoped events), and the door walk (cmd/shingoedge
 // door_walk_test.go) shows every door does, as wide as the inputs its fixtures

@@ -149,12 +149,14 @@ func findTaskByNode(tasks []processes.NodeTask, coreName string) *processes.Node
 // Section 3: Changeover flow gaps
 // ===========================================================================
 
-// Default drop (no tool-change mark): task is terminal-from-plan
-// at line_cleared so cutover doesn't wait on the bin's return trip. The
-// order still runs (operator releases with partial count at the lineside,
-// robot returns the bin), it just isn't on the critical path. Plant
-// 2026-05-11 fix: ALN_002 cutover stuck in line_cleared because the gate
-// treated drop's intermediate state as non-terminal.
+// TestChangeoverFlow_SituationDrop: a default drop (no tool-change mark) has
+// its task terminal-from-plan at line_cleared, so cutover doesn't wait on the
+// bin's return trip. The order still runs (operator releases with partial
+// count at the lineside, robot returns the bin), it just isn't on the critical
+// path.
+//
+// Scar: a plant's cutover stuck in line_cleared because the gate treated a
+// drop's intermediate state as non-terminal.
 func TestChangeoverFlow_SituationDrop(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

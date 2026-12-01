@@ -15,7 +15,7 @@ import (
 )
 
 // choreography_budget_test.go: what one Edge choreography costs the Pi in
-// statements. Evidence, not a pin: nothing asserts a count (each test's one
+// statements. Evidence, not a pin; nothing asserts a count (each test's one
 // check, where it has one, is its fixture's, `fixture:`); the numbers are
 // logged under a BUDGET: prefix. The engine is wired as production wires it for
 // the part that costs statements: the order manager emits onto the event bus and

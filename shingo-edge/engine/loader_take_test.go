@@ -481,9 +481,8 @@ func TestLoaderTake_AnOrderEndingIsTakenOffAtTheNextStart(t *testing.T) {
 }
 
 // THE STATEMENTS PER SEND. An unchanged loader set reads and writes nothing
-// of the plant (before round 10 every applied send read every live position
-// for the v56 marks); a changed one reads it once to decide, then writes
-// through SetNodes. The counts are logged for the report.
+// of the plant; a changed one reads it once to decide, then writes through
+// SetNodes. The counts are logged for the report.
 func TestLoaderTake_StatementsPerSend(t *testing.T) {
 	t.Parallel()
 	eng, db, counter := takeEngine(t)

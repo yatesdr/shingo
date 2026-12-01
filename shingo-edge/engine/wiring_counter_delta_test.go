@@ -121,15 +121,16 @@ func (s *fakeDeltaSink) MarkAttributionBoundary(nodeID int64) error {
 	return nil
 }
 
-// BindActiveBin / ClearActiveBin record the pointer writes. Tests
-// asserting on slot lifecycle can read bindCalls / clearActiveCalls
-// to verify which (nodeID, binID) pairs were bound or cleared.
+// fakeBindCall is one BindActiveBin call the fake recorded. Tests asserting on
+// slot lifecycle can read bindCalls / clearActiveCalls to verify which (nodeID,
+// binID) pairs were bound or cleared.
 type fakeBindCall struct {
 	NodeID int64
 	BinID  int64
 	Epoch  int64
 }
 
+// BindActiveBin records the pointer write, and with a db makes it.
 func (s *fakeDeltaSink) BindActiveBin(nodeID, binID int64, deltaEpoch int64) error {
 	s.mu.Lock()
 	s.bindCalls = append(s.bindCalls, fakeBindCall{nodeID, binID, deltaEpoch})
@@ -434,12 +435,7 @@ func TestRegression_RuntimeUOPGoesNegativeOnOverpack(t *testing.T) {
 	}
 }
 
-// Reconciler ping-pong test removed alongside the reconciler deletion
-// (bin-ownership flip). With no Core→Edge heal path, there is no loop
-// to test against. The signed-cache invariant is still pinned by
-// TestRegression_RuntimeUOPGoesNegativeOnOverpack above.
-
-// TestRegression_DrainLinesideAttribution pins the Phase 1 invariant:
+// TestRegression_DrainLinesideAttribution pins the invariant:
 // when a consume tick fires against a node that has a non-empty
 // lineside pile, the tick splits between the pile (its level, with the
 // drain counted for Core's drain ledger) and a BinUOPDelta

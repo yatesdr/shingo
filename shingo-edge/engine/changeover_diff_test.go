@@ -841,7 +841,7 @@ func TestFanOutCrossMode_SynthesizedClaimRetainsParentID(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Front-node move with a shared back position (Hopkinsville #27, 2026-07-16)
+// Front-node move with a shared back position (Hopkinsville changeover #27)
 // ---------------------------------------------------------------------------
 
 // hkFrontMoveDiffs reproduces HK changeover #27: style 8 (totes) claims PLN_01
@@ -975,8 +975,9 @@ func TestApplyReuseCompatibleBinsShortcut_SkipsWithoutAnOptIn(t *testing.T) {
 // press fills it — but at a consume position the line needs parts, and the
 // changeover swap is what puts a full bin there for the start of the new style.
 // Nothing automatic would catch it: most positions have auto-reorder off, and
-// one that has it cannot ask while the changeover holds its cell. Same ruling
-// the owner made for the sequential reuse-skip on 2026-08-28.
+// one that has it cannot ask while the changeover holds its cell. The
+// sequential reuse-skip holds the same rule
+// (TestSequentialReuseSkip_NeverSkipsConsume).
 func TestApplyReuseCompatibleBinsShortcut_ConsumeNeverSkips(t *testing.T) {
 	t.Parallel()
 	from := processes.NodeClaim{CoreNodeName: "N1", PayloadCode: "PART-A", Role: "consume", SwapMode: "two_robot_press_index", ReuseCompatibleBins: true}

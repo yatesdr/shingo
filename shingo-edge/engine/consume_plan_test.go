@@ -41,9 +41,10 @@ func occMap(head string, occupied bool) map[string]bool {
 
 // TestBuildConsumePlan_ATypeWithNoSwapIsRefused: a stored "simple" row (a
 // type with no swap of its own) is refused by name at REQUEST, whatever stands
-// on the line (owner, 2026-11-28, brief M answer 3): it used to get a bare
-// delivery from its source on an occupied line, and the vacant line's
-// delivery on an empty one.
+// on the line.
+//
+// Scar: such a row got a bare delivery from its source on an occupied line, and
+// the vacant line's delivery on an empty one.
 func TestBuildConsumePlan_ATypeWithNoSwapIsRefused(t *testing.T) {
 	t.Parallel()
 	node, runtime, claim := consumeFixtures("simple")

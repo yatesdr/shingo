@@ -16,12 +16,12 @@ import (
 
 // dependent_positions_test.go — "which positions does this swap depend on".
 //
-// Nine sites wrote the same pair, "if the claim is press-index, its
-// ExtensionPositions()", or the front plus that pair. Each site's answer is
-// pinned here as it stood before NodeClaim.DependentPositions replaced the pair,
-// over the claims that tell a gated answer from an ungated one: a 3- and a
-// 2-position press, a two_robot claim carrying a stale paired node, and a
-// sequential claim (which must name its partner in PairedCoreNode).
+// NodeClaim.DependentPositions answers it for the sites that wrote "if the
+// claim is press-index, its ExtensionPositions()", or the front plus that
+// pair. Each site's answer is held here over the claims that tell a gated
+// answer from an ungated one: a 3- and a 2-position press, a two_robot claim
+// carrying a stale paired node, and a sequential claim (which must name its
+// partner in PairedCoreNode).
 
 func staleTwoRobotClaim() *processes.NodeClaim {
 	return &processes.NodeClaim{CoreNodeName: "LINE", SwapMode: protocol.SwapModeTwoRobot,

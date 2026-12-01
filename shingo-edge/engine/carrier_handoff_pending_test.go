@@ -8,13 +8,10 @@ import (
 	"shingoedge/orders"
 )
 
-// carrier_handoff_pending_test.go — Lane H's Edge pins that need the landing
-// itself (H.1: protocol.BinLanded on protocol.SubjectBinLanded,
-// "transit.bin_landed"; D10: its placement stamp). None of that existed at the
-// base. It was behind the laneh_pending tag until the source landed; the
-// names it assumed — protocol.BinLanded{BinID, CoreNodeName, Count, Epoch,
-// PayloadCode, PayloadKnown, OrderUUID, PlacedSeq} and
-// Engine.HandleBinLanded — are the names the source uses.
+// carrier_handoff_pending_test.go — the Edge pins that need the landing
+// itself: protocol.BinLanded on protocol.SubjectBinLanded
+// ("transit.bin_landed"), Engine.HandleBinLanded, and the landing's placement
+// stamp (PlacedSeq).
 
 func landing(node string, binID, epoch int64, count int, part string, seq int64) protocol.BinLanded {
 	return protocol.BinLanded{
@@ -66,9 +63,9 @@ func TestPinH4_RedeliveredLandingSubjectKeepsTheTicks(t *testing.T) {
 	}
 }
 
-// TestPinD10_AnOlderLandingDoesNotDisplaceANewerCarrier — D10 (DESIGN-H §5 L8):
-// a late landing for a carrier that has since been replaced carries an older
-// placement stamp than the seat's and is refused.
+// TestPinD10_AnOlderLandingDoesNotDisplaceANewerCarrier: a late landing for a
+// carrier that has since been replaced carries an older placement stamp than
+// the seat's and is refused.
 func TestPinD10_AnOlderLandingDoesNotDisplaceANewerCarrier(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

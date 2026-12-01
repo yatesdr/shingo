@@ -97,14 +97,13 @@ func TestCarryover_OutboundStagingWalksTheSameBinOutAndBack(t *testing.T) {
 	}
 }
 
-// OUT AND BACK ON EVERY SWAP TYPE (the owner's seventh answers, A2: "if they
-// want a two robot or sequential to do that they have the option to assign
-// outbound staging there"). A 2-Robot Swap's and a Sequential A/B's own swap
-// never reads its outbound staging; a tool change's carry-over Out and back
-// does, as an Index Swap's: the same bin steps out to it at START and comes
-// back on Tooling done (domain.ClearanceTreatmentAtNode, any type). With none
-// picked each type plans the position as Fresh bin does, the Index Swap
-// included (the save refuses that claim first: domain
+// OUT AND BACK ON EVERY SWAP TYPE: a two-robot or sequential position steps out
+// and back when its outbound staging is assigned. A 2-Robot Swap's and a
+// Sequential A/B's own swap never reads its outbound staging; a tool change's
+// carry-over Out and back does, as an Index Swap's: the same bin steps out to
+// it at START and comes back on Tooling done (domain.ClearanceTreatmentAtNode,
+// any type). With none picked each type plans the position as Fresh bin does,
+// the Index Swap included (the save refuses that claim first: domain
 // TestValidateNodeClaim_OutboundStagingCarryoverNeedsAStagingNode).
 func TestCarryover_OutAndBackOnEverySwapType(t *testing.T) {
 	t.Parallel()

@@ -119,10 +119,10 @@ func TestMintStyle_PlacesByEvidenceThenPictureOrder(t *testing.T) {
 	}
 }
 
-// R-H / R-L: a minted style has no auto-reorder, a zero reorder point and the
-// 'unset' source the engineer can find; the recipe is its provenance; the
-// process's containment route rides its produce claims and a curtained node
-// stays curtained (cell facts, not policy — see DECISIONS).
+// TestMintStyle_StampsTheMintedPolicyAndTheCellFacts: a minted style has no
+// auto-reorder, a zero reorder point and the 'unset' source the engineer can
+// find; the recipe is its provenance; the process's containment route rides its
+// produce claims and a curtained node stays curtained (cell facts, not policy).
 func TestMintStyle_StampsTheMintedPolicyAndTheCellFacts(t *testing.T) {
 	t.Parallel()
 	f := newMintFixture(t)
@@ -320,14 +320,14 @@ func TestMintStyle_ASavedRecipeByIDIsThatStyle(t *testing.T) {
 	}
 }
 
-// The Spots step does not swap (spots v0, 2026-10-22). Two moves naming each
-// other's spot are refused: each spot's deck would then feed the other side.
+// TestApplyMoves_ASwapIsRefused: the Spots step does not swap. Two moves
+// naming each other's spot are refused: each spot's deck would then feed the
+// other side. An on-deck spot does not feed the other side, and the floor
+// picks only pairings the engineer set up in a recipe.
 //
-// A NAMED BEHAVIOUR CHANGE. This test was "a swap trades two spots" and
-// pinned the swap as correct: (06·05),(07·08) became (07·05),(06·08), the
-// decks crossed, and the picture drew it as normal. The owner ruled the
-// other way: an on-deck spot never feeds the other side, and the floor picks
-// only pairings the engineer set up in a recipe.
+// Scar: as "a swap trades two spots" this test held the swap as correct:
+// (06·05),(07·08) became (07·05),(06·08), the decks crossed, and the picture
+// drew it as normal.
 func TestApplyMoves_ASwapIsRefused(t *testing.T) {
 	t.Parallel()
 	cell := func(head, deck, part string) domain.FlowCell {
@@ -349,12 +349,12 @@ func TestApplyMoves_ASwapIsRefused(t *testing.T) {
 	}
 }
 
-// A moved position keeps its tool-change mark (brief M, sixth answers, ALSO):
-// the marks name nodes, so the move renames them as it renames the stagings
-// and the paired pick. Before this the mark kept the recipe's node, and the
-// save refused the moved claim ("is marked for changeover clearance but is not
-// one of this claim's nodes", ValidateNodeClaim), so a marked recipe could not
-// be moved at all.
+// TestApplyMoves_AMovedPositionKeepsItsToolChangeMark: the marks name nodes,
+// so the move renames them as it renames the stagings and the paired pick.
+//
+// Scar: the mark kept the recipe's node, and the save refused the moved claim
+// ("is marked for changeover clearance but is not one of this claim's nodes",
+// ValidateNodeClaim), so a marked recipe could not be moved at all.
 func TestApplyMoves_AMovedPositionKeepsItsToolChangeMark(t *testing.T) {
 	t.Parallel()
 	index := domain.FlowCell{CoreNodeName: "SYN-06", PairedCoreNode: "SYN-05", PayloadCode: "SYN-A",

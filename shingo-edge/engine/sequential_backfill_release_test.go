@@ -335,15 +335,13 @@ func activePullWrites(h *relHarness) []string {
 	return out
 }
 
-// TestSequentialOneNode_CountsInTheGap is final brief 2c, point 6, pinned as it
-// is (a characterisation: no count behaviour was changed for it). HOP's
-// consume line on one node: the operator takes one package off the bin before
-// calling and the line runs on it from Order A's lift until Order B sets the
-// next bin down. Strokes before the RELEASE are the bin's; what the release
-// records for the outgoing bin is what the release says, three ways; and the
-// strokes in the gap are charged to no bin: they open a no-cart row, for a
-// person to settle, naming the outgoing bin and its count when the release
-// declared one.
+// TestSequentialOneNode_CountsInTheGap is a characterisation. HOP's consume
+// line on one node: the operator takes one package off the bin before calling
+// and the line runs on it from Order A's lift until Order B sets the next bin
+// down. Strokes before the RELEASE are the bin's; what the release records for
+// the outgoing bin is what the release says, three ways; and the strokes in the
+// gap are charged to no bin: they open a no-cart row, for a person to settle,
+// naming the outgoing bin and its count when the release declared one.
 func TestSequentialOneNode_CountsInTheGap(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

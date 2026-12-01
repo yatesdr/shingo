@@ -8,15 +8,15 @@ import (
 	"shingoedge/uop"
 )
 
-// TestPin_P0j_AbandonedAccumulatorMovedTheRuntimeAndWroteNoRow pins P0j
-// (V11). A PLC tick writes the node's runtime count at once, but the count
-// message for it sits in the accumulator's memory until the next flush. If the
-// process dies before that (a hard crash: no Stop, no Flush), the runtime has
-// moved and there is no outbox row, so Core never hears of those parts.
+// TestPin_P0j_AbandonedAccumulatorMovedTheRuntimeAndWroteNoRow: a PLC tick
+// writes the node's runtime count at once, but the count message for it sits
+// in the accumulator's memory until the next flush. If the process dies before
+// that (a hard crash: no Stop, no Flush), the runtime has moved and there is
+// no outbox row, so Core never hears of those parts.
 //
-// Characterisation only. This build does not invert it (SYNTH-round2 §4, the
-// boot reconcile is ruled out); the round-1 checksum sees the gap as a
-// standing divergence.
+// Characterisation only: no boot reconcile inverts it. The lineside report's
+// checksum (shingo-core/service/lineside_divergence.go) should see the gap as
+// a standing divergence.
 func TestPin_P0j_AbandonedAccumulatorMovedTheRuntimeAndWroteNoRow(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

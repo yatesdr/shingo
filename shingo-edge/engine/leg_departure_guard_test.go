@@ -56,7 +56,7 @@ func assertGuards(t *testing.T, eng *Engine, db *store.DB, nodeID int64,
 	}
 }
 
-// TestDepartedLegAdmitsTheNextSwap_AllThreeGuardsAgree is the core pin: a
+// TestDepartedLegAdmitsTheNextSwap_AllThreeGuardsAgree is the core case: a
 // departed, still-non-terminal leg in a runtime slot must be admitted by every
 // guard, and an undeparted one refused by every guard. One test so a fix applied
 // to two of the three fails here rather than in a plant.

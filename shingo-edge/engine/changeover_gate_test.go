@@ -11,10 +11,9 @@ import (
 	"shingoedge/orders"
 )
 
-// Five reproduction tests pinning the v2-plan changeover-completion gate
-// (canCompleteChangeover) and its surrounding plumbing. Each test
-// reproduces a specific scenario from the 5/8 trial diagnostic data or
-// the round-4 review.
+// Reproduction tests for the changeover-completion gate
+// (canCompleteChangeover) and its surrounding plumbing, each a scenario seen
+// in a plant trial's data or in review.
 
 // TestChangeover_PrematureComplete_TasksNonTerminal_IsBlocked replicates
 // changeover 33's scenario: operator-driven cutover called while node

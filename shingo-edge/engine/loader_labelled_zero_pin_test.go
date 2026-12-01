@@ -9,11 +9,10 @@ import (
 
 // TestPin_LoaderRefusesALabelledCarrierAtZero: a final release at 1, one tick
 // before the pickup, and the carrier comes back to its loader still labelled
-// but reading 0 (RULINGS-C2b-rebase6-and-loader-orphan §3). LOAD refuses it and
-// tells the operator what will free it: confirm it is empty, CLEAR it, then
-// load. It used to name an outbound move that never comes; row L item 5 changed
-// the message, not the check. The Core half (the pool refuses the same carrier
-// both ways) is shingo-core dispatch/binsource
+// but reading 0. LOAD refuses it and tells the operator what will free it:
+// confirm it is empty, CLEAR it, then load, not an outbound move that never
+// comes. The Core half (the pool refuses the same carrier both ways) is
+// shingo-core dispatch/binsource
 // TestPin_LabelledCarrierAtZeroIsNeitherStockNorContainer.
 func TestPin_LoaderRefusesALabelledCarrierAtZero(t *testing.T) {
 	t.Parallel()
@@ -71,9 +70,10 @@ func loadsSent(core *scCore) []BinLoadRequest {
 // off a home and sets a full one on, then taps LOAD (REPLACE PARTIAL). The
 // Edge sends Core one bin-load expect=replace naming the carrier it read (bin
 // 77, epoch 5) and the declared count, and seats Core's answer. At a home no
-// L2 is filed; at a window with an outbound, one. It used to read the partial
-// as a lost reply and refuse "wait for outbound move", a move a home never
-// makes (SPR SMN_029, 2026-11-17).
+// L2 is filed; at a window with an outbound, one.
+//
+// Scar: at a Springfield home the load read the partial as a lost reply and
+// refused "wait for outbound move", a move a home never makes.
 func TestPin_ALoadOnAPartialOfItsPartReplacesIt(t *testing.T) {
 	t.Parallel()
 	full := int64(100)

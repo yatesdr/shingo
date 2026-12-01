@@ -14,10 +14,7 @@ import (
 
 // SimMachineReady is the one spelling of "can this process's machine cycle
 // right now" — the fake PLC's readiness gate delegates to it. These tests pin
-// its fail-open direction and the cell shapes it must read correctly. The two
-// measured deadlocks in its header are why the extraction happened; the
-// operator-gate half that briefly grew alongside it is recorded for its next
-// attempt in NOTES-release-gate-attempt-four.md at the GitHub root.
+// its fail-open direction and the cell shapes it must read correctly.
 
 // machineFixture builds a process with a consume node and a produce node — the
 // smallest shape that can express "this cell is stopped by its OTHER node",

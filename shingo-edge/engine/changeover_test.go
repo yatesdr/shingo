@@ -968,12 +968,12 @@ func TestStartChangeover_PassesNonBlockingStatuses(t *testing.T) {
 	}
 }
 
-// TestStart_AStagedSwapOfTheReplacedPartSaysCancel — decision 49. START at a
-// position whose part changes, with a swap staged there: a swap of the part
-// the changeover replaces (the sweep's, before the new part was confirmed) is
-// refused with "Cancel it, then start the changeover" — released, it would
-// land the outgoing part for the changeover's own leg to take away again; one
-// of the incoming part keeps "Release the wait".
+// TestStart_AStagedSwapOfTheReplacedPartSaysCancel: START at a position whose
+// part changes, with a swap staged there: a swap of the part the changeover
+// replaces (the sweep's, before the new part was confirmed) is refused with
+// "Cancel it, then start the changeover" — released, it would land the outgoing
+// part for the changeover's own leg to take away again; one of the incoming
+// part keeps "Release the wait".
 func TestStart_AStagedSwapOfTheReplacedPartSaysCancel(t *testing.T) {
 	t.Parallel()
 	for _, row := range []struct {

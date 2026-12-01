@@ -42,12 +42,11 @@ const (
 	lineDeckBare = "head occupied, paired bare"
 )
 
-// censusResult is what one request left behind.
-// requestTrips is the Core round trips one request makes: none. CHANGED (site
-// 11 of the reads): the request reads its line, paired positions, spot and
-// park from the bins table, where it made one node-bins call.
+// requestTrips is the Core round trips one request makes: none. The request
+// reads its line, paired positions, spot and park from the bins table.
 const requestTrips = 0
 
+// censusResult is what one request left behind.
 type censusResult struct {
 	legs     int    // swap legs (complex orders)
 	toHead   int    // plain orders bound for the line's own position

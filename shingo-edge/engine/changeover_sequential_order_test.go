@@ -13,7 +13,7 @@ import (
 // changeover_sequential_order_test.go — on a sequential pair the pulling
 // side's changeover leg is created when its partner's leg delivers, and only
 // then. Before that it holds no order, so it hard-claims no bin at Core for a
-// pickup it cannot reach: the A/B strand (FINDINGS-ab-strand-press10-2026-10-20).
+// pickup it cannot reach (the A/B strand).
 
 // seqTaskOf is the order links of the node task of nodeID in the changeover.
 func seqTaskOf(t *testing.T, db *store.DB, coID, nodeID int64) (next, old *int64) {

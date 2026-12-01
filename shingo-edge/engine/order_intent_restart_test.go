@@ -85,8 +85,8 @@ func pullbackLoader(window string) protocol.LoaderInfo {
 	}
 }
 
-// armPullback runs PullFromMarket on a fresh DB file and returns everything a
-// test needs to deliver the order, on the same Engine or after a restart.
+// pullbackFixture is a pull-back armed on its own DB file: everything a test
+// needs to deliver the order, on the same Engine or after a restart.
 type pullbackFixture struct {
 	path   string
 	db     *store.DB
@@ -97,6 +97,7 @@ type pullbackFixture struct {
 	clears *atomic.Int32
 }
 
+// armPullback runs PullFromMarket on a fresh DB file and returns its fixture.
 func armPullback(t *testing.T) *pullbackFixture {
 	t.Helper()
 	f := &pullbackFixture{path: testdb.Path(t)}

@@ -88,12 +88,12 @@ func assumeTheClaimsPart(t *testing.T, eng *Engine, nodeID int64) {
 // recorded MIRROR-L (known from its landing, or assumed at its bind and kept
 // through the switch) is logged at the position and the cart and Core's record
 // of it are untouched; a cart that records no part is charged as the claim's
-// part, as before; a cart of an allowed
-// alternate is the part. A MIRROR-R cart that lands, or the standing cart once
-// a person names it MIRROR-R, takes the next stroke from its own count,
-// stamped MIRROR-R; the logged strokes stay in the ledger.
-// Before decision 38, every ALT stroke was charged to the MIRROR-L cart,
-// stamped MIRROR-L, and Core accepted it: the wrong cart.
+// part; a cart of an allowed alternate is the part. A MIRROR-R cart that lands,
+// or the standing cart once a person names it MIRROR-R, takes the next stroke
+// from its own count, stamped MIRROR-R; the logged strokes stay in the ledger.
+//
+// Scar: every ALT stroke was charged to the MIRROR-L cart, stamped MIRROR-L,
+// and Core accepted it: the wrong cart.
 func TestPinFlip_AStrokeNeverDrawsACartOfAnotherPart(t *testing.T) {
 	t.Parallel()
 	t.Run("a cart known MIRROR-L from its landing: logged", func(t *testing.T) {

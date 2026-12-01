@@ -17,7 +17,7 @@ import (
 	"shingoedge/store/processes"
 )
 
-// switchRig is healthRig (A runs 1001, B 1002, both pinned) with the monitor
+// switchRig is healthRig (A runs 1001, B 1002, each with a pin) with the monitor
 // published for the poll, the process in mode and the handlers wired.
 func switchRig(t *testing.T, mode string) (eng *Engine, db *store.DB, pid, a, b int64, cm *catidMonitor) {
 	t.Helper()

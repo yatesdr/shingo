@@ -236,9 +236,8 @@ func seedDisjointPressScenario(t *testing.T, db *store.DB) (processID, toStyleID
 	return processID, toStyleID
 }
 
-// TestDisjointChangeoverGivesEveryTouchedNodeAnOrder is the second half of
-// N1-a, found by the spot-check rather than by the round-3 report: the fix
-// covered the nodes a MARK names, and the plan touches more nodes than that.
+// TestDisjointChangeoverGivesEveryTouchedNodeAnOrder: the plan touches more
+// nodes than a MARK names, and every one of them gets an order.
 //
 // An Add exists because the cross-mode pass synthesized it, so nothing about it
 // is marked — but it still has to be planned, and a node with no row at plan

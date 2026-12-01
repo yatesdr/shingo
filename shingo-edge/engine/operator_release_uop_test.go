@@ -281,8 +281,7 @@ func TestReleaseOrderWithLineside_TwoRobotSupplyOrderForcesNilWire(t *testing.T)
 // fallback for legacy HTTP clients that don't ship PartialCount.
 //
 // Without this contract the SEND PARTIAL BACK path silently demotes the
-// operator's typed value to whatever the PLC counter says, which is the
-// exact gap finding R4b in shingo-uop-remaining-zero-audit.md was about.
+// operator's typed value to whatever the PLC counter says.
 func TestReleaseOrderWithLineside_PartialBackUsesOperatorCount(t *testing.T) {
 	t.Parallel()
 	const (

@@ -875,7 +875,7 @@ func TestShutdown_AnOpenNoCartStretchIsWritten(t *testing.T) {
 // edge:shutdown), and does not open a stretch Stop has already passed, which
 // nothing would write. The poll's pass is held, by a subscriber delivered ahead
 // of the engine's own, before the engine counts its 2. A characterisation of
-// what the stop's join must keep (synth study-round5 section 5, point 3).
+// what the stop's join must keep.
 func TestShutdown_TheStretchIsWrittenAfterThePollJoins(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

@@ -14,7 +14,7 @@ import (
 // market's members are its group row's, each slot's bin is its member row,
 // and a table that may not be decided from refuses with its sentence. No HTTP
 // read: the Core client points nowhere. The move's naming of the bin and its
-// auto-clear are pinned in order_intent_restart_test.go.
+// auto-clear have their tests in order_intent_restart_test.go.
 
 // pullbackTable is a produce loader window PB-WIN whose outbound market
 // PB-MARKET has two slots, and the engine to pull from it.

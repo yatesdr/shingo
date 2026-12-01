@@ -17,14 +17,14 @@ import (
 // refusal ("not yet, click again") that has already shipped a manifest, zeroed
 // a count or created an order. This is a census, not an ordering analysis
 // (whether a `return err` is a gate or a side effect is not decidable from
-// source): it pins that the set of release surfaces is known, and that the two
+// source): it holds that the set of release surfaces is known, and that the two
 // with real gate/side-effect tension state the rule where the next editor reads
 // it (TestReleaseSurfacesStateTheirOrdering). A new surface fails until someone
 // decides which half it belongs in.
 
 // releaseSurfacesWithStatedOrdering are the release entry points whose bodies
 // mix refusals with side effects, and which therefore have to say so. The value
-// is the ordering test that pins the behaviour.
+// is the behaviour's ordering test.
 var releaseSurfacesWithStatedOrdering = map[string]string{
 	"ReleaseStagedOrders":      "TestReleaseStagedOrders_HeldReleaseSplitsAtThePress",
 	"ReleaseOrderWithLineside": "TestReleaseOrderWithLineside_U1FiresAfterTheRelease",

@@ -77,9 +77,9 @@ func claimInputFrom(c *processes.NodeClaim, refill *protocol.RefillBy) processes
 	}
 }
 
-// TestPlacingLegGate_UnflippedEvacAtBackfillPositionIsHeld is the F6 regression: R1
-// is staged and would set a bin down on the backfill position; R2, the leg that
-// lifts the on-deck carrier off that position, has not run.
+// TestPlacingLegGate_UnflippedEvacAtBackfillPositionIsHeld: R1 is staged and
+// would set a bin down on the backfill position; R2, the leg that lifts the
+// on-deck carrier off that position, has not run.
 func TestPlacingLegGate_UnflippedEvacAtBackfillPositionIsHeld(t *testing.T) {
 	t.Parallel()
 	eng, db, nodeID, r1ID, r2ID := seedUnflippedPressIndexPair(t, false)
@@ -93,7 +93,7 @@ func TestPlacingLegGate_UnflippedEvacAtBackfillPositionIsHeld(t *testing.T) {
 	if err == nil {
 		t.Fatal("want a hold: R1 would place a bin on the backfill position that R2 has not cleared")
 	}
-	// S5: a hold that fires by itself when R2 lifts (G7), not a refusal.
+	// A hold that fires by itself when R2 lifts (G7), not a refusal.
 	var held *release.HeldError
 	if !errors.As(err, &held) || held.Gate != release.G7 {
 		t.Fatalf("want a G7 hold; got %T (%v)", err, err)

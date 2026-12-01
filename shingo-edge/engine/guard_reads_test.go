@@ -59,15 +59,16 @@ func openAB(t *testing.T, eng *Engine, pid, a, b int64, tasks map[string]string)
 	testutil.MustNoErr(t, err, "the changeover A -> B")
 }
 
-// TestGuards_ADoorCallReadsOnce — decision 48. During a changeover the
-// sweep's door at a common position asks the participant gate, A2, A5 and A2
-// again under the cell's lock; each read the changeover row, the process, both
-// styles' claims and the task for itself (21 statements). One door call's
-// reads (guardReads) are now shared: the gate reads them (9, its own reads
-// included), A2 nothing, A5 only its own two (the style and the process's
-// CATID sets), the re-ask the changeover row alone (12). The verdicts are the
-// fresh reads' — and the re-ask still sees a changeover armed while the
-// request waited for the cell.
+// TestGuards_ADoorCallReadsOnce: during a changeover the sweep's door at a
+// common position asks the participant gate, A2, A5 and A2 again under the
+// cell's lock. One door call's reads (guardReads) are shared: the gate reads
+// them (9, its own reads included), A2 nothing, A5 only its own two (the style
+// and the process's CATID sets), the re-ask the changeover row alone (12). The
+// verdicts are the fresh reads' — and the re-ask still sees a changeover armed
+// while the request waited for the cell.
+//
+// Scar: each guard read the changeover row, the process, both styles' claims
+// and the task for itself (21 statements).
 func TestGuards_ADoorCallReadsOnce(t *testing.T) {
 	t.Parallel()
 	eng, counter, pid, a, b, nodes := guardCountRig(t)
@@ -125,10 +126,10 @@ func TestGuards_TheReaskSeesAChangeoverArmedMeanwhile(t *testing.T) {
 	}
 }
 
-// TestChangesNothingAt_AnAbsentTaskIsAChange — decision 48. Every diff mints a
-// task row, the unchanged ones included, so a same-part position with no task
-// is one whose claims changed after the changeover was planned: A2 and the
-// participant gate refuse it. Before, an absent task read as unchanged.
+// TestChangesNothingAt_AnAbsentTaskIsAChange: every diff mints a task row, the
+// unchanged ones included, so a same-part position with no task is one whose
+// claims changed after the changeover was planned: A2 and the participant gate
+// refuse it, where an absent task would read as unchanged.
 func TestChangesNothingAt_AnAbsentTaskIsAChange(t *testing.T) {
 	t.Parallel()
 	eng, _, pid, a, b, nodes := guardCountRig(t)

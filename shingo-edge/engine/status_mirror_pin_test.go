@@ -1,14 +1,13 @@
 package engine
 
-// status_mirror_pin_test.go: how the Edge's order row follows Core's status,
-// pinned before the mirror moves to one versioned applier. Each pin drives the
-// doors production drives (messaging.EdgeHandler, HandleOrderStatusSnapshots,
-// HandleUnlistedOrders, the operator's confirm and abort, the release act) and
-// asserts the row's status, its order_history rows, the status events the bus
-// carried and, where it matters, Core's-cancel toast and the reorder hold. Each
-// says which change is expected to flip it. The RELEASE tap's own write is
-// pinned in orders/status_mirror_pin_test.go; the subscribers of those events
-// in status_event_census_test.go.
+// status_mirror_pin_test.go: how the Edge's order row follows Core's status.
+// Each pin drives the doors production drives (messaging.EdgeHandler,
+// HandleOrderStatusSnapshots, HandleUnlistedOrders, the operator's confirm and
+// abort, the release act) and asserts the row's status, its order_history rows,
+// the status events the bus carried and, where it matters, Core's-cancel toast
+// and the reorder hold. Each says which change is expected to flip it. The
+// RELEASE tap's own write has its tests in orders/status_mirror_pin_test.go;
+// the subscribers of those events in status_event_census_test.go.
 
 import (
 	"encoding/json"

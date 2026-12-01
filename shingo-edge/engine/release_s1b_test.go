@@ -152,7 +152,7 @@ func TestReleaseS1bProduceSplit(t *testing.T) {
 				ticks(3), delivered(back, fxBin+2)),
 			probe: probes(pIngests, pSlot("A", front), pSlot("B", back))},
 
-		// A changeover evac of a produce node ships no manifest today (R4-1).
+		// A changeover evac of a produce node ships no manifest.
 		{name: "S1b/changeover evac produce→produce, node click",
 			want:  "ok | evac=in_transit supply=staged | rel=evac | ingest=1 capred=0 | ingests=[qty=42 bin=9001 payload=PART-X] | A uop=0 pending=0 bin=nil",
 			build: coAt(coSpec{mode: protocol.SwapModeTwoRobot}, "evac", S, "supply", S),

@@ -10,23 +10,12 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// N1-d — ONE "TOOLING DONE" PER PRESS.
+// ONE "TOOLING DONE" PER PRESS.
 //
-// The owner's sentence: the operator does their tool change, marks it done
-// ONCE, and the staged material moves in. What shipped instead was three doors
-// and none of them that:
-//
-//   - the changeover-wide release had no HTTP surface at all — the handler was
-//     deleted in 2026-08 as an HMI orphan, leaving Engine.ReleaseChangeoverWait
-//     reachable only from Go;
-//   - the operator board's per-node RELEASE refused these legs, because
-//     ResolveSwapPair requires a coordinated two-robot pair and a cleared
-//     position's clear-and-refill is ONE order on ONE robot ("order 58 has no
-//     sibling — not a coordinated pair");
-//   - only per-order release worked, one click per leg, from a screen the
-//     operator is not standing at. On the disjoint shape that is four clicks.
-//
-// Sim 2026-08-24, all three observed with four legs sitting staged.
+// The operator does their tool change, marks it done ONCE, and the staged
+// material moves in: one call releases every staged leg of the press
+// (Engine.ReleaseChangeoverWait), and the operator board's per-node RELEASE
+// accepts a cleared position's single leg.
 // ---------------------------------------------------------------------------
 
 // stageEveryLeg forces every leg of the changeover to `staged`, which is where
@@ -51,6 +40,11 @@ func stageEveryLeg(t *testing.T, db *store.DB, changeoverID int64) []int64 {
 
 // TestToolingDoneReleasesEveryStagedLeg is the contract: one call, every leg of
 // the press moves.
+//
+// Scar: a sim's four legs sat staged: the changeover-wide release had no HTTP
+// surface, the per-node RELEASE refused a cleared position's one-order leg as
+// "not a coordinated pair", and only per-order release worked, one click per
+// leg, from a screen the operator is not standing at.
 func TestToolingDoneReleasesEveryStagedLeg(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

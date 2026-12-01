@@ -18,8 +18,8 @@ import (
 // trip, the U2 would name a carrier that still carries its payload on Core's
 // side, and a mover reading the bin in that window would carry a labelled
 // carrier to the empty-totes destination. The U2 still fires for a press-fed
-// drain with no inbound U1 (it hangs off the CLEAR) and fires once, pinned in
-// operator_bin_ops_test.go; it names no part (createUnloaderEmptyOut).
+// drain with no inbound U1 (it hangs off the CLEAR), once, and names no part
+// (createUnloaderEmptyOut). PIN: TestClearBin_FiresEmptyOut_PressFed
 
 // clearOrderServer records, at the moment Core is asked to clear the bin,
 // whether an empty-out move already exists at the node. That is the ordering

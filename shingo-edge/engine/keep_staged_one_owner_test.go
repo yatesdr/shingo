@@ -503,12 +503,14 @@ func TestKeepStagedOneOwner_PreviewIsStart(t *testing.T) {
 	}
 }
 
-// THE FLOW PREVIEW SHOWS THE LEGS START BUILDS TOO (the owner's eighth
-// answers: on a keep-staged line Go named the source while START took the
-// kept spare). Go and the desktop plan a changeover through PreviewFlow, not
-// PreviewChangeoverPlan; for the same read its actions must be
-// PreviewChangeoverPlan's, which TestKeepStagedOneOwner_PreviewIsStart holds
-// to the legs START creates: the kept spare taken where START takes it.
+// THE FLOW PREVIEW SHOWS THE LEGS START BUILDS TOO. Go and the desktop plan a
+// changeover through PreviewFlow, not PreviewChangeoverPlan; for the same read
+// its actions must be PreviewChangeoverPlan's, which
+// TestKeepStagedOneOwner_PreviewIsStart holds to the legs START creates: the
+// kept spare taken where START takes it.
+//
+// Scar: on a keep-staged line Go named the source while START took the kept
+// spare.
 func TestKeepStagedOneOwner_FlowPreviewIsStart(t *testing.T) {
 	t.Parallel()
 	for _, c := range pinCases() {

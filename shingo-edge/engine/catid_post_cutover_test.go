@@ -159,10 +159,9 @@ func clearedEvents(eng *Engine) *[]CATIDVerifyClearedEvent {
 }
 
 // TestPostCutoverFlag_ClearsWhenThePressCatchesUp: shingo's cutover finished
-// before the die change, so the watch flagged the old part (HK P400
-// 2026-11-11). When the PLC then reports a part of the style the changeover
-// set, the flag clears and every station is told; a part of another style
-// leaves it standing.
+// before the die change, so the watch flagged the old part. When the PLC then
+// reports a part of the style the changeover set, the flag clears and every
+// station is told; a part of another style leaves it standing.
 func TestPostCutoverFlag_ClearsWhenThePressCatchesUp(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

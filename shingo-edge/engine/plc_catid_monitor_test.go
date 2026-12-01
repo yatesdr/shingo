@@ -137,20 +137,20 @@ func TestOnConfirmedCATID_RaisesMismatchAlert(t *testing.T) {
 	}
 }
 
-// TestCATIDChangePrompt_PromptsOnChange pins the B1 PROMPT mode: with
+// TestCATIDChangePrompt_PromptsOnChange pins the PROMPT mode: with
 // changeover_auto_arm='prompt' a confirmed CATID CHANGE prompts the operator to
 // start a changeover, pre-filling the target when the new part maps to a known
 // style — but never on the baseline read, never when the new part already matches
 // the active style, and NEVER auto-starting a changeover (that is 'auto' mode).
-// Since the global default is now 'auto', this test sets the process to 'prompt'
-// explicitly to pin the round-2 prompt-only behavior under the off-switch.
+// The global default is 'auto', so this test sets the process to 'prompt'
+// explicitly: the prompt-only behavior under the off-switch.
 func TestCATIDChangePrompt_PromptsOnChange(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	processID, _, styleID, _ := seedProduceNode(t, db, "two_robot")
 	eng := testEngine(t, db)
 
-	// Off-switch: 'prompt' keeps the round-2 prompt-only behavior (no auto-start).
+	// Off-switch: 'prompt' keeps the prompt-only behavior (no auto-start).
 	testutil.MustNoErr(t, db.SetChangeoverAutoArm(processID, "prompt"), "set prompt mode")
 
 	// Active style runs part 70000001; a second style maps to 50029999.
@@ -318,10 +318,11 @@ func TestAutoCutover_CleanFlip_CutsOverOnce(t *testing.T) {
 	}
 }
 
-// TestAutoCutover_NoChangeoverInProgress_NeverFires is the regression pin for
-// Hopkinsville 2026-07-28. The monitor must do NOTHING when no changeover is
-// running — it previously STARTED one here, which dispatched four robots toward
-// a style with zero available stock.
+// TestAutoCutover_NoChangeoverInProgress_NeverFires: the monitor does NOTHING
+// when no changeover is running.
+//
+// Scar: at Hopkinsville the monitor STARTED one here, which dispatched four
+// robots toward a style with zero available stock.
 func TestAutoCutover_NoChangeoverInProgress_NeverFires(t *testing.T) {
 	t.Parallel()
 	mon, st, processID, _, calls := setupAutoCutover(t, "auto", "70000001", "50029999", false)

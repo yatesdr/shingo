@@ -691,7 +691,7 @@ func TestTooling_AVacantMarkedPositionIsBroughtItsBinOnly(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Nothing picked: the source (the owner's fifth answers, rule 2).
+// Nothing picked: the source.
 // ---------------------------------------------------------------------------
 
 // TestToolChange_NothingPickedWaitsAtTheSource pins that a tool change with no

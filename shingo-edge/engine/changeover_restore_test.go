@@ -69,11 +69,10 @@ func TestRestore_BoundCarrierKeepsItsCount(t *testing.T) {
 // TestRestore_SeedsZeroWhenNoCarrierIsBound is the other half: with no carrier
 // on the node, the restore's claim advance writes no count either.
 //
-// CONVERTED (Lane H, DESIGN-H §9.1 / §10 D6): this pinned the old door, where
-// the advance wrote 0 over an unbound slot's count. A claim change writes the
-// claim only (TestPinH_ClaimAdvanceStatementWritesNoCount); an unbound slot's
-// count is zeroed by the departure that unbound it (carrierLeft), not by a
-// claim advance. The name is kept so the history reads.
+// A claim change writes the claim only
+// (TestPinH_ClaimAdvanceStatementWritesNoCount); an unbound slot's count is
+// zeroed by the departure that unbound it (carrierLeft), not by a claim
+// advance. The name is the old door's, where the advance wrote 0.
 func TestRestore_SeedsZeroWhenNoCarrierIsBound(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

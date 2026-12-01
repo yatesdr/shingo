@@ -12,15 +12,16 @@ import (
 	"shingoedge/store"
 )
 
-// TestRegression_LoadBin_SeedsActiveBinEpochFromCoreResponse pins the fix in
-// 6630c85: engine.LoadBin must thread Core's LoadBin DeltaEpoch into the runtime
-// write rather than drop it. Pre-fix, manually-loaded bins landed at epoch 0, so
-// Core rejected their BinUOPDelta messages via the epoch-aware dedup guard.
+// TestRegression_LoadBin_SeedsActiveBinEpochFromCoreResponse: engine.LoadBin
+// threads Core's LoadBin DeltaEpoch into the runtime write rather than drop it.
 //
 // This exercises the fallback (ManualLoad) path — no L1 retrieve_empty is in
 // flight — and asserts the epoch reached the inventory-delta sink. Downstream L2
 // side-cycle creation is out of scope; ManualLoad is invoked before any L2 work,
 // so the assertion doesn't depend on LoadBin's overall return.
+//
+// Scar: manually-loaded bins landed at epoch 0, so Core rejected their
+// BinUOPDelta messages via the epoch-aware dedup guard.
 func TestRegression_LoadBin_SeedsActiveBinEpochFromCoreResponse(t *testing.T) {
 	t.Parallel()
 

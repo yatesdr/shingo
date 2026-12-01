@@ -320,8 +320,9 @@ func TestConsumeDowngrade_LoaderWindowIsExempt(t *testing.T) {
 //     pickup did, and it is the state the whole defect lives in. spokenForFixture
 //     seeds bin 24 there; left set, the case would pass for the wrong reason;
 //  4. the runtime ORDER pointers stay nil, so the durable-row arm is the only
-//     witness left. TestSingleRobotWindow_… pins the slot arm; this pins the row
-//     arm.
+//     witness left: the row arm's case, where
+//     TestSingleRobotWindow_RefusedAt4_AdmittedAt8OnceThePlacementIsRecorded
+//     holds the slot arm.
 func mkDepartedSinglePlacer(t *testing.T, eng *Engine, db *store.DB, nodeID int64) *storeorders.Order {
 	t.Helper()
 	node, err := db.GetProcessNode(nodeID)
@@ -661,8 +662,8 @@ func TestBinOnNode_IsTheRequestsAnswer(t *testing.T) {
 // marks an asker that asks only where the seat binds a carrier whose part it
 // records (the done rule: the part on the line is the Edge's to know).
 // answeredOnly marks the one asker that reads "cannot answer" as it read it
-// before, not as a bin (a position only the entering style uses: the owner's
-// answer 3b, pinned by TestPressPositions_ANewPositionReadsCoresRecord).
+// before, not as a bin (a position only the entering style uses).
+// PIN: TestPressPositions_ANewPositionReadsCoresRecord
 type binAsker struct {
 	name         string
 	bin          func(t *testing.T, eng *Engine, processID int64) bool

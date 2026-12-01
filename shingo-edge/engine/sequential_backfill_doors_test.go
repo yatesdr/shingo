@@ -18,9 +18,9 @@ import (
 // MUTATION: make orderRefillsNodeItself return true (no backfill ever) or
 // false (a backfill every time) unconditionally; each test fails one way.
 
-// TestSequentialConsume_RemovalMintsOneBackfill is census 28: a CONSUME sequential
-// cell (edge2.yaml's PRS_010 shape). Order A only lifts the drained carrier off,
-// so the backfill is the only thing that brings the position a new one.
+// TestSequentialConsume_RemovalMintsOneBackfill: a CONSUME sequential cell
+// (edge2.yaml's PRS_010 shape). Order A only lifts the drained carrier off, so
+// the backfill is the only thing that brings the position a new one.
 func TestSequentialConsume_RemovalMintsOneBackfill(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -54,10 +54,10 @@ func TestSequentialConsume_RemovalMintsOneBackfill(t *testing.T) {
 	}
 }
 
-// TestSequentialChangeoverEvacuate_OnePositionGetsOneCarrier is census 29: a
-// tool change's leg on a sequential position (toolingPositionAction) has the
-// same self-refilling tail as the changeover swap, so it must not get a
-// backfill either. Its comment says the same read covers it; nothing checked.
+// TestSequentialChangeoverEvacuate_OnePositionGetsOneCarrier: a tool change's
+// leg on a sequential position (toolingPositionAction) has the same
+// self-refilling tail as the changeover swap, so it must not get a backfill
+// either. Its comment says the same read covers it; nothing checked.
 func TestSequentialChangeoverEvacuate_OnePositionGetsOneCarrier(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -82,9 +82,9 @@ func TestSequentialChangeoverEvacuate_OnePositionGetsOneCarrier(t *testing.T) {
 	}
 }
 
-// TestSequentialEmptyBin_RemovalMintsOneBackfill is census 30: REQUEST EMPTY BIN
-// on a produce sequential cell builds the same removal-only Order A as REQUEST
-// SWAP, and needs the same one backfill.
+// TestSequentialEmptyBin_RemovalMintsOneBackfill: REQUEST EMPTY BIN on a
+// produce sequential cell builds the same removal-only Order A as REQUEST SWAP,
+// and needs the same one backfill.
 func TestSequentialEmptyBin_RemovalMintsOneBackfill(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

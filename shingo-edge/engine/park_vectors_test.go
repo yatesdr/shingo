@@ -86,8 +86,8 @@ var parkRoutings = []parkRouting{
 // (the drop's staged release, a tool change's leg). Pairs name each other, and
 // every leg names LINE as its process node, as every builder's caller does. The
 // modes are protocol.ConfigurableSwapModes, so a new mode enters the vectors
-// and Core's TestLoaderPark_EveryBuilderLeg stays red until its legs are
-// pinned; a mode that builds no leg on a routing fails by name.
+// and Core's TestLoaderPark_EveryBuilderLeg stays red until its legs are in
+// the vectors; a mode that builds no leg on a routing fails by name.
 func buildParkVectors(t *testing.T) []parkvectors.Case {
 	t.Helper()
 	var out []parkvectors.Case

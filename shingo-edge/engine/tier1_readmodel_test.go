@@ -56,8 +56,7 @@ func TestTier1_BUG1_OperatorAndDemandShareLoaderKey(t *testing.T) {
 
 // Gate 3: the replenishment mode (threshold or operator) must reach the
 // *domain.Loader snapshot through projectCoreLoader and survive a SetCoreLoaders
-// refresh. The UOP threshold itself is not carried: it is Core's alone and left
-// the wire 2026-10-28.
+// refresh. The UOP threshold itself is not carried: it is Core's alone.
 func TestTier1_SnapshotCarriesReplenishmentMode(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

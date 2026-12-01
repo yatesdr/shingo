@@ -16,11 +16,9 @@ import (
 //
 // A two-robot supply fetches the new carrier, sets it down on staging, waits
 // there for the release, and only then takes it on to the line. Cancelled at
-// that wait — from Core's admin page or anywhere — it left the carrier standing
-// on staging, outside every pool and blocking the next swap's dropoff (a plant,
-// 2026-10-14: a partial carrier on its line's staging node). The cancel now
-// sends it back to where it was fetched from, by the changeover cancel's own
-// plain move, and the demand reconciler's pass is the floor under that one try.
+// that wait — from Core's admin page or anywhere — the cancel sends the carrier
+// back to where it was fetched from, by the changeover cancel's own plain move,
+// and the demand reconciler's pass is the floor under that one try.
 
 func twoRobotSupplySteps(source, stage, line string) []protocol.ComplexOrderStep {
 	drop := buildStep("dropoff", stage)
@@ -68,6 +66,13 @@ func seedSupplyStagedThenCancelled(t *testing.T, db *store.DB, nodeID int64, lin
 	return id
 }
 
+// TestCancelledAtItsStagingWait_SendsTheCarrierBack: a two-robot supply
+// cancelled at its staging wait sends its carrier from staging back to its
+// source, by one plain move.
+//
+// Scar: such a cancel left the carrier standing on staging, outside every pool
+// and blocking the next swap's dropoff (at a plant, a partial carrier on its
+// line's staging node).
 func TestCancelledAtItsStagingWait_SendsTheCarrierBack(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

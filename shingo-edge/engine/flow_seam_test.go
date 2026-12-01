@@ -66,7 +66,7 @@ func seamScenarios() []seamScenario {
 	}
 }
 
-// TestPlanChangeoverFrom_AgreesWithPlanChangeover is the seam's one pin:
+// TestPlanChangeoverFrom_AgreesWithPlanChangeover holds the seam:
 // planChangeover(p, s, m) and planChangeoverFrom(p, s, fromDB, toDB, m) build
 // reflect.DeepEqual plans for every seeded shape in both materialize modes.
 //
