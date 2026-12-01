@@ -28,7 +28,8 @@ func TestDeriveIdentityTag(t *testing.T) {
 
 // TestApplyCatidEdge_Debounce scripts the value-change state machine: baseline
 // confirm, no-change, a debounced change, flicker that must NOT confirm, and a
-// read failure that preserves (does not erase) the confirmed baseline.
+// read blip that preserves (does not erase) the confirmed baseline. A longer
+// outage is TestApplyCatidEdge_OutageForgetsAndRebaselines.
 func TestApplyCatidEdge_Debounce(t *testing.T) {
 	t.Parallel()
 	st := &catidState{}
@@ -75,9 +76,10 @@ func TestApplyCatidEdge_Debounce(t *testing.T) {
 		t.Fatal("rebound must clear the pending candidate")
 	}
 
-	// Read failure preserves the confirmed baseline (guard keeps last-known).
+	// A read blip (within tickIdentityFresh of the last good read) preserves
+	// the confirmed baseline.
 	applyCatidEdge(st, "88888888", true, tFlick.Add(2*time.Minute)) // start a new candidate
-	if confirmed, _ := applyCatidEdge(st, "", false, tFlick.Add(3*time.Minute)); confirmed {
+	if confirmed, _ := applyCatidEdge(st, "", false, tFlick.Add(2*time.Minute+time.Second)); confirmed {
 		t.Fatal("read failure must not confirm")
 	}
 	if !st.seenValue || st.lastConfirmed != "50029999" {
@@ -85,6 +87,36 @@ func TestApplyCatidEdge_Debounce(t *testing.T) {
 	}
 	if st.pending != nil {
 		t.Fatal("read failure must cancel the in-flight change window")
+	}
+}
+
+// TestApplyCatidEdge_OutageForgetsAndRebaselines: a failed read up to
+// tickIdentityFresh after the last good one keeps the confirmed value; blind
+// for longer, the tracker forgets it, and the first good read after the outage
+// is a baseline confirmed at once, not a change debounced against the part
+// from before the outage. Scar: HOP P400, the debounce held the pre-outage
+// part over the first strokes after a 20-hour WarLink outage, and they were
+// booked to it.
+func TestApplyCatidEdge_OutageForgetsAndRebaselines(t *testing.T) {
+	t.Parallel()
+	st := &catidState{}
+	t0 := time.Unix(0, 0)
+	applyCatidEdge(st, "40014711", true, t0)
+
+	applyCatidEdge(st, "", false, t0.Add(tickIdentityFresh))
+	if !st.seenValue || st.lastConfirmed != "40014711" {
+		t.Fatalf("a failure at tickIdentityFresh must keep the value; seen=%v lastConfirmed=%q", st.seenValue, st.lastConfirmed)
+	}
+	applyCatidEdge(st, "", false, t0.Add(tickIdentityFresh+time.Second))
+	if st.seenValue || st.lastConfirmed != "" {
+		t.Fatalf("blind past tickIdentityFresh must forget; seen=%v lastConfirmed=%q", st.seenValue, st.lastConfirmed)
+	}
+	tBack := t0.Add(20 * time.Hour)
+	if confirmed, isChange := applyCatidEdge(st, "40017211", true, tBack); !confirmed || isChange {
+		t.Fatalf("first read after the outage: got (confirmed=%v,isChange=%v), want (true,false): a baseline, at once", confirmed, isChange)
+	}
+	if st.lastConfirmed != "40017211" || !st.lastOKAt.Equal(tBack) {
+		t.Fatalf("after the outage: lastConfirmed=%q lastOKAt=%v, want 40017211 read at %v", st.lastConfirmed, st.lastOKAt, tBack)
 	}
 }
 

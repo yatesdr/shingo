@@ -183,7 +183,7 @@ func identityItems(proc *processes.Process, tag string, f catidFacts, now time.T
 			Headline: "Part identity not monitored",
 			Detail:   "nothing reads " + tag + " for this process; it is read from the next start", Data: data}}
 	}
-	if !f.lastOK.IsZero() && now.Sub(f.lastOK) <= tickIdentityFresh {
+	if identityFresh(f.lastOK, now) {
 		return nil
 	}
 	detail := "no good read of " + tag + " yet"

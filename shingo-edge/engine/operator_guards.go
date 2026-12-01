@@ -362,10 +362,12 @@ func (e *Engine) guardChangeover(g *guardReads, node *processes.Node, claim *pro
 //   - The active style's set must be non-empty (a pin, or catalog CATIDs on its
 //     produce parts). Empty = never block. This is the documented "inert on
 //     empty" rule.
-//   - A live CATID must have been observed and debounced. No monitor, no
-//     observation yet, or an unreadable tag ⇒ fail-open (no block), matching
-//     the changeover gate's read-blip policy: a transient PLC read must not
-//     shut the line down.
+//   - A live CATID must have been observed, debounced and read within
+//     tickIdentityFresh (catidMonitor.liveCATID). No monitor, no observation
+//     yet, or an unreadable tag ⇒ fail-open (no block), matching the changeover
+//     gate's read-blip policy: a transient PLC read must not shut the line
+//     down, and an outage must not refuse relief on the part from before it.
+//     PIN: TestGuardCatidMismatch_UnreadableTagIsInert.
 //
 // Loaders (manual_swap) are exempt — they supply empties ACROSS a changeover
 // and must stay available (the Springfield regression), same as the

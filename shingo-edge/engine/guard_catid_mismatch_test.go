@@ -6,14 +6,17 @@ package engine
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
 	"shingoedge/store/processes"
 )
 
 // seedCatidMonitor attaches a catidMonitor to eng with a single process's live
-// CATID pre-confirmed to live. Mirrors what the poll loop would leave behind.
+// CATID pre-confirmed to live, read just now. Mirrors what the poll loop would
+// leave behind.
 func seedCatidMonitor(eng *Engine, processID int64, procName, live string) {
 	eng.catidMon = &catidMonitor{
 		eng: eng,
@@ -24,8 +27,38 @@ func seedCatidMonitor(eng *Engine, processID int64, procName, live string) {
 				processName:   procName,
 				lastConfirmed: live,
 				seenValue:     true,
+				lastOKAt:      clock.Now(),
 			},
 		},
+	}
+}
+
+// TestGuardCatidMismatch_UnreadableTagIsInert: a part none of the active
+// style's runs blocks while its last good read is fresh, and stops blocking
+// once that read is older than tickIdentityFresh: an unreadable tag is not a
+// part on the press. Scar: HOP P400, a WarLink session that failed every read
+// for 20 hours left this guard refusing relief on the part from before it.
+func TestGuardCatidMismatch_UnreadableTagIsInert(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	processID, nodeID, styleID, _ := seedProduceNode(t, db, "two_robot")
+	node, err := db.GetProcessNode(nodeID)
+	testutil.MustNoErr(t, err, "get node")
+	eng := testEngine(t, db)
+	testutil.MustNoErr(t, db.SetStyleExpectedCATID(styleID, "70000001"), "set expected_catid")
+	lineClaim := &processes.NodeClaim{SwapMode: protocol.SwapModeTwoRobot, StyleID: styleID}
+
+	seedCatidMonitor(eng, processID, "PRODUCE-PROC", "50029999")
+	if err := eng.guardCatidMismatch(node, lineClaim); err == nil {
+		t.Fatal("a divergent part read just now must block")
+	}
+	eng.catidMon.mu.Lock()
+	st := eng.catidMon.states[processID]
+	st.lastOKAt = clock.Now().Add(-tickIdentityFresh - time.Second)
+	st.lastErr = "ReadMultiple: MSP failed with status 0x08"
+	eng.catidMon.mu.Unlock()
+	if err := eng.guardCatidMismatch(node, lineClaim); err != nil {
+		t.Errorf("a part last read more than tickIdentityFresh ago must not block, got: %v", err)
 	}
 }
 
