@@ -120,3 +120,4 @@ shingo-core/www
 protocol
 protocol/auth
 protocol/backoff
+protocol/debuglog

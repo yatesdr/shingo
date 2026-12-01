@@ -836,7 +836,6 @@ linters:
       # the checks came on, that directory only. The line goes when its
       # directory joins shared/scripts/repolint/comment-scope.txt; none is
       # added.
-      - {path: '^protocol/debuglog/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
       - {path: '^protocol/eventbus/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
       - {path: '^protocol/outbox/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
       - {path: '^protocol/types/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
