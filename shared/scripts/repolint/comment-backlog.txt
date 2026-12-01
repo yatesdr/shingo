@@ -54,9 +54,3 @@ shingo-edge/engine/release_act.go comment-dates 1
 shingo-edge/engine/release_act.go comment-outside-refs 6
 shingo-edge/engine/release_s5_test.go comment-outside-refs 1
 shingo-edge/engine/robot_watch_test.go comment-dates 1
-shingo-edge/www/static/js/pages/orders.js comment-dates 2
-shingo-edge/www/static/js/pages/orders.js comment-outside-refs 1
-shingo-edge/www/static/js/pages/processes-desktop.js comment-outside-refs 77
-shingo-edge/www/static/operator-station/composer-model.js comment-dates 23
-shingo-edge/www/static/operator-station/composer-model.js comment-outside-refs 35
-shingo-edge/www/static/operator-station/composer-render.js comment-dates 3
