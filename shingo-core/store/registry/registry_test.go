@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/registry"
@@ -41,9 +42,7 @@ func TestCoverage_Register_UnknownStationIsRefusedAndWritesNothing(t *testing.T)
 		t.Fatalf("Register on an unenrolled uid: err = %v, want ErrUnknownStation", err)
 	}
 	edges, err := registry.List(db.DB)
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
+	testutil.MustNoErr(t, err, "List")
 	if len(edges) != 0 {
 		t.Fatalf("a refused register created %d row(s) — the whole guard is that it CANNOT", len(edges))
 	}
@@ -58,9 +57,7 @@ func TestCoverage_UpdateHeartbeat_UnknownStationIsRefusedAndWritesNothing(t *tes
 	db := testdb.Open(t)
 
 	_, found, err := registry.UpdateHeartbeat(db.DB, "stn-never-enrolled-hb", "", registry.TickLag{}, nil)
-	if err != nil {
-		t.Fatalf("UpdateHeartbeat: %v", err)
-	}
+	testutil.MustNoErr(t, err, "UpdateHeartbeat")
 	if found {
 		t.Error("UpdateHeartbeat reported found=true for a station that was never enrolled")
 	}
@@ -78,13 +75,9 @@ func TestCoverage_Enroll_MintsOnceAndRefusesTheSecond(t *testing.T) {
 	db := testdb.Open(t)
 
 	uid, err := registry.NewStationUID()
-	if err != nil {
-		t.Fatalf("NewStationUID: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewStationUID")
 	e, err := registry.Enroll(db.DB, uid, "SPRINGFIELD / EDGE-2")
-	if err != nil {
-		t.Fatalf("Enroll: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Enroll")
 	if e.StationUID != uid {
 		t.Errorf("station_uid = %q, want %q", e.StationUID, uid)
 	}
@@ -99,9 +92,7 @@ func TestCoverage_Enroll_MintsOnceAndRefusesTheSecond(t *testing.T) {
 		t.Fatalf("second Enroll of the same uid: err = %v, want ErrAlreadyEnrolled", err)
 	}
 	got, err := registry.GetByUID(db.DB, uid)
-	if err != nil {
-		t.Fatalf("GetByUID: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetByUID")
 	if got.DisplayName != "SPRINGFIELD / EDGE-2" {
 		t.Errorf("display_name = %q — a refused enroll must not have edited the incumbent", got.DisplayName)
 	}
@@ -119,16 +110,12 @@ func TestCoverage_SetDisplayName_RenamesNothingThatIsKeyed(t *testing.T) {
 	enrolled(t, db, "stn-rename")
 
 	ok, err := registry.SetDisplayName(db.DB, "stn-rename", "LINE 4 / WELD")
-	if err != nil {
-		t.Fatalf("SetDisplayName: %v", err)
-	}
+	testutil.MustNoErr(t, err, "SetDisplayName")
 	if !ok {
 		t.Fatal("SetDisplayName reported no matching station")
 	}
 	e, err := registry.GetByUID(db.DB, "stn-rename")
-	if err != nil {
-		t.Fatalf("GetByUID: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetByUID")
 	if e.DisplayName != "LINE 4 / WELD" {
 		t.Errorf("display_name = %q, want LINE 4 / WELD", e.DisplayName)
 	}
@@ -152,16 +139,12 @@ func TestCoverage_RegisterEdge_UpdatesAndKeepsTheFirstBinding(t *testing.T) {
 	enrolled(t, db, "stn-line-1")
 
 	conflict, err := registry.Register(db.DB, "stn-line-1", "host-a", "inst-a", "v1.0.0", "", sql.NullInt64{})
-	if err != nil {
-		t.Fatalf("Register initial: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Register initial")
 	if conflict != nil {
 		t.Fatalf("first register reported a conflict: %s", conflict)
 	}
 	e, err := registry.GetByUID(db.DB, "stn-line-1")
-	if err != nil {
-		t.Fatalf("GetByUID: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetByUID")
 	if e.Hostname != "host-a" {
 		t.Errorf("hostname = %q, want host-a", e.Hostname)
 	}
@@ -175,9 +158,7 @@ func TestCoverage_RegisterEdge_UpdatesAndKeepsTheFirstBinding(t *testing.T) {
 	// A different hostname on the same station is the duplicate-edge case: the
 	// update lands, the register reports it and the first hostname survives.
 	conflict, err = registry.Register(db.DB, "stn-line-1", "host-b", "inst-b", "v2.0.0", "", sql.NullInt64{})
-	if err != nil {
-		t.Fatalf("Register update: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Register update")
 	if conflict == nil {
 		t.Fatal("second register from host-b on host-a's station reported NO conflict — " +
 			"this is the shape that has to be impossible to miss")
@@ -257,18 +238,14 @@ func TestCoverage_Register_EmptyHostnameNeitherClaimsNorConflicts(t *testing.T) 
 
 	// The real hostname arrives and claims the unbound station — cleanly.
 	c, err := registry.Register(db.DB, "stn-anon", "real-pi", "", "v1", "", sql.NullInt64{})
-	if err != nil {
-		t.Fatalf("Register with real hostname: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Register with real hostname")
 	if c != nil {
 		t.Fatalf("claiming an unbound station reported a conflict: %s", c)
 	}
 
 	// And a later empty-hostname register does not accuse the bound machine.
 	c, err = registry.Register(db.DB, "stn-anon", "", "", "v1", "", sql.NullInt64{})
-	if err != nil {
-		t.Fatalf("Register with empty hostname after binding: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Register with empty hostname after binding")
 	if c != nil {
 		t.Fatalf("empty hostname reported as a conflicting machine: %s", c)
 	}
@@ -353,9 +330,7 @@ func TestCoverage_Register_InstanceRecurrenceCatchesTheSDCardClone(t *testing.T)
 	// cannot produce this: a reboot draws a value it has never used, and a live
 	// process reuses the one it holds.
 	c, err := registry.Register(db.DB, "stn-clone", sameHost, "inst-A", "v1", "", sql.NullInt64{})
-	if err != nil {
-		t.Fatalf("clone A second register: %v", err)
-	}
+	testutil.MustNoErr(t, err, "clone A second register")
 	if c == nil {
 		t.Fatal("a displaced instance came back and nothing fired — this is the SD-card clone, " +
 			"and the hostname check is blind to it by construction")
@@ -444,9 +419,7 @@ func TestCoverage_Rebind_ClearsTheAlarmAndMovesTheBinding(t *testing.T) {
 	}
 
 	ok, err := registry.Rebind(db.DB, "stn-swap", "new-pi")
-	if err != nil {
-		t.Fatalf("Rebind: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Rebind")
 	if !ok {
 		t.Fatal("Rebind reported no matching station")
 	}
@@ -467,9 +440,7 @@ func TestCoverage_Rebind_ClearsTheAlarmAndMovesTheBinding(t *testing.T) {
 
 	// And the alarm stays quiet from here.
 	c, err := registry.Register(db.DB, "stn-swap", "new-pi", "inst-new", "v1", "", sql.NullInt64{})
-	if err != nil {
-		t.Fatalf("register after rebind: %v", err)
-	}
+	testutil.MustNoErr(t, err, "register after rebind")
 	if c != nil {
 		t.Fatalf("register from the rebound host still conflicts: %s", c)
 	}
@@ -477,9 +448,7 @@ func TestCoverage_Rebind_ClearsTheAlarmAndMovesTheBinding(t *testing.T) {
 	// Rebinding a station that does not exist reports so rather than creating
 	// one: this is a correction to an existing binding, never an enrollment.
 	ok, err = registry.Rebind(db.DB, "stn-nonexistent", "whatever")
-	if err != nil {
-		t.Fatalf("Rebind unknown station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Rebind unknown station")
 	if ok {
 		t.Error("Rebind reported success for a station that does not exist")
 	}
@@ -491,9 +460,7 @@ func TestCoverage_UpdateHeartbeat_FoundThenNewer(t *testing.T) {
 	enrolled(t, db, "stn-fresh")
 
 	name, found, err := registry.UpdateHeartbeat(db.DB, "stn-fresh", "", registry.TickLag{}, nil)
-	if err != nil {
-		t.Fatalf("UpdateHeartbeat first: %v", err)
-	}
+	testutil.MustNoErr(t, err, "UpdateHeartbeat first")
 	if !found {
 		t.Fatal("heartbeat for an ENROLLED station reported found=false")
 	}
@@ -537,9 +504,7 @@ func TestCoverage_MarkStaleEdges(t *testing.T) {
 	registry.Register(db.DB, "stn-stale-2", "h2", "i2", "v", "", sql.NullInt64{}) //nolint:errcheck // fixture
 	registry.UpdateHeartbeat(db.DB, "stn-stale-2", "", registry.TickLag{}, nil)   //nolint:errcheck // fixture
 	stale, err := registry.MarkStale(db.DB, 0)
-	if err != nil {
-		t.Fatalf("MarkStale: %v", err)
-	}
+	testutil.MustNoErr(t, err, "MarkStale")
 	if len(stale) != 2 {
 		t.Fatalf("stale ids len = %d, want 2", len(stale))
 	}
@@ -557,9 +522,7 @@ func TestCoverage_MarkStaleEdges(t *testing.T) {
 		}
 	}
 	again, err := registry.MarkStale(db.DB, 0)
-	if err != nil {
-		t.Fatalf("MarkStale second: %v", err)
-	}
+	testutil.MustNoErr(t, err, "MarkStale second")
 	if len(again) != 0 {
 		t.Errorf("second MarkStale len = %d, want 0", len(again))
 	}
@@ -575,9 +538,7 @@ func TestCoverage_MarkStaleEdges_EnrolledButNeverStartedIsNotStale(t *testing.T)
 	enrolled(t, db, "stn-not-yet")
 
 	stale, err := registry.MarkStale(db.DB, 0)
-	if err != nil {
-		t.Fatalf("MarkStale: %v", err)
-	}
+	testutil.MustNoErr(t, err, "MarkStale")
 	for _, s := range stale {
 		if s == "stn-not-yet" {
 			t.Fatal("an enrolled-but-never-started station was swept stale")
@@ -613,9 +574,7 @@ func TestCoverage_MarkStaleEdges_ThresholdIsHonoured(t *testing.T) {
 	}
 
 	stale, err := registry.MarkStale(db.DB, 5*time.Minute)
-	if err != nil {
-		t.Fatalf("MarkStale: %v", err)
-	}
+	testutil.MustNoErr(t, err, "MarkStale")
 	if len(stale) != 1 || stale[0] != "stn-old" {
 		t.Fatalf("stale = %+v, want exactly [stn-old]", stale)
 	}

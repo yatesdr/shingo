@@ -5,6 +5,8 @@ package robotconfidence_test
 import (
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // TestRecentSceneDiffs_ListsEditsNotArchives: the .smap path commits its diff
@@ -20,13 +22,11 @@ func TestRecentSceneDiffs_ListsEditsNotArchives(t *testing.T) {
 	mk := func(at time.Time, changed int) int64 {
 		t.Helper()
 		var id int64
-		if err := db.QueryRow(
+		testutil.MustNoErr(t, db.QueryRow(
 			`INSERT INTO scene_diffs (source, gate_hash, observed_at,
 			                          objects_changed)
 			 VALUES ('scene-sync', 'h', $1, $2) RETURNING id`,
-			at, changed).Scan(&id); err != nil {
-			t.Fatalf("insert diff: %v", err)
-		}
+			at, changed).Scan(&id), "insert diff")
 		if _, err := db.Exec(
 			`UPDATE scene_diffs SET objects_added = 0, objects_removed = 0
 			  WHERE id = $1`, id); err != nil {
@@ -40,9 +40,7 @@ func TestRecentSceneDiffs_ListsEditsNotArchives(t *testing.T) {
 	_ = empty
 
 	diffs, err := db.RecentSceneDiffs(10)
-	if err != nil {
-		t.Fatalf("recent diffs: %v", err)
-	}
+	testutil.MustNoErr(t, err, "recent diffs")
 	if len(diffs) != 2 {
 		t.Fatalf("got %d diffs, want 2 (the empty archive row must not list): %v",
 			len(diffs), diffs)
@@ -64,11 +62,9 @@ func TestLanesChangedByDiffs_GroupsByDiffAndKeepsEmptyNonNil(t *testing.T) {
 	mkDiff := func(at time.Time) int64 {
 		t.Helper()
 		var id int64
-		if err := db.QueryRow(
+		testutil.MustNoErr(t, db.QueryRow(
 			`INSERT INTO scene_diffs (source, gate_hash, observed_at, objects_changed)
-			 VALUES ('scene-sync', 'h', $1, 1) RETURNING id`, at).Scan(&id); err != nil {
-			t.Fatalf("insert diff: %v", err)
-		}
+			 VALUES ('scene-sync', 'h', $1, 1) RETURNING id`, at).Scan(&id), "insert diff")
 		return id
 	}
 	mkLane := func(diffID int64, area, lane string) {
@@ -96,9 +92,7 @@ func TestLanesChangedByDiffs_GroupsByDiffAndKeepsEmptyNonNil(t *testing.T) {
 	mkLane(oneLane, "area-1", "LN_09")
 
 	got, err := db.LanesChangedByDiffs([]int64{twoLanes, oneLane, noLanes})
-	if err != nil {
-		t.Fatalf("lanes by diffs: %v", err)
-	}
+	testutil.MustNoErr(t, err, "lanes by diffs")
 	if len(got) != 3 {
 		t.Fatalf("got %d entries, want one per requested id: %v", len(got), got)
 	}

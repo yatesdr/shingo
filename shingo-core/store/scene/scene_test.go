@@ -5,6 +5,7 @@ package scene_test
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/scene"
 )
@@ -13,13 +14,9 @@ func TestCoverage_ScenePoint_UpsertInsertThenUpdate(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	sp := &scene.Point{AreaName: "AREA-1", InstanceName: "INST-1", ClassName: "RobotPose", PointName: "home", GroupName: "grp-a", Label: "Home Pose", PosX: 1.0, PosY: 2.0, PosZ: 3.0, Dir: 0.0, PropertiesJSON: `{"foo":"bar"}`}
-	if err := scene.Upsert(db.DB, sp); err != nil {
-		t.Fatalf("Upsert insert: %v", err)
-	}
+	testutil.MustNoErr(t, scene.Upsert(db.DB, sp), "Upsert insert")
 	all, err := scene.List(db.DB)
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
+	testutil.MustNoErr(t, err, "List")
 	if len(all) != 1 {
 		t.Fatalf("after insert len = %d, want 1", len(all))
 	}
@@ -36,9 +33,7 @@ func TestCoverage_ScenePoint_UpsertInsertThenUpdate(t *testing.T) {
 	sp.PosY = 200.0
 	sp.Label = "New Home"
 	sp.ClassName = "UpdatedPose"
-	if err := scene.Upsert(db.DB, sp); err != nil {
-		t.Fatalf("Upsert update: %v", err)
-	}
+	testutil.MustNoErr(t, scene.Upsert(db.DB, sp), "Upsert update")
 	all2, _ := scene.List(db.DB)
 	if len(all2) != 1 {
 		t.Fatalf("after upsert-update len = %d, want 1", len(all2))
@@ -72,9 +67,7 @@ func TestCoverage_ScenePoint_ListFiltersAndDelete(t *testing.T) {
 		}
 	}
 	waypoints, err := scene.ListByClass(db.DB, "Waypoint")
-	if err != nil {
-		t.Fatalf("ListByClass Waypoint: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListByClass Waypoint")
 	if len(waypoints) != 2 {
 		t.Errorf("waypoints len = %d, want 2", len(waypoints))
 	}
@@ -84,9 +77,7 @@ func TestCoverage_ScenePoint_ListFiltersAndDelete(t *testing.T) {
 		}
 	}
 	areaA, err := scene.ListByArea(db.DB, "AREA-A")
-	if err != nil {
-		t.Fatalf("ListByArea AREA-A: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListByArea AREA-A")
 	if len(areaA) != 2 {
 		t.Errorf("AREA-A len = %d, want 2", len(areaA))
 	}
@@ -97,9 +88,7 @@ func TestCoverage_ScenePoint_ListFiltersAndDelete(t *testing.T) {
 	}
 	// An area is cleared the way scene sync sweeps a stale one: replaced with
 	// nothing (scenesync's reconcile, ReplaceAreaScene).
-	if err := scene.ReplaceArea(db.DB, "AREA-A", nil, nil); err != nil {
-		t.Fatalf("ReplaceArea with nothing: %v", err)
-	}
+	testutil.MustNoErr(t, scene.ReplaceArea(db.DB, "AREA-A", nil, nil), "ReplaceArea with nothing")
 	remaining, _ := scene.List(db.DB)
 	if len(remaining) != 2 {
 		t.Fatalf("remaining len = %d, want 2 (AREA-B only)", len(remaining))

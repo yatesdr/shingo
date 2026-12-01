@@ -5,6 +5,7 @@ package scene_test
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/scene"
 )
@@ -22,33 +23,25 @@ func TestReplaceArea_SwapsPointsAndEdgesTogether(t *testing.T) {
 	db := testdb.Open(t)
 
 	// A scene that is already there.
-	if err := scene.ReplaceArea(db.DB, "AREA-R1",
+	testutil.MustNoErr(t, scene.ReplaceArea(db.DB, "AREA-R1",
 		[]*scene.Point{{AreaName: "AREA-R1", InstanceName: "old-pt", ClassName: "AP", PropertiesJSON: "{}"}},
 		[]*scene.Edge{{AreaName: "AREA-R1", InstanceName: "old-edge", FromName: "A", ToName: "B"}},
-	); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
+	), "seed")
 
 	// Replaced wholesale.
-	if err := scene.ReplaceArea(db.DB, "AREA-R1",
+	testutil.MustNoErr(t, scene.ReplaceArea(db.DB, "AREA-R1",
 		[]*scene.Point{{AreaName: "AREA-R1", InstanceName: "new-pt", ClassName: "AP", PropertiesJSON: "{}"}},
 		[]*scene.Edge{{AreaName: "AREA-R1", InstanceName: "new-edge", FromName: "C", ToName: "D"}},
-	); err != nil {
-		t.Fatalf("replace: %v", err)
-	}
+	), "replace")
 
 	pts, err := scene.ListByArea(db.DB, "AREA-R1")
-	if err != nil {
-		t.Fatalf("list points: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list points")
 	if len(pts) != 1 || pts[0].InstanceName != "new-pt" {
 		t.Errorf("points = %+v, want exactly [new-pt] — the old set should be gone", pts)
 	}
 
 	edges, err := scene.ListEdges(db.DB)
-	if err != nil {
-		t.Fatalf("list edges: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list edges")
 	var got []string
 	for _, e := range edges {
 		if e.AreaName == "AREA-R1" {
@@ -71,15 +64,13 @@ func TestReplaceArea_FailureLeavesThePreviousSceneIntact(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 
-	if err := scene.ReplaceArea(db.DB, "AREA-R2",
+	testutil.MustNoErr(t, scene.ReplaceArea(db.DB, "AREA-R2",
 		[]*scene.Point{
 			{AreaName: "AREA-R2", InstanceName: "keep-1", ClassName: "AP", PropertiesJSON: "{}"},
 			{AreaName: "AREA-R2", InstanceName: "keep-2", ClassName: "AP", PropertiesJSON: "{}"},
 		},
 		[]*scene.Edge{{AreaName: "AREA-R2", InstanceName: "keep-edge", FromName: "A", ToName: "B"}},
-	); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
+	), "seed")
 
 	err := scene.ReplaceArea(db.DB, "AREA-R2",
 		[]*scene.Point{
@@ -93,9 +84,7 @@ func TestReplaceArea_FailureLeavesThePreviousSceneIntact(t *testing.T) {
 	}
 
 	pts, lerr := scene.ListByArea(db.DB, "AREA-R2")
-	if lerr != nil {
-		t.Fatalf("list points: %v", lerr)
-	}
+	testutil.MustNoErr(t, lerr, "list points")
 	if len(pts) != 2 {
 		t.Errorf("after a failed replace the area holds %d point(s), want the "+
 			"original 2 — a committed DELETE with no matching INSERT is the gap "+
@@ -103,9 +92,7 @@ func TestReplaceArea_FailureLeavesThePreviousSceneIntact(t *testing.T) {
 	}
 
 	edges, lerr := scene.ListEdges(db.DB)
-	if lerr != nil {
-		t.Fatalf("list edges: %v", lerr)
-	}
+	testutil.MustNoErr(t, lerr, "list edges")
 	var kept int
 	for _, e := range edges {
 		if e.AreaName == "AREA-R2" {
@@ -124,27 +111,19 @@ func TestReplaceArea_EmptyReplaceSweepsTheWholeArea(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 
-	if err := scene.ReplaceArea(db.DB, "AREA-R3",
+	testutil.MustNoErr(t, scene.ReplaceArea(db.DB, "AREA-R3",
 		[]*scene.Point{{AreaName: "AREA-R3", InstanceName: "ghost-pt", ClassName: "AP", PropertiesJSON: "{}"}},
 		[]*scene.Edge{{AreaName: "AREA-R3", InstanceName: "ghost-edge", FromName: "A", ToName: "B"}},
-	); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	if err := scene.ReplaceArea(db.DB, "AREA-R3", nil, nil); err != nil {
-		t.Fatalf("sweep: %v", err)
-	}
+	), "seed")
+	testutil.MustNoErr(t, scene.ReplaceArea(db.DB, "AREA-R3", nil, nil), "sweep")
 
 	pts, err := scene.ListByArea(db.DB, "AREA-R3")
-	if err != nil {
-		t.Fatalf("list points: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list points")
 	if len(pts) != 0 {
 		t.Errorf("points = %+v, want none", pts)
 	}
 	edges, err := scene.ListEdges(db.DB)
-	if err != nil {
-		t.Fatalf("list edges: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list edges")
 	for _, e := range edges {
 		if e.AreaName == "AREA-R3" {
 			t.Errorf("edge %q survived the sweep", e.InstanceName)

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/registry"
@@ -36,9 +37,7 @@ func TestIntroduce_LandsUnclaimedAndDistinguishable(t *testing.T) {
 	e := mustIntroduce(t, db, "stn-aaaaaaaaaaaaaaaa", "pi-new")
 
 	got, err := registry.GetByUID(db.DB, e.StationUID)
-	if err != nil {
-		t.Fatalf("GetByUID: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetByUID")
 	if got.ClaimedAt != nil {
 		t.Fatalf("claimed_at = %v, want NULL — an introduced station must be visibly "+
 			"unacknowledged, which is the entire difference from the deleted auto-enroll branch",
@@ -77,9 +76,7 @@ func TestIntroduce_CannotTakeOverAnotherStation(t *testing.T) {
 
 	// The established station is untouched: same name, still claimed.
 	got, err := registry.GetByUID(db.DB, established)
-	if err != nil {
-		t.Fatalf("GetByUID: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetByUID")
 	if got.DisplayName != "SPRINGFIELD / LINE 1" {
 		t.Fatalf("display_name = %q — an introduce reached an established station's row",
 			got.DisplayName)
@@ -102,9 +99,7 @@ func TestClaim_IsTheHumanAnswerAndIsOneWay(t *testing.T) {
 		t.Fatalf("Claim: ok=%v err=%v", ok, err)
 	}
 	claimed, err := registry.GetByUID(db.DB, e.StationUID)
-	if err != nil {
-		t.Fatalf("GetByUID: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetByUID")
 	if claimed.ClaimedAt == nil {
 		t.Fatal("claimed_at still NULL after Claim")
 	}
@@ -119,9 +114,7 @@ func TestClaim_IsTheHumanAnswerAndIsOneWay(t *testing.T) {
 		t.Fatalf("SetDisplayName: %v", err)
 	}
 	after, err := registry.GetByUID(db.DB, e.StationUID)
-	if err != nil {
-		t.Fatalf("GetByUID: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetByUID")
 	if after.ClaimedAt == nil || !after.ClaimedAt.Equal(first) {
 		t.Fatalf("claimed_at moved on rename: %v -> %v", first, after.ClaimedAt)
 	}
@@ -144,9 +137,7 @@ func TestRegister_DoesNotClearTheClaim(t *testing.T) {
 		}
 	}
 	got, err := registry.GetByUID(db.DB, e.StationUID)
-	if err != nil {
-		t.Fatalf("GetByUID: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetByUID")
 	if got.ClaimedAt == nil {
 		t.Fatal("registering un-claimed the station — claimed_at must survive registration, " +
 			"which is the whole reason it is not a status value")

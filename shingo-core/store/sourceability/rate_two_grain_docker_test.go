@@ -33,9 +33,7 @@ func seedRateDelta(t *testing.T, db *sql.DB, binID int64, nodeID any, payload, r
 			jsonb_build_object('reason', $5::text, 'delta', $6::int, 'sequence_id', 1),
 			$7, $5, NOW() - make_interval(secs => 60))`,
 		binID, before, after, payload, reason, after-before, nodeID)
-	if err != nil {
-		t.Fatalf("seed delta row: %v", err)
-	}
+	testutil.MustNoErr(t, err, "seed delta row")
 }
 
 // rateWorld is one test's plant: standard data, a second line node, one bin
@@ -60,9 +58,7 @@ func setupRateWorld(t *testing.T, uop1, uop2 int) *rateWorld {
 	var line2ID int64
 	err := db.QueryRow(`INSERT INTO nodes (name, enabled, is_synthetic)
 		VALUES ('RATE-LINE2', true, false) RETURNING id`).Scan(&line2ID)
-	if err != nil {
-		t.Fatalf("create line2: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create line2")
 
 	// A bin staged at each line (staged = claimed by nothing, standing at the
 	// node; lineUOPByNode sums uop_remaining of bins at enabled nodes).
@@ -215,9 +211,7 @@ func TestRate_FallbackGrainRecordedOnSample(t *testing.T) {
 
 	rows, err := w.db.Query(`SELECT core_node_name, rate_per_sec, rate_grain, tte_seconds
 		FROM tte_samples ORDER BY core_node_name`)
-	if err != nil {
-		t.Fatalf("read samples: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read samples")
 	defer rows.Close()
 	got := map[string][3]float64{}
 	grain := map[string]string{}
@@ -225,9 +219,7 @@ func TestRate_FallbackGrainRecordedOnSample(t *testing.T) {
 		var node string
 		var r, tte float64
 		var g string
-		if err := rows.Scan(&node, &r, &g, &tte); err != nil {
-			t.Fatalf("scan: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&node, &r, &g, &tte), "scan")
 		got[node] = [3]float64{r, tte, 0}
 		grain[node] = g
 	}

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/scene"
 )
@@ -89,9 +90,7 @@ func TestCoverage_SceneEdge_ControlHandlesRoundTrip(t *testing.T) {
 	straightened.ClassName = "StraightPath"
 	straightened.Ctrl1X, straightened.Ctrl1Y = nil, nil
 	straightened.Ctrl2X, straightened.Ctrl2Y = nil, nil
-	if err := scene.UpsertEdge(db.DB, &straightened); err != nil {
-		t.Fatalf("UpsertEdge straightened: %v", err)
-	}
+	testutil.MustNoErr(t, scene.UpsertEdge(db.DB, &straightened), "UpsertEdge straightened")
 	after := edgesByName(t, db.DB)["LM10-LM113"]
 	if after == nil {
 		t.Fatal("edge vanished on update")
@@ -108,9 +107,7 @@ func TestCoverage_SceneEdge_ControlHandlesRoundTrip(t *testing.T) {
 	rebent.ClassName = "BezierPath"
 	rebent.Ctrl1X, rebent.Ctrl1Y = f64(-0.287), f64(22.094)
 	rebent.Ctrl2X, rebent.Ctrl2Y = f64(0.303), f64(22.142)
-	if err := scene.UpsertEdge(db.DB, &rebent); err != nil {
-		t.Fatalf("UpsertEdge rebent: %v", err)
-	}
+	testutil.MustNoErr(t, scene.UpsertEdge(db.DB, &rebent), "UpsertEdge rebent")
 	final := edgesByName(t, db.DB)["LM10-LM113"]
 	if final == nil || !final.Curved() {
 		t.Fatalf("a lane that gained a bend did not store it: %+v", final)
@@ -124,9 +121,7 @@ func TestCoverage_SceneEdge_ControlHandlesRoundTrip(t *testing.T) {
 func edgesByName(t *testing.T, db *sql.DB) map[string]*scene.Edge {
 	t.Helper()
 	all, err := scene.ListEdges(db)
-	if err != nil {
-		t.Fatalf("ListEdges: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListEdges")
 	out := make(map[string]*scene.Edge, len(all))
 	for _, e := range all {
 		out[e.InstanceName] = e

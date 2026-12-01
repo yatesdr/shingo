@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/sourceability"
@@ -28,9 +29,7 @@ func insertSample(t *testing.T, db *store.DB, at time.Time, kind, process, node,
 		 uop_remaining, rate_per_sec, tte_seconds, style_status, reorder_point)
 		VALUES ($1,$2,$3,'A',$4,$5,100,1.0,$6,'green',0)`,
 		at, kind, process, node, payload, tte)
-	if err != nil {
-		t.Fatalf("insert sample: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert sample")
 }
 
 func insertEpisode(t *testing.T, db *store.DB, originID, key, kind, process, node, payload string, openedAt time.Time, trigger string) {
@@ -40,9 +39,7 @@ func insertEpisode(t *testing.T, db *store.DB, originID, key, kind, process, nod
 		 payload_code, opened_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
 		originID, key, kind, trigger, process, node, payload, openedAt)
-	if err != nil {
-		t.Fatalf("insert episode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert episode")
 }
 
 func scoreFor(t *testing.T, scores []sourceability.TTEScore, key string) sourceability.TTEScore {
@@ -82,9 +79,7 @@ func TestScoreTTE_HitLateHitEarlyAndBlind(t *testing.T) {
 		scoreBase.Add(-5*time.Minute), "autoreorder")
 
 	scores, err := sourceability.ScoreTTE(db.DB, scoreBase.Add(-24*time.Hour))
-	if err != nil {
-		t.Fatalf("ScoreTTE: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ScoreTTE")
 	if len(scores) != 3 {
 		t.Fatalf("scores = %d, want 3: %+v", len(scores), scores)
 	}
@@ -136,9 +131,7 @@ func TestScoreTTE_IgnoresSamplesAfterTheEpisodeOpened(t *testing.T) {
 		"thr|NODE-X|BIN-A", "threshold", "P", "NODE-X", "BIN-A", scoreBase, "autoreorder")
 
 	scores, err := sourceability.ScoreTTE(db.DB, scoreBase.Add(-24*time.Hour))
-	if err != nil {
-		t.Fatalf("ScoreTTE: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ScoreTTE")
 	s := scoreFor(t, scores, "thr|NODE-X|BIN-A")
 	// The 11:30 sample projected dry at 12:00, exactly when the demand opened.
 	if s.ErrorSeconds != 0 {
@@ -157,9 +150,7 @@ func TestScoreTTE_TakesTheLastSampleBefore(t *testing.T) {
 		"thr|NODE-Y|BIN-A", "threshold", "P", "NODE-Y", "BIN-A", scoreBase, "autoreorder")
 
 	scores, err := sourceability.ScoreTTE(db.DB, scoreBase.Add(-24*time.Hour))
-	if err != nil {
-		t.Fatalf("ScoreTTE: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ScoreTTE")
 	s := scoreFor(t, scores, "thr|NODE-Y|BIN-A")
 	// 11:50 + 600s = 12:00, the moment demand opened.
 	if s.ErrorSeconds != 0 {
@@ -178,9 +169,7 @@ func TestScoreTTE_NullProjectionIsNotAForecast(t *testing.T) {
 		"thr|NODE-Z|BIN-A", "threshold", "P", "NODE-Z", "BIN-A", scoreBase, "autoreorder")
 
 	scores, err := sourceability.ScoreTTE(db.DB, scoreBase.Add(-24*time.Hour))
-	if err != nil {
-		t.Fatalf("ScoreTTE: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ScoreTTE")
 	s := scoreFor(t, scores, "thr|NODE-Z|BIN-A")
 	if s.HasSample {
 		t.Errorf("a NULL tte_seconds row was scored as a forecast: %+v", s)
@@ -199,9 +188,7 @@ func TestScoreTTE_RespectsSince(t *testing.T) {
 		scoreBase.Add(-1*time.Hour), "autoreorder")
 
 	scores, err := sourceability.ScoreTTE(db.DB, scoreBase.Add(-24*time.Hour))
-	if err != nil {
-		t.Fatalf("ScoreTTE: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ScoreTTE")
 	if len(scores) != 1 {
 		t.Fatalf("scores = %d, want 1 (the 48h-old episode is outside the window): %+v", len(scores), scores)
 	}
@@ -221,9 +208,7 @@ func TestScoreTTE_OnlyCellAndThresholdKinds(t *testing.T) {
 		"mnt|GROUP-1|BT-1", "kanban", "P", "GROUP-1", "", scoreBase.Add(-time.Hour), "autoreorder")
 
 	scores, err := sourceability.ScoreTTE(db.DB, scoreBase.Add(-24*time.Hour))
-	if err != nil {
-		t.Fatalf("ScoreTTE: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ScoreTTE")
 	if len(scores) != 0 {
 		t.Errorf("scores = %+v, want none — changeover and kanban are not forecast kinds", scores)
 	}
@@ -250,17 +235,13 @@ func TestRecordTTESamples_RoundTrip(t *testing.T) {
 			},
 		},
 	}
-	if err := sourceability.RecordTTESamples(db.DB, samples, sourceability.TTERetention); err != nil {
-		t.Fatalf("RecordTTESamples: %v", err)
-	}
+	testutil.MustNoErr(t, sourceability.RecordTTESamples(db.DB, samples, sourceability.TTERetention), "RecordTTESamples")
 
 	var known, null int
-	if err := db.DB.QueryRow(
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`SELECT COUNT(*) FILTER (WHERE tte_seconds IS NOT NULL),
 		        COUNT(*) FILTER (WHERE tte_seconds IS NULL)
-		 FROM tte_samples`).Scan(&known, &null); err != nil {
-		t.Fatalf("count: %v", err)
-	}
+		 FROM tte_samples`).Scan(&known, &null), "count")
 	if known != 1 || null != 1 {
 		t.Errorf("known/null = %d/%d, want 1/1 — an unknown projection stores as NULL", known, null)
 	}
@@ -268,11 +249,9 @@ func TestRecordTTESamples_RoundTrip(t *testing.T) {
 	var status string
 	var reorder int
 	var tte float64
-	if err := db.DB.QueryRow(
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`SELECT style_status, reorder_point, tte_seconds FROM tte_samples
-		 WHERE core_node_name = 'NODE-RT'`).Scan(&status, &reorder, &tte); err != nil {
-		t.Fatalf("read back: %v", err)
-	}
+		 WHERE core_node_name = 'NODE-RT'`).Scan(&status, &reorder, &tte), "read back")
 	// THE RED SAMPLE SURVIVED THE WRITE. This is the row the whole change
 	// exists to keep.
 	if status != "red" {
@@ -294,21 +273,15 @@ func TestRecordTTESamples_PrunesPastRetention(t *testing.T) {
 	insertSample(t, db, time.Now().Add(-100*24*time.Hour), "threshold", "P", "NODE-OLD", "BIN-A", 10.0)
 	insertSample(t, db, time.Now().Add(-1*24*time.Hour), "threshold", "P", "NODE-NEW", "BIN-A", 10.0)
 
-	if err := sourceability.RecordTTESamples(db.DB, nil, sourceability.TTERetention); err != nil {
-		t.Fatalf("RecordTTESamples: %v", err)
-	}
+	testutil.MustNoErr(t, sourceability.RecordTTESamples(db.DB, nil, sourceability.TTERetention), "RecordTTESamples")
 
 	var nodes []string
 	rows, err := db.DB.Query(`SELECT core_node_name FROM tte_samples ORDER BY core_node_name`)
-	if err != nil {
-		t.Fatalf("query: %v", err)
-	}
+	testutil.MustNoErr(t, err, "query")
 	defer rows.Close()
 	for rows.Next() {
 		var n string
-		if err := rows.Scan(&n); err != nil {
-			t.Fatalf("scan: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&n), "scan")
 		nodes = append(nodes, n)
 	}
 	if len(nodes) != 1 || nodes[0] != "NODE-NEW" {

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/store/robotconfidence"
 )
 
@@ -103,9 +104,7 @@ func TestLaneRobotWindows_SentinelSurvivesTheRoundTrip(t *testing.T) {
 		t.Fatalf("roll-up: %v", err)
 	}
 	windows, err := db.LaneRobotWindows(testDay, testDay.AddDate(0, 0, 1), "AMR-01")
-	if err != nil {
-		t.Fatalf("lane robot windows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "lane robot windows")
 	var w *robotconfidence.LaneWindow
 	for _, v := range windows {
 		w = v
@@ -141,9 +140,7 @@ func TestLaneRobotWindows_AbsentRobotAnswersNothing(t *testing.T) {
 		t.Fatalf("roll-up: %v", err)
 	}
 	windows, err := db.LaneRobotWindows(testDay, testDay.AddDate(0, 0, 1), "AMR-99")
-	if err != nil {
-		t.Fatalf("lane robot windows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "lane robot windows")
 	if len(windows) != 0 {
 		t.Errorf("got %d windows for a robot that never drove, want 0 — absence is "+
 			"nodata, and a zero row would band a clean lane blind", len(windows))

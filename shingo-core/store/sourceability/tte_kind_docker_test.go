@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/sourceability"
 )
@@ -38,9 +39,7 @@ func TestScoreTTE_CellSampleIsNotScoredAsALoaderForecast(t *testing.T) {
 		scoreBase, "autoreorder")
 
 	scores, err := sourceability.ScoreTTE(db.DB, scoreBase.Add(-24*time.Hour))
-	if err != nil {
-		t.Fatalf("ScoreTTE: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ScoreTTE")
 
 	s := scoreFor(t, scores, "thr|"+node+"|"+payload)
 	if s.HasSample {
@@ -70,9 +69,7 @@ func TestScoreTTE_LoaderSampleIsNotScoredAsACellForecast(t *testing.T) {
 		scoreBase, "operator")
 
 	scores, err := sourceability.ScoreTTE(db.DB, scoreBase.Add(-24*time.Hour))
-	if err != nil {
-		t.Fatalf("ScoreTTE: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ScoreTTE")
 
 	s := scoreFor(t, scores, "cell|PRESS-L|"+payload+"|consume")
 	if s.HasSample {

@@ -55,9 +55,7 @@ func TestGet_RoundTrip(t *testing.T) {
 	testutil.MustNoErr(t, payloads.Create(db, p), "payloads.Create")
 
 	got, err := payloads.Get(db, p.ID)
-	if err != nil {
-		t.Fatalf("payloads.Get: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.Get")
 	if got.ID != p.ID {
 		t.Errorf("ID = %d, want %d", got.ID, p.ID)
 	}
@@ -99,9 +97,7 @@ func TestGetByCode_RoundTrip(t *testing.T) {
 	testutil.MustNoErr(t, payloads.Create(db, p), "payloads.Create")
 
 	got, err := payloads.GetByCode(db, "BC-1")
-	if err != nil {
-		t.Fatalf("payloads.GetByCode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.GetByCode")
 	if got.ID != p.ID {
 		t.Errorf("ID = %d, want %d", got.ID, p.ID)
 	}
@@ -137,9 +133,7 @@ func TestList_OrderedByCode(t *testing.T) {
 	}
 
 	list, err := payloads.List(db)
-	if err != nil {
-		t.Fatalf("payloads.List: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.List")
 	if len(list) != 3 {
 		t.Fatalf("len = %d, want 3", len(list))
 	}
@@ -158,9 +152,7 @@ func TestList_Empty(t *testing.T) {
 	db := sdb.DB
 
 	list, err := payloads.List(db)
-	if err != nil {
-		t.Fatalf("payloads.List: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.List")
 	if len(list) != 0 {
 		t.Errorf("expected empty list, got %d rows", len(list))
 	}
@@ -181,9 +173,7 @@ func TestUpdate_PersistsFields(t *testing.T) {
 	testutil.MustNoErr(t, payloads.Update(db, p), "payloads.Update")
 
 	got, err := payloads.Get(db, p.ID)
-	if err != nil {
-		t.Fatalf("payloads.Get after update: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.Get after update")
 	if got.Code != "UP-1-v2" {
 		t.Errorf("Code = %q, want %q", got.Code, "UP-1-v2")
 	}
@@ -246,9 +236,7 @@ func TestSetBinTypes_ReplacesAssociations(t *testing.T) {
 	// Replace with a different single type.
 	testutil.MustNoErr(t, payloads.SetBinTypes(db, p.ID, []int64{bt3.ID}), "payloads.SetBinTypes replace")
 	rows, err := db.Query(`SELECT bin_type_id FROM payload_bin_types WHERE payload_id=$1`, p.ID)
-	if err != nil {
-		t.Fatalf("query after replace: %v", err)
-	}
+	testutil.MustNoErr(t, err, "query after replace")
 	defer rows.Close()
 	var got []int64
 	for rows.Next() {
@@ -303,9 +291,7 @@ func TestScanPayloads_EmptyRows(t *testing.T) {
 	db := sdb.DB
 
 	list, err := payloads.List(db)
-	if err != nil {
-		t.Fatalf("payloads.List: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.List")
 	if len(list) != 0 {
 		t.Errorf("expected nil/empty slice, got %v", list)
 	}
@@ -378,9 +364,7 @@ func TestListManifest_OrderedByID(t *testing.T) {
 	}
 
 	list, err := payloads.ListManifest(db, p.ID)
-	if err != nil {
-		t.Fatalf("payloads.ListManifest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.ListManifest")
 	if len(list) != len(parts) {
 		t.Fatalf("len = %d, want %d", len(list), len(parts))
 	}
@@ -410,9 +394,7 @@ func TestListManifest_EmptyPayload(t *testing.T) {
 	testutil.MustNoErr(t, payloads.Create(db, p), "payloads.Create")
 
 	list, err := payloads.ListManifest(db, p.ID)
-	if err != nil {
-		t.Fatalf("payloads.ListManifest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.ListManifest")
 	if len(list) != 0 {
 		t.Errorf("expected empty, got %d items", len(list))
 	}
@@ -432,9 +414,7 @@ func TestUpdateItem_PersistsChanges(t *testing.T) {
 	testutil.MustNoErr(t, payloads.UpdateItem(db, item.ID, "NEW", "", 77), "payloads.UpdateItem")
 
 	list, err := payloads.ListManifest(db, p.ID)
-	if err != nil {
-		t.Fatalf("payloads.ListManifest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.ListManifest")
 	if len(list) != 1 {
 		t.Fatalf("len = %d, want 1", len(list))
 	}
@@ -466,9 +446,7 @@ func TestDeleteItem_RemovesRow(t *testing.T) {
 	testutil.MustNoErr(t, payloads.DeleteItem(db, gone.ID), "payloads.DeleteItem")
 
 	list, err := payloads.ListManifest(db, p.ID)
-	if err != nil {
-		t.Fatalf("payloads.ListManifest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.ListManifest")
 	if len(list) != 1 {
 		t.Fatalf("len = %d, want 1", len(list))
 	}
@@ -505,9 +483,7 @@ func TestReplaceManifest_OverwritesAllAndSetsIDs(t *testing.T) {
 	testutil.MustNoErr(t, payloads.ReplaceManifest(db, p.ID, replacements), "payloads.ReplaceManifest")
 
 	list, err := payloads.ListManifest(db, p.ID)
-	if err != nil {
-		t.Fatalf("payloads.ListManifest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.ListManifest")
 	if len(list) != len(replacements) {
 		t.Fatalf("len = %d, want %d", len(list), len(replacements))
 	}
@@ -542,9 +518,7 @@ func TestReplaceManifest_EmptyClears(t *testing.T) {
 
 	testutil.MustNoErr(t, payloads.ReplaceManifest(db, p.ID, nil), "payloads.ReplaceManifest nil")
 	list, err := payloads.ListManifest(db, p.ID)
-	if err != nil {
-		t.Fatalf("payloads.ListManifest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.ListManifest")
 	if len(list) != 0 {
 		t.Errorf("expected empty manifest, got %d rows", len(list))
 	}
@@ -576,9 +550,7 @@ func TestReplaceManifest_ScopedByPayload(t *testing.T) {
 	testutil.MustNoErr(t, payloads.ReplaceManifest(db, p1.ID, []payloads.Line{{PartNumber: "P1-ONLY", PartsPerCycle: 1}}), "payloads.ReplaceManifest")
 
 	list2, err := payloads.ListManifest(db, p2.ID)
-	if err != nil {
-		t.Fatalf("payloads.ListManifest p2: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.ListManifest p2")
 	if len(list2) != 1 || list2[0].PartNumber != "UNTOUCHED" {
 		t.Errorf("p2 manifest disturbed: %+v", list2)
 	}
@@ -616,9 +588,7 @@ func TestReplaceManifest_RollbackOnError(t *testing.T) {
 
 	// The original payload's seed is intact: the call named a different payload.
 	list, err := payloads.ListManifest(db, p.ID)
-	if err != nil {
-		t.Fatalf("payloads.ListManifest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.ListManifest")
 	if len(list) != 1 || list[0].PartNumber != "SEED" {
 		t.Errorf("original payload manifest disturbed: %+v", list)
 	}
@@ -636,9 +606,7 @@ func TestScanPayload_DirectRow(t *testing.T) {
 
 	row := db.QueryRow(`SELECT `+payloads.SelectCols+` FROM payloads WHERE id=$1`, p.ID)
 	got, err := payloads.ScanPayload(row)
-	if err != nil {
-		t.Fatalf("payloads.ScanPayload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.ScanPayload")
 	if got.ID != p.ID || got.Code != "SP-1" || got.Description != "scan" || got.UOPCapacity != 3 {
 		t.Errorf("payloads.ScanPayload mismatch: %+v", got)
 	}

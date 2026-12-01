@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/store"
 	"shingocore/store/robotconfidence"
 )
@@ -44,9 +45,7 @@ func TestRollUp_AZoneRollUpIsOneToMany(t *testing.T) {
 	)
 
 	res, err := db.RollUpRobotConfidence(testDay, rollUpCfg())
-	if err != nil {
-		t.Fatalf("roll-up: %v", err)
-	}
+	testutil.MustNoErr(t, err, "roll-up")
 	if res.AreaRows != 2 {
 		t.Errorf("AreaRows = %d, want 2", res.AreaRows)
 	}
@@ -55,16 +54,12 @@ func TestRollUp_AZoneRollUpIsOneToMany(t *testing.T) {
 	// one row. A test that looked for "8" here would pass on a roll-up that
 	// never normalised and then join to nothing in production.
 	var n8, n12 int
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT samples FROM area_confidence_daily WHERE day=$1 AND area_name='08'`,
-		testDay).Scan(&n8); err != nil {
-		t.Fatalf("zone 08: %v", err)
-	}
-	if err := db.QueryRow(
+		testDay).Scan(&n8), "zone 08")
+	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT samples FROM area_confidence_daily WHERE day=$1 AND area_name='12'`,
-		testDay).Scan(&n12); err != nil {
-		t.Fatalf("zone 12: %v", err)
-	}
+		testDay).Scan(&n12), "zone 12")
 	if n8 != 2 || n12 != 2 {
 		t.Errorf("zone samples = 08:%d 12:%d, want 2 and 2 — the reading in both "+
 			"zones belongs to both", n8, n12)
@@ -93,18 +88,14 @@ func TestRollUp_ZonesCountReadingsThatSnappedToNoLane(t *testing.T) {
 	)
 
 	res, err := db.RollUpRobotConfidence(testDay, rollUpCfg())
-	if err != nil {
-		t.Fatalf("roll-up: %v", err)
-	}
+	testutil.MustNoErr(t, err, "roll-up")
 	if res.Orphans != 1 {
 		t.Fatalf("Orphans = %d, want 1", res.Orphans)
 	}
 	var samples int
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT samples FROM area_confidence_daily WHERE day=$1 AND area_name='08'`,
-		testDay).Scan(&samples); err != nil {
-		t.Fatalf("zone 08: %v", err)
-	}
+		testDay).Scan(&samples), "zone 08")
 	if samples != 2 {
 		t.Errorf("zone 08 samples = %d, want 2 — an orphan reading still has a "+
 			"zone, and dropping it hides the readings a dead zone produces most of",
@@ -136,12 +127,10 @@ func TestRollUp_ZoneKeepsBothPopulations(t *testing.T) {
 
 	var samples, good, sentinel, sentinelRobots int
 	var meanGood, p50 *float64
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT samples, samples_good, sentinel_samples, sentinel_robots, mean_good, p50
 		   FROM area_confidence_daily WHERE day=$1 AND area_name='08'`, testDay).
-		Scan(&samples, &good, &sentinel, &sentinelRobots, &meanGood, &p50); err != nil {
-		t.Fatalf("zone 08: %v", err)
-	}
+		Scan(&samples, &good, &sentinel, &sentinelRobots, &meanGood, &p50), "zone 08")
 	if samples != 4 || good != 2 || sentinel != 2 || sentinelRobots != 1 {
 		t.Errorf("samples=%d good=%d sentinel=%d sentinelRobots=%d, want 4/2/2/1",
 			samples, good, sentinel, sentinelRobots)
@@ -180,9 +169,7 @@ func TestRollUp_PlantDailyRecordsWhatHasNoLane(t *testing.T) {
 	)
 
 	res, err := db.RollUpRobotConfidence(testDay, rollUpCfg())
-	if err != nil {
-		t.Fatalf("roll-up: %v", err)
-	}
+	testutil.MustNoErr(t, err, "roll-up")
 	if res.UnattributedSamples != 1 {
 		t.Errorf("UnattributedSamples = %d, want 1 — a reloc_status of 3 is read, "+
 			"snapped and then held out, and it used to be counted nowhere at all",
@@ -190,13 +177,11 @@ func TestRollUp_PlantDailyRecordsWhatHasNoLane(t *testing.T) {
 	}
 
 	var read, orphans, unkEdges, unkSamples, unattributed int
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT samples_read, orphan_samples, unkeyable_edges, unkeyable_samples,
 		        unattributed_samples
 		   FROM plant_confidence_daily WHERE day=$1`, testDay).
-		Scan(&read, &orphans, &unkEdges, &unkSamples, &unattributed); err != nil {
-		t.Fatalf("plant row: %v", err)
-	}
+		Scan(&read, &orphans, &unkEdges, &unkSamples, &unattributed), "plant row")
 	if read != 4 || orphans != 1 || unkEdges != 1 || unkSamples != 1 || unattributed != 1 {
 		t.Errorf("plant row = read:%d orphans:%d unkEdges:%d unkSamples:%d unattributed:%d, "+
 			"want 4/1/1/1/1", read, orphans, unkEdges, unkSamples, unattributed)
@@ -225,20 +210,16 @@ func TestRollUp_LaneQuarantineDoesNotErasyTheRobotsOwnReading(t *testing.T) {
 		sample("AMR-01", testDay.Add(10*time.Hour), 0.70, 2, 0, 1),
 	)
 	res, err := db.RollUpRobotConfidence(testDay, rollUpCfg())
-	if err != nil {
-		t.Fatalf("roll-up: %v", err)
-	}
+	testutil.MustNoErr(t, err, "roll-up")
 	if res.UnkeyableSamples != 2 {
 		t.Fatalf("UnkeyableSamples = %d, want 2", res.UnkeyableSamples)
 	}
 
 	var samples int
 	var mean *float64
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT samples, mean FROM robot_confidence_daily WHERE day=$1 AND vehicle_id='AMR-01'`,
-		testDay).Scan(&samples, &mean); err != nil {
-		t.Fatalf("robot row: %v", err)
-	}
+		testDay).Scan(&samples, &mean), "robot row")
 	if samples != 2 {
 		t.Errorf("robot samples = %d, want 2 — the lane could not be named, the "+
 			"ROBOT's reading was never in doubt", samples)
@@ -274,11 +255,9 @@ func TestRollUp_ZoneClassComesFromTheMapAsItWasThatDay(t *testing.T) {
 	}
 
 	var class string
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT class_name FROM area_confidence_daily WHERE day=$1 AND area_name='08'`,
-		testDay).Scan(&class); err != nil {
-		t.Fatalf("zone 08: %v", err)
-	}
+		testDay).Scan(&class), "zone 08")
 	if class != "ReflectorArea" {
 		t.Errorf("class_name = %q, want ReflectorArea — the class is the field "+
 			"measured to predict anything, and the join has to survive the "+
@@ -296,20 +275,16 @@ func TestRollUp_ZonesAreStillWrittenWithNoClassResolver(t *testing.T) {
 
 	cfg := rollUpCfg() // AreaClasses deliberately nil
 	res, err := db.RollUpRobotConfidence(testDay, cfg)
-	if err != nil {
-		t.Fatalf("roll-up: %v", err)
-	}
+	testutil.MustNoErr(t, err, "roll-up")
 	if res.AreaRows != 1 {
 		t.Fatalf("AreaRows = %d, want 1 — refusing to write a measurement to "+
 			"protect a label is the wrong trade", res.AreaRows)
 	}
 	var class string
 	var samples int
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT class_name, samples FROM area_confidence_daily WHERE day=$1 AND area_name='08'`,
-		testDay).Scan(&class, &samples); err != nil {
-		t.Fatalf("zone 08: %v", err)
-	}
+		testDay).Scan(&class, &samples), "zone 08")
 	if class != "" || samples != 1 {
 		t.Errorf("class=%q samples=%d, want empty class and 1 sample", class, samples)
 	}

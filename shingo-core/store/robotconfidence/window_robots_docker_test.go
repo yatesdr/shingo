@@ -5,6 +5,8 @@ package robotconfidence_test
 import (
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // The robots count on a lane window.
@@ -35,9 +37,7 @@ func TestLaneWindows_RobotsIsTheWidestDayNotASum(t *testing.T) {
 	}
 
 	windows, err := db.LaneWindows(day1, day2.AddDate(0, 0, 1))
-	if err != nil {
-		t.Fatalf("lane windows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "lane windows")
 	w, ok := windows["area-a\x00"+laneOf("LM1-LM2")]
 	if !ok {
 		t.Fatalf("no window for the lane: %v", windows)
@@ -51,9 +51,7 @@ func TestLaneWindows_RobotsIsTheWidestDayNotASum(t *testing.T) {
 	// where every row's count is 1 by construction — pinned so a future schema
 	// change cannot silently zero it the way the fleet query was zeroed.
 	robotWindows, err := db.LaneRobotWindows(day1, day2.AddDate(0, 0, 1), "AMR-01")
-	if err != nil {
-		t.Fatalf("lane robot windows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "lane robot windows")
 	rw, ok := robotWindows["area-a\x00"+laneOf("LM1-LM2")]
 	if !ok {
 		t.Fatalf("no robot window for the lane: %v", robotWindows)

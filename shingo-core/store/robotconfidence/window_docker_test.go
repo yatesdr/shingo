@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/store/robotconfidence"
 )
 
@@ -50,9 +51,7 @@ func TestLaneWindows_SumsDaysAndAgreesWithTheReadings(t *testing.T) {
 	from := testDay.AddDate(0, 0, -2)
 	to := testDay.AddDate(0, 0, 1) // exclusive
 	windows, err := db.LaneWindows(from, to)
-	if err != nil {
-		t.Fatalf("lane windows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "lane windows")
 	if len(windows) != 1 {
 		t.Fatalf("got %d lane windows, want 1: %v", len(windows), windows)
 	}
@@ -112,9 +111,7 @@ func TestLaneWindows_ReportsWhenTheWindowSpansAnEdit(t *testing.T) {
 	}
 
 	windows, err := db.LaneWindows(testDay, testDay.AddDate(0, 0, 1))
-	if err != nil {
-		t.Fatalf("lane windows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "lane windows")
 	var w *robotconfidence.LaneWindow
 	for _, v := range windows {
 		w = v
@@ -154,9 +151,7 @@ func TestLaneWindows_SentinelSurvivesTheRoundTrip(t *testing.T) {
 		t.Fatalf("roll-up: %v", err)
 	}
 	windows, err := db.LaneWindows(testDay, testDay.AddDate(0, 0, 1))
-	if err != nil {
-		t.Fatalf("lane windows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "lane windows")
 	var w *robotconfidence.LaneWindow
 	for _, v := range windows {
 		w = v
@@ -196,9 +191,7 @@ func TestAreaWindows_ReadableWithoutAnyGeometry(t *testing.T) {
 	}
 
 	zones, err := db.AreaWindows(testDay, testDay.AddDate(0, 0, 1))
-	if err != nil {
-		t.Fatalf("area windows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "area windows")
 	w := zones["08"]
 	if w == nil {
 		t.Fatalf("zone 08 absent from the window; got %v", zones)

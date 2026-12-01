@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/store/robotconfidence"
 )
 
@@ -32,18 +33,14 @@ func TestCatchUp_RollsUpADayNoTickerWouldHaveReached(t *testing.T) {
 
 	// No ticker ever fired; this is the boot pass on a fresh process.
 	results, err := robotconfidence.CatchUp(db.DB, testDay, 14, rollUpCfg())
-	if err != nil {
-		t.Fatalf("catch up: %v", err)
-	}
+	testutil.MustNoErr(t, err, "catch up")
 	if len(results) != 1 {
 		t.Fatalf("rolled up %d days, want 1", len(results))
 	}
 
 	var rows int
-	if err := db.QueryRow(
-		`SELECT count(*) FROM lane_confidence_daily WHERE day=$1`, yesterday).Scan(&rows); err != nil {
-		t.Fatalf("count: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(
+		`SELECT count(*) FROM lane_confidence_daily WHERE day=$1`, yesterday).Scan(&rows), "count")
 	if rows != 1 {
 		t.Errorf("segment rows for the caught-up day = %d, want 1", rows)
 	}
@@ -65,9 +62,7 @@ func TestCatchUp_ProcessesBacklogOldestFirst(t *testing.T) {
 	}
 
 	results, err := robotconfidence.CatchUp(db.DB, testDay, 14, rollUpCfg())
-	if err != nil {
-		t.Fatalf("catch up: %v", err)
-	}
+	testutil.MustNoErr(t, err, "catch up")
 	if len(results) != 3 {
 		t.Fatalf("rolled up %d days, want 3", len(results))
 	}
@@ -97,9 +92,7 @@ func TestCatchUp_IsIdempotentAndQuietWhenCaughtUp(t *testing.T) {
 	}
 	// Second pass: the day is done, so there is nothing pending.
 	again, err := robotconfidence.CatchUp(db.DB, testDay, 14, rollUpCfg())
-	if err != nil {
-		t.Fatalf("second pass: %v", err)
-	}
+	testutil.MustNoErr(t, err, "second pass")
 	if len(again) != 0 {
 		t.Errorf("second pass rolled up %d days, want 0", len(again))
 	}
@@ -120,9 +113,7 @@ func TestPendingDays_ExcludesToday(t *testing.T) {
 	insert(t, db, sample("AMR-01", testDay.Add(9*time.Hour), 0.90, 5, 0, 1))
 
 	days, err := robotconfidence.PendingDays(db.DB, testDay, 14)
-	if err != nil {
-		t.Fatalf("pending: %v", err)
-	}
+	testutil.MustNoErr(t, err, "pending")
 	for _, d := range days {
 		if d.Equal(testDay) {
 			t.Fatal("today is still accumulating and must never be rolled up")
@@ -136,9 +127,7 @@ func TestPendingDays_IgnoresDaysWithNoSamples(t *testing.T) {
 	t.Parallel()
 	db := openWithWindow(t)
 	days, err := robotconfidence.PendingDays(db.DB, testDay, 14)
-	if err != nil {
-		t.Fatalf("pending: %v", err)
-	}
+	testutil.MustNoErr(t, err, "pending")
 	if len(days) != 0 {
 		t.Errorf("empty database reported %d pending days, want 0", len(days))
 	}
@@ -157,9 +146,7 @@ func TestPendingDays_StopsAtTheRetentionWindow(t *testing.T) {
 
 	// Retention of 3 days: the 10-day-old sample is outside it.
 	days, err := robotconfidence.PendingDays(db.DB, testDay, 3)
-	if err != nil {
-		t.Fatalf("pending: %v", err)
-	}
+	testutil.MustNoErr(t, err, "pending")
 	for _, d := range days {
 		if d.Equal(old) {
 			t.Error("a day outside the retention window must not be reported pending")
@@ -188,9 +175,7 @@ func TestPendingDays_ADayMissingItsPlantRowIsNotDone(t *testing.T) {
 	}
 
 	days, err := robotconfidence.PendingDays(db.DB, testDay, 14)
-	if err != nil {
-		t.Fatalf("pending: %v", err)
-	}
+	testutil.MustNoErr(t, err, "pending")
 	for _, d := range days {
 		if d.Equal(yesterday) {
 			return // correctly still pending
@@ -231,10 +216,8 @@ func TestCatchUp_RefillsAggregatesAddedAfterAnEarlierRollUp(t *testing.T) {
 	}
 
 	var rows int
-	if err := db.QueryRow(
-		`SELECT count(*) FROM lane_confidence_daily WHERE day=$1`, yesterday).Scan(&rows); err != nil {
-		t.Fatalf("count: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(
+		`SELECT count(*) FROM lane_confidence_daily WHERE day=$1`, yesterday).Scan(&rows), "count")
 	if rows != 1 {
 		t.Errorf("lane rows after the backfill pass = %d, want 1 — a table added after the fact never fills", rows)
 	}
