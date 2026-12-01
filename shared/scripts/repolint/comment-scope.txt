@@ -84,3 +84,4 @@ shared/scripts/docstamp
 shared/scripts/buildconstraints
 shared/scripts/discardcount
 shared/scripts/anonymiserobotsstatus
+shared/scripts/gatetime
