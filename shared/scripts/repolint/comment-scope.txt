@@ -101,3 +101,4 @@ shingo-edge/engine/changeover
 shingo-edge/cmd/schemabaseline
 shingo-edge/cmd/defaultssnapshot
 shingo-edge/internal/schemadump
+shingo-edge/backup
