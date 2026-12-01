@@ -49,8 +49,9 @@ func (db *DB) SumLinesideBuckets() (int64, error) {
 	return sum, nil
 }
 
-// LoopBindings, LoopBins, LoopClaims, LoopLiveOrders and LoopNodeRates are the
-// /inventory page's reads (see store/inventory/loop.go).
+// LoopBindings lists every monitored binding with its cycles completed between
+// start and end (inventory.LoopBindings): the first of the /inventory page's
+// Loop reads, which service/inventory_loop.go lists.
 func (db *DB) LoopBindings(start, end time.Time) ([]inventory.Binding, error) {
 	return inventory.LoopBindings(db.DB, start, end)
 }

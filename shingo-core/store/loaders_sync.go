@@ -222,8 +222,8 @@ func (db *DB) DeriveDemandRegistry(stationID string) (DemandDeriveReport, []dema
 // entries for stationID from the Core-owned bin_loaders aggregate. The
 // threshold monitor consumes the ReplenishUOPThreshold values. CoreNodeName is the position node
 // (dedicated_positions) or the loader's first window node (shared_window) — a real
-// node, since the loader has no node identity of its own; the Edge resolves the loader
-// by LoaderKey on the LoopBelowThresholdSignal. The runtime writers go through
+// node, since the loader has no node identity of its own; the threshold monitor keys
+// a place by it and the part. The runtime writers go through
 // DeriveDemandRegistry, which adds the skip counts and the refusal; this bare
 // form is for seeddev, which syncs the result itself.
 func (db *DB) BuildDemandRegistryFromAggregate(stationID string) ([]demands.RegistryEntry, error) {

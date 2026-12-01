@@ -15,7 +15,7 @@ import (
 	"shingocore/store/internal/helpers"
 )
 
-// demand_tense_docker_test.go — the demand record's tense, pinned on a
+// demand_tense_docker_test.go — the demand record's tense, tested on a
 // synthetic forecast row.
 //
 // A forecast is a demand_origins row with opened_at NULL and closed_at NULL:

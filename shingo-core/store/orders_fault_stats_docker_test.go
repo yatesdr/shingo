@@ -242,7 +242,7 @@ func TestGetFaultStats_EmptyWindow(t *testing.T) {
 }
 
 // The per-day split is cut on plant days. Two faults, 02:00Z and 06:00Z on
-// 2026-09-05: in America/Chicago the first is still Sep 4 (21:00 CDT) and the
+// Sep 5: in America/Chicago the first is still Sep 4 (21:00 CDT) and the
 // second is Sep 5 (01:00 CDT). The fault total is two whatever the cut; only
 // which day each lands on may move.
 func TestGetFaultStats_PerDayIsPlantDays(t *testing.T) {

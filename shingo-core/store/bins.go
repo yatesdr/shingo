@@ -169,12 +169,12 @@ func (db *DB) BinsLeftSince(qs []bins.LeftQuery) ([]bool, error) {
 	return bins.LeftSince(db.DB, qs)
 }
 
-// BinLiftedAt: see bins.LiftedAt.
+// BinLiftedAt is bins.LiftedAt.
 func (db *DB) BinLiftedAt(binID int64) (*time.Time, error) {
 	return bins.LiftedAt(db.DB, binID)
 }
 
-// TakeBinOffDeck: see bins.TakeOffDeck.
+// TakeBinOffDeck is bins.TakeOffDeck.
 func (db *DB) TakeBinOffDeck(binID, transitNodeID int64) (bool, error) {
 	return bins.TakeOffDeck(db.DB, binID, transitNodeID)
 }
@@ -268,7 +268,7 @@ func (db *DB) InventoryRecordAccuracy(since time.Time, staleAfter time.Duration)
 	return bins.GetRecordAccuracy(db.DB, since, staleAfter)
 }
 
-// BinStandsUnheld: see bins.StandsUnheld.
+// BinStandsUnheld is bins.StandsUnheld.
 func (db *DB) BinStandsUnheld(binID int64, nodeName string) (bool, error) {
 	return bins.StandsUnheld(db.DB, binID, nodeName)
 }

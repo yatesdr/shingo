@@ -17,10 +17,10 @@ import (
 
 // lane_queries_burial_test.go pins the burial guard and its deliberate
 // non-guard. The clause refuses a store slot in front of a hard-claimed bin
-// (bins.claimed_by: a robot is on its way); a soft (pending) reservation deeper
-// in the lane does not refuse, since a soft hold is a plan the held-bin path
-// re-resolves into a dig. Folding reservations in deadlocks (findStoreSlot's
-// cycle note).
+// (bins.claimed_by: a robot is on its way); a plain soft (pending) reservation
+// deeper in the lane does not refuse, since a soft hold is a plan the held-bin
+// path re-resolves into a dig. Why soft holds stay out, and the one that counts
+// (a dig's), is on helpers.ComingForBinSQL.
 
 // claimBinAt puts a bin at a slot and hard-claims it for a fresh live order,
 // returning the claiming order — the state a bin is in between

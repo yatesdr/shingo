@@ -210,11 +210,12 @@ func typeLineOf(c LevelState, layerWants []KanbanLayerWant, residentByTotes map[
 	return tl
 }
 
-// A level is of EMPTIES: the forecast counts empties, one of the five fragments a kanban of fulls
-// would widen.
 // SourceableCounts is the keeper's forecast for one short kanban: how many empties of each of
 // codes a plant-wide find with this fence would answer with, so asks never pass the carts
 // that exist (bins.SourceableCounts).
+//
+// A level is of EMPTIES: the forecast counts empties, one of the five fragments a kanban of fulls
+// would widen.
 func (db *DB) SourceableCounts(codes []string, fence bins.EmptyFence) (map[string]int, error) {
 	counts, err := bins.SourceableCounts(db.DB, codes, fence)
 	if err != nil {

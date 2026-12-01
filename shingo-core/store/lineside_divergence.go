@@ -11,15 +11,14 @@ import (
 )
 
 // lineside_divergence.go — the reads and writes behind the lineside checksum.
-// The comparison itself is in
-// service/lineside_divergence.go; this file only fetches Core's side of one
-// report and records the episodes it finds.
+// The comparison itself is in service/lineside_divergence.go; this file only
+// fetches Core's side of one report and records the episodes it finds.
 //
 // COST PER REPORT MESSAGE, whatever its row count: one read of Core's side
 // (LinesideCoreSide) and one read of the station's open episodes
 // (OpenReportDivergenceKeys). A write happens only when an episode opens or
-// closes (RecordReportDivergences). Pinned by
-// messaging.TestLinesideReport_StatementsPerEnvelope.
+// closes (RecordReportDivergences).
+// PIN: TestLinesideReport_StatementsPerEnvelope (shingo-core/messaging)
 
 // ExcReportDivergence is the bin_uop_exception kind for a lineside report that
 // disagrees with Core's replica. One row is one episode: occurred_at is when it

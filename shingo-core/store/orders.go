@@ -1449,12 +1449,12 @@ func (db *DB) ListStalledChapters(since time.Time, limit int) ([]int64, error) {
 	return orders.ListStalledChapters(db.DB, since, limit)
 }
 
-// ListReleasedOpenVendorOrderIDs: see orders.ListReleasedOpenVendorOrderIDs.
+// ListReleasedOpenVendorOrderIDs is orders.ListReleasedOpenVendorOrderIDs.
 func (db *DB) ListReleasedOpenVendorOrderIDs() ([]string, error) {
 	return orders.ListReleasedOpenVendorOrderIDs(db.DB)
 }
 
-// ListEndedWithLiveVendorState: see orders.ListEndedWithLiveVendorState.
+// ListEndedWithLiveVendorState is orders.ListEndedWithLiveVendorState.
 func (db *DB) ListEndedWithLiveVendorState(since, settled time.Time, limit int) ([]*orders.Order, error) {
 	return orders.ListEndedWithLiveVendorState(db.DB, since, settled, limit)
 }
@@ -1816,7 +1816,7 @@ func (db *DB) ListOrdersByOrigin(originID string, limit int) ([]*orders.Order, b
 	return orders.ListByOrigin(db.DB, originID, limit)
 }
 
-// VacateWaitCandidates: see orders.VacateWaitCandidates (no lifting order).
+// VacateWaitCandidates is orders.VacateWaitCandidates with no lifting order.
 func (db *DB) VacateWaitCandidates(binID int64) ([]*orders.Order, error) {
 	return orders.VacateWaitCandidates(db.DB, binID, 0)
 }
@@ -1827,17 +1827,17 @@ func (db *DB) VacateLiftCandidates(binID, orderID int64) ([]*orders.Order, error
 	return orders.VacateWaitCandidates(db.DB, binID, orderID)
 }
 
-// TurnWaitCandidates: see orders.TurnWaitCandidates.
+// TurnWaitCandidates is orders.TurnWaitCandidates.
 func (db *DB) TurnWaitCandidates() ([]*orders.Order, error) {
 	return orders.TurnWaitCandidates(db.DB)
 }
 
-// LiveClearForHome: see orders.LiveClearForHome.
+// LiveClearForHome is orders.LiveClearForHome.
 func (db *DB) LiveClearForHome(homeName string) (bool, error) {
 	return orders.LiveClearForHome(db.DB, homeName)
 }
 
-// ClearPullCandidates: see orders.ClearPullCandidates.
+// ClearPullCandidates is orders.ClearPullCandidates.
 func (db *DB) ClearPullCandidates(homeID int64, homeName string, loaderPositions []string) ([]int64, error) {
 	return orders.ClearPullCandidates(db.DB, homeID, homeName, loaderPositions)
 }

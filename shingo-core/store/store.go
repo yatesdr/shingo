@@ -1,3 +1,10 @@
+// Package store is Core's Postgres database: Open connects and migrates it,
+// and DB's methods are the reads and writes the rest of Core makes. Each
+// package under it owns one aggregate (store/bins, store/nodes, store/orders,
+// ...), its row type and its SQL, and may not import a sibling (the
+// store-sub-pkg-isolation depguard rule in .golangci.yml); what spans
+// aggregates is here, and the SQL fragments they share are in
+// store/internal/helpers.
 package store
 
 import (

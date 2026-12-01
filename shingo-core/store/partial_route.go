@@ -100,8 +100,9 @@ func (db *DB) PartialHomesForPayload(payloadCode string) ([]string, error) {
 	return out, rows.Err()
 }
 
-// StampHeldSince: a count declared at the node the carrier stands on makes it
-// held (or not) from that moment (helpers.StampHeldSinceTx).
+// StampHeldSince stamps held_since for a count declared at the node the
+// carrier stands on: held from now unless it already was, so a recount keeps
+// its place; NULL when it is not held (helpers.StampHeldSinceDeclaredTx).
 func (db *DB) StampHeldSince(binID int64) error {
 	return helpers.StampHeldSinceDeclaredTx(db.DB, binID)
 }
