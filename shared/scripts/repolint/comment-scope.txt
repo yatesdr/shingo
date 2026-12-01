@@ -79,3 +79,4 @@ shared/loadervectors
 shared/scenefixtures
 shared/clockglobals
 shared/assets/...
+shared/scripts/testledger
