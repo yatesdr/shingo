@@ -75,6 +75,7 @@ test('the same words at the same level are one toast, its lifetime restarted', a
 // A lapsed session on a Core page: the door puts its sticky "Signed out" with
 // the Sign-in link on the notice, and the page then toasts the same words for
 // the hub api's rejection.
+//
 // Scar: the plain toast replaced the sticky one, and the link went with it.
 test('a toast with the words and level of a sticky one already up is not added; the sticky one stays, link and all', async () => {
     const f = notice();
@@ -104,6 +105,7 @@ test('{fold:false}: the same words at the same level again are a toast of their 
 });
 
 // The station's cap (operator-util.js STATION_TOASTS).
+//
 // Scar: with no cap that spared a sticky toast, about 9 s of failed polls
 // cleared the station's order-failed alert.
 test('{max: 3}: the oldest plain toast goes to make room, a sticky one never; with three sticky up a new one still shows', async () => {

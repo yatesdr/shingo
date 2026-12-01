@@ -695,6 +695,7 @@ async function busPins() {
     out.push('## the URL');
     for (const [label, fn] of [
         // No server topic, no stream: the bus's own frames alone open nothing.
+        //
         // Scar: this case opened /events with no topics, the every-type stream.
         ['only stream frames subscribed: onSSE("connected", C)', (q) => q.bus.onSSE('connected', () => {})],
         ['only the bus\'s own frames (connected, disconnected, heartbeat, stream-gap, build-changed), then 60 s',

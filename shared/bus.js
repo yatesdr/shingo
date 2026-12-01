@@ -47,7 +47,8 @@ export function setSSEQuery(params) {
 // the stream is treated as dead (closed, 'disconnected' dispatched, reopened)
 // rather than shown live because no error fired. Pick a few heartbeats' worth.
 // 0 disarms it, the timer already running on the live stream included.
-// PIN: TestJSUnits (utils.dashboard.test.js, "onSSE: setSSEWatchdog(0) disarms the running timer")
+// PIN: TestJSUnits (utils.dashboard.test.js, "onSSE: setSSEWatchdog(0) disarms the running timer"),
+// TestHelperPins (sse.shared-bus.txt)
 export function setSSEWatchdog(ms) {
     _busWatchdogMs = ms > 0 ? ms : 0;
     if (!_busWatchdogMs && _busWatchdog !== null) { clearTimeout(_busWatchdog); _busWatchdog = null; }
