@@ -836,7 +836,6 @@ linters:
       # the checks came on, that directory only. The line goes when its
       # directory joins shared/scripts/repolint/comment-scope.txt; none is
       # added.
-      - {path: '^shingo-core/dispatch/binresolver/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
       - {path: '^shingo-core/dispatch/plan/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
       - {path: '^shingo-core/engine/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
       - {path: '^shingo-core/service/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}

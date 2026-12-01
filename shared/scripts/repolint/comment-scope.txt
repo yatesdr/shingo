@@ -125,3 +125,4 @@ protocol/eventbus
 protocol/outbox
 protocol/types
 shingo-core/dispatch
+shingo-core/dispatch/binresolver
