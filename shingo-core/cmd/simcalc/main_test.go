@@ -132,6 +132,28 @@ func TestProcessRates_APLCNamedForTheMachineRatesItsProcess(t *testing.T) {
 	}
 }
 
+// TestVerdict_ATickConsumerAndAnUnloaderAreContested pins the arm for a payload
+// a press makes, a weld consumes and an unloader also drains: the verdict is an
+// unhealthy CONTESTED, not the press-versus-weld parity, and the consume side
+// prints the unloader beside the weld. The fixture's press out-makes the weld,
+// the shape that read OVERFILL when the unloader was left out.
+//
+// Scar: on a demo plant whose two unloaders each out-took their press, the
+// check reported one payload OVERFILL and the other BALANCED, and the table
+// printed only the weld on the consume side, so the drain that took four times
+// the weld's carriers was on no line.
+func TestVerdict_ATickConsumerAndAnUnloaderAreContested(t *testing.T) {
+	t.Parallel()
+	f := flow{produce: 12, consume: 4, producers: []string{"PRESS-1"},
+		consumers: []string{"WELD-1"}, unloaders: []string{"UNLOADER-B"}}
+	if got, healthy, _ := f.verdict(12, 12); got != "CONTESTED" || healthy {
+		t.Errorf("verdict = %s (healthy %v), want an unhealthy CONTESTED", got, healthy)
+	}
+	if got := sideStr(f.consume, f.consumers, f.unloaders, "drain"); got != "4 (WELD-1) + drain (UNLOADER-B)" {
+		t.Errorf("consume side = %q, want the weld and the unloader both on it", got)
+	}
+}
+
 // TestVerdict_ALoaderForAnIdleStylesPartIsIdle: a loader whose part only a style
 // not running consumes waits on its threshold; that is not a part with no drain.
 // RED while it read NO-DRAIN, and a two-style cell's alternate loader failed the plant.
