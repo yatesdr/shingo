@@ -53,7 +53,7 @@ func newEphemeralReader(brokers []string, topic string) *kafkago.Reader {
 }
 
 // newEphemeralWriter is the topic's writer: one attempt per message, so a
-// failed one is dropped, never retried (owner ruling: no outbox, no retry).
+// failed one is dropped, not retried (the feed has no outbox and no retry).
 // Only the run's sender drives it, never a publisher: kafka-go looks up the
 // topic's partitions inside WriteMessages, which against a broker that does
 // not answer holds its caller for the transport's timeout. RequiredAcks is set

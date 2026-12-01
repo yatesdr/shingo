@@ -11,7 +11,6 @@ import (
 	"shingoedge/store/processes"
 )
 
-// Lane 0 item 6 (BRIEF-unification-D1; C2c DECISIONS D9, D30; DESIGN-H §4 S1).
 // A loader window, a loader home or an FG drain is an Edge process_node with no
 // style_node_claims row (Core owns loader configuration; the Edge serves the
 // window through Loader.SynthClaim), so the claims alone never told Core which

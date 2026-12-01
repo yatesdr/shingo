@@ -1,3 +1,8 @@
+// Package messaging is the Edge's Kafka side: the Client (publish, the order
+// and dispatch readers, the ephemeral robot feed), the order-channel reply
+// handlers (EdgeHandler), the Heartbeater and its boot burst, and the two
+// publishers that ship the Edge's own facts to Core, the plant claims
+// (PlantClaimsPublisher) and the production tick feed (TickShipper).
 package messaging
 
 import (
@@ -23,20 +28,12 @@ import (
 type DebugLogFunc = types.DebugLogFunc
 
 // writerBatchTimeout bounds how long the Kafka writer waits to fill a batch
-// before flushing it.
-//
-// kafka-go defaults this to 1 SECOND when left unset, and the outbox drainer
-// (protocol/outbox) publishes synchronously, one message at a time — so the
-// writer's batch never reaches BatchSize and every single Publish blocks for
-// the full default timeout. That capped the Edge->Core wire at ~1 msg/sec.
-// Hopkinsville generates ~0.7-0.9 msg/sec of telemetry, i.e. 70-90% of that
-// budget, so bursts queued for minutes: order.complex_request measured a 252s
-// mean and a 446s worst case in the edge outbox on 2026-07-28, which the
-// operator saw as orders wedged in "submitted".
-//
-// Keep the writer SYNCHRONOUS. The drainer relies on WriteMessages returning
-// the publish error to drive its retry and dead-letter path; setting
-// Async: true would swallow that and silently drop messages.
+// before flushing it. Left unset, kafka-go waits a second, and the outbox
+// drainer (protocol/outbox) publishes one message at a time, so every Publish
+// would block that second and cap the Edge->Core wire near one message a
+// second. The writer stays synchronous: the drainer reads WriteMessages'
+// error to drive its retry and dead-letter path, which Async would swallow.
+// Scar: messaging-writer-batch-timeout
 const writerBatchTimeout = 10 * time.Millisecond
 
 // Client is the Kafka messaging client.
@@ -44,11 +41,9 @@ type Client struct {
 	mu lockcheck.RWMutex[lockorder.MessagingClient]
 
 	// messaging returns the Edge's messaging settings by value, taken under
-	// the config's read lock. The client used to hold &cfg.Messaging — a
-	// pointer into the live config — and read its brokers from the reader
-	// goroutine. A save that replaced the brokers wrote that same memory with
-	// only the config's lock held, which the reader never took: a data race
-	// on a save while connected. The pointer is gone; every read is a copy.
+	// the config's read lock (Config.MessagingSettings): the reader goroutine
+	// reads the brokers while a save may replace them, so it holds no pointer
+	// into the live config.
 	messaging func() config.MessagingConfig
 
 	kafkaW     *kafkago.Writer
@@ -61,16 +56,12 @@ type Client struct {
 	lastPublish atomic.Pointer[publishOutcome]
 
 	// PartitionKey is stamped on every outbound message as the Kafka record
-	// key. The Edge sets it to its station uid; Core never sets it, so Core's
-	// records carry no key.
-	//
-	// Topics are created with NumPartitions=1 (shingo-core/messaging/client.go
-	// ensureTopics), so the key decides no partition until the broker's
-	// partition count is raised. The writer's balancer is kafka.Hash, which
-	// routes by key (kafka.LeastBytes would ignore it), so raising the count
-	// gives per-station ordering and consumer assignment with no change here.
-	// Meanwhile the key travels with the record: an Edge message dumped off the
-	// topic carries its station without being decoded.
+	// key: the Edge sets it to its station uid, and Core's records carry none.
+	// Topics have one partition (shingo-core/messaging/client.go ensureTopics),
+	// so the key decides nothing until the count is raised; the writer's
+	// balancer is kafka.Hash, which routes by key, so a raised count gives
+	// per-station ordering with no change here. Meanwhile an Edge message
+	// dumped off the topic carries its station without being decoded.
 	PartitionKey string
 
 	DebugLog DebugLogFunc
@@ -267,16 +258,11 @@ func (c *Client) readLoop(topic string, handler func(payload []byte)) {
 		bo.Reset()
 		c.DebugLog.Log("recv topic=%s len=%d", topic, len(msg.Value))
 
-		// Wrap the handler call in defer recover() so a panic in any
-		// downstream handler doesn't kill the consumer goroutine.
-		//
-		// IMPORTANT: kafka-go's ReadMessage with a consumer-group
-		// config auto-commits the offset on successful return. A panic
-		// here does NOT cause the message to replay — the offset has
-		// already advanced. We just log and continue. If anyone
-		// switches to manual commit mode (CommitMessages), THIS
-		// WRAPPER BECOMES AN INFINITE-REPLAY WEDGE. Update the wrapper
-		// to advance the offset before continuing.
+		// A panic in a handler is recovered so it does not kill the consumer.
+		// kafka-go's ReadMessage with a consumer group commits the offset on
+		// return, so the message does not replay. Under manual commit
+		// (CommitMessages) this wrapper would replay it forever unless it
+		// advances the offset before continuing.
 		func() {
 			defer func() {
 				if r := recover(); r != nil {

@@ -117,15 +117,12 @@ func TestFeedsPin_NodeAndCatalogRequestBodies(t *testing.T) {
 	}
 }
 
-// TestFeedsPin_HeartbeatLoopReasksEverySecondTick is a source-shape pin: the
-// loop is a goroutine on a real ticker with no seam, so the branch is pinned
-// as written. Every tick sends a heartbeat first. The every-second-tick
-// (~2 min at the 60 s interval) re-ask of the node list and the catalog is not
-// the unconditional form: since "perf(core,edge): node list, scene and catalog
-// sent when the digest differs, not every two minutes" it runs only while
-// !coreSpeaksFeeds (the predicate is TestHeartbeater_FeedsAndTheReAsk's). The
-// guard is pinned only by the unconditional pattern's absence; the name is
-// the unconditional re-ask the pin was written against.
+// TestFeedsPin_HeartbeatLoopReasksEverySecondTick reads the loop's source: it
+// is a goroutine on a real ticker with no seam, so the branch is held as
+// written. Every tick sends a heartbeat first; the every-second-tick re-ask of
+// the node list and catalog runs only while !coreSpeaksFeeds (the predicate is
+// TestHeartbeater_FeedsAndTheReAsk's), which this holds only by the absence of
+// the unconditional pattern its name describes.
 func TestFeedsPin_HeartbeatLoopReasksEverySecondTick(t *testing.T) {
 	t.Parallel()
 	src, err := os.ReadFile("heartbeat.go")

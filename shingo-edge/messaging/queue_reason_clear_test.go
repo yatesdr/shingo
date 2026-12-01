@@ -10,24 +10,15 @@ import (
 	"shingoedge/store"
 )
 
-// queue_reason is DERIVED, not latched.
-//
-// HandleOrderUpdate used to write the reason only when the pushed one was
-// non-empty, which made the field write-once: Core pushes a reason when it
-// queues an order and clears its OWN copy on dispatch without ever pushing the
-// clear, so the Edge's copy survived forever. Springfield 2026-08-03 — Core's
-// queue_reason for order 4017 was empty while the Edge still read "Waiting for
-// material: SYN-PART13E.06", and the operator-station modal displayed that
-// sentence 2½ hours later, during a changeover to a different style, naming the
-// style the line had already left.
-//
-// Trusting the pushed value instead would have been the same bug pointed the
-// other way: an empty string on the wire is indistinguishable from an absent one
-// (Go zero value + omitempty), so any unrelated status update would wipe a LIVE
-// reason. So the Edge derives it from the status it is already being told — a
-// reason explains a wait, and IsWaiting (queued) is exactly when an
-// order is waiting. Same predicate Core gates the push on, so the two agree by
-// construction rather than by protocol.
+// queue_reason is derived from the status, not latched. Core pushes a reason
+// when it queues an order and clears its own copy on dispatch without pushing
+// the clear, so a reason written only when pushed would outlive its hold; and
+// trusting the pushed value would let any unrelated status update wipe a live
+// reason, since an empty string on the wire is an absent one (omitempty). A
+// reason explains a wait, so the Edge keeps one exactly while the order waits
+// (protocol.IsWaiting), the set Core sends one in, so the two agree by
+// construction. Cleared, the board shows the live status word rather than a
+// cheerier stored sentence, which would outlive its moment the same way.
 
 func testHandlerDB(t *testing.T) *store.DB {
 	t.Helper()
@@ -105,9 +96,9 @@ func TestHandleOrderUpdate_ClearsQueueReasonOnceMoving(t *testing.T) {
 	}
 }
 
-// The opposite error: an order still genuinely waiting must keep its
-// explanation. This is the case that makes "just trust the pushed value"
-// unsafe, so it is pinned alongside the clear.
+// TestHandleOrderUpdate_KeepsQueueReasonWhileStillWaiting: an order still
+// waiting keeps its explanation through an update that carries none, the case
+// that makes "trust the pushed value" unsafe.
 func TestHandleOrderUpdate_KeepsQueueReasonWhileStillWaiting(t *testing.T) {
 	t.Parallel()
 	db := testHandlerDB(t)

@@ -7,19 +7,17 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// c1_mixed_version_test.go — the ladder cutover across the Core/Edge version
-// boundary (BRIEF C1.2; RULINGS-C1-P0 F2, F3, F4). The Edge shipped first, and
-// for one release translated an old Core's `sourcing` at its door; that half
-// went once no Core at or above protocol.FloorCore could send the word (Core's
-// v148 moved every live order off it).
+// The ladder cutover across the Core/Edge version boundary. The Edge shipped
+// first, and for one release translated an old Core's `sourcing` at its door;
+// that half went once no Core at or above protocol.FloorCore could send the
+// word (Core's migration v148 moved every live order off it).
 //
 //   - OLD EDGE + NEW CORE. A new Core never says `sourcing` and never says
 //     `pending`; an order that dispatches on its first hand is never told
 //     `queued`; a park is one `queued` push carrying its cause; a fleet refusal
 //     queues; a resumed parent is told where it landed; the skip door ends a move
 //     from `pending` or `queued`. Every sequence below is what a new Core sends,
-//     fed to this Edge. At 647b65af this IS the old Edge, so these are green there
-//     by construction, and they must stay green on the new one.
+//     fed to this Edge; the Edge before the cutover took each, and this one must.
 
 type c1Msg struct {
 	kind   string // ack | waybill | update | skipped

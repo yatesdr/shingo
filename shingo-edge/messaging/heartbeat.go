@@ -13,8 +13,8 @@ import (
 )
 
 // CellCatalogFunc returns the edge's cell catalog (PLC-grouped reporting points)
-// to attach to the registration payload (Q-034). Nil or a nil return means "no
-// catalog" — an old/absent catalog is not an error.
+// to attach to the registration payload. Nil or a nil return means "no
+// catalog": an old or absent catalog is not an error.
 type CellCatalogFunc func() []protocol.CellCatalogEntry
 
 // TimezoneFunc returns the edge's resolved plant display zone (IANA name).
@@ -34,7 +34,7 @@ type Heartbeater struct {
 	stopOnce sync.Once
 	stopCh   chan struct{}
 
-	// CatalogFn, when set, supplies the Q-034 cell catalog included on every
+	// CatalogFn, when set, supplies the cell catalog included on every
 	// register (startup + reconnect). Set post-construction, like DebugLog.
 	CatalogFn CellCatalogFunc
 
@@ -90,8 +90,7 @@ type Heartbeater struct {
 	// asked for), or a boot reconcile it refused (OweBoot). heartbeatOut is
 	// whether the last heartbeat got out. The loop's first heartbeat that gets
 	// out while the boot is owed sends the burst again, then AfterOwedBurst,
-	// once (docket B14). PIN:
-	// TestHeartbeater_ABootBurstThatMetNoBrokerGoesOutWhenItAnswers.
+	// once. PIN: TestHeartbeater_ABootBurstThatMetNoBrokerGoesOutWhenItAnswers
 	bootOwed     atomic.Bool
 	heartbeatOut atomic.Bool
 
@@ -138,13 +137,9 @@ func (h *Heartbeater) SendBootBurst() {
 	h.sendHeartbeat()
 }
 
-// Stop halts the heartbeat loop. Deliberately NOT called on any shutdown path:
-// the heartbeater is a process-lifetime component (main.go starts it and does
-// not defer Stop; the loop ends only on Stop, so it runs until the process
-// exits).
-// Investigated as a possible missing-shutdown-call bug and resolved as
-// intentional, not a defect. Kept as a real method for a future graceful-
-// shutdown path that needs to stop heartbeats before process exit.
+// Stop halts the heartbeat loop. No shutdown path calls it: the heartbeater
+// lives for the process (main.go starts it and does not defer Stop), and it
+// is kept for a shutdown that must stop heartbeats before the process exits.
 func (h *Heartbeater) Stop() {
 	h.stopOnce.Do(func() { close(h.stopCh) })
 }
@@ -239,9 +234,8 @@ func (h *Heartbeater) RequestCatalogSync() {
 // RequestNodeSyncOnce sends one node list request, with no retry, and says
 // whether Kafka took it: the node Sync buttons' ask (main.go hands it to the
 // engine's SetNodeSyncFunc), whose press is answered at once, ok only when the
-// ask was sent (docket R72). The boot burst, the loop and RequestNodeSync keep
-// the sender's tries. PIN:
-// TestHeartbeater_ASyncPressSendsOnceAndAnswersWhetherKafkaTookIt.
+// ask was sent. The boot burst, the loop and RequestNodeSync keep the sender's
+// tries. PIN: TestHeartbeater_ASyncPressSendsOnceAndAnswersWhetherKafkaTookIt
 func (h *Heartbeater) RequestNodeSyncOnce() error {
 	return h.askOnce(protocol.SubjectNodeListRequest, h.nodeListRequest())
 }
@@ -365,12 +359,9 @@ func (h *Heartbeater) coreSpeaksFeeds() bool {
 }
 
 func (h *Heartbeater) loop() {
-	// Recover-and-restart-with-5s-backoff. The earlier
-	// recover-and-exit silently killed the goroutine on panic — the
-	// process kept running but heartbeats permanently stopped,
-	// Core's deadman tripped ~30s later, and the edge got marked
-	// stale in a loop. Loud restart is strictly more diagnostic
-	// than silent exit.
+	// A panic restarts the loop after 5 s, loudly, rather than ending it:
+	// a process with no heartbeats is marked stale by Core's deadman.
+	// Scar: messaging-heartbeat-loop-exit-on-panic
 	for {
 		func() {
 			defer func() {
@@ -389,14 +380,11 @@ func (h *Heartbeater) loop() {
 				case <-ticker.C:
 					h.sendHeartbeat()
 					tick++
-					// Re-request node list and payload catalog every
-					// other tick (base interval is 60s → ~2 min poll), for
-					// an older Core only: a Core that answers feed digests
-					// sends both when they differ from what this Edge
-					// holds. The node list is not display-only — CoreNodes
-					// gates the delivery and prime paths
-					// (engine/operator_produce.go) — so neither path may
-					// leave it to go stale.
+					// Every other tick (~2 min at 60 s), an older Core is
+					// asked for the node list and catalog again; a Core
+					// that answers feed digests sends both when they
+					// differ. CoreNodes gates the delivery and prime paths
+					// (engine/operator_produce.go), so it must not go stale.
 					if tick%2 == 0 && !h.coreSpeaksFeeds() {
 						h.sendNodeListRequest()
 						h.sendCatalogRequest()

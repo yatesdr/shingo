@@ -13,13 +13,9 @@ import (
 	"shingoedge/store/processes"
 )
 
-// PlantClaimsPublisher publishes Edge's plant-spec claim set to Core on the
-// plant.claims subject (Edge → Core), so Core's sourceability computation can
-// mirror what every process can source and change over to without depending
-// on Edge being up.
-//
-// Edge stays the source of truth for the plant spec; this publisher plumbs it
-// onto Core. Four publish triggers:
+// PlantClaimsPublisher publishes the Edge's claim set (the plant spec, whose
+// source of truth the Edge stays) to Core on plant.claims, so Core's
+// sourceability mirrors every process without the Edge being up. Triggers:
 //   - PublishChanged: called by the spec-edit handlers on every style/claim
 //     change (one message, for the process the edit touched).
 //   - PublishAll on registration — Start calls it at boot, and the
@@ -34,16 +30,11 @@ import (
 //     for a change whose publish was lost outright — only while Core does not
 //     speak feeds.
 //
-// Together the periodic + boot snapshots replace Kafka compaction for late
-// joiners: Core persists the mirror on every message, each replacing the rows
-// of the one process it names, and a snapshot names only the processes this
-// Edge has, so it never removes one this Edge no longer has. That process
-// (deleted or renamed) is emptied only by SendClaims' empty report, sent when
-// Core quotes a process this Edge does not hold.
-// Loaders/unloaders (manual_swap claims) are EXCLUDED here —
-// they enter the computation as pool supply/demand via the loader aggregate,
-// never as style claims. Their seats travel as the report's Positions, which
-// Core reads only to address a landing or an announcement to this station.
+// Each message replaces Core's mirror of the one process it names, so the
+// boot and periodic snapshots stand in for Kafka compaction without removing
+// a process this Edge no longer has (SendClaims' empty report empties that).
+// Loaders and unloaders (manual_swap claims) are left out: they enter as pool
+// supply and demand, and their seats travel as the report's Positions.
 type PlantClaimsPublisher struct {
 	db        *store.DB
 	stationID string
@@ -136,27 +127,16 @@ func (p *PlantClaimsPublisher) snapshotTick() {
 	}
 }
 
-// PublishChanged is the spec-change hook: the edit handlers call it after any
-// style or claim mutation so Core sees the new spec without waiting for the
-// periodic tick. It publishes ONE process's report — the one the edit
-// touched. A PlantClaimsReport is complete for its process and Core replaces
-// its mirror per ProcessID on receipt (HandlePlantClaims →
-// plantclaims.ReplaceProcess deletes WHERE process_id = $1), so the other
-// processes' mirrors are untouched by construction. It used to publish the
-// whole plant, which was ~(1 + processes + Σ styles) queries per claim save.
-//
-// It goes through plain Enqueue, NOT EnqueueSnapshot. EnqueueSnapshot deletes
-// every unsent plant.claims row before inserting, on the argument that each
-// message is a complete snapshot — of the PLANT. A single-process message is
-// a complete snapshot of one process, so superseding through it would delete
-// a pending full snapshot's other processes. The volume EnqueueSnapshot was
-// added against does not come back this way: that was the 5-minute timer
-// (12 full snapshots an hour, ~65 messages) accumulating through an outage,
-// and spec edits are a few per shift — a whole outage holds a handful of
-// one-process rows, each tiny, and the hourly full snapshot (still on
-// EnqueueSnapshot) supersedes them anyway. Ordering is by outbox id, so a
-// per-process row enqueued after a pending full snapshot is delivered after
-// it and wins at Core.
+// PublishChanged is the spec-change hook: the edit handlers call it after a
+// style or claim mutation so Core sees the new spec before the periodic tick.
+// It publishes one process's report, complete for that process; Core replaces
+// its mirror per ProcessID (plantclaims.ReplaceProcess), leaving the others
+// untouched. It goes through plain Enqueue, not EnqueueSnapshot, which deletes
+// every unsent plant.claims row as superseded: a one-process report does not
+// supersede a pending full snapshot's other processes. An outage holds a
+// handful of tiny rows (edits are a few a shift), and the hourly snapshot
+// supersedes them; delivery is by outbox id, so a row enqueued after a
+// pending full snapshot lands after it and wins at Core.
 func (p *PlantClaimsPublisher) PublishChanged(processID int64) error {
 	proc, err := processes.GetLive(p.db.DB, processID)
 	if err != nil {
@@ -295,19 +275,11 @@ func (p *PlantClaimsPublisher) reportFor(proc processes.Process) (protocol.Plant
 				AllowedPayloadCodes:    c.AllowedPayloads(),
 				UOPCapacity:            c.UOPCapacity,
 				ReorderPoint:           c.ReorderPoint,
-				// The legs, copied verbatim off the stored claim — the four
-				// node names that say where this cell's material comes from
-				// and where it goes. Core's loop compiler reads them; nothing
-				// on Edge changes because they are now published.
-				//
-				// VERBATIM IS THE POINT. An unset leg is "", which Core reads
-				// as "not reported" rather than as a node named "", so there
-				// is nothing to normalise here — and normalising would be Edge
-				// deciding what a blank means on Core's behalf.
-				// PairedCoreNode's two-meanings-by-mode overload travels with
-				// it for the same reason: SwapMode is already on the wire
-				// beside it, so Core can read the field the way Edge does
-				// instead of being handed a second vocabulary.
+				// The legs, copied verbatim off the stored claim, for Core's
+				// loop compiler. An unset leg is "", which Core reads as not
+				// reported, so nothing is normalised here; PairedCoreNode's
+				// meaning by mode travels with SwapMode beside it, so Core
+				// reads it as the Edge does.
 				InboundSource:       c.InboundSource,
 				OutboundDestination: c.OutboundDestination,
 				PairedCoreNode:      c.PairedCoreNode,

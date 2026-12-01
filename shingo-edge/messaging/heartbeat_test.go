@@ -190,18 +190,16 @@ func (b *fakeBroker) took() map[string]int {
 	return n
 }
 
-// TestHeartbeater_ABootBurstThatMetNoBrokerGoesOutWhenItAnswers is docket B14:
-// an Edge whose broker is down when it boots sends its boot burst (register,
-// node list and catalog requests) when the broker answers again, once. The
-// burst goes out only at Start and on a Kafka reconnect; the loop sends
-// heartbeats, and the node list and catalog only to a Core that does not
-// answer feeds. So a register refused at boot was never sent again, and Core,
-// which asks for one only from a station it does not know, kept the Edge's
-// previous run (the plant incident at main.go's reconnect hook).
+// TestHeartbeater_ABootBurstThatMetNoBrokerGoesOutWhenItAnswers: an Edge whose
+// broker is down when it boots sends its boot burst (register, node list and
+// catalog requests) once the broker answers again, once. A real Heartbeater
+// on a real Client over a fake broker: one try a send (a sender with its stop
+// closed, so a refusal costs no 2+4+8 s backoff), a 5 ms interval, and a Core
+// that answers feeds, so the loop re-asks nothing.
 //
-// A real Heartbeater on a real Client, over a fake broker: one try a send (a
-// sender with its stop closed, so a refusal costs no 2+4+8 s backoff), a 5 ms
-// interval, and a Core that answers feeds, so the loop re-asks nothing.
+// Scar: the burst went out only at Start and on a reconnect, so a register
+// refused at boot was never sent again, and Core, which asks only a station it
+// does not know, kept the Edge's previous run.
 func TestHeartbeater_ABootBurstThatMetNoBrokerGoesOutWhenItAnswers(t *testing.T) {
 	t.Parallel()
 	broker := &fakeBroker{}
@@ -249,20 +247,17 @@ func TestHeartbeater_ABootBurstThatMetNoBrokerGoesOutWhenItAnswers(t *testing.T)
 	}
 }
 
-// TestHeartbeater_ASyncPressSendsOnceAndAnswersWhetherKafkaTookIt is docket
-// R72. A Sync button's press (www apiSyncCoreNodes, apiSyncPayloadCatalog)
-// asks through the engine's door (RequestNodeSync, RequestCatalogSync), which
-// calls the hook main.go sets from this heartbeater. With Kafka down the press
-// went through the sender's three tries (2+4+8 s of backoff) and then answered
-// ok, though nothing was sent. A press should send once and answer at once: ok
-// only when Kafka took the ask, refused when it did not. The boot burst, the
-// loop and the resyncs Core asks for keep the sender's tries (B14's test above).
+// TestHeartbeater_ASyncPressSendsOnceAndAnswersWhetherKafkaTookIt: a Sync
+// button's press (www apiSyncCoreNodes, apiSyncPayloadCatalog, through the
+// engine's RequestNodeSync and RequestCatalogSync) sends once and answers at
+// once, ok only when Kafka took the ask; the burst, the loop and Core's
+// resyncs keep the sender's tries. A real engine and Heartbeater on a real
+// Client over the fake broker, wired as setupKafkaSubscribers wires them, the
+// sender's stop open so a second try waits out its backoff: "at once" is an
+// order (the answer before any second try), not a time.
 //
-// A real engine (built as the www door test builds one) and a real Heartbeater
-// on a real Client over the fake broker, wired as main.go's
-// setupKafkaSubscribers wires them, with the sender NewHeartbeater makes (its
-// stop open, so a second try waits out its backoff). "At once" is read as an
-// order, not a time: the answer comes before any second try.
+// Scar: with Kafka down a press went through three tries (2+4+8 s) and then
+// answered ok, though nothing was sent.
 func TestHeartbeater_ASyncPressSendsOnceAndAnswersWhetherKafkaTookIt(t *testing.T) {
 	t.Parallel()
 	for _, door := range []struct {

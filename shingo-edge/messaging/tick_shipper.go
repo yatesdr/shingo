@@ -45,19 +45,16 @@ const (
 	tickRetryMax = 30 * time.Second
 )
 
-// TickShipper publishes the production tick feed from counter_snapshots.
-//
-// The poll pass writes each tick's row and rings Notify. The shipper reads the
+// TickShipper publishes the production tick feed from counter_snapshots. The
+// poll pass writes each tick's row and rings Notify; the shipper reads the
 // shippable rows past its cursor (a primary-key range read), publishes them as
-// ONE production.ticks message, and moves the in-memory cursor only when the
-// publish succeeded; after a failure it retries and then pages until caught up.
-// The cursor goes to its one-row table at most once a minute, only when it
-// moved, and at a clean Stop. There is no outbox row: the snapshot row is the
-// durable record, so an outage, a reboot or a restore loses nothing that is
-// still inside counter_snapshots' 14-day retention.
-//
-// Off the poll goroutine on purpose: Publish blocks for up to 10 s, and the
-// poll must not.
+// one production.ticks message, and moves the in-memory cursor only when the
+// publish succeeded, retrying and then paging until caught up after a failure.
+// The cursor goes to its one-row table at most once a minute, when it moved,
+// and at a clean Stop. The snapshot row is the durable record (no outbox), so
+// an outage, a reboot or a restore loses nothing inside counter_snapshots'
+// 14-day retention. It runs off the poll goroutine: Publish blocks for up to
+// 10 s, and the poll should not.
 type TickShipper struct {
 	store   TickStore
 	publish PublishFunc

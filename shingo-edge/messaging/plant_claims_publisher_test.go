@@ -134,17 +134,11 @@ func TestPlantClaimsPublisher_BuildProcessReportShape(t *testing.T) {
 	p := NewPlantClaimsPublisher(db, "plant-a.line-1", 0)
 
 	pid, ids := seedClaimsProcess(t, db, "SHAPE", 3, 2)
-	// A loader claim on style 0 — must be excluded from the wire.
-	//
-	// SEEDED AS A LEGACY ROW, because manual_swap is retired as a PERSISTED
-	// mode: Core owns loader configuration and SynthClaim serves it, so
-	// UpsertStyleNodeClaim's allowlist refuses one. The READ paths that
-	// tolerate a stored row are still live — this publisher is one of them, and
-	// excluding such a row from the wire is what this test is about — so the
-	// row goes in the way the engine's own seam puts one in
-	// (engine/legacy_claim_seed_test.go's upsertClaimRetiredMode): a
-	// configurable placeholder past the allowlist, then the real mode written
-	// directly.
+	// A loader claim on style 0, kept off the wire. Seeded as a legacy row:
+	// the allowlist refuses manual_swap, a retired persisted mode, but a
+	// stored one still reaches this publisher, so it goes in as the engine's
+	// seam puts one in (upsertClaimRetiredMode): a placeholder mode past the
+	// allowlist, then the real mode written directly.
 	loaderID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: ids[0], CoreNodeName: "LOADER-1", Role: protocol.ClaimRoleConsume,
 		SwapMode: protocol.SwapModeSequential, PayloadCode: "LOADER-PART",
@@ -156,13 +150,11 @@ func TestPlantClaimsPublisher_BuildProcessReportShape(t *testing.T) {
 		string(protocol.SwapModeManualSwap), loaderID); err != nil {
 		t.Fatalf("store the retired mode: %v", err)
 	}
-	// Style 1's wire order is (sequence, core_node_name), not insertion order:
-	// add A-FIRST last (it takes sequence 3), then push the seeded N-1
-	// (sequence 2) out to 9 through the update path. Insertion order would say
-	// N-0, N-1, A-FIRST; sequence order says N-0, A-FIRST, N-1.
-	// The capacity the wire must carry lives in the catalog, not on the claim:
-	// the publisher ships the resolved number, so this row is what makes the
-	// assertion below about resolution reaching the wire at all.
+	// Style 1's wire order is (sequence, core_node_name): A-FIRST goes in
+	// last (sequence 3) and N-1 moves from 2 to 9, so insertion order (N-0,
+	// N-1, A-FIRST) and sequence order (N-0, A-FIRST, N-1) differ. The
+	// capacity lives in the catalog, not on the claim: this row is what makes
+	// the assertion below about resolution reaching the wire.
 	testutil.MustNoErr(t, db.UpsertPayloadCatalog(&catalog.CatalogEntry{ID: 1, Name: "First", Code: "FIRST", UOPCapacity: 10}), "catalog")
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: ids[1], CoreNodeName: "A-FIRST", Role: protocol.ClaimRoleConsume,
@@ -231,21 +223,16 @@ func claimNodes(claims []protocol.PlantClaim) []string {
 	return out
 }
 
-// plant_claims_publisher_test.go — the snapshot cadence is a safety net, not a
-// delivery mechanism.
+// TestPlantClaimsPublisher_SnapshotIntervalIsTheSafetyNet pins the snapshot
+// interval as a safety net, not delivery: the change-driven paths
+// (requestSpecChangePublish on every style and claim mutation, a full snapshot
+// on every register, Core's restart included) carry the spec, and this
+// interval is how long a plant runs on a stale mirror if one regresses.
 //
-// At 5 minutes this publisher emitted ~65 messages an hour at Springfield (one
-// per process, twelve times an hour) for plant config that changes a few times
-// a shift, and it became 66% of everything Core discarded for expiry — 181 a
-// day, each carrying config identical to the snapshot before it.
-//
-// Raising the interval is only safe because the change-driven paths are
-// complete: requestSpecChangePublish fires on every style and claim mutation
-// (apiCreateStyle and apiUpdateStyle were missing it until 2026-08-22, which
-// the 5-minute timer had been masking), and SubjectEdgeRegistered republishes a
-// full snapshot on every register — including the re-register Core asks for
-// after it restarts. If any of that regresses, this interval is how long a
-// plant runs on a stale mirror, so the number is pinned here deliberately.
+// Scar: at 5 minutes the snapshot sent about 65 messages an hour at
+// Springfield for config that changes a few times a shift, 66% of everything
+// Core discarded for expiry; the timer had masked two style handlers that
+// published nothing.
 func TestPlantClaimsPublisher_SnapshotIntervalIsTheSafetyNet(t *testing.T) {
 	t.Parallel()
 
@@ -395,21 +382,10 @@ func TestPlantClaimsPublisher_ChangedMatchesAllForThatProcess(t *testing.T) {
 	}
 }
 
-// ── THE CLAIM'S LEGS, AND WHETHER THEY REACH CORE ─────────────────────────
-//
-// An Edge NodeClaim names three nodes besides its own: where inbound material
-// is picked up from (InboundSource), where outbound is dropped off to
-// (OutboundDestination), and the paired position of a two-robot cell
-// (PairedCoreNode). Together they are the arcs of the
-// material loop through the cell — the thing a loop compiler on Core has to
-// read to know that this press pulls from that supermarket.
-//
-// They used to stop here. protocol.PlantClaim carried the sourceability subset
-// only, so the legs were dropped at the wire and Core's mirror had no column
-// for them — nothing broken, the feed answered the question it was built for,
-// but it is why the loop compiler had nothing to read. They cross now, and this
-// test is what says they arrive with the values the Edge row holds rather than
-// with plausible ones.
+// TestPlantClaimsPublisher_ClaimLegsOnTheWire: a claim's three other nodes
+// (InboundSource, OutboundDestination and PairedCoreNode, the arcs of the
+// material loop through the cell that Core's loop compiler reads) arrive with
+// the values the Edge row holds, not plausible ones.
 func TestPlantClaimsPublisher_ClaimLegsOnTheWire(t *testing.T) {
 	t.Parallel()
 	db, _ := countingPublisherDB(t)
