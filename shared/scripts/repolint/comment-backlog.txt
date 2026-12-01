@@ -76,11 +76,6 @@ shingo-core/www/loader_carrier_shots_test.go comment-outside-refs 2
 shingo-core/www/nodes_page_data_test.go comment-outside-refs 1
 shingo-core/www/static/pages/loaders.js comment-outside-refs 2
 shingo-core/www/static/pages/orders.js comment-dates 3
-shingo-edge/backup/retention_test.go comment-dates 2
-shingo-edge/cmd/shingoedge/door_walk_test.go comment-dates 1
-shingo-edge/cmd/shingoedge/main.go comment-outside-refs 5
-shingo-edge/cmd/shingoedge/main_feedspin_test.go comment-outside-refs 5
-shingo-edge/engine/changeover/plan.go comment-dates 1
 shingo-edge/engine/claim_leg_writers_test.go comment-outside-refs 1
 shingo-edge/engine/consume_plan_test.go comment-dates 1
 shingo-edge/engine/consume_plan_test.go comment-outside-refs 1
@@ -95,9 +90,6 @@ shingo-edge/engine/release_act.go comment-dates 1
 shingo-edge/engine/release_act.go comment-outside-refs 6
 shingo-edge/engine/release_s5_test.go comment-outside-refs 1
 shingo-edge/engine/robot_watch_test.go comment-dates 1
-shingo-edge/internal/schemadump/release_runs_test.go comment-outside-refs 1
-shingo-edge/messaging/heartbeat.go comment-outside-refs 3
-shingo-edge/messaging/heartbeat_test.go comment-outside-refs 3
 shingo-edge/www/static/js/pages/orders.js comment-dates 2
 shingo-edge/www/static/js/pages/orders.js comment-outside-refs 1
 shingo-edge/www/static/js/pages/processes-desktop.js comment-outside-refs 77
