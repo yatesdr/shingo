@@ -78,3 +78,4 @@ shared/parkvectors
 shared/loadervectors
 shared/scenefixtures
 shared/clockglobals
+shared/assets/...
