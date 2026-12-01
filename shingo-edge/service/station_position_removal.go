@@ -12,15 +12,11 @@ import (
 // them that the take-off clears (positionSettings). nodeNames is the list the
 // save will send, read as SetNodes reads it; the answer is
 // domain.PositionRemovalWarning over the positions the station owns that the
-// list leaves out. Nothing is written.
-//
-// ONLY ON THE REMOVE PATH. The sheet asks only when its list drops a position,
-// and the save itself (SetNodes) reads nothing more than it did. A list that
-// removes nothing costs two reads, the station and its positions; one that
-// removes a position adds five, flat in the style count: the recipes, the live
-// claims, the styles, the process and the removed positions' runtime rows; a
-// sixth, the process's station counters, when a removed position is counted
-// at one. TestRemovalImpact_Statements pins all three.
+// list leaves out. Nothing is written, and the save (SetNodes) reads nothing
+// more. A list that removes nothing costs two reads; one that removes a
+// position adds five, flat in the style count, and a sixth (the station
+// counters) when a removed position is counted at one.
+// PIN: TestRemovalImpact_Statements
 func (s *StationService) RemovalImpact(stationID int64, nodeNames []string) (string, error) {
 	station, err := s.db.GetLiveOperatorStation(stationID)
 	if err != nil {
@@ -81,16 +77,11 @@ func (s *StationService) removalImpact(processID, stationID int64, nodeNames []s
 // same order), what a person set at each position that the save's retire
 // clears for good: its light curtain, the station counter it is counted at,
 // and a person's auto-reorder off (domain.PositionClaims says why each is
-// lost and not moved).
-//
-// The curtain and the counter binding are on the rows already in hand; a
-// person's off is on the runtime row, one read for every removed position;
-// a counter's name is one read of the process's counters, made only when a
-// removed position is counted at one.
-//
-// A position the save finds an order still running at is kept, disabled,
-// and loses nothing; this read cannot know that ahead of the save, and the
-// save's reply names it in kept.
+// lost and not moved). The curtain and the counter binding are on the rows in
+// hand; a person's off is one runtime read for every removed position; a
+// counter's name is one read, only when one is counted. A position the save
+// keeps for a running order loses nothing, which this read cannot know ahead;
+// the save's reply names it in kept.
 func (s *StationService) positionSettings(processID int64, removed []processes.Node, claims []domain.PositionClaims) error {
 	ids := make([]int64, len(removed))
 	counted := false

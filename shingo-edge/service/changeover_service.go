@@ -11,17 +11,11 @@ import (
 	"shingoedge/store/processes"
 )
 
-// ChangeoverService owns the cross-aggregate changeover orchestration
-// (Create — spans processes + changeovers + style_node_claims +
-// process_nodes + process_node_runtime_states) plus the changeover
-// query surface used by handlers and engine code.
-//
-// Phase 6.1 introduced Create; Phase 6.2′ added the read methods that
-// previously sat as named *engine.Engine passthroughs. State-mutation
-// methods on changeover/station-task/node-task rows are still called
-// directly from engine business logic via *store.DB and don't go
-// through this service — they're internal orchestration plumbing,
-// not handler-facing.
+// ChangeoverService owns the changeover's creation (Create, across processes,
+// changeovers, style_node_claims, process_nodes and their runtime rows) and
+// the changeover reads handlers and the engine use. The engine writes the
+// changeover, station-task and node-task rows' state through *store.DB
+// directly.
 type ChangeoverService struct {
 	db *store.DB
 }
@@ -37,10 +31,6 @@ func NewChangeoverService(db *store.DB) *ChangeoverService {
 // style (target_style_id — the state the derived words read) and backfills
 // process_nodes / process_node_runtime_states for any core nodes that
 // didn't have a row yet. Returns the new changeover id.
-//
-// Phase 6.1 introduced this method as a thin delegate; Phase 6.4a
-// moved the transaction body in from the (now-deleted) outer
-// store/process_changeovers.go::CreateChangeover.
 func (s *ChangeoverService) Create(processID int64, fromStyleID *int64, toStyleID int64, calledBy, notes string,
 	stationIDs []int64, nodeTasks []processes.NodeTaskInput, participants []domain.ParticipantInput,
 	existingNodes []processes.Node) (int64, error) {
@@ -109,12 +99,9 @@ func (s *ChangeoverService) Create(processID int64, fromStyleID *int64, toStyleI
 			}
 			id, _ := res.LastInsertId()
 			processNodeID = &id
-			// A STARTED CHANGEOVER CAN MINT POSITIONS, which is why the cell
-			// picture's version has to move on this door. Recorded and
-			// published after the COMMIT below, not here: this row does not
-			// exist for any reader until the transaction lands, and a version
-			// bumped over a rollback would send every board to fetch a picture
-			// that had not changed.
+			// A minted position moves the cell picture's version, published
+			// after the commit: a bump over a rollback would send every board
+			// to fetch an unchanged picture.
 			mintedNodes = true
 		}
 
@@ -148,21 +135,11 @@ func (s *ChangeoverService) Create(processID int64, fromStyleID *int64, toStyleI
 }
 
 // writeParticipants records the nodes this changeover physically touches,
-// frozen at plan time.
-//
-// IN THE CALLER'S TRANSACTION, after the tasks, so owning_task_id can reference
-// real ids and so a changeover can never exist with tasks but no participants
-// (or the reverse).
-//
-// process_node_id is looked up, not required: a press-index extension position
-// may have no process_nodes row, and it stays representable by name so the
-// plan-time assertion can report it instead of it vanishing here.
-//
-// ITS OWN FUNCTION because Create outgrew funlen's 60 statements when the cell
-// picture's generation counter arrived (a node auto-created here changes what
-// every board of this process draws, so the write has to publish). This block
-// was the one part of Create that reads nothing Create computes after it and
-// writes nothing Create reads — it takes its four maps and goes.
+// frozen at plan time, in the caller's transaction after the tasks, so
+// owning_task_id references real ids and a changeover never has tasks without
+// participants or the reverse. process_node_id is looked up, not required: a
+// press-index extension position with no process_nodes row stays named, so the
+// plan-time assertion can report it.
 func writeParticipants(tx *sql.Tx, changeoverID int64, participants []domain.ParticipantInput,
 	existingNodes []processes.Node, nodeIDByNode, taskIDByNode map[string]int64) error {
 

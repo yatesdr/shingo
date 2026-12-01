@@ -46,10 +46,10 @@ func TestHourlyTotals_ReportsPlantLocalHours(t *testing.T) {
 	procID, styleID, _ := seedCounterFixture(t, db)
 	svc := NewCounterService(db, loc)
 
-	// 07:00 and 08:00 plant-local on 2026-05-04.
+	// 07:00 and 08:00 plant-local on the asked day.
 	mustUpsert(t, db, procID, styleID, bucketAt(t, "2026-05-04T12:00:00Z"), 10)
 	mustUpsert(t, db, procID, styleID, bucketAt(t, "2026-05-04T13:00:00Z"), 4)
-	// 23:00 plant-local on 2026-05-03 — the previous day, and must not appear.
+	// 23:00 plant-local on the day before, which must not appear.
 	mustUpsert(t, db, procID, styleID, bucketAt(t, "2026-05-04T04:00:00Z"), 99)
 
 	totals, err := svc.HourlyTotals(procID, "2026-05-04")
@@ -65,14 +65,10 @@ func TestHourlyTotals_ReportsPlantLocalHours(t *testing.T) {
 	}
 }
 
-// TestHourlyTotals_DSTFallBackSumsTheRepeatedHour pins the deliberate choice at
-// the one moment a local hour is ambiguous.
-//
-// On 2026-11-01 Chicago passes through 01:00 twice — 06:00Z as CDT and 07:00Z
-// as CST. They are two distinct hours of real production that share one label
-// on the operator's clock, so the chart adds them. The old plant-local schema
-// reached the same number by accident, through a UNIQUE collision that merged
-// the two rows in storage and left nothing able to tell them apart again.
+// TestHourlyTotals_DSTFallBackSumsTheRepeatedHour: on the fixture's fall-back
+// day Chicago passes 01:00 twice (06:00Z as CDT, 07:00Z as CST), two hours of
+// production under one label on the operator's clock, so the chart adds them;
+// storage keeps them apart as UTC buckets.
 func TestHourlyTotals_DSTFallBackSumsTheRepeatedHour(t *testing.T) {
 	t.Parallel()
 	loc, err := time.LoadLocation("America/Chicago")

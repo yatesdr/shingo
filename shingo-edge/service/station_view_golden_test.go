@@ -17,25 +17,15 @@ import (
 	"shingoedge/store/stations"
 )
 
-// station_view_golden_test.go — a whole-payload pin for BuildView.
+// The golden in this file is a whole-payload pin for BuildView: it holds that
+// the build wires each field onto the right tile, which per-field tests one
+// layer down (ComputeSwapReady) cannot, and it fails on any field that moves,
+// asserted or not. The fixture carries no supply refusal. Regenerate with
 //
-// BuildView assembles ~15 fields across five sequential sections, and before
-// this test the coverage was per-field and thin: SupplyRefusedForMe,
-// SupplyRefusals, LinesideActive/Inactive, LastReleaseError and SwapReady had
-// no assertion through BuildView at all. Several of them have unit tests one
-// layer down — ComputeSwapReady is tested directly — but nothing checked that
-// BuildView wires the result onto the right tile, and the WIRING is what a
-// restructuring of a 189-statement function breaks.
+//	go test ./service/ -run TestBuildView_Golden -update
 //
-// A golden file is the right shape for that: it fails on any field that moves,
-// including ones nobody thought to assert, which is exactly the failure mode a
-// hand-written assertion set cannot cover.
-//
-// Regenerate with:  go test ./service/ -run TestBuildView_Golden -update
-//
-// ALWAYS read the diff before accepting a regeneration. A golden that is updated
-// reflexively pins nothing; the point is that an unexplained field change stops
-// somebody.
+// and read the diff before accepting it: a golden updated by reflex pins
+// nothing.
 
 var updateGolden = os.Getenv("UPDATE_GOLDEN") != "" ||
 	func() bool {
@@ -52,20 +42,13 @@ var updateGolden = os.Getenv("UPDATE_GOLDEN") != "" ||
 // several layers it does not own, so scrubbing is the honest boundary.
 var rfc3339 = regexp.MustCompile(`"(\d{4}-\d{2}-\d{2}T[^"]*)"`)
 
-// THE CELL PICTURE'S VERSION IS SCRUBBED FOR THE SAME REASON, and it is worth
-// saying why rather than leaving it beside the timestamps as if it were one.
-//
-// The version is a hash over the picture's inputs, and two of those inputs are
-// generation counters SEEDED FROM THE CLOCK at process start
-// (store/processes.NodeGeneration, engine.PlantGeneration) — deliberately, so
-// a browser holding a version cannot be handed a repeat of it across a
-// restart. That makes the string different on every run by design, which a
-// golden cannot pin and should not try to.
-//
-// What holds the version instead: domain/cell_picture_version_test.go (it
-// moves on every door, and not on claim order) and composer_budget_pins_test.go
-// (the poll carries one, and carries no picture). What the golden still holds
-// here is that the FIELD is present and the picture is not.
+// cellVersionField scrubs the cell picture's version too: it hashes two
+// generation counters seeded from the clock at process start
+// (processes.NodeGeneration, engine.PlantGeneration), so a browser is never
+// handed a repeat across a restart, and it differs on every run by design.
+// The version is held by TestCellPictureVersion_MovesOnEveryDoor and
+// TestStationView_CarriesAVersionAndNoPicture; the golden holds that the field
+// is present and the picture is not.
 var cellVersionField = regexp.MustCompile(`"cell_version": "[^"]*"`)
 
 // goldenScenario is deliberately awkward. Each element is here because it
@@ -74,8 +57,7 @@ var cellVersionField = regexp.MustCompile(`"cell_version": "[^"]*"`)
 //   - a press node whose runtime carries a STAGED order with a rolled-back
 //     release error -> LastReleaseError, which is read per tile
 //   - a stationless press-index position adopted onto this station through its
-//     owning task -> the child-tile wiring, on the shape that used to render
-//     nowhere
+//     owning task -> the child-tile wiring
 //   - an active changeover -> the header fields and the task map
 //   - a consume node with no runtime at all -> the nil-runtime arms of every
 //     enrichment, which is what most tiles on a real board actually look like
@@ -111,7 +93,7 @@ func goldenScenario(t *testing.T) (db *store.DB, stationID int64) {
 
 	// The release-error path: a staged order whose rollback wrote its sentence
 	// to release_held, which the chip reads (release_render.go). The history
-	// rows stay, as a rollback writes them; the chip no longer reads them.
+	// rows stay, as a rollback writes them; the chip does not read them.
 	orderID, err := db.CreateOrder("gold-order-1", protocol.OrderTypeRetrieve, &pressNodeID,
 		false, 1, "PLN_G1", "", "SMN_01", protocol.Height{}, false, "PAY-1", "", "")
 	testutil.MustNoErr(t, err, "create order")
@@ -165,11 +147,8 @@ func goldenScenario(t *testing.T) (db *store.DB, stationID int64) {
 func TestBuildView_Golden(t *testing.T) {
 	db, stationID := goldenScenario(t)
 	svc := NewStationService(db)
-	// A SCENE AND A GROUP MAP, WIRED (P4). They reach nothing on the view
-	// today — the cell picture left it — and that is exactly why they are
-	// here: the golden's blind spot was a fixture with no scene, so anything
-	// derived from one could grow onto the poll unobserved. Wired, the golden
-	// fails the day something scene-shaped comes back.
+	// A scene and a group map, wired, though they reach nothing on the view:
+	// the golden then fails if anything derived from them reaches the poll.
 	svc.SetSceneGeometryResolver(func() *domain.SceneGeometry { return goldenGeometry(t) })
 	svc.SetCoreNodeGroupResolver(func() map[string][]string {
 		return map[string][]string{"SMN_01": {"SMN_01_A", "SMN_01_B"}}

@@ -103,8 +103,8 @@ func TestBuildView_ReleaseShort(t *testing.T) {
 	}
 }
 
-// The board's buttons come from the rows the view holds (SHAPE 3.8). Each case
-// is a node's live legs; the want is what the tile renders.
+// TestReleasePurposes: the board's buttons come from the rows the view holds.
+// Each case is a node's live legs; the want is what the tile renders.
 func TestReleasePurposes(t *testing.T) {
 	t.Parallel()
 	co := `{"purposes":["ready","tooling_done"]}`

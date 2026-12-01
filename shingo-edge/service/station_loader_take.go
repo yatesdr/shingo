@@ -12,51 +12,15 @@ import (
 	"shingoedge/store/processes"
 )
 
-// THE TAKE: what Core's loader send makes this Edge do to its own screens.
-//
-// Core may name the Edge that works a loader (bin_loaders.edge_station_uid).
-// Which Edge it names decides what this one takes:
-//
-//   - THIS EDGE (LoaderCaseHere): the Edge takes the loader whole. When Core's
-//     pick becomes this Edge, or a loader it names this Edge for comes to run,
-//     every window goes onto the loader's screen here; and on any send that
-//     changes such a loader and finds no screen for it here, the Edge makes the
-//     process and screen through CreateLoaderBoard, the door "Make a screen"
-//     uses. Windows Core adds later go on; windows it removes come off.
-//   - ANOTHER EDGE (LoaderCaseElsewhere): this Edge takes and offers nothing for
-//     the loader. A screen of it here from before loses the loader's windows;
-//     the process and screen stay, and the page says where Core moved it.
-//   - NONE, the blank every loader has until a person picks (and all a Core
-//     predating the field sends): inference. A window Core adds to a loader
-//     this Edge already held goes onto the one screen holding the loader's
-//     other windows; one it removes comes off. No such screen, or more than
-//     one, or a loader new to this Edge, and nothing is added.
-//
-// ONLY A LOADER SCREEN IS EVER WRITTEN: a screen every live position of which
-// is a loader window (held by a loader now, or marked v56). A screen with a
-// press position is a person's (SPR's Unloader windows sit on two press
-// screens, its Finished Goods Unloader screen beside two plain positions), and
-// the Edge never writes it on its own. Nor does the take add a window that is
-// already a live position anywhere here: that one is its process's (round 8's
-// rule for "Core added"). It deletes no process and no screen; it rolls back
-// only a process it made itself in the same pass.
-//
-// REMOVALS ARE READ FROM STATE, ADDITIONS FROM THE DIFFERENCE. Whenever the
-// take runs, every position on a loader screen that the Edge marked a window
-// and no loader holds now, or that a loader Core names another Edge for holds,
-// comes off. Additions are only what the send brought: the windows a loader
-// gained, or all of them when Core's pick became this Edge. So a window a
-// person takes off a screen while Core still holds it stays off.
-//
-// AN ORDER RUNNING AT A REMOVED WINDOW keeps it, disabled, through SetNodes'
-// own kept path; the page says so. The take remembers that something was kept
-// and runs its removals again on the next loader send it is given, and the
-// engine's start runs them once. No timer.
-//
-// STATEMENTS. A send that changes no loader's windows or pick, with nothing
-// kept, issues none. One that does reads the plant once (readTakePlant), marks
-// what is newly held from that read, and writes the difference through
-// SetNodes and CreateLoaderBoard, whose own reads and refusals stay theirs.
+// The take, what Core's loader send makes this Edge do to its own screens by
+// which Edge Core names (here, elsewhere, none), is in
+// docs/bin-loader-unloader-architecture.md (the loader aggregate). Here: only
+// a loader screen (every live position a loader window) is written, never a
+// window already a live position anywhere here, and no process or screen is
+// deleted but one the same pass made. Removals are read from state, additions
+// from the send's difference, so a window a person took off stays off. A
+// window an order runs at is kept (SetNodes) and its removal retried on the
+// next send and at start. A send that changes nothing issues no statement.
 
 // LoaderCase is which Edge Core names to work a loader, read by this Edge.
 type LoaderCase int

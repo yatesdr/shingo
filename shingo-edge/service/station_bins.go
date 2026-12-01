@@ -10,22 +10,14 @@ import (
 	"shingoedge/store/processes"
 )
 
-// station_bins.go — the bins a station's board draws, and what the board is
-// told about them.
-//
-// ONE LIST PER STATION, BUILT WHEN THE PLANT CHANGES, NEVER PER BUILD. A board
-// reads the bins at its tiles' nodes, at its dedicated loaders' buffer spots
-// (the buffer strip and a home's CLEAR BIN) and at its unloaders' (consume,
-// or a stage 2) outbound-group members (the empties). The names come from
-// process_nodes, the loaders Core sent and the group membership the node list
-// carried, so the list is held and rebuilt only when one of the three has
-// moved: one statement on the first build after a change, none on the next.
-// The station view reads
-// every name's row from the Edge's copy of the bins feed (www
-// stampStationBins), with no call to Core, pinned by
-// TestStationView_NoCoreReadPerBuild (www).
-
-// binNodes is every station's bin list as of one plant state.
+// binNodes is every station's bin list as of one plant state: the bins a board
+// reads, at its tiles' nodes, its dedicated loaders' buffer spots and its
+// unloaders' outbound-group members. The names come from process_nodes, Core's
+// loaders and the node list's groups, so the lists are rebuilt only when one
+// of the three moves: one statement on the first build after a change, none
+// on the next. The view reads every name's row from the Edge's copy of the
+// bins feed (www stampStationBins), never from Core.
+// PIN: TestStationView_NoCoreReadPerBuild
 type binNodes struct {
 	key    binNodesKey
 	loaded bool
@@ -127,12 +119,6 @@ func (s *StationService) heldBinNodes() binNodes {
 	return built
 }
 
-// buildBinNodes builds every station's list from the live process nodes.
-//
-// A STATIONLESS NODE IS LISTED ON EVERY STATION OF ITS PROCESS: a press-index
-// extension position has no station of its own, and a changeover adopts it
-// onto the board running it (adoptChangeoverParticipants). Listing it ahead of
-// the changeover keeps the list a function of the plant, not of the moment.
 // currentBinNodes is the held lists when they are loaded and current, with no
 // read: the view build asks it (sendBackOutsides) so a poll pays nothing for a
 // fed press's outside. Every poll refreshes the lists after the build
@@ -147,6 +133,11 @@ func (s *StationService) currentBinNodes() (binNodes, bool) {
 	return binNodes{}, false
 }
 
+// buildBinNodes builds every station's list from the live process nodes. A
+// stationless node is listed on every station of its process: a press-index
+// extension position has none, and a changeover adopts it onto the board
+// running it (adoptChangeoverParticipants), so the list is a function of the
+// plant, not of the moment.
 func (s *StationService) buildBinNodes(rows []processes.Node) binNodes {
 	groups := s.GroupMembers()
 	stationsOf := map[int64][]int64{}
@@ -301,11 +292,10 @@ func (s *StationService) StampBins(view *domain.OperatorStationView, rows map[st
 
 // nodeBinState is a board bin as a tile's bin; the count is 0 but for a held
 // partial's declared count, the one the row carries (the tile's BinStocked
-// says whether it holds parts). A bare cart's type is the
-// marker Core stamps between the stages of a two-stage unloader, bookkeeping
-// and never an operator's word, so only the bare flag reaches the tile (the
-// rule enrichViewBinState applies on the Production page;
-// TestEnrichViewBinState_BareCartCarriesNoMarkerCode).
+// says whether it holds parts). A bare cart's type is the marker Core stamps
+// between a two-stage unloader's stages, never an operator's word, so only the
+// bare flag reaches the tile, as on the Production page (enrichViewBinState).
+// PIN: TestEnrichViewBinState_BareCartCarriesNoMarkerCode
 func nodeBinState(row BoardBin) *domain.NodeBinState {
 	binTypeCode := row.BinTypeCode
 	if row.Bare {
@@ -333,12 +323,11 @@ func nodeBinState(row BoardBin) *domain.NodeBinState {
 }
 
 // stripTile is the tile that carries a dedicated loader's buffer strip: its
-// first home, in the plant's order, that is a tile of this board. ONCE PER
-// LOADER, NOT PER TILE: the strip is the loader's, and on every tile it was
-// the same list repeated (about 7 KB raw on a 22-home board). The key keeps
-// the wire's name, tile.loader.buffer; the glass reads it from the tile that
-// has it. "" when no home of the loader is on the board. Pinned by
-// TestStampBins_OneTileOfALoaderCarriesItsStrip.
+// first home, in the plant's order, that is a tile of this board: once per
+// loader, not per tile, since the strip is the loader's. The wire's name stays
+// tile.loader.buffer; the glass reads it from the tile that has it. "" when no
+// home of the loader is on the board.
+// PIN: TestStampBins_OneTileOfALoaderCarriesItsStrip
 func stripTile(l *domain.Loader, tiles []domain.StationNodeView) string {
 	onBoard := make(map[string]bool, len(tiles))
 	for _, t := range tiles {
@@ -356,12 +345,10 @@ func stripTile(l *domain.Loader, tiles []domain.StationNodeView) string {
 // order Positions keeps), each with what stands there; nil for a loader with
 // no buffer spot.
 //
-// A SPOT WHOSE CLEAR IS IN FLIGHT COUNTS AS AN EMPTY. A live move with no
-// part from a board home to the spot, on the home's orders, is carrying the
-// home's emptied carrier there, so the spot is about to hold an empty: the
-// buffer is not "full with no empties" while it runs. Core's home clear files
-// such a move on its spot arm (the empty's move, pushed to the station as a
-// plain row; Core's dispatch/clear_home.go).
+// A spot whose clear is in flight counts as an empty: a live move with no part
+// from a board home to the spot carries the home's emptied carrier there (the
+// move Core's home clear files, shingo-core/dispatch/clear_home.go), so the
+// buffer is not "full with no empties" while it runs.
 func bufferStrip(l *domain.Loader, tiles []domain.StationNodeView, rows map[string]BoardBin, read bool) []domain.BufferSpot {
 	clearing := map[string]bool{}
 	for _, tile := range tiles {
@@ -392,25 +379,19 @@ func bufferStrip(l *domain.Loader, tiles []domain.StationNodeView, rows map[stri
 	return strip
 }
 
-// spotState is what a read buffer spot holds (a ruling on the brief's C3:
-// "Unknown spots (occupied with a count of 0 or below, occupied with no
-// payload, or not read) are neither open nor empty"):
+// spotState is what a read buffer spot holds; the wire carries these five
+// states only:
 //
 //   - open: nothing stands there;
-//   - empty: occupied, no part, not stocked. Taken literally, "occupied with
-//     no payload" is unknown, but that is exactly what a clear leaves (Core
-//     empties a carrier to a blank part and a count of 0, emptiedCarrierSET),
-//     so read literally no spot could ever be empty; this reading was ruled;
+//   - empty: occupied, no part, not stocked: what a clear leaves (Core
+//     empties a carrier to a blank part and a count of 0, emptiedCarrierSET);
 //   - partial: a part, stocked, below its capacity (Core's Partial);
-//   - full: a part, stocked, at or over its capacity, or with none: anything
-//     over the part's UOP is a full;
-//   - unknown: a part that is not stocked, a stocked bin with no part, or a
-//     spot not read (bufferStrip).
+//   - full: a part, stocked, at or over its capacity, or with none;
+//   - unknown: a part not stocked, a stocked bin with no part, or a spot not
+//     read (bufferStrip).
 //
-// The wire carries these five states only. A spot a home's clear is in flight
-// to is stamped empty (bufferStrip); the glass draws it as coming from the
-// home's orders, where that move stands. Pinned by
-// TestStampBins_BufferStrip.
+// A spot a home's clear is in flight to is stamped empty (bufferStrip).
+// PIN: TestStampBins_BufferStrip
 func spotState(row BoardBin) string {
 	switch {
 	case !row.Occupied:
@@ -433,7 +414,8 @@ func spotState(row BoardBin) string {
 // not one; it goes out oldest first from where it stands. Nil when node is not
 // a home, no spot qualifies, or the loader's
 // Clear partials is off (Loader.NoClearPartials): its board never asks for the
-// clear. Pinned by TestStampBins_ClearPartialsOff.
+// clear.
+// PIN: TestStampBins_ClearPartialsOff
 func bufferPartialFor(l *domain.Loader, node string, rows map[string]BoardBin) *domain.BufferPartial {
 	if l.NoClearPartials() {
 		return nil
@@ -458,19 +440,14 @@ func bufferPartialFor(l *domain.Loader, node string, rows map[string]BoardBin) *
 }
 
 // boardEmpties is the empties of the board's first unloader (consume, or a
-// stage 2; in tile order) whose outbound group the list holds: per bin type a
-// served press fills or one standing empty in the group, how many empties of
-// it stand there; and the group's open spots. Nil when the board has no such loader.
-// An empty is an occupied bin with no part that is not stocked; a bare cart is
-// not one.
-//
-// With the group's line from the Edge's copy (groups), a type's row carries
-// the group's want of it, and each wanted height has a row of its own: the
-// empties of the type standing at exactly that height (NodeBinsRow.Layers),
-// and the want. With no line, nothing more. A cart at 0 with no part (tops &
-// bottoms) is counted under the type's tops & bottoms row (its height at 0)
-// only, never in the type's empties: it is no stock of the type's level.
-// Pinned by TestStampBins_Empties and TestStampBins_EmptiesWantsAndHeights.
+// stage 2, in tile order) whose outbound group the list holds: per bin type
+// (one a served press fills or one standing there) how many empties stand in
+// the group, and its open spots; nil with no such loader. An empty is an
+// occupied bin with no part, not stocked; a bare cart is not one. With the
+// group's line (groups), a type's row carries the group's want of it, and each
+// wanted height a row of its own (NodeBinsRow.Layers). A cart at 0 with no
+// part (tops & bottoms) counts under the type's height-0 row only.
+// PIN: TestStampBins_Empties, TestStampBins_EmptiesWantsAndHeights
 func (s *StationService) boardEmpties(view *domain.OperatorStationView, outbound map[string][]string,
 	rows map[string]BoardBin, groups []protocol.NodeBinsGroup) *domain.Empties {
 	group := ""
@@ -577,14 +554,10 @@ func AssignmentAt(groups []protocol.NodeBinsGroup, node string) *domain.TileAssi
 }
 
 // withClaimPlaces adds to the watch list every process node, a station's or
-// not (a process with no operator station is requested through the API and
-// decided from the table like any other), and the places the claims of every
-// process with a node on it name, across every live style, that an engine
-// decision reads from the bins table (ListClaimWatchPlaces names each column
-// and its reader): the produce markets, which Core answers as a group row
-// with its members, the keep-staged spots, the staging nodes and the paired
-// positions. Watch list only: no board draws them, so no station's own list
-// carries them. Static between claim edits, never moved by a changeover; a
+// not, and the places every live style's claims name that an engine decision
+// reads from the bins table (ListClaimWatchPlaces names each column and its
+// reader): the produce markets (a group row with its members), the keep-staged
+// spots, the staging nodes and the paired positions. No board draws them. A
 // claim edit that adds one is picked up when a reader finds it unwatched
 // (InvalidateBinNodes) or the plant next moves.
 func withClaimPlaces(all []string, rows []processes.Node, places map[int64][]string) []string {

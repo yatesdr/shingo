@@ -31,7 +31,7 @@ func TestComposerPalette_ReachesBothComposerReadsAndNotThePoll(t *testing.T) {
 
 	station, err := svc.ComposerForStation(seeded.Stations["screen-a4"])
 	testutil.MustNoErr(t, err, "ComposerForStation")
-	// The station reads it as part rows now (pick-a-part U4): code, name, CATID.
+	// The station reads it as part rows: code, name, CATID.
 	if !slices.Contains(partRowCodes(station.PartRows), "TYPED-PART") {
 		t.Errorf("the station's composer read carries part rows %v, without the typed part — "+
 			"the HMI's part list offers this and nothing else", station.PartRows)
@@ -43,15 +43,9 @@ func TestComposerPalette_ReachesBothComposerReadsAndNotThePoll(t *testing.T) {
 		t.Errorf("the desktop's composer read carries palette %v, without the typed part", desktop.Palette)
 	}
 
-	// THE POLL, ASKED THROUGH THE POLL. The palette must sit below the picker
-	// block's early return: a list of every part a cell can run, rebuilt and
-	// discarded on every 500 ms poll of every board.
-	//
-	// BuildView rather than buildComposerData, deliberately. The internal
-	// builder takes the scope as an argument, so a test that called it would
-	// prove the picker SCOPE is clean and say nothing about what a board
-	// actually receives — which is the fact this is about, and the one that
-	// would change if a caller passed the wrong scope.
+	// The poll, asked through BuildView, not buildComposerData: the palette
+	// sits below the picker's return, and only the real poll shows what a
+	// board receives if a caller passed the wrong scope.
 	stationID := int64(0)
 	for _, id := range seeded.Stations {
 		if stationID == 0 || id < stationID {
@@ -69,9 +63,8 @@ func TestComposerPalette_ReachesBothComposerReadsAndNotThePoll(t *testing.T) {
 	}
 }
 
-// ONE QUERY, ON A READ THAT HAPPENS ONCE. The palette is a single union read;
-// a per-style or per-part read here would be the shape S8 spent the whole of
-// its budget removing.
+// TestComposerPalette_CostsTheStationReadOneQuery: the palette is one union
+// read, whatever the size of the part set.
 func TestComposerPalette_CostsTheStationReadOneQuery(t *testing.T) {
 	fx := seedBudgetFixture(t)
 
@@ -99,18 +92,10 @@ func TestComposerPalette_CostsTheStationReadOneQuery(t *testing.T) {
 	}
 }
 
-// ── the duplicated style fields (owner, 2026-09-17) ──────────────────────────
-//
-// CARRYING THE SAME DATA TWICE IS NOT KEPT. ComposerStyle.Nodes is the
-// core_node_name of every claim and .Parts is the distinct payloads with the
-// first position that carries each — and on any scope that carries Claims,
-// both are already in Claims, on the same object, spelled out again. Measured
-// at the budget fixture: 2,290 and 13,018 bytes of a 201 kB read.
-//
-// THE WIDENING SEQUENCE FORKS, the way Scene and Map already do. The picker
-// scope has no Claims, so it keeps both; the two composer scopes drop them and
-// composer-model's styleFacts derives them from Claims — one helper, both
-// surfaces. This is the pin the invariant's comment names.
+// TestComposerStyleFields_TheDerivableOnesRideOnlyThePickerScope:
+// ComposerStyle.Nodes and .Parts are already in Claims on any scope that
+// carries Claims, so only the picker scope (no Claims) carries them; the
+// composer scopes' readers derive them (composer-model's styleFacts).
 func TestComposerStyleFields_TheDerivableOnesRideOnlyThePickerScope(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -140,9 +125,8 @@ func TestComposerStyleFields_TheDerivableOnesRideOnlyThePickerScope(t *testing.T
 		t.Fatal("the fixture seeded no style with claims; this test proves nothing")
 	}
 
-	// THE STATION SCOPE CARRIES NEITHER (pick-a-part U4): it edits no flow, so
-	// it has no cells, and it reads parts off the picker block and its own
-	// part rows.
+	// The station scope carries neither: it edits no flow, and reads parts
+	// off the picker block and its own part rows.
 	station := svc.buildComposerData(seeded.ProcessID, styles, claims, composerStation,
 		func() []processes.Node { return nil })
 	for _, s := range station.Styles {

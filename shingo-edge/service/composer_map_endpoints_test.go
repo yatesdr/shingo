@@ -8,16 +8,10 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// composer_map_endpoints_test.go — an edge names its endpoints and the map
-// places them, once.
-//
-// ComposerMapEdge used to carry fx/fy/tx/ty beside from/to, which is
-// Points[from] and Points[to] written out again — once per incident edge, so a
-// point on six lanes shipped its coordinates seven times. Measured on the S0
-// fixture's 383-point/635-edge map, the Map block went 108.6 kB → 77.2 kB when
-// the copies went.
-//
-// Two rules hold the removal up, and the first is what makes the second safe.
+// The tests in this file hold that a map edge names its endpoints and the map
+// places each point once: an edge carrying its endpoints' coordinates would
+// repeat a point's coordinates once per lane through it. The first rule (every
+// endpoint is placed) is what makes the second safe.
 
 // TestComposerMap_EveryEndpointIsPlaced — the lookup the page now does cannot
 // miss.
@@ -47,9 +41,8 @@ func TestComposerMap_EveryEndpointIsPlaced(t *testing.T) {
 
 // TestComposerMap_AnEdgeCarriesNoCoordinates is the byte rule, stated as the
 // shape rather than as a number: an edge is two names and an optional set of
-// four handles. A coordinate key coming back here is the 68.8 kB coming back
-// with it, and a `len` coming back is the straight-line length the owner took
-// off the wire on 2026-11-14 (follow-up F3: nothing read it).
+// four handles: no coordinate key (the endpoints are the points'), and no
+// `len`, the straight-line length nothing reads.
 func TestComposerMap_AnEdgeCarriesNoCoordinates(t *testing.T) {
 	t.Parallel()
 	fx := seedBudgetFixture(t)

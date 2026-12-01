@@ -15,11 +15,6 @@ import (
 // the full-fixture path: existing process node reused, new node auto-
 // created, station tasks inserted, runtime rows ensured, target
 // style + production state flipped on the process.
-//
-// Phase 6.4a moved the transaction body in from
-// store/process_changeovers.go's deleted (db *DB).CreateChangeover;
-// this test was previously TestProcessChangeovers_CreateAtomic in
-// store/store_coverage_test.go.
 
 func TestChangeover_CreateAtomic(t *testing.T) {
 	t.Parallel()
@@ -102,20 +97,9 @@ func TestChangeover_CreateAtomic(t *testing.T) {
 	}
 }
 
-// TestChangeover_ListingExclusionByCompletedState exercises the
-// active-vs-completed split: ListProcessChangeovers returns all rows
-// regardless of state, while GetActiveProcessChangeover filters out
-// terminal rows at the SQL layer.
-//
-// Pre-refactor this test was TestChangeover_StateTransitionsAndListing
-// and included an arbitrary "phase_3" state update to test in-flight
-// CRUD round-trip. ChangeoverState is a typed three-value enum (active,
-// completed, cancelled) with no intermediate state, so "phase_3" was
-// a stale fixture with no Go producer; the update was removed during
-// the typed-state-machine migration. The remaining coverage —
-// active-vs-completed exclusion via GetActiveProcessChangeover, plus
-// completed_at population — is what this test still meaningfully
-// exercises; the name was updated to match.
+// TestChangeover_ListingExclusionByCompletedState: ListProcessChangeovers
+// returns every row whatever its state, GetActiveProcessChangeover filters the
+// terminal ones out in SQL, and a completed row carries completed_at.
 func TestChangeover_ListingExclusionByCompletedState(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -161,10 +145,7 @@ func TestChangeover_ListingExclusionByCompletedState(t *testing.T) {
 // sibling for the other terminal state. Cancelled is the second terminal
 // in the ChangeoverState enum; GetActiveProcessChangeover excludes it at
 // the SQL layer via the same NOT IN clause, and completed_at populates
-// on the same transition path. Restores the coverage the typed-state-machine
-// migration lost when TestChangeover_StateTransitionsAndListing was deleted,
-// with its pre-refactor "phase_3" CRUD fixture, in `Typed state machines,
-// test closures, stale comment cleanup`.
+// on the same transition path.
 func TestChangeover_ListingExclusionByCancelledState(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

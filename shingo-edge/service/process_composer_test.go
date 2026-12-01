@@ -10,17 +10,10 @@ import (
 	"shingoedge/internal/testdb"
 )
 
-// process_composer_test.go — the desktop's read.
-//
-// U8's composer block is built per station because the HMI is a station's
-// screen. The desktop is the same process seen whole: an engineer editing
-// Press 400's flow is not standing at one of its screens, and a position bound
-// to a station they are not looking at is still part of the press.
-//
-// So this pins the ONE thing that differs — the picture's scope — and the one
-// thing that must not differ: everything else is the same builder and the same
-// bytes the station gets, because "the desktop and the HMI are one thing
-// managed in one place" is only true if there is one builder behind both.
+// TestComposerForProcess_IsTheWholePress pins the desktop's read: its picture
+// is the whole process (an engineer editing a press's flow stands at none of
+// its screens), and everything else is the station's builder and bytes, since
+// the desktop and the HMI are one thing managed in one place.
 func TestComposerForProcess_IsTheWholePress(t *testing.T) {
 	fx := scenefixtures.A()
 	db := testdb.Open(t)
@@ -80,13 +73,9 @@ func TestComposerForProcess_IsTheWholePress(t *testing.T) {
 	}
 }
 
-// TestComposerForProcess_CarriesAdvancedAndTheStationDoesNot — the Advanced
-// modal's read (U9b).
-//
-// The desktop opens the modal on what the row holds, so the block has to be on
-// the view; the station has no such modal, and a screen on a Pi over plant
-// WiFi should not carry a policy block per position per style it will never
-// draw. That asymmetry is deliberate and this is where it is written down.
+// TestComposerForProcess_CarriesAdvancedAndTheStationDoesNot: the desktop's
+// Advanced modal opens on what the row holds, so its blocks ride the desktop's
+// read; the station has no such modal and carries none.
 func TestComposerForProcess_CarriesAdvancedAndTheStationDoesNot(t *testing.T) {
 	fx := scenefixtures.A()
 	db := testdb.Open(t)
@@ -139,16 +128,11 @@ func TestComposerForProcess_CarriesAdvancedAndTheStationDoesNot(t *testing.T) {
 	}
 }
 
-// TestComposerForProcess_CarriesTheMapAndTheStationDoesNot — D3's read (U9c).
-//
-// The desktop's key-route picker walks the plant (composer-model.js
-// viaWaypoints, over shared/scene-net.js), so the desktop's read carries the
-// geometry cache whole; nothing on that page draws it since the routing-set
-// map's drawing went (2026-11-14, tier A1). The station's composer reads do
-// not carry it: the same asymmetry as the Advanced blocks, and for a bigger
-// reason — this is every point and every segment of the map. The station's
-// robot panel draws the map from its own door, GET
-// /api/operator-stations/{id}/scene, never from a composer read.
+// TestComposerForProcess_CarriesTheMapAndTheStationDoesNot: the desktop's
+// key-route picker walks the plant (composer-model.js viaWaypoints), so its
+// read carries the geometry cache whole; the station's composer reads carry
+// none (its robot panel has its own door, GET
+// /api/operator-stations/{id}/scene).
 func TestComposerForProcess_CarriesTheMapAndTheStationDoesNot(t *testing.T) {
 	fx := scenefixtures.A()
 	db := testdb.Open(t)
@@ -217,17 +201,10 @@ func keysOf(m map[string]bool) []string {
 	return out
 }
 
-// TestComposerReads_FirstRunHasNoRoutingSetAndNoPresets: the state every new
-// line boots in, which nothing else here exercises.
-//
-// Every other test in this package derives a routing set and seeds presets
-// first, because that is what a test wants in order to assert something about
-// them. A press on the day it is commissioned has neither: no routing rows
-// (nobody has adopted a backfill), no presets (nobody has named a shape), and
-// no scene (Core has not synced one). Those are three empty collections the
-// desktop and the station both read and the JS both indexes, and an empty
-// collection is where a nil-vs-[] mistake lives — it renders as a blank tab or
-// throws, on the first screen an engineer ever opens.
+// TestComposerReads_FirstRunHasNoRoutingSetAndNoPresets: a press on its first
+// day has no routing rows, no presets and no scene, three empty collections
+// both reads carry and the JS indexes, where a nil-against-[] mistake would
+// blank or break the first screen an engineer opens.
 //
 // It also pins the short-circuit's other half: composerPresets must not go
 // looking for member counts when there are no presets to count.
@@ -238,8 +215,8 @@ func TestComposerReads_FirstRunHasNoRoutingSetAndNoPresets(t *testing.T) {
 	svc := NewStationService(db)
 	svc.SetBinTypeResolver(testdb.BinTypeOf(fx))
 	svc.SetCoreNodeGroupResolver(func() map[string][]string { return testdb.GroupsOf(fx) })
-	// NO SetSceneGeometryResolver, NO DeriveRoutingNodes, NO presets — the
-	// three things a commissioning engineer has not done yet.
+	// No scene resolver, no routing set, no presets: what a commissioning
+	// engineer has not done yet.
 
 	routing, err := db.ListRoutingNodes(seeded.ProcessID)
 	testutil.MustNoErr(t, err, "list routing set")

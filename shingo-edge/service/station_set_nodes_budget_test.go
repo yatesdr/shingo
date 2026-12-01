@@ -11,19 +11,12 @@ import (
 	"shingoedge/store/stations"
 )
 
-// station_set_nodes_budget_test.go — what one SetNodes save costs in
-// STATEMENTS, by how many names it adds.
-//
-// The edge store is pinned to a single SQLite connection, so every statement a
-// save issues is one the operator board's next poll waits behind. The
-// cross-process position check reads every live process node; done once per
-// NEW name it made a save's cost grow by a whole-table read per name added.
-// It is read once per save now, and only when the save adds a name at all.
-//
-// The numbers are the measurement, not an ambition. A change that moves one
-// must move it in the same commit, with the formula beside it.
-//
-// Counted through store.OpenCounting, the module's one counting seam.
+// The tests in this file count one SetNodes save's statements by how many
+// names it adds (store.OpenCounting): every statement is one the boards' next
+// poll waits behind on the Edge's one connection. The cross-process check
+// reads every live process node once per save, and only when the save adds a
+// name. The numbers are the measurement; a change that moves one moves it in
+// the same commit, with the formula beside it.
 
 // countingSetNodesFixture is crossProcessFixture on a counting store: two
 // processes, a live position FGN_001 on the second, one station on the first.
@@ -69,11 +62,8 @@ type setNodesBudget struct {
 // process holds.
 //
 // total = 5 + 5N, reads = 4 + 3N. The flat 4 reads include the one read of
-// every live process node for the cross-process check. Read once per new name,
-// as it first was, this was total = 3 + 6N, reads = 3 + 4N: the slope moving
-// from 4 reads per name down to 3 is that read leaving the loop. The flat
-// write went from 0 to 1 on 2026-10-18: the routing-row DELETE for the names
-// new to the process (pick-a-part unit A; one statement whatever N is).
+// every live process node for the cross-process check; the flat write is the
+// routing-row DELETE for the names new to the process, one whatever N is.
 func TestSetNodes_StatementsPerSaveAddingNames(t *testing.T) {
 	t.Parallel()
 	for _, size := range []setNodesBudget{

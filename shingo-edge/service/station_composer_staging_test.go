@@ -11,15 +11,9 @@ import (
 	"shingoedge/internal/testdb"
 )
 
-// station_composer_staging_test.go — the composer's own picture, and what it
-// costs.
-//
-// THE COMPOSER DREW THE BOARD'S PICTURE. The old station composer (torn out in
-// pick-a-part U4) read the POLLED view's
-// cell, which is the board's: the staging the RUNNING flow parks at, and
-// nothing the cell merely could park at. So the one screen whose job is
-// choosing where a bin goes was the surface with no options drawn on it —
-// the opposite of the complaint this work started from.
+// The tests in this file hold the composer's own picture (what the cell could
+// park at, not only what the running flow parks at, which is the board's) and
+// what it costs.
 
 func stagingComposerFixture(t *testing.T) (*StationService, int64, testdb.SeededPlant) {
 	t.Helper()
@@ -98,7 +92,7 @@ func TestComposerForStation_ThePictureAddsNoQueries(t *testing.T) {
 	if withPicture.Cell == nil {
 		t.Fatal("no picture on the station's composer read")
 	}
-	// The pin the brief asks for: the budget this read has always had.
+	// The read's budget with its picture.
 	const budget = 12
 	if queries > budget {
 		t.Errorf("the station's composer read issues %d queries with its picture, budget %d", queries, budget)

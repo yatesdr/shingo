@@ -11,17 +11,14 @@ import (
 	"shingoedge/store/processes"
 )
 
-// station_cell_version_test.go — every door that changes the cell picture,
-// driven through the real write path, with the version read off a real poll.
-//
-// WHY THIS EXISTS BESIDE THE DOMAIN TEST. domain/cell_picture_version_test.go
-// holds the FUNCTION: given these inputs, the string moves. It cannot see the
-// half that actually breaks — whether the input reaches the function at all
-// when somebody edits a cell. A writer that forgets to publish its generation,
-// or a poll that reads a stale copy of the claims, leaves every board drawing a
-// cell that is not there, with nothing saying so. So each door below is opened
-// the way the product opens it, and the version is read the way a board reads
-// it.
+// The tests in this file open doors that change the cell picture through the
+// real write paths and read the version off a real poll: whether an edit
+// reaches the version at all, which the function's own test
+// (TestCellPictureVersion_MovesOnEveryDoor, which holds every input, refill_by
+// among them) cannot see. A writer that forgets to publish its generation, or
+// a poll reading a stale copy, leaves every board drawing a cell that is not
+// there. The doors here are a cutover, a claim save and retire, a node list,
+// a changeover start that mints a position, and the plant caches.
 
 func versionFixture(t *testing.T) (*StationService, int64, testdb.SeededPlant) {
 	t.Helper()
@@ -129,11 +126,8 @@ func TestCellVersion_MovesOnEveryDoorThroughTheRealPath(t *testing.T) {
 	moved("a changeover start minted a position")
 
 	// ── the plant caches were replaced ───────────────────────────────────
-	//
-	// The geometry cache and the NGRP map are replaced together by a node-list
-	// response and published on one counter; the service reads that counter
-	// rather than either cache, because reading the group map is the deep copy
-	// this whole change exists to take off the poll.
+	// The geometry and the NGRP map are replaced together and published on
+	// one counter, which the poll reads instead of the group map's deep copy.
 	gen := uint64(1)
 	svc.SetPlantGenerationResolver(func() uint64 { return gen })
 	before = pollVersion(t, svc, stationID)

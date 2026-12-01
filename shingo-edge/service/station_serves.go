@@ -13,26 +13,15 @@ import (
 )
 
 // servedRows is the board's served pass: what the board's loaders serve, one
-// row per served cell's claim and part. It replaces the per-tile lineside
-// fields (the parts a running style uses, their lineside); the board derives those
-// from the rows (operator-board-model.js).
-//
-// Run only when the board has a loader tile, and nil (absent on the wire) when
-// it has none or a read fails: a board that could not look must not read as a
-// board that looked and found nothing ([]).
-//
-// THE ROWS ARE OF THE BOARD'S ROLE. A loader (produce) fills cells that consume
-// its parts; an unloader (consume) empties cells that produce them. Consume rows
-// on a loader, produce rows on an unloader, both on a station with both.
-//
-// FIVE STATEMENTS, whatever the process count: the running and incoming styles'
-// claims with their processes (one join), the plant's nodes, the served nodes'
-// runtimes, their active piles, and their queued orders (the cells that have
-// asked). While a served cell has an incoming style, one more: Core's sourcing
-// verdicts. Pinned by TestServedRows_StatementBudget.
-//
-// A stage-2 tile's bare-cart card (stampStageTwoCard) comes from the same
-// claims read: no statement more, and no read of Core.
+// row per served cell's claim and part, from which the board derives a
+// running style's parts and their lineside (operator-board-model.js). Run only
+// when the board has a loader tile; nil (absent on the wire) when it has none
+// or a read fails, so a board that could not look never reads as one that
+// found nothing. The rows are of the board's role: a loader's consume cells,
+// an unloader's produce cells. Five statements whatever the process count, one
+// more (Core's sourcing verdicts) while a served cell has an incoming style; a
+// stage-2 tile's bare-cart card (stampStageTwoCard) reads no more.
+// PIN: TestServedRows_StatementBudget
 func (s *StationService) servedRows(tiles []store.StationNodeView) []domain.ServedRow {
 	parts, roles := boardServes(tiles)
 	if len(roles) == 0 {
@@ -204,8 +193,8 @@ func boardServes(tiles []store.StationNodeView) (map[string]bool, map[protocol.C
 // isLoaderClaim is the loader predicate, applied here and nowhere else in the
 // pass, in Go: a stored manual_swap claim, or any claim at a node Core's loader
 // set names (where the loader answers and a stored claim is not read). A loader
-// is not a cell it serves. Pinned by TestServedRows_LoaderClaimsAreNotRows,
-// which seeds a non-loader claim beside a loader one.
+// is not a cell it serves.
+// PIN: TestServedRows_LoaderClaimsAreNotRows
 func (s *StationService) isLoaderClaim(c processes.NodeClaim) bool {
 	return c.IsLoaderNode() || s.LoaderHolds(c.CoreNodeName)
 }
@@ -217,7 +206,8 @@ func (s *StationService) isLoaderClaim(c processes.NodeClaim) bool {
 // The bin's part is the part the runtime records, known or assumed at its
 // bind (LinesidePayloadCode); where it records none, the running claim's part
 // at the node, which is the part the engine books the bin's count under
-// (Engine.binAtNode). Pinned by TestLoaderLineside_CreditsByPayload (engine).
+// (Engine.binAtNode).
+// PIN: TestLoaderLineside_CreditsByPayload
 func servedHave(rt *processes.RuntimeState, piles []lineside.Bucket, part, runningPart string) *int {
 	if rt == nil {
 		return nil

@@ -19,8 +19,7 @@ import (
 // the kind, which the board no longer reads. The chip reads the runtime row's
 // note (an idle off says LINE IDLE) and the process's switch flag (a person's
 // off draws none where the header carries the line's switch; the sentence
-// stays). Before 2026-11-14 the tile carried the kind and the board spelled
-// the chip from it.
+// stays).
 func TestBuildView_AHeldTileCarriesItsChip(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {

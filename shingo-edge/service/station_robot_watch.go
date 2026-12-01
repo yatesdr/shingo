@@ -6,24 +6,15 @@ import (
 )
 
 // RobotWatchOrders is what the live robot feed watches for one operator
-// station while its robot panel is open (www robot_stream.go, LEAD-NOTES D12):
-// the orders its board draws that have a Core uuid and a status Core sends a
-// position for (protocol.IsVendorTracked: dispatched, in_transit, staged,
-// faulted; U8 ruling 1), keyed uuid → this Edge's order id, the join every
-// robot-pos frame carries.
-//
-// THE BOARD'S ORDERS, BY THE BOARD'S OWN READS, so the panel is never told of
-// an order the station's cards do not show, nor left without one they do:
-// newStationView's active changeover, adoptChangeoverParticipants' tiles, and
-// one orders.ListActiveByNodeKeys over them, matched as BuildView matches a
-// tile (its process node, or its core node as the order's source). A SEND BACK
-// order at a fed press's outside position is on no tile's card (the board
-// reads it for the SEND BACK line only), so it is not watched. Four statements
-// with no changeover; a changeover adds its tasks, its participants and one
-// read per adopted position. Pinned by
-// TestRobotWatchOrders_TheBoardsTrackedOrdersWithAUUID.
-//
-// Empty, never nil, when the board draws none.
+// station while its robot panel is open (www robot_stream.go): the orders its
+// board draws that have a Core uuid and a status Core sends a position for
+// (protocol.IsVendorTracked), keyed uuid to this Edge's order id. It reads the
+// board's orders as the board does (adoptChangeoverParticipants' tiles, one
+// orders.ListActiveByNodeKeys), so the panel watches exactly the cards' orders;
+// a SEND BACK order at a fed press's outside is on no card and not watched.
+// Four statements with no changeover. Empty, never nil, when the board draws
+// none.
+// PIN: TestRobotWatchOrders_TheBoardsTrackedOrdersWithAUUID
 func (s *StationService) RobotWatchOrders(stationID int64) (map[string]int64, error) {
 	station, err := s.db.GetLiveOperatorStation(stationID)
 	if err != nil {

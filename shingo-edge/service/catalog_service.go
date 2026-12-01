@@ -10,10 +10,9 @@ import (
 // holds the canonical templates). Edge keeps a local copy so HMI
 // renders don't have to round-trip to core for every lookup.
 //
-// Phase 6.2′ extracted this from named methods on *engine.Engine.
-// Only ListCatalog is exposed via EngineAccess — the upsert / get-
-// by-code / prune operations are called from engine sync loops via
-// *store.DB directly.
+// The www handlers read it (List, GetByCode); the engine writes the catalog
+// through the store. Upsert has one caller, a www test; DeleteStaleEntries has
+// none.
 type CatalogService struct {
 	db *store.DB
 }

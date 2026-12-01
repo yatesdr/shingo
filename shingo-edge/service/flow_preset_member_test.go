@@ -9,10 +9,9 @@ import (
 	"shingoedge/domain"
 )
 
-// flow_preset_member_test.go — a recipe's source and destination are roles
-// where Core picks, so a recipe naming a member of a node group there is
-// refused at its save, as a claim naming one is; the group itself saves
-// (owner, 2026-11-11).
+// A recipe's source and destination are roles where Core picks, so a recipe
+// naming a member of a node group there is refused at its save, as a claim
+// naming one is; the group itself saves.
 
 // TestPresets_ARecipeNamingAMemberWhereCorePicksIsRefused takes a shape the
 // press runs and saves it twice: once with Core's list putting its outbound

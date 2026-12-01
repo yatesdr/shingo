@@ -13,8 +13,6 @@ import (
 // nodes a style needs material from, plus the per-claim swap mode
 // configuration). These two concepts are tightly coupled: a style
 // declares its claims, claims belong to exactly one style.
-//
-// Phase 6.2′ extracted this from named methods on *engine.Engine.
 type StyleService struct {
 	db *store.DB
 
@@ -107,22 +105,13 @@ func (s *StyleService) Clone(kinds domain.CoreNodeKinds, srcID int64, name, desc
 
 // ── Style/node claims ─────────────────────────────────────────────
 
-// ListClaims returns every claim for a style, exactly as stored. It enriches
-// nothing — the body below returns the store's rows unmodified.
-//
-// It used to fold the loader-wide transitional flag (the Edge-only
-// transitional_loaders set, keyed by core_node_name) onto produce manual_swap
-// claims so the claim editor could reflect and toggle it. Replenishment type
-// and dedicated-position layout both moved to the Core loader aggregate, the
-// editor stopped surfacing either, and the enrichment went with them.
+// ListClaims returns every claim for a style, exactly as stored, enriched
+// with nothing: a loader's replenishment and layout are the Core loader's.
 func (s *StyleService) ListClaims(styleID int64) ([]processes.NodeClaim, error) {
 	claims, err := s.db.ListStyleNodeClaims(styleID)
 	if err != nil {
 		return nil, err
 	}
-	// Loader replenishment (operator-driven) + dedicated-position layout now live on
-	// the Core aggregate, not these per-style edge flag tables, and the claim editor
-	// no longer surfaces them — so nothing is populated onto the claims here.
 	return claims, nil
 }
 

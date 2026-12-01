@@ -10,29 +10,16 @@ import (
 	"shingoedge/store/processes"
 )
 
-// composer_budget_pins_test.go — the S0 budgets as assertions.
-//
-// WHY A NUMBER AND NOT A DURATION. The Edge is a Raspberry Pi with ONE SQLite
-// connection, and every station fetches the full view as often as every
-// 500 ms while events flow (eventCapMs in operator.js; an idle board makes no
-// request at all). What an operator
-// feels as a hang is the number of statements queued on that connection and
-// the CPU spent marshalling JSON, and neither is a wall clock a loaded CI
-// runner can hold. A test that asserts on milliseconds is noise; a test that
-// counts statements is the property.
-//
-// The fixture is seedBudgetFixture: 40 styles x 6 positions, 3 presets, 600
-// changeovers, 250 catalog rows, 12 routing rows, and a scene in the geometry
-// cache. See composer_budget_test.go for why each of those matters.
+// The tests in this file hold the station poll's and the composer reads'
+// budgets as statement counts and pre-gzip bytes, not durations: the Edge runs
+// one SQLite connection and a board fetches the view as often as every 500 ms
+// while events flow (eventCapMs in operator.js), so what an operator feels is
+// the statements queued and the JSON marshalled, which a loaded CI runner can
+// count and cannot time. The fixture is seedBudgetFixture (composer_budget_test.go).
 
-// composerBlockQueryBudget is what the composer is allowed to add to a poll
-// the base already paid for.
-//
-// THREE, AND THEY ARE NAMED: the process's live claims (the picker's flow
-// summaries and part chips), the changeover history (last-run and RECENT),
-// and the styles list — except the styles list is handed in by the caller
-// that just read it, so the real number is two. The budget is three because
-// a fourth would be a per-style read coming back.
+// composerBlockQueryBudget is what the composer may add to a poll: the live
+// claims and the changeover history (two; the styles list is handed in), plus
+// one, since a fourth would be a per-style read coming back.
 const composerBlockQueryBudget = 3
 
 // composerBlockByteBudget is the serialised size of the block the poll
@@ -41,45 +28,17 @@ const composerBlockQueryBudget = 3
 // CPU; what the box pays is the marshalling.
 const composerBlockByteBudget = 22 * 1024
 
-// composerReadByteBudget is the DESKTOP composer read's serialised size,
-// pre-gzip, with the plant Map in it.
-//
-// 176 KiB, RE-RULED 2026-11-14 FROM THE MEASUREMENT, down from the 192 KiB of
-// 09-17 (itself re-ruled from the 200 kB owner ruling of 09-13). The history is
-// worth keeping because every move of this number has been duplication or a
-// field nothing read leaving, never minification:
-//
-//	324.4 kB  the pre-simplify tip
-//	193.6 kB  a map edge stopped carrying its endpoints' coordinates
-//	          (Map 108.6 -> 77.2) and an Advanced block stopped spelling out
-//	          fourteen zero-valued fields (86.0 -> 33.0)
-//	200.2 kB  the part set arrived (+4.5 kB at this fixture's 240 distinct
-//	          payloads) and the cell gained its staging band
-//	184.0 kB  ComposerStyle.Nodes and .Parts left the scopes that carry
-//	          Claims — 15.3 kB of the same strings twice on one object — and
-//	          the LM coordinate list went with the drawing that needed it
-//	169.4 kB  a map edge stopped carrying its straight-line length (`len`,
-//	          184,540 -> 169,394 bytes), which nothing had read since the
-//	          key-route walk moved onto shared/scene-net.js (owner, F3)
-//
-// WHY 176 AND NOT 192. The ceiling has to be tight enough that putting the
-// duplication back FAILS: restoring Nodes and Parts here is +16.3 kB and
-// restoring `len` +15.1 kB, which 176 catches (180,224 bytes) and 192 no
-// longer did once `len` went. Above that it has to leave room for the two
-// things that legitimately grow — the palette with the plant's part set, and
-// the map with the plant — so it is not pinned to the measurement. 10.6 KiB
-// of headroom (6.0%, where 192 left 12.3 KiB, 6.4%, at 184.0 kB) is the trade,
-// and TestComposerRead_DesktopByteBudget prints it on every run so the margin
-// cannot quietly go.
-//
-// AND THE FIXTURE IS PESSIMISTIC ABOUT THE PALETTE, deliberately: 240 distinct
-// payload codes on one process, where Springfield's biggest runs 40-90. The
-// palette's real cost at a plant is nearer 0.8 kB than 4.5.
+// composerReadByteBudget is the desktop composer read's serialised size,
+// pre-gzip, with the plant Map in it. It is tight enough that putting back a
+// duplication the read shed fails (ComposerStyle.Nodes and .Parts beside
+// Claims add about 16 kB, a map edge's `len` about 15 kB), and loose enough
+// for what grows with a plant (the palette, the map), so it is not the
+// measurement: the test prints the headroom on every run. The fixture's 240
+// distinct payloads on one process make its palette pessimistic.
 const composerReadByteBudget = 176 * 1024
 
-// TestComposerRead_DesktopByteBudget holds it, and says what the headroom is
-// rather than only whether it passed: a budget that reports nothing until the
-// day it fails gives no warning that the margin has gone.
+// TestComposerRead_DesktopByteBudget holds composerReadByteBudget and prints
+// the headroom, so a shrinking margin is seen before it fails.
 func TestComposerRead_DesktopByteBudget(t *testing.T) {
 	t.Parallel()
 	fx := seedBudgetFixture(t)
@@ -97,12 +56,9 @@ func TestComposerRead_DesktopByteBudget(t *testing.T) {
 		n, budgetStyles, composerReadByteBudget, composerReadByteBudget-n,
 		100*float64(composerReadByteBudget-n)/float64(composerReadByteBudget))
 
-	// THE STATION'S READ CARRIES NO MAP, so it is not on this budget and must
-	// not quietly acquire one — that is S2.5's rule, and it is the reason the
-	// two reads can have different budgets at all. The station's robot panel
-	// draws the plant map from its own door, GET
-	// /api/operator-stations/{id}/scene, fetched once and ETag'd, never from a
-	// composer read.
+	// The station's read carries no Map: its robot panel reads the plant map
+	// from its own door (GET /api/operator-stations/{id}/scene), so it is on
+	// no byte budget of its own.
 	station, err := fx.svc.ComposerForStation(fx.processID)
 	testutil.MustNoErr(t, err, "ComposerForStation")
 	if station.Map != nil {
@@ -112,10 +68,6 @@ func TestComposerRead_DesktopByteBudget(t *testing.T) {
 
 // TestStationView_QueryCountAndBytes pins what the composer costs a station
 // poll: three queries and 22 kB on top of what the board already read.
-//
-// Before S8 this block was 86 queries and 142 kB, on every poll of every
-// board, and the station read its composer half ONCE — on a tap. The rest
-// was built, marshalled, gzipped and discarded.
 func TestStationView_QueryCountAndBytes(t *testing.T) {
 	fx := seedBudgetFixture(t)
 
@@ -136,9 +88,8 @@ func TestStationView_QueryCountAndBytes(t *testing.T) {
 			"what the Pi marshals and the HMI parses", len(raw), composerBlockByteBudget)
 	}
 
-	// AND THE BLOCK IS THE PICKER'S, not the composer's. These are the payload
-	// S8 moved to its own fetch (the scene went altogether in pick-a-part U4); a
-	// nil check is what stops one of them drifting back onto the poll.
+	// The block is the picker's: the composer's payload is its own fetch, and
+	// a nil check keeps each part of it off the poll.
 	if block.Routing != nil || block.Presets != nil || block.PartRows != nil || block.Map != nil {
 		t.Errorf("the poll carries routing=%v presets=%v part_rows=%v map=%v; all four belong to the "+
 			"composer's own read", block.Routing != nil, block.Presets != nil, block.PartRows != nil, block.Map != nil)
@@ -150,13 +101,8 @@ func TestStationView_QueryCountAndBytes(t *testing.T) {
 	}
 }
 
-// TestComposerRead_QueryCount pins both composer reads as CONSTANT IN N: the
-// number of styles on the press does not change how many statements either
-// one issues.
-//
-// It was 130 queries — a read per style, three times over (the builder, the
-// Advanced blocks, the preset member counts) — which at Springfield's 40-90
-// styles is the whole feature queued on one connection.
+// TestComposerRead_QueryCount pins both composer reads as constant in the
+// style count: no read per style.
 func TestComposerRead_QueryCount(t *testing.T) {
 	const budget = 12
 	fx := seedBudgetFixture(t)
@@ -178,8 +124,8 @@ func TestComposerRead_QueryCount(t *testing.T) {
 	}
 }
 
-// TestPresetsFor_QueryCount pins the Presets tab as constant in N. It was
-// N+2: one claims read per style, for a page that is a list of shapes.
+// TestPresetsFor_QueryCount pins the Presets tab as constant in the style
+// count.
 func TestPresetsFor_QueryCount(t *testing.T) {
 	const budget = 6
 	fx := seedBudgetFixture(t)
@@ -189,10 +135,7 @@ func TestPresetsFor_QueryCount(t *testing.T) {
 	if _, err := svc.PresetsFor(fx.processID); err != nil {
 		t.Fatalf("PresetsFor: %v", err)
 	}
-	// SAYS THE NUMBER, for the same reason the byte budget does: a budget that
-	// reports nothing until the day it fails gives no warning that the margin
-	// has gone — and this one's comment was wrong about its own cost for
-	// exactly as long as nobody could read the count off a passing run.
+	// It prints the number, so a passing run shows the cost.
 	n := fx.counter.Count()
 	if n > budget {
 		t.Errorf("PresetsFor issues %d queries at %d styles, budget %d — it is reading claims per style again",
@@ -202,12 +145,8 @@ func TestPresetsFor_QueryCount(t *testing.T) {
 	}
 }
 
-// TestComposerBlock_PresetMemberCountsShortCircuit: a process with NO presets
-// issues no member-count work at all.
-//
-// Every process starts here and most stay here, and the count was N+1 queries
-// per poll to build a map that was then indexed zero times — 41 of the poll's
-// 86 queries at launch.
+// TestComposerBlock_PresetMemberCountsShortCircuit: a process with no presets
+// issues no member-count work and no node-list read, only the preset list.
 func TestComposerBlock_PresetMemberCountsShortCircuit(t *testing.T) {
 	fx := seedBudgetFixture(t)
 	presets, err := fx.db.ListFlowPresets(fx.processID, true)
@@ -220,12 +159,8 @@ func TestComposerBlock_PresetMemberCountsShortCircuit(t *testing.T) {
 
 	claims := fx.svc.liveClaimsByStyle(fx.processID)
 
-	// THE NODE LIST IS INSIDE THE COUNT NOW, and that is the point of P2. It
-	// used to be read by this test BEFORE the counter was reset and handed in
-	// as a value — so a cell with zero presets paid a node-list query for an
-	// order nothing would print, and the pin could not see it. The lazy form
-	// is passed in here exactly as the service passes it, and the budget is
-	// the one read that is genuinely needed: the preset list itself.
+	// The lazy node list is passed in as the service passes it, inside the
+	// count: a read of it here would show.
 	fx.counter.Reset()
 	withPresets := fx.svc.composerPresets(fx.processID, claims,
 		func() []processes.Node { return fx.svc.processNodes(fx.processID) }, nil, composerStation)
@@ -256,8 +191,8 @@ func TestStationView_BuildsInOnePass(t *testing.T) {
 		t.Logf("station poll: %d queries, budget %d", n, budget)
 	}
 
-	// THE NEXT POLL DOES NOT READ THE CURTAINED NODES AGAIN: the set is held
-	// until process_nodes is written. Exact, for the budget's reason.
+	// The next poll does not read the curtained nodes again: the set is held
+	// until process_nodes is written.
 	fx.counter.Reset()
 	if _, err := fx.svc.BuildView(context.Background(), fx.stationID); err != nil {
 		t.Fatalf("BuildView: %v", err)
@@ -268,61 +203,25 @@ func TestStationView_BuildsInOnePass(t *testing.T) {
 	}
 }
 
-// stationPollQueryBudget is what one station poll costs at the budget
-// fixture's plant: the board's own reads, plus the composer PICKER block's
-// three, and no cell picture.
-//
-// 33 BEFORE, 31 NOW. The two that left are the cell picture's — the process's
-// whole node list, and the partner-slot scan over every live claim
-// (ListBackPositionNames) — which rode every poll of every board at 500 ms on
-// a Pi with one SQLite connection, for a drawing that changes when an engineer
-// edits a cell (owner ruling 4, 2026-09-17). They are not saved somewhere
-// else: the picture is read by its own endpoint, when its version moves.
-//
-// The ceiling here was 34 while the actual was 33, which is one query of slack
-// nobody meant to leave. The exact-equality pin below is what closes that.
-//
-// 32 SINCE THE CURTAIN MOVED TO THE NODE. This is the board's FIRST poll, and
-// the one it adds is the plant's curtained nodes, read because the fixture's
-// press has a paired position off the board and a curtain there holds the
-// front's RELEASE. The set is held until process_nodes is next written, so the
-// steady poll below does not pay it.
-//
-// 31 SINCE THE BIN DICTATES. The style tie made the curtain's render
-// claim-gated: a tile whose claim does not REQUIRE the curtain resolves no
-// points and never reaches the curtained-nodes read at all - the fixture's
-// press is curtained but its claims are unflagged (the default state, and the
-// state a real plant's non-curtain styles are in), so the read the "32" note
-// describes is skipped. A plant that flags its styles pays it again on the
-// first poll; the hold still covers the steady ones.
-//
-// 30 SINCE THE STORED LOADER-CLAIM UNION WENT. The two that left are the
-// union's reads (the live styles, then every live claim), made on every poll of
-// every board for the payload sets of stored loader claims, which Core's
-// loader answers where it names the node.
+// stationPollQueryBudget is the ceiling on a board's first poll at the budget
+// fixture's plant: the board's own reads plus the picker block's three,
+// and no cell picture (its own endpoint reads it when its version moves). The
+// fixture's claims do not require the curtain, so the curtained-nodes read,
+// which a plant that flags its styles pays on the first poll, is not in it.
 const stationPollQueryBudget = 29
 
 // stationSteadyPollQueryBudget is every poll after the first at the same
-// fixture: the first also materialises runtime rows and reads the curtained
-// nodes, and neither repeats. 19 before the curtain moved and 19 after; 17
-// since the stored loader-claim union went (the same two reads).
+// fixture, held exactly: the first also materialises runtime rows and reads
+// the curtained nodes, and neither repeats.
 const stationSteadyPollQueryBudget = 17
 
-// stationViewByteBudget is the WHOLE view's serialised size, pre-gzip, at the
-// budget fixture's plant.
-//
-// P4 — SYNTH-round3 §2.10 asked for this and it never landed, so the only byte
-// pin on the poll path covered the composer BLOCK. Everything else on the view
-// could grow unobserved, and the cell picture — which is what did grow — was
-// not in the block.
-//
-// The number is a CEILING with headroom reported, like the desktop read's, not
-// a golden: the view carries a tile per position and the fixture's board is
-// what it is. What it catches is a field arriving on the poll.
+// stationViewByteBudget is the whole view's serialised size, pre-gzip, at the
+// budget fixture's plant: a ceiling with the headroom printed, not a golden,
+// so what it catches is a field arriving on the poll anywhere in the view.
 const stationViewByteBudget = 40 * 1024
 
-// TestStationView_ByteBudget is P4, and TestStationView_CarriesAVersionAndNoPicture
-// below is the specific thing it exists to keep off.
+// TestStationView_ByteBudget holds stationViewByteBudget;
+// TestStationView_CarriesAVersionAndNoPicture holds the picture off the poll.
 func TestStationView_ByteBudget(t *testing.T) {
 	fx := seedBudgetFixture(t)
 
@@ -339,12 +238,9 @@ func TestStationView_ByteBudget(t *testing.T) {
 		100*float64(stationViewByteBudget-n)/float64(stationViewByteBudget))
 }
 
-// TestStationView_CarriesAVersionAndNoPicture is the budget's other half, and
-// the one that says what the rule IS rather than what the number is.
-//
-// AN IDLE POLL CARRIES A PICTURE VERSION AND NO PICTURE, and runs neither of
-// the two queries the picture used to cost. A byte budget alone would pass on
-// a picture that merely got smaller.
+// TestStationView_CarriesAVersionAndNoPicture: an idle poll carries the
+// picture's version and no picture, and runs neither of the picture's two
+// queries; a byte budget alone would pass a picture that only got smaller.
 func TestStationView_CarriesAVersionAndNoPicture(t *testing.T) {
 	fx := seedBudgetFixture(t)
 
@@ -359,13 +255,9 @@ func TestStationView_CarriesAVersionAndNoPicture(t *testing.T) {
 	if strings.Contains(raw, `"cell":`) {
 		t.Error(`the view carries a "cell" object again — the picture is back on the poll`)
 	}
-	// AND NEITHER QUERY, held as an EXACT count rather than a ceiling.
-	//
-	// The counter counts statements; it does not name them, and a second
-	// instrument that did would be the "two ways to count" store/query_count.go
-	// says not to add. Exact equality is the strong form available: the two
-	// reads the picture cost are gone, so one coming back fails here even if
-	// something else was removed in the same diff to keep a ceiling satisfied.
+	// Neither query, held as an exact count: the counter does not name
+	// statements (store/query_count.go), so equality is what catches one
+	// coming back beside another's removal.
 	if n := fx.counter.Count(); n != stationPollQueryBudget {
 		t.Errorf("a station poll issues %d queries, want exactly %d.\n"+
 			"  Two left this path with the cell picture: the process's node list, and the "+

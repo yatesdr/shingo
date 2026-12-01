@@ -20,9 +20,7 @@ import (
 //
 // Style transitions are the engine's flip verb (SetProcessActiveStyle on
 // Engine — lineside_strand.go): a flip strands the piles and publishes
-// plant.claims, so it was never really a bare CRUD concern.
-//
-// Phase 6.2′ extracted this from named methods on *engine.Engine.
+// plant.claims, so it is not a bare CRUD concern.
 type ProcessService struct {
 	db *store.DB
 	// coreNodeKinds is Core's node list as a leg's refusal reads it, for a
@@ -88,14 +86,10 @@ func (s *ProcessService) ContainmentStates() (map[int64]string, error) {
 // batch editor over the claims, which remain the storage. Produce claims
 // only: the divert scopes to FG-bound legs, which ride produce claims.
 //
-// Each claim is echoed through InputFromClaim so the stamp touches ONLY the
-// containment route, and called_by records the actor.
-//
-// ONE TRANSACTION FOR THE WHOLE STAMP. Every claim is written through the
-// store's claim write, which refuses a lane on any leg (kinds, Core's lane
-// set) — the destination asked for, or a leg the claim already names. A
-// refusal on the fifth claim used to leave the first four stamped; now it
-// leaves the process as it was.
+// Each claim is echoed through InputFromClaim, so the stamp touches only the
+// containment route, and called_by records the actor. One transaction for the
+// whole stamp: the store's claim write refuses a lane on any leg (kinds, Core's
+// lane set), and a refusal on any claim leaves the process as it was.
 func (s *ProcessService) SetContainment(kinds domain.CoreNodeKinds, processID int64, enabled bool, destination, by string) error {
 	dest := strings.TrimSpace(destination)
 	if enabled && dest == "" {
@@ -237,8 +231,8 @@ func (s *ProcessService) SetRoutingNodeEnabled(kinds domain.CoreNodeKinds, proce
 
 // DeleteRoutingNode removes one row and returns what that orphans: the recipes
 // it leaves with a finding, the live styles still routing through the node, and
-// the sentence the desktop shows. A warning, never a refusal (owner ruling,
-// 2026-10-30). Four reads and the delete, on an engineer's one write.
+// the sentence the desktop shows: a warning, never a refusal. Four reads and
+// the delete, on an engineer's one write.
 func (s *ProcessService) DeleteRoutingNode(processID, id int64) (domain.RoutingRemoval, error) {
 	presets, err := s.db.ListFlowPresets(processID, false)
 	if err != nil {
@@ -283,9 +277,9 @@ func (s *ProcessService) RoutingSet(processID int64) ([]domain.RoutingNode, erro
 // (store.DB.PutRoutingNodes). It returns what each removal orphans, as the
 // single-row DeleteRoutingNode does: a warning, never a refusal.
 //
-// THE WARNINGS READ AS IF THE REMOVALS RAN ONE BY ONE, in the order given,
-// which is what the sheet's one DELETE per name used to say: each removal's
-// recipes are the ones it orphans on the set the removals before it left.
+// The warnings read as if the removals ran one by one, in the order given:
+// each removal's recipes are the ones it orphans on the set the removals
+// before it left.
 func (s *ProcessService) PutRoutingNodes(kinds domain.CoreNodeKinds, processID int64, rows, remove []domain.RoutingNodeInput, calledBy string) ([]domain.RoutingRemoval, error) {
 	if len(remove) == 0 {
 		_, err := s.db.PutRoutingNodes(kinds, processID, rows, nil, calledBy)

@@ -17,19 +17,12 @@ import (
 	"shingoedge/store/catalog"
 )
 
-// composer_budget_test.go — the S0 budgets, pinned.
-//
-// THE FIXTURE IS THE POINT. The station view's golden carries no styles and no
-// scene, so a byte pin taken against it pins the empty case and would stay
-// green through any regression that only bites at plant size. This one is the
-// press the brief names: 40 styles x 6 positions, 3 presets, 600 changeovers,
-// 250 catalog rows, 12 routing rows, and a scene in the geometry cache.
-//
-// The numbers are QUERIES and PRE-GZIP JSON BYTES. Not wall time (noise on a
-// loaded runner, and the Pi is 4-8x slower than the box this runs on) and not
-// bytes on the wire: gzip takes 40 near-identical style blocks down about 30x,
-// so the compressed size hides exactly the growth that costs the Pi its CPU.
-// What the box pays is the marshalling, and that is len(json).
+// The budget fixture is a press at plant size: 40 styles of 6 positions, 3
+// presets, 600 changeovers, 250 catalog rows, 12 routing rows and a scene in
+// the geometry cache, since the station view's golden (no styles, no scene)
+// would hold only the empty case. The budgets count queries and pre-gzip JSON
+// bytes: gzip shrinks near-identical style blocks about 30 times and hides the
+// growth the Pi pays to marshal.
 
 const (
 	budgetStyles    = 40
@@ -48,20 +41,12 @@ type budgetFixture struct {
 	stationID int64
 }
 
-// The budget fixture is built ONCE and copied per test.
-//
-// It is ~1,100 INSERTs and a migration chain on a one-connection SQLite —
-// 1.7s — and ten tests across four files ask for it, which was 13s of this
-// package's 15s and most of what the branch added to the gate. The rows are
-// identical every time, so the expensive half is a pure function of the
-// constants above: seed it into a file on the first call, copy the file
-// afterwards. The pattern is internal/testdb's (Open copies a migrated
-// template); this one is SEEDED, and it stays here because it is the only
-// seeded template and what it captures with the file (the ids below, the
-// sentinel) is this fixture's own.
-//
-// THE IDS ARE CAPTURED WITH THE TEMPLATE, not re-derived: a copy is the same
-// bytes, so the process and station a test wants are the ones the seed made.
+// The budget fixture is seeded once into a template file and copied per test:
+// about 1,100 inserts and a migration chain, identical every time, asked for
+// by ten tests. It is internal/testdb's pattern (Open copies a migrated
+// template) for the one seeded template. The ids are captured with the
+// template: a copy is the same bytes, so its process and station are the
+// seed's.
 var (
 	budgetTemplateOnce    sync.Once
 	budgetTemplatePath    string
@@ -70,16 +55,13 @@ var (
 	budgetTemplateErr     error
 )
 
-// seedBudgetFixture builds the press S0 measures against, on a counting store.
+// seedBudgetFixture builds the budget press, on a counting store.
 func seedBudgetFixture(t *testing.T) budgetFixture {
 	t.Helper()
 	fx := scenefixtures.A()
-	// THE SENTINEL IS SET BEFORE THE BUILD, not after. SeedPlant reports through
-	// t.Fatalf, which is runtime.Goexit — so a template that dies half-built
-	// leaves the Once marked done and every other test in the package reading a
-	// file that is not there. Arming the error first means they say what
-	// actually happened and point at the one test that carries the real
-	// message.
+	// The sentinel is set before the build: a template that dies half-built
+	// (t.Fatalf is runtime.Goexit) leaves the Once done, and the other tests
+	// then name the one that carries the real message.
 	budgetTemplateOnce.Do(func() {
 		budgetTemplateErr = errors.New("the template build did not finish; the first failing test in this package has the reason")
 		buildBudgetTemplate(t, fx)
@@ -90,11 +72,8 @@ func seedBudgetFixture(t *testing.T) budgetFixture {
 	blob, err := os.ReadFile(budgetTemplatePath)
 	testutil.MustNoErr(t, err, "read budget template")
 	testutil.MustNoErr(t, os.WriteFile(path, blob, 0o600), "copy budget template")
-	// OpenCounting, not OpenMigrated: the counter is the instrument these
-	// tests exist for, and it has to open the store exactly as production
-	// does. The runner over an already-migrated copy writes nothing; verifySchema
-	// still runs, so a bad template fails loudly here rather than as a wrong
-	// number.
+	// OpenCounting opens the store as production does; over a migrated copy
+	// the runner writes nothing and verifySchema still fails a bad template.
 	db, counter, err := store.OpenCounting(path)
 	testutil.MustNoErr(t, err, "OpenCounting")
 	t.Cleanup(func() { _ = db.Close() })
@@ -131,9 +110,8 @@ func buildBudgetTemplate(t *testing.T, fx scenefixtures.Plant) {
 
 	// The catalog, up to 250 rows: a claim resolves its capacity from this on
 	// every read, so its size is part of what the claim read costs. Seeded
-	// from 0 so every BUDGET-PART code a claim below names has a row — a
-	// missing one resolves to capacity 0 and logs, which is a different
-	// fixture from the one S0 is measuring.
+	// from 0 so every BUDGET-PART code a claim below names has a row: a
+	// missing one resolves to capacity 0 and logs, a different fixture.
 	budgetParts := budgetCatalog - len(fx.PayloadCatalog)
 	for i := 0; i < budgetParts; i++ {
 		code := fmt.Sprintf("BUDGET-PART-%04d", i)

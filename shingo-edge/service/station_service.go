@@ -42,22 +42,15 @@ func claimsByCoreNode(db *sql.DB, styleID int64) (map[string]processes.NodeClaim
 }
 
 // pressPositionClaimsForBoard derives the per-position claim for every press
-// position that a fanned-out changeover gave its OWN task, keyed by process node
-// ID. Returns nil when the board has no changeover tasks, which is the steady
-// state — this costs nothing on an ordinary poll.
-//
-// The positions it covers have no style_node_claims row by design: the planner
-// synthesizes their claims in memory and UpsertClaim refuses to persist the
-// press_position marker. Before Hopkinsville 2026-08-05 the view simply had no
-// route to them, so they rendered as unclaimed nodes with no actions — see the
-// call site in BuildView for the incident.
-//
-// Derivation is deliberately the planner's own: the node task records the
-// claim it was planned from (FromClaimID/ToClaimID → the PARENT press-index
-// row, since a synthesized claim carries its parent's ID), and
-// domain.SynthesizePositionClaim is the same function the planner used.
-// Anything that fails a check is left claimless rather than given an invented
-// claim — a wrong claim is worse than none.
+// position a fanned-out changeover gave its own task, keyed by process node
+// ID; nil when the board has no changeover tasks, so an ordinary poll pays
+// nothing. Such a position has no style_node_claims row (the planner
+// synthesizes its claim in memory, and UpsertClaim refuses the press_position
+// marker), so the claim is derived as the planner derives it: the task's
+// FromClaimID or ToClaimID names the parent press-index row, and
+// domain.PositionClaimFromParent synthesizes it. A position that fails a check
+// is left claimless: a wrong claim is worse than none.
+// PIN: TestBuildView_FannedOutPositionGetsSynthesizedClaim
 func pressPositionClaimsForBoard(
 	db *sql.DB,
 	nodes []processes.Node,
@@ -85,9 +78,8 @@ func pressPositionClaimsForBoard(
 		if !ok {
 			continue
 		}
-		// Drop and Swap carry the position's current material on FromClaimID; Add
-		// only ever has ToClaimID. Prefer From — it names the payload physically
-		// sitting on the position, which is what an evac release acts on.
+		// Drop and Swap carry the position's material on FromClaimID, Add only
+		// ToClaimID; From names what sits there, which an evac release acts on.
 		claimID := task.FromClaimID
 		if claimID == nil {
 			claimID = task.ToClaimID
@@ -107,13 +99,9 @@ func pressPositionClaimsForBoard(
 		if parent == nil {
 			continue
 		}
-		// Only a press-index parent fans out into per-position positions, and the
-		// position must be one this parent actually names. Both checks live in
-		// domain.PositionClaimFromParent, which is the same derivation the per-node
-		// changeover actions and the cutover gate use — the view and the actions
-		// have to agree about which positions are resolvable, or a position renders with
-		// buttons that refuse. Anything that is not a position of a press-index
-		// parent comes back nil and is left claimless.
+		// domain.PositionClaimFromParent is the derivation the changeover's
+		// actions use too, so the view never draws buttons that refuse; nil
+		// (not a position this press-index parent names) stays claimless.
 		position := domain.PositionClaimFromParent(parent, node.CoreNodeName)
 		if position == nil {
 			continue
@@ -123,16 +111,12 @@ func pressPositionClaimsForBoard(
 	return out
 }
 
-// LoaderResolver resolves the Core-owned loader aggregate a node belongs to, for
-// the operator view. It is consumer-defined HERE (service sits below engine, so it
-// cannot import the engine's LoaderStore); the engine injects its
-// LoaderStore via SetLoaderResolver. Routing the view through the SAME resolver the
-// runtime uses is deliberate — it keeps "what loader is this node part of" a single
-// source of truth (the B1 goal) instead of re-deriving it from the cache in the view.
-//
-// Contract: a clean miss returns (nil, nil) — the node is not a known aggregate
-// loader, and BuildView takes the node's stored claim. A non-nil error is a
-// real failure; the view takes the stored claim rather than inventing a loader.
+// LoaderResolver resolves the Core-owned loader a node belongs to, for the
+// operator view. It is declared here because service sits below the engine;
+// the engine injects its own resolver (SetLoaderResolver), so the view and
+// the runtime answer "which loader is this node part of" the same way. A
+// clean miss is (nil, nil) and BuildView takes the node's stored claim; an
+// error does the same rather than invent a loader.
 type LoaderResolver interface {
 	// LoaderForNode resolves the loader (any role) a node belongs to, so the view
 	// can treat a Core-owned loader's window or position as a loader tile even
@@ -140,17 +124,13 @@ type LoaderResolver interface {
 	LoaderForNode(coreNode domain.NodeID) (*domain.Loader, error)
 }
 
-// StationService owns operator-station CRUD and the two cross-aggregate
-// orchestrations that span stations + processes + orders + lineside:
-// SetNodes (sync process_nodes for a station) and BuildView (the
-// operator HMI projection). Phase 6.1 introduced the cross-aggregate
-// methods; Phase 6.2′ folded in the per-station CRUD that previously
-// sat as named methods on *engine.Engine.
+// StationService owns operator-station CRUD and the two orchestrations that
+// span stations, processes, orders and lineside: SetNodes (sync a station's
+// process_nodes) and BuildView (the operator HMI projection).
 type StationService struct {
 	db *store.DB
-	// loaders resolves a node's parent loader aggregate for the operator view.
-	// Optional: nil makes no tile a loader tile, so the lighter test
-	// constructors that don't wire it compile and pass unchanged. The engine injects the live resolver via SetLoaderResolver.
+	// loaders resolves a node's parent loader for the operator view
+	// (SetLoaderResolver). Optional: nil makes no tile a loader tile.
 	loaders LoaderResolver
 	// keepStaged resolves a line's keep-staged keeper sentence; nil leaves
 	// KeepStagedNote empty. The engine injects KeepStagedNote.
@@ -173,10 +153,8 @@ type StationService struct {
 	// (the engine's CoreAnswers). Optional: unset is a Core that answers none,
 	// and the new-part door is not drawn.
 	coreAnswers func(kind string) bool
-	// coreNodes reports the Core node names this edge currently knows, as a set.
-	// Optional, and the nil-safety is load-bearing rather than incidental — see
-	// unknownCoreNodes for why an unwired or empty resolver must accept
-	// everything.
+	// coreNodes reports the Core node names this edge currently knows, as a
+	// set. Optional: unwired or empty accepts every name (unknownCoreNodes).
 	coreNodes func() map[string]bool
 	// sceneGeometry hands the view the scene cache for the cell picture.
 	// Optional: nil, or a resolver answering nil, draws the schematic.
@@ -190,12 +168,10 @@ type StationService struct {
 	// the plain store retire, for the lighter test constructors.
 	nodeRetirer func(int64) error
 	// plantGeneration is the engine's counter for the two caches a node-list
-	// response replaces — the scene geometry and the NGRP membership — and is
-	// how a station poll can say "the plant moved" WITHOUT calling either
-	// resolver. That matters: CoreNodeGroups deep-copies the whole plant's
-	// group map under the core-node lock, which is precisely the cost the
-	// picture leaving the poll exists to remove, so the version must not pay
-	// it. Optional; unset reads as 0, which is stable and therefore safe.
+	// response replaces (the scene geometry, the NGRP membership): a poll says
+	// "the plant moved" without calling either resolver, since CoreNodeGroups
+	// deep-copies the plant's group map under the core-node lock. Optional;
+	// unset reads as 0, which is stable and so safe.
 	plantGeneration func() uint64
 	// loaderGeneration is the engine's counter for its copy of Core's
 	// loaders, which the board's bin lists read. Optional; unset reads as 0.
@@ -239,16 +215,13 @@ type touchState struct {
 	at     time.Time
 }
 
-// touchThrottle is how stale last_seen_at is allowed to get while a board's
-// stream keeps touching. Well under any human's sense of "is that screen alive", and the
-// column has no behavioural consumer — nothing reaps or alarms on it, it is
-// surfaced for display only.
+// touchThrottle is how stale last_seen_at may get while a board's stream keeps
+// touching: well under anyone's sense of "is that screen alive". The column is
+// shown, and nothing reaps or alarms on it.
 const touchThrottle = 15 * time.Second
 
-// NewStationService constructs a StationService wrapping the shared
-// *store.DB. The loader resolver is wired separately via SetLoaderResolver so
-// existing call sites (and tests) that need no loader tiles stay
-// unchanged.
+// NewStationService constructs a StationService over the shared *store.DB;
+// the engine wires its resolvers through the Set methods.
 func NewStationService(db *store.DB) *StationService {
 	return &StationService{db: db}
 }
@@ -301,12 +274,9 @@ func (s *StationService) SetCoreNodeGroupResolver(r func() map[string][]string) 
 // build the picture's version; see domain.CellPictureVersion.
 func (s *StationService) SetPlantGenerationResolver(r func() uint64) { s.plantGeneration = r }
 
-// plantGen is the counter, or 0 when nothing wired one.
-//
-// ZERO IS SAFE BECAUSE IT IS CONSTANT: an unwired resolver means an edge with
-// no engine behind it (every service test), where the geometry and the group
-// map do not change either. A version that never moves on an input that never
-// moves is right.
+// plantGen is the counter, or 0 when nothing wired one: an edge with no engine
+// behind it (a service test), where the geometry and the groups do not move
+// either, so a constant is right.
 func (s *StationService) plantGen() uint64 {
 	if s.plantGeneration == nil {
 		return 0
@@ -317,16 +287,13 @@ func (s *StationService) plantGen() uint64 {
 // expandGroups replaces each node group in names with the nodes standing in it,
 // in the group's order, and passes every other name through.
 //
-// A group is never a position: it has no slot, so a group on a station renders
-// nothing (unknownCoreNodes names the Springfield rows that did). Picking one
-// means its nodes, which is the Core-made group of a loader's windows put on a
-// screen in one pick. Membership is Core's, from the last node list: the plain
-// nodes directly in the group, never a lane or its slots, since Core does not
-// send those as members. A group with no members, or no resolver wired, passes
-// through unchanged.
-//
-// ONCE, AT SAVE. The screen holds the nodes, not the group, so a node added to
-// the group later reaches the screen when the group is picked again.
+// A group is never a position: it has no slot and renders nothing, so picking
+// one means its nodes (a loader's windows put on a screen in one pick).
+// Membership is Core's, from the last node list: the plain nodes directly in
+// the group, never a lane or its slots. A group with no members, or no
+// resolver, passes through. It runs once, at save: the screen holds the nodes,
+// so a node added to the group later reaches it when the group is picked again.
+// PIN: TestSetNodes_ExpandsAGroupToItsNodes
 func (s *StationService) expandGroups(names []string) []string {
 	if s.coreNodeGroups == nil {
 		return names
@@ -375,16 +342,12 @@ func (e *otherProcessPositionError) Is(target error) bool {
 // ErrPositionOnAScreen rejects a list of a process's positions on no screen
 // (SetLoosePositions) naming a position one of the process's screens holds.
 // Like the two refusals beside it, it is bad input, and the whole save is
-// refused before a row moves.
-//
-// ONE DIRECTION ONLY. A screen's own list naming a position on no screen
-// ADOPTS it onto the screen (SetNodes, unchanged): that is how a screen hung
-// on a press after its setup takes the positions set up before it. The loose
-// list naming a position on a screen would be the reverse — the position
-// leaving a screen the floor works from, as a side effect of an edit made
-// somewhere else — so it is refused, by name, and the engineer takes it off
-// the screen where the screen is edited.
-// TestStation_SetLoosePositions_RefusesANameOnAScreen pins both directions.
+// refused before a row moves. One direction only: a screen's own list naming a
+// position on no screen adopts it (SetNodes), which is how a screen hung on a
+// press later takes the positions set up before it; the loose list taking a
+// position off a screen the floor works from, as a side effect of an edit made
+// elsewhere, is refused by name.
+// PIN: TestStation_SetLoosePositions_RefusesANameOnAScreen
 var ErrPositionOnAScreen = errors.New("a position on a screen")
 
 // positionOnScreenError carries the position and the screen holding it, and
@@ -406,26 +369,13 @@ func (e *positionOnScreenError) Is(target error) bool {
 var ErrUnknownCoreNodes = errors.New("not a Core node")
 
 // unknownCoreNodes returns the names Core does not know, or nil when the check
-// cannot be made.
-//
-// The edge `claimed-nodes` API did no validation at all, and process_nodes are
-// matched by core_node_name everywhere, so a typo or — the real case — a node
-// GROUP label pasted where a node name belongs produced a row that resolves to
-// nothing on Core and renders on no board. Springfield carried three of them
-// (`Unloader Pull From`, `Unloader Send To`, `SNF2 Loader`), and because SetNodes
-// ADOPTS by name they stayed adoptable onto live stations long after the process
-// that made them was deleted.
-//
-// FAIL OPEN, in two distinct cases, and both matter:
-//
-//   - NO RESOLVER WIRED. Test constructors and any caller that does not need the
-//     check must behave exactly as before.
-//   - AN EMPTY SET. An edge that has booted but not yet received its first node
-//     list knows no names. Refusing on that would lock config out during exactly
-//     the window somebody is most likely to be fixing something.
-//
-// Names are compared bare: engine.SetCoreNodes normalizes Core's display-only
-// "Group.Child" form at ingestion, and the runtime keys on the bare child name.
+// cannot be made: process_nodes are matched by core_node_name everywhere, so a
+// name Core lacks (a pasted group label) resolves to nothing and renders on no
+// board. It fails open with no resolver wired, and on an empty set (an Edge
+// that has not had its first node list would otherwise lock config out just
+// when someone is fixing it). Names are compared bare: Engine.SetCoreNodes
+// strips Core's display-only "Group.Child" form at ingestion.
+// PIN: TestSetNodes_RejectsANameCoreDoesNotHave, TestSetNodes_NoResolverAcceptsAnything, TestSetNodes_EmptyCacheAcceptsAnything
 func (s *StationService) unknownCoreNodes(names []string) []string {
 	if s.coreNodes == nil {
 		return nil
@@ -473,30 +423,15 @@ func (s *StationService) LoaderHolds(coreNodeName string) bool {
 	return l.Contains(domain.NodeID(coreNodeName))
 }
 
-// CoreBoardProcesses is the set of processes whose boards Core runs: those
-// with at least one position, and every position (live process_nodes row,
-// enabled or not, on a screen or not) a Core loader's window: held by one now
-// (LoaderHolds), or held by one before (Node.LoaderWindow, marked by the take).
-// That is a loader's or an unloader's process: its positions are the
-// loader's windows, and what they stage is Core's loader setting, not a
-// style this Edge sets up. A process with one press position among loader
-// windows is a press.
-//
-// HELD BEFORE COUNTS, so a window Core removes from the loader does not turn
-// its process into a line: its page stays the loader's, and says Core removed
-// it (CoreLoaderChanges). Without the mark the process's page became the
-// full line page (Setup, Styles, a pick saying Inbound and Outbound are
-// needed) the moment Core's next send landed (round 8, shot 03).
-//
-// A PROCESS WITH NO POSITION is a loader's only when one of its screens names
-// a loader (links, ScreenLoaderLinks): every window came off it, because Core
-// moved the loader to another Edge or removed them all, and its page says so.
-// Any other process with no position is not a loader's.
-//
-// nodes is every live position (ProcessService.ListNodes), the one read the
-// list shares with CurtainedNodeNames; LoaderHolds is the in-memory loader
-// resolver. With no resolver wired only a marked position is a loader's. A
-// process absent from the map is false.
+// CoreBoardProcesses is the set of processes whose boards Core runs (a
+// loader's or an unloader's): those with at least one position, and every
+// position a Core loader's window, held by one now (LoaderHolds) or before
+// (Node.LoaderWindow, the take's mark), so a window Core removes leaves the
+// page the loader's (CoreLoaderChanges says so). A process with one press
+// position among loader windows is a press; one with no position is a
+// loader's only when a screen names a loader (links, ScreenLoaderLinks).
+// nodes is every live position (ProcessService.ListNodes); with no resolver
+// only a marked position counts. A process absent from the map is false.
 func (s *StationService) CoreBoardProcesses(nodes []processes.Node, links map[int64][]string) map[int64]bool {
 	out := map[int64]bool{}
 	for _, n := range nodes {
@@ -586,25 +521,14 @@ type CoreLoaderChange struct {
 	Loaders []CoreLoaderPick `json:"loaders,omitempty"`
 }
 
-// CoreLoaderChanges is, per process Core runs the boards of (boards, from
-// CoreBoardProcesses), what Core added to or removed from its loaders that
-// its screens do not show, and which Edge Core names for each loader.
-//
-// ITS LOADERS are the ones holding one of its positions now, and the ones its
-// screens name (links). A window is added when it is no live position
-// anywhere here: one on another process is that process's (a shared window
-// is legitimately on several), and one on this process's no-screen row is
-// drawn there already. A loader Core names another Edge for adds nothing:
-// this Edge offers nothing for it.
-//
-// A DEDICATED LOADER'S BUFFER SPOTS ARE NOT ADDED. The board reads them from
-// the loader itself (bufferStrip), so a spot Core adds is on the board with
-// no step here; and no screen at either plant holds one (SPR 9, HOP 2), so
-// counting them would put a line on a correct page forever, the failure
-// LoaderBoardGaps' doc names. Loader.BoardWindows is the rule.
-//
-// nodes is the list's one read of every live position; the loaders are the
-// in-memory resolver and the held loader set. No statement.
+// CoreLoaderChanges is, per process Core runs the boards of (boards), what
+// Core added to or removed from its loaders that its screens do not show, and
+// which Edge Core names for each. Its loaders hold one of its positions now or
+// are named by its screens (links). A window is added when it is no live
+// position anywhere here; a loader Core names another Edge for adds nothing.
+// A dedicated loader's buffer spots are not added: the board reads them from
+// the loader (Loader.BoardWindows), so counting them would leave a line on a
+// correct page. No statement of its own.
 func (s *StationService) CoreLoaderChanges(nodes []processes.Node, boards map[int64]bool, links map[int64][]string) map[int64]CoreLoaderChange {
 	out := map[int64]CoreLoaderChange{}
 	if len(boards) == 0 {
@@ -751,26 +675,16 @@ func (s *StationService) SetUnloaderAskResolver(r func(coreNodeName string) stri
 
 // ── Cross-aggregate orchestrations ──────────────────────────────────
 
-// SetNodes syncs process_nodes for a station to match the given core
-// node names. Cross-aggregate: stations + processes + orders. Nodes
-// with active orders are disabled rather than deleted to preserve
-// referential integrity for downstream telemetry.
-//
-// kept names those disabled positions, in the station's order: the caller
-// asked for them to go and they did not, so a save that reports only "ok"
-// would tell the engineer something untrue. Empty when every removal retired.
-//
-// Phase 6.1 introduced this method as a thin delegate; Phase 6.4a
-// moved the body in from the (now-deleted) outer
-// store/station_nodes.go::SetStationNodes. The body is setPositions now,
-// shared with SetLoosePositions.
+// SetNodes syncs a station's process_nodes to the given core node names
+// (setPositions). A removed position with an active order is disabled rather
+// than retired, so the order is not orphaned; kept names those, in the
+// station's order, so the save does not report "ok" for positions still
+// there. Empty when every removal retired.
+// PIN: TestStation_SetNodesDisablesRatherThanDeletesWhenOrdersActive, TestStation_SetNodesNamesThePositionsItCouldOnlyDisable
 func (s *StationService) SetNodes(stationID int64, nodeNames []string) (kept []string, err error) {
-	// EVERY EXIT PUBLISHES, INCLUDING THE FAILED ONES. setPositions writes
-	// process_nodes row by row rather than in one transaction, so a refusal
-	// half way through leaves rows already moved — and a board holding a cell
-	// picture from before them would go on drawing the old shape with nothing
-	// saying so. The over-invalidating direction is one extra picture fetch;
-	// the other direction is a wrong picture. See processes.BumpNodeGeneration.
+	// Every exit publishes, a failed one too: setPositions writes row by row,
+	// so a failure half way leaves rows moved, and a stale cell picture is
+	// worse than one extra fetch (processes.BumpNodeGeneration).
 	defer processes.BumpNodeGeneration()
 
 	station, err := s.db.GetLiveOperatorStation(stationID)
@@ -780,20 +694,13 @@ func (s *StationService) SetNodes(stationID int64, nodeNames []string) (kept []s
 	return s.setPositions(station.ProcessID, stationID, nodeNames)
 }
 
-// SetLoosePositions is SetNodes for a process's positions that are on NO
-// screen (operator_station_id IS NULL): the same wholesale replace of that
-// set, with the same reading of the list, the same refusals, the same
-// adopt-or-create and the same removal pass, through the same body
-// (setPositions with no station). kept is SetNodes' kept.
-//
-// WHY A PROCESS HAS THEM. A press is set up before anybody hangs a screen on
-// it, and its positions exist from the setup: the styles name them, the
-// routing set keys on them. A screen added later claims them through its own
-// SetNodes, which adopts a row on no screen in place.
-//
-// ONE REFUSAL OF ITS OWN: a name that is a position on one of the process's
-// screens (ErrPositionOnAScreen). See its comment for why the two writes do
-// not move a position symmetrically.
+// SetLoosePositions is SetNodes for a process's positions on no screen
+// (operator_station_id IS NULL), through the same body (setPositions with no
+// station); kept is SetNodes' kept. A press is set up before anyone hangs a
+// screen on it, and its positions exist from the setup (the styles and the
+// routing set name them); a screen added later adopts them in place. Its one
+// refusal of its own: a position on one of the process's screens
+// (ErrPositionOnAScreen).
 func (s *StationService) SetLoosePositions(processID int64, nodeNames []string) (kept []string, err error) {
 	// Every exit publishes, as SetNodes' does and for its reason.
 	defer processes.BumpNodeGeneration()
@@ -839,14 +746,9 @@ func onAScreen(clean []string, byCoreName map[string]processes.Node) error {
 // made to match nodeNames. It returns the removed positions it could only
 // disable.
 func (s *StationService) setPositions(processID, stationID int64, nodeNames []string) ([]string, error) {
-	// Two different sets, deliberately.
-	//
-	// owned — what THIS write currently owns: the station's rows, or the
-	// process's rows on no screen. Only these may be detached by the removal
-	// pass below; widening that pass to the whole process would rip nodes out
-	// from under sibling stations (and, for the loose write, off every screen).
-	// The station's are their own read; the loose set is a filter of the
-	// process read below, so the loose write reads no more than the station's.
+	// owned is what this write owns (the station's rows, or the process's on
+	// no screen): only these may be detached by the removal pass, which over
+	// the whole process would take sibling stations' nodes.
 	var owned []processes.Node
 	if stationID != 0 {
 		var err error
@@ -855,16 +757,10 @@ func (s *StationService) setPositions(processID, stationID int64, nodeNames []st
 		}
 	}
 
-	// byCoreName — every node under the PROCESS. The reuse-or-create decision has
-	// to be process-global: a Core node already modelled in this process (on no
-	// screen, or currently owned by a sibling station) must be ADOPTED, never re-created.
-	// Making this decision from the station-local set is what let one Core node
-	// spawn three process_nodes rows at HK (PLN_01 → ids 1, 13, 17): each rebind
-	// that didn't already own the node minted a fresh row, and GenerateUniqueCode
-	// suffixed the code (pln-01, pln-01-2, pln-01-3) to satisfy the only constraint
-	// there was, UNIQUE(process_id, code). Every copy then carried its own runtime
-	// row and drew its own copy of every PLC tick, because requestedClaimAtNode resolves
-	// a claim by core_node_name rather than by node id — so all three matched.
+	// byCoreName is every node of the process: reuse-or-create is decided
+	// process-wide, so a node already modelled here (on no screen, or a
+	// sibling station's) is adopted, never made twice.
+	// PIN: TestStation_SetNodes_AdoptsOrphanInsteadOfDuplicating
 	processNodes, err := s.db.ListProcessNodesByProcess(processID)
 	if err != nil {
 		return nil, err
@@ -879,49 +775,27 @@ func (s *StationService) setPositions(processID, stationID int64, nodeNames []st
 
 	clean, desired := s.wantedNames(nodeNames)
 
-	// REFUSE THE WHOLE SAVE, rather than dropping the bad names and writing the
-	// rest. Both endpoints are a wholesale REPLACE of a node list (a station's,
-	// or the process's on no screen), so a
-	// partial write would report success for a list the caller never asked for —
-	// the operator adds three nodes, two land, and nothing says which. That is the
-	// same silent-partial-success shape this validation exists to remove.
+	// The whole save is refused, not the bad names dropped: a wholesale
+	// replace that wrote part would report success for a list no one asked for.
+	// PIN: TestStation_SetLoosePositions_RefusesWholeLikeAScreen
 	if bad := s.unknownCoreNodes(clean); len(bad) > 0 {
 		return nil, fmt.Errorf("%w: %s — if it was just created on Core, sync nodes and try again",
 			ErrUnknownCoreNodes, strings.Join(bad, ", "))
 	}
 
-	// THE LOOSE WRITE TAKES NOTHING OFF A SCREEN (ErrPositionOnAScreen), checked
-	// before the first row is written, so the refusal is total like the one
-	// above. A station's write skips it: a position on a sibling screen MOVES
-	// to this one (writePositionRows).
+	// The loose write takes nothing off a screen, checked before any row is
+	// written; a station's write moves a sibling's position instead
+	// (writePositionRows).
 	if stationID == 0 {
 		if err := onAScreen(clean, byCoreName); err != nil {
 			return nil, err
 		}
 	}
 
-	// ONE SLOT, ONE PROCESS — unless a loader aggregate holds the name. A name
-	// that is already a live position of a DIFFERENT process must not be written
-	// here as a second row: two rows resolving one physical slot means two tiles
-	// counting one window and a UOP adjustment resolving by name with no right
-	// answer. The exceptions, both real shapes:
-	//
-	//   - The name sits inside a Core-owned loader's window/position set (via the
-	//     same LoaderResolver the view uses). A shared window IS legitimately
-	//     named by several processes — that is what a shared loader is — and the
-	//     loader aggregate is what makes the sharing coherent. A clean miss
-	//     ((nil, nil)) or an unwired resolver is NOT the exception: it falls
-	//     through to the refusal.
-	//   - The existing row already belongs to this process (byCoreName is
-	//     process-global), which is this write's own re-save and moves through
-	//     the adopt-in-place path (writePositionRows).
-	//
-	// Checked BEFORE the first row is written, so the refusal is total like the
-	// unknown-name one above.
-	//
-	// The other processes' positions are read once per save, and only when the
-	// save adds a name this process does not already hold: a re-save of the
-	// write's own list reads nothing more than it did before the check.
+	// One slot, one process: two rows for one slot count one window twice.
+	// Excepted: a name a Core loader's window set holds (a shared window), and
+	// this process's own row. Read once, only for a name new to the process.
+	// PIN: TestSetNodes_RefusesALivePositionOfAnotherProcess
 	var otherHolders map[string]string
 	for _, name := range clean {
 		if _, ours := byCoreName[name]; ours {
@@ -946,15 +820,11 @@ func (s *StationService) setPositions(processID, stationID int64, nodeNames []st
 		return nil, err
 	}
 
-	// A POSITION IS NOT ALSO A ROUTING ROW. Positions stay in process_nodes and
-	// the routing picture is the union of the two, so a name in both halves is
-	// offered twice (processes.ErrRoutingNodeIsPosition refuses the routing
-	// write; this is the other direction). The collision is born here, when a
-	// name the set already holds becomes a position, so it is resolved here —
-	// the boot-time backfill used to sweep it up after the fact (pick-a-part
-	// unit A, 2026-10-18). Only names NEW to the process can collide: one that
-	// was already a position could not have been written as a routing row
-	// (processes.ErrRoutingNodeIsPosition), so a re-save issues nothing here.
+	// A position is not also a routing row: a name the routing set holds that
+	// becomes a position leaves the set (the other direction is
+	// processes.ErrRoutingNodeIsPosition). Only names new to the process can
+	// collide, so a re-save issues nothing here.
+	// PIN: TestSetNodes_DropsARoutingRowThatBecomesAPosition
 	args := []any{processID}
 	for _, name := range clean {
 		if _, ours := byCoreName[name]; !ours {
@@ -990,12 +860,9 @@ func (s *StationService) writePositionRows(processID, stationID int64, clean []s
 			if !n.LoaderWindow && s.LoaderHolds(name) {
 				windows = append(windows, n.ID)
 			}
-			// Adopt in place. UNIQUE(process_id, core_node_name) means a Core node
-			// has exactly ONE row per process, so finding it on another station is a
-			// MOVE, not a conflict — and it has to be a move, or we are back to
-			// minting duplicates. Re-point it, re-sequence it, re-enable it. The
-			// loose write only ever finds a row on no screen here (setPositions'
-			// onAScreen refusal), so it re-sequences and re-enables in place.
+			// Adopt in place: UNIQUE(process_id, core_node_name) gives a node
+			// one row per process, so finding it on another station is a move.
+			// Re-point, re-sequence, re-enable.
 			if stationID != 0 {
 				if n.OperatorStationID == nil {
 					log.Printf("station: adopting orphaned process_node %d (%s) onto station %d", n.ID, name, stationID)
@@ -1085,30 +952,13 @@ func (s *StationService) releaseRemovedPositions(owned []processes.Node, desired
 	return kept, nil
 }
 
-// BuildView returns the operator station view used by the operator
-// HMI. Cross-aggregate: stations + processes + claims + lineside.
-//
-// Phase 6.1 introduced this method as a thin delegate; Phase 6.4a
-// moved the body in from the (now-deleted) outer
-// store/station_views.go::BuildOperatorStationView. Its helpers
-// (ComputeSwapReady, ReleasesAsPair) stay in store/ so the
-// existing test file station_views_test.go can continue exercising
-// them directly without import-cycle gymnastics.
-// BuildView assembles the operator-station view.
-//
-// ctx is honoured at the tile-loop boundary so a build whose requester has gone
-// away stops instead of running to completion. That matters more here than the
-// usual "be a good citizen": Edge serialises every DB operation on one
-// connection (store.Open sets SetMaxOpenConns(1)), and a build's reads all queue on it,
-// so an abandoned 22-tile build holds the connection against work someone is
-// still waiting on. Before this, a browser abort freed only the browser — the
-// handler took no context, so each timed-out poll ADDED an orphan build and
-// removed none, which is how Springfield's bin-loader board wound from 3.1s to
-// 116s over a day of uptime.
-//
-// Cancellation is checked per TILE, not per query: it needs no ctx plumbing
-// through the 300+ non-context store calls and still bounds the wasted work to
-// a single tile.
+// BuildView assembles the operator-station view: stations, processes, claims
+// and lineside. ctx is checked before the build and per tile, so a build whose
+// requester has gone stops within one tile: the Edge runs every statement on
+// one connection (store.Open: SetMaxOpenConns(1)), and an abandoned build
+// holds it against work someone is waiting on. Per tile, not per query, needs
+// no ctx through the store's calls.
+// Scar: service-buildview-orphan-builds
 func (s *StationService) BuildView(ctx context.Context, stationID int64) (*store.OperatorStationView, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -1132,8 +982,6 @@ func (s *StationService) BuildView(ctx context.Context, stationID int64) (*store
 		stationNodes[curtainKey{n.ProcessID, n.CoreNodeName}] = n
 	}
 	for _, node := range nodes {
-		// See the BuildView doc comment: one abandoned tile-loop iteration is the
-		// granularity at which we give the single DB connection back.
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -1178,7 +1026,8 @@ func (s *StationService) familiesForBoard(tiles []store.StationNodeView) map[str
 // a loader tile's own (an unloader's are cleared, never loaded) and a stage
 // 2's partial and full parts (PARTIAL ON, FULL ON). Nil on a board with none;
 // a part the catalog has no row for is left out. No statement between catalog
-// writes (heldLoadTemplates). Pinned by TestLoadTemplatesForBoard.
+// writes (heldLoadTemplates).
+// PIN: TestLoadTemplatesForBoard
 func (s *StationService) loadTemplatesForBoard(tiles []store.StationNodeView) map[string]domain.LoadTemplate {
 	var codes []string
 	for i := range tiles {
@@ -1283,24 +1132,12 @@ type curtainKey struct {
 }
 
 // curtainPoints resolves the curtained nodes a tile's release sends a robot
-// into: the tile's own node, and the paired and second-paired positions of
-// its configured claim - the process's active style first, the target style
-// when the active one has no claim here (store.ActiveStyleFirst, the
-// resolution the release verbs use). Nil when none of them is curtained.
-//
-// THE BIN DICTATES, render half: the tile's release lifts the bin its claim
-// filled, so the claim's OWN flag decides whether the tile is gated at all -
-// a style that does not require the curtain renders UNGATED (no points, so
-// CurtainOK stays nil and the button stays normal) whatever the node's
-// curtain says, and a tile with no claim at all is likewise ungated, exactly
-// as the gate reads it (a resident bin with no claim gates nothing). The
-// points are only resolved for a claim that requires the curtain.
-//
-// NO QUERY OF ITS OWN ON AN ORDINARY POLL. The tile's node and any paired
-// position on the same board come from rows the build already read. A
-// paired position off the board - a press-index back position has no
-// station - comes from curtainedNodes, which re-reads only when
-// process_nodes has been written since it last did.
+// into: its own node and its claim's paired positions, the claim read as the
+// release verbs read it (store.ActiveStyleFirst). Nil when none is curtained.
+// The claim's own flag decides whether the tile is gated, as the gate reads
+// it: a claim not requiring the curtain, or none, renders ungated whatever the
+// node says. No statement on an ordinary poll: an off-board paired position (a
+// press-index back position) comes from curtainedNodes.
 func (s *StationService) curtainPoints(node processes.Node, b *boardData, board map[curtainKey]processes.Node) []domain.CurtainPoint {
 	var out []domain.CurtainPoint
 	claim, ok := b.activeClaims[node.CoreNodeName]
@@ -1339,18 +1176,14 @@ func (s *StationService) curtainPoints(node processes.Node, b *boardData, board 
 	return out
 }
 
-// curtainedNodes is every live node with the interlock on, held between
-// polls and re-read when processes.NodeGeneration moves - every writer of
-// process_nodes bumps it, the curtain setter included, and
-// node_generation_drift_test.go holds that list. The station poll runs every
-// 500 ms per board on one SQLite connection, so a read here per poll would be
-// a read multiplied by every board for a setting an engineer changes a few
-// times a year. The generation is taken BEFORE the read, so a write racing it
-// leaves the held set marked stale and the next poll reads again.
-//
-// A failed read is not held, and answers with no off-board curtained nodes
-// for this poll: the render is advisory, and the gate reads the node itself
-// at the click.
+// curtainedNodes is every live node with the interlock on, held between polls
+// and re-read when processes.NodeGeneration moves (every writer of
+// process_nodes bumps it; store/processes/node_generation_drift_test.go holds
+// the list), rather than read per poll for a setting an engineer changes
+// rarely. The generation is taken before the read, so a write racing it
+// leaves the set stale for the next poll. A failed read is not held and
+// answers no off-board nodes: the render is advisory, and the gate reads the
+// node itself at the click.
 func (s *StationService) curtainedNodes() map[curtainKey]processes.Node {
 	s.curtainMu.Lock()
 	defer s.curtainMu.Unlock()
@@ -1371,28 +1204,15 @@ func (s *StationService) curtainedNodes() map[curtainKey]processes.Node {
 	return m
 }
 
-// CellPictureForStation builds one station's cell picture. THE FETCH, made by
-// the page when the version on its last poll stopped matching the version on
-// the picture it holds — not the poll, which carries the version alone.
-//
-// WHAT THE POLL USED TO PAY. This is two queries and a deep copy of the
-// plant's NGRP map, and it rode every station view: at 500 ms a board while
-// events flow, on a Pi with one SQLite connection, for a drawing that changes
-// when an engineer edits a cell. It is now read when it changes.
-//
-// ONE CLAIMS READ FOR BOTH HALVES. The running style's claims (what the
-// picture draws) and the process's back positions (what an unused card is
-// captioned) are two questions over the same rows, and this reads them once —
-// where the old shape read style_node_claims twice, once through
-// ListBackPositionNames's own JOIN.
-//
-// Fail-open, like every other enrichment: a failed read draws less of the
-// picture, never no picture.
-//
-// NO SUCH STATION IS (nil, nil), which the door answers 404. The store answers
-// a missing row with sql.ErrNoRows, never a nil station, and this used to pass
-// that up as an error, so the door answered 500 (pinned by
-// TestOperatorStations_CellPicture_NoSuchStationIs404).
+// CellPictureForStation builds one station's cell picture: the fetch the page
+// makes when its poll's version stops matching the picture it holds; the poll
+// carries the version alone, since the picture costs two queries and a deep
+// copy of the plant's NGRP map and changes only when a cell is edited. The
+// running style's claims and the process's back positions come from one claims
+// read. A failed read draws less of the picture, never none. No such station
+// is (nil, nil), which the door answers 404 (the store's sql.ErrNoRows is
+// not passed up as an error).
+// PIN: TestOperatorStations_CellPicture_NoSuchStationIs404
 func (s *StationService) CellPictureForStation(stationID int64) (*domain.CellPicture, error) {
 	station, err := s.db.GetLiveOperatorStation(stationID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1414,17 +1234,15 @@ func (s *StationService) CellPictureForStation(stationID int64) (*domain.CellPic
 			}
 		}
 	}
-	// THE BOARD'S PICTURE DRAWS WHAT THE RUNNING FLOW USES, and the composer's
-	// draws what the cell may use (§9.1 / R4). Neither carries LM coordinates:
-	// the route strip is drawn from the names on the claim, so there is nothing
-	// geographic for either read to fetch.
+	// The board's picture draws what the running flow uses, the composer's
+	// what the cell may use; neither needs coordinates (the route strip is
+	// drawn from the claim's names).
 	return s.cellPicture(stationID, process, active, live, nil, cellPictureOptions{}), nil
 }
 
-// cellPictureOptions is what differs between the two pictures of one cell.
-// Everything else — the positions, the claims, the join rule — is the same
-// builder, deliberately: the day they came out of two builders is the day an
-// operator and an engineer saw two different cells.
+// cellPictureOptions is what differs between the two pictures of one cell;
+// the positions, the claims and the join rule are one builder, so an operator
+// and an engineer never see two different cells.
 type cellPictureOptions struct {
 	// stagingOffers is the process's enabled staging-role routing nodes, on the
 	// composer's picture and not the board's.
@@ -1432,9 +1250,9 @@ type cellPictureOptions struct {
 }
 
 // cellPicture is the builder both scopes go through: the station's fetch above
-// and the desktop composer's process-wide read (processCellPicture). `nodes`
-// is the process's node list when the caller already has it — the desktop read
-// does, and reading it twice is what P2 removes — and nil to read it here.
+// and the desktop composer's process-wide read (processCellPicture). nodes is
+// the process's node list when the caller already has it (the desktop read
+// does), and nil to read it here.
 func (s *StationService) cellPicture(stationID int64, process *processes.Process,
 	active map[string]domain.NodeClaim, live []processes.NodeClaim, nodes []processes.Node,
 	opts cellPictureOptions) *domain.CellPicture {
@@ -1521,17 +1339,13 @@ func (s *StationService) Delete(id int64) error {
 	return s.db.DeleteOperatorStation(id)
 }
 
-// Touch updates last_seen_at and health_status.
-//
-// Called on every connect and heartbeat of a station's event stream
-// (www EventHub.HandleSSE, ?station=); it used to be called on every view
-// request, when the boards polled. Throttled because it is a WRITE on the
-// single connection store.Open allows, so it queues ahead of the reads the
-// boards are waiting on, for a column nothing behaves on.
-//
-// A status CHANGE always writes through immediately; only the repeated
-// same-status refresh is collapsed. With a 30 s heartbeat every touch is past
-// the throttle, so a connected screen writes once per heartbeat.
+// Touch updates last_seen_at and health_status, on each connect and heartbeat
+// of a station's event stream (the www router's station toucher). Throttled
+// (touchThrottle), since it is a write on the Edge's one connection and queues
+// ahead of the boards' reads, for a column nothing behaves on: a repeated
+// same-status refresh inside the window is dropped, and a status change writes
+// through.
+// PIN: TestTouch_ThrottlesRepeatedSameStatus, TestTouch_StatusChangeWritesThrough
 func (s *StationService) Touch(id int64, healthStatus string) error {
 	s.touchMu.Lock()
 	if s.touched == nil {
@@ -1589,29 +1403,17 @@ func (s *StationService) newStationView(stationID int64) (*store.OperatorStation
 		}
 	}
 	view.AvailableStyles, _ = s.db.ListStylesByProcess(process.ID)
-	// THE PICKER'S SHAPE, NOT THE COMPOSER'S (S8). The board polls this at
-	// 500 ms while events flow and reads the composer half of it once, on a
-	// tap; everything past the picker rows is fetched by
-	// GET /api/operator-stations/{id}/composer when the composer opens.
-	//
-	// AvailableStyles is passed in rather than re-read: the line above just
-	// listed the same styles.
+	// The picker's shape, not the composer's: the board polls this, and the
+	// composer's rest is fetched when it opens (GET
+	// /api/operator-stations/{id}/composer). The styles are passed in.
 	claimsByStyle := s.liveClaimsByStyle(process.ID)
-	// nil for the node list: the picker scope returns before anything could
-	// call it, and handing the poll a closure that CAN read process_nodes is
-	// how a node-list query finds its way back onto it.
+	// nil for the node list: the picker scope never reads it, and a closure
+	// that could would put a node-list query back on the poll.
 	view.Composer = s.buildComposerData(process.ID, view.AvailableStyles, claimsByStyle, composerPicker, nil)
-	// THE CELL PICTURE'S VERSION, AND NOT THE PICTURE (owner ruling 4,
-	// 2026-09-17). The picture cost this poll two queries and a deep copy of
-	// the plant's NGRP map, every 500 ms, per board, for a drawing that changes
-	// when an engineer edits a cell. The page fetches it from
-	// GET /api/operator-stations/{id}/cell when this string stops matching the
-	// one on the picture it holds.
-	//
-	// ZERO NEW QUERIES: every input is already in hand. The claims are the ones
-	// the picker block was just built from — flattened here rather than re-read
-	// — and the two generations are in-memory counters published by the writers
-	// that change what they stand for.
+	// The cell picture's version, not the picture (CellPictureForStation),
+	// from inputs in hand: the picker's claims, flattened, and two in-memory
+	// generations. No new statement.
+	// PIN: TestStationView_CarriesAVersionAndNoPicture
 	var activeStyleID int64
 	if process.ActiveStyleID != nil {
 		activeStyleID = *process.ActiveStyleID
@@ -1634,14 +1436,9 @@ func (s *StationService) newStationView(stationID int64) (*store.OperatorStation
 	return view, nil
 }
 
-// boardData is everything the tile loop needs that is read ONCE for the whole
-// board rather than per tile.
-//
-// A struct rather than eleven parameters because that is what it already was:
-// every field here started life as a query inside the tile loop, and the
-// comments in prefetchBoardData are the record of hoisting them out. Naming the
-// group states the invariant -- one read per board, never per tile -- instead of
-// leaving it a convention eleven separate locals have to keep.
+// boardData is everything the tile loop needs, read once for the whole board
+// rather than per tile: one read per board, never per tile, since every read
+// queues on the Edge's one connection.
 type boardData struct {
 	activeClaims        map[string]processes.NodeClaim
 	targetClaims        map[string]processes.NodeClaim
@@ -1670,16 +1467,9 @@ func (s *StationService) prefetchBoardData(
 	process *processes.Process, nodes []processes.Node, nodeTaskMap map[int64]processes.NodeTask,
 	changeover *processes.Changeover,
 ) *boardData {
-	// Per-tile lookups hoisted to one query each for the whole board: every
-	// read serialises on one connection, so a query inside the tile loop is a
-	// query multiplied by the tile count (22 on the Springfield bin loader).
-	//
-	// Claims are safe to index by core node name because style_node_claims
-	// declares UNIQUE(style_id, core_node_name) — at most one claim per
-	// (style, node), so a map lookup is exactly what GetStyleNodeClaimByNode
-	// returns. Both maps fail open to nil: a nil map lookup yields the zero
-	// value, and the tile then reads as "no claim", which is the same thing
-	// GetStyleNodeClaimByNode's sql.ErrNoRows produced.
+	// One query each for the whole board. Claims index by core node name
+	// (claimsByCoreNode); a failed read leaves a nil map, and the tile reads
+	// "no claim".
 	var activeClaims, targetClaims map[string]processes.NodeClaim
 	if process.ActiveStyleID != nil {
 		activeClaims, _ = claimsByCoreNode(s.db.DB, *process.ActiveStyleID)
@@ -1687,9 +1477,8 @@ func (s *StationService) prefetchBoardData(
 	if process.TargetStyleID != nil {
 		targetClaims, _ = claimsByCoreNode(s.db.DB, *process.TargetStyleID)
 	}
-	// Press-index fan-out claims, computed ONCE for the whole board for the same
-	// reason as runtimes/boardOrders above — never a query inside
-	// the tile loop. Empty (and free) on any board without an active changeover.
+	// Press-index fan-out claims, once for the board; free on a board with no
+	// active changeover.
 	pressPositionClaims := pressPositionClaimsForBoard(s.db.DB, nodes, nodeTaskMap, activeClaims, targetClaims)
 	nodeIDs := make([]int64, 0, len(nodes))
 	nodeKeys := make([]orders.NodeKey, 0, len(nodes))
@@ -1697,19 +1486,16 @@ func (s *StationService) prefetchBoardData(
 		nodeIDs = append(nodeIDs, node.ID)
 		nodeKeys = append(nodeKeys, orders.NodeKey{ProcessNodeID: node.ID, CoreNodeName: node.CoreNodeName})
 	}
-	// SEND BACK's orders live on each fed produce press's outside position's
-	// own process node. The ONE board-wide order read below widens to those
-	// nodes (sendBackOutsides, from the held node rows), so the line costs
-	// the board no statement.
+	// SEND BACK's orders live on each fed produce press's outside position;
+	// the board-wide order read widens to those nodes (sendBackOutsides), at
+	// no statement of its own.
 	outsides := s.sendBackOutsides(nodes, activeClaims)
 	for _, on := range outsides {
 		nodeKeys = append(nodeKeys, orders.NodeKey{ProcessNodeID: on.ID, CoreNodeName: on.CoreNodeName})
 	}
-	// Runtime rows: one SELECT for the board. This is the READ half of
-	// EnsureProcessNodeRuntime — the tile loop still calls Ensure for any node
-	// missing from this map, so the INSERT happens for exactly the same set of
-	// nodes as before. On a live plant every node already has its row, so the
-	// per-tile query disappears and the write path is untouched.
+	// Runtime rows, one SELECT for the board: the read half of
+	// EnsureProcessNodeRuntime. The tile loop still ensures a node missing
+	// here, so the insert happens for the same nodes.
 	runtimes, err := processes.RuntimesForNodes(s.db.DB, nodeIDs)
 	if err != nil {
 		runtimes = nil // fall back to per-node Ensure below
@@ -1718,18 +1504,13 @@ func (s *StationService) prefetchBoardData(
 	if err != nil {
 		boardOrders = nil
 	}
-	// Standing supply refusals, ONE READ FOR THE WHOLE BOARD, indexed
-	// loader_node → payload → refusal. The table holds only what is open — one
-	// row per card actually refused right now — so the whole-table read is
-	// cheaper than a query per card, and this is the board's poll path, which is
-	// the one place that difference is felt. Best-effort, like every other
-	// enrichment here: a failed read renders a board without refusal state
-	// rather than no board.
+	// Standing supply refusals, one read for the board, indexed loader node,
+	// payload, refusal: the table holds only what is open, so the whole-table
+	// read is cheaper than one per card. A failed read draws no refusals.
 	refusals := map[string]map[string]domain.SupplyRefusal{}
-	// byPayload is the CUSTOMER's index of the same rows. A cell does not know
-	// which window supplies it — that resolution is the thing the broadcast
-	// design deliberately avoids needing — so it looks up by part alone and the
-	// sentence names the window that said it.
+	// byPayload is the customer's index of the same rows: a cell does not know
+	// which window supplies it, so it looks up by part, and the sentence names
+	// the window that said it.
 	byPayload := map[string]domain.CellSupplyRefusal{}
 	if open, rerr := s.db.ListOpenSupplyRefusals(); rerr == nil {
 		for _, r := range open {
@@ -1742,9 +1523,8 @@ func (s *StationService) prefetchBoardData(
 				Answered:  r.Answered(),
 				AckChoice: r.AckChoice,
 			}
-			// An UNANSWERED refusal wins over an answered one for the same part:
-			// it is the one that still needs a person, and it is what the modal
-			// fires on.
+			// An unanswered refusal wins over an answered one for the part:
+			// it still needs a person, and the modal fires on it.
 			if prev, seen := byPayload[r.PayloadCode]; seen && !prev.Answered {
 				continue
 			}
@@ -1793,24 +1573,11 @@ func (s *StationService) adoptChangeoverParticipants(
 	nodeTaskMap := map[int64]processes.NodeTask{}
 	childOf := map[int64]string{}
 
-	// THREE narrowings used to hide a changeover node from its own station, and
-	// all three are relaxed here. A press-index extension position is auto-created
-	// with no operator_station_id (changeover_service.go inserts only
-	// process_id/core_node_name/code/name), so it fell through every one:
-	//
-	//  1. `if view.StationTask != nil` — a station with no
-	//     changeover_station_tasks row got an EMPTY task map, so none of its
-	//     nodes showed a task even when tasks existed. The real precondition is
-	//     the CHANGEOVER existing, not this station having a row; gate on that.
-	//  2. ListChangeoverNodeTasksByStation filters `n.operator_station_id=?`,
-	//     which drops every task whose node has no station. Read the tasks
-	//     unfiltered and key them by process_node_id — safe, because the map is
-	//     only ever consulted for nodes in THIS station's list, so another
-	//     station's task can never match.
-	//  3. ListProcessNodesByStation likewise never returns a stationless node.
-	//     Resolve each participant's station (own → owning task's node) and
-	//     append the ones that belong here as CHILD tiles of the node they
-	//     extend.
+	// A press-index extension position has no station, so: the gate is the
+	// changeover, not a station task row; the tasks are read unfiltered,
+	// keyed by node; each participant's station is resolved (own, then its
+	// owning task's node) and those belonging here join as child tiles.
+	// PIN: TestBuildView_TaskAttachesWithoutAStationTaskRow, TestBuildView_StationlessPositionRendersAsChildTile
 	if changeover != nil {
 		allTasks, _ := s.db.ListChangeoverNodeTasks(changeover.ID)
 		taskByID := make(map[int64]processes.NodeTask, len(allTasks))
@@ -1823,10 +1590,8 @@ func (s *StationService) adoptChangeoverParticipants(
 		for i := range nodes {
 			known[nodes[i].ID] = true
 		}
-		// Does THIS board own any of the changeover's work? Computed from the
-		// station's own nodes, before any adoption, so it answers "is this
-		// changeover being run from here" rather than "did we adopt something".
-		// It is the anchor for the orphan fallback below.
+		// Is this changeover run from this board? From the station's own
+		// nodes, before any adoption: the anchor of the orphan fallback.
 		stationRunsChangeover := false
 		for i := range nodes {
 			if _, ok := nodeTaskMap[nodes[i].ID]; ok {
@@ -1842,28 +1607,11 @@ func (s *StationService) adoptChangeoverParticipants(
 			if p.ProcessNodeID == nil || known[*p.ProcessNodeID] {
 				continue
 			}
-			// Two ways a participant belongs on this board:
-			//
-			//  - OWNER: it has no station of its own but the task that owns it
-			//    does, and that station is us. The press-index case — PLN_02 is
-			//    an `indexed_over` position of PLN_01's task, so it rides along.
-			//
-			//  - ORPHAN: it resolves to NO station at all. That happens when a
-			//    changeover FANS OUT and gives the position its OWN task: station
-			//    resolution walks own -> owning-task's-node, and for a
-			//    self-owning task both are the same stationless row, so it
-			//    lands nil and the position renders NOWHERE. Hopkinsville
-			//    2026-07-28: a tote->bin changeover dropped all four press
-			//    positions independently, PLN_02/PLN_05 vanished from the
-			//    board, and the two robots parked at them could not be
-			//    released — there was no tile to press. Adopt onto the board
-			//    already running this changeover.
-			//
-			// Adoption stays inside the ActiveChangeover guard, so these positions
-			// appear only while they have work and disappear afterwards. That
-			// matters: a paired on-deck position must NOT be a permanent tile —
-			// LoadBin refuses to stamp a part there precisely because doing so
-			// hung a press-index swap once already.
+			// Owner: no station, its owning task's station is this one.
+			// Orphan: a fanned-out position owning its task resolves to no
+			// station and joins the board running the changeover. Only while
+			// it is active: an on-deck position is never a permanent tile.
+			// PIN: TestBuildView_FannedOutPositionStillRenders, TestBuildView_StationlessPositionStaysOffUnrelatedBoards
 			byOwner := p.StationID != nil && *p.StationID == stationID && p.StationSource == "owner"
 			orphan := p.StationID == nil && stationRunsChangeover
 			if !byOwner && !orphan {
@@ -1873,9 +1621,8 @@ func (s *StationService) adoptChangeoverParticipants(
 			if gerr != nil || child == nil {
 				continue
 			}
-			// Render as a child of the node whose task owns it — but never of
-			// itself. A fanned-out position owns its own task, so naming it its own
-			// parent would be meaningless; it stands as its own tile instead.
+			// A child of the node whose task owns it, never of itself: a
+			// fanned-out position stands as its own tile.
 			if p.OwningTaskID != nil {
 				if owner, ok := taskByID[*p.OwningTaskID]; ok && owner.ProcessNodeID != child.ID {
 					childOf[child.ID] = owner.NodeName
@@ -1892,9 +1639,8 @@ func (s *StationService) adoptChangeoverParticipants(
 // lineside buckets, release error, stranded chip, refusals, and -- for a
 // loader window or position -- the loader as the board reads it.
 //
-// Every board-wide read it needs is already on b. It issues no query of its own,
-// which is the property the whole prefetch exists to preserve: a query here is a
-// query multiplied by the tile count, on one serialised connection.
+// Every board-wide read it needs is already on b; it issues no query of its
+// own, which is what the prefetch exists for.
 func (s *StationService) buildNodeTile(
 	node processes.Node, process *processes.Process, b *boardData,
 	childOf map[int64]string, nodeTaskMap map[int64]processes.NodeTask,
@@ -1902,18 +1648,16 @@ func (s *StationService) buildNodeTile(
 	nodeView := store.StationNodeView{Node: node}
 	runtime := b.runtimes[node.ID]
 	if runtime == nil {
-		// No row yet (a freshly created node), or the batch read failed.
-		// Ensure materialises it, exactly as the per-tile call always did.
+		// No row yet (a fresh node), or the batch read failed: Ensure
+		// makes it.
 		runtime, _ = s.db.EnsureProcessNodeRuntime(node.ID)
 	}
 	nodeView.Runtime = runtime
-	// Core's loader first: a window or position of a Core loader reads as that
-	// loader's synthesized manual_swap claim, whatever stored claim also sits at
-	// the node, through the SAME resolver the runtime uses (engine claimAtNode),
-	// so the view and the engine never disagree, and the tile carries the
-	// loader's facts as the board reads them (Loader). A node no Core loader
-	// names resolves to nil (clean miss) and takes its stored active claim. Pinned by
-	// TestLoaderPrecedence_CoreLoaderWinsOverAStoredClaim (engine).
+	// Core's loader first: a Core loader's window or position reads as the
+	// loader's synthesized claim whatever stored claim sits there, through
+	// the resolver the engine uses, and carries the loader's facts (Loader).
+	// A node no loader names takes its stored active claim.
+	// PIN: TestLoaderPrecedence_CoreLoaderWinsOverAStoredClaim
 	if s.loaders != nil && node.CoreNodeName != "" {
 		if l, lerr := s.loaders.LoaderForNode(domain.NodeID(node.CoreNodeName)); lerr == nil && l != nil {
 			nodeView.ActiveClaim = l.SynthClaim(domain.NodeID(node.CoreNodeName))
@@ -1932,21 +1676,10 @@ func (s *StationService) buildNodeTile(
 			nodeView.TargetClaim = &claim
 		}
 	}
-	// Press-index fan-out fallback — the same move as the loader fallback
-	// above, for the other node kind that owns work but no claim row. When a
-	// changeover FANS OUT (different bin types across the index, e.g. tote →
-	// bin) each press position gets its OWN task and order instead of riding
-	// along on the front position's. Those positions have no style_node_claims
-	// row — press_position claims are in-memory only — so the view saw a
-	// claimless node and every claim-keyed gate failed closed.
-	//
-	// Hopkinsville 2026-08-05, P400 changeover 51: PLN_02/PLN_05 each held a
-	// robot at a staged wait needing a RELEASE. isReleaseReady keys off the
-	// TASK and lit both tiles release-ready; the modal keys off the CLAIM and
-	// rendered no buttons at all. 19 minutes later the operator cancelled both
-	// orders to free the robots and hand-drove the bins out. Deriving the
-	// claim the planner already built closes that split for every claim-keyed
-	// gate at once, not just the one that surfaced.
+	// A fanned-out press position owns work but no claim row: it takes the
+	// claim the planner built (pressPositionClaimsForBoard), or every
+	// claim-keyed gate on the tile fails closed.
+	// PIN: TestBuildView_FannedOutPositionGetsSynthesizedClaim
 	if nodeView.ActiveClaim == nil {
 		nodeView.ActiveClaim = b.pressPositionClaims[node.ID]
 	}
@@ -1954,18 +1687,13 @@ func (s *StationService) buildNodeTile(
 		taskCopy := nodeTask
 		nodeView.ChangeoverTask = &taskCopy
 	}
-	// Child tile: rendered here only because the node it extends lives on
-	// this station. Marked so the board can suppress the release button —
-	// it owns no task and no order, so there is nothing to release.
+	// A child tile is here because the node it extends is: it owns no task
+	// and no order, so the board draws no release button.
 	nodeView.ChildOfNode = childOf[node.ID]
-	// Include orders sourcing FROM this node's CoreNode in addition to
-	// orders tracked at this process_node. A manual_swap supermarket
-	// loader (SMN_001 etc.) doesn't directly own orders — the line
-	// operator's REQUEST creates orders tracked at the line node. But
-	// the loader operator still needs to see "demand for my bin" so
-	// they keep it loaded. Plant test 2026-04-27: line-initiated swap
-	// orders went silent on the loader UI after the threshold-spam guard
-	// stopped firing process-node-tracked orders here.
+	// The tile's orders include those sourcing from its core node: a
+	// loader's orders are tracked at the line node, and the loader's
+	// operator needs to see the demand (orders.ListActiveByNodeKeys).
+	// Scar: service-loader-tile-shows-sourced-orders
 	nodeView.Orders = b.boardOrders[node.ID]
 	nodeView.CanSkip = canSkipChangeoverStep(nodeView.ChangeoverTask, nodeView.Orders)
 	nodeView.SwapReady = store.ComputeSwapReady(s.db, nodeView.ActiveClaim, runtime, nodeView.ChangeoverTask)
@@ -1975,9 +1703,8 @@ func (s *StationService) buildNodeTile(
 	if runtime != nil {
 		nodeView.ReleaseShort = nodeView.ActiveClaim.ReleaseShort(runtime.RemainingUOPCached)
 	}
-	// Lineside piles power the active-bar and count-anomaly chip UI on
-	// the operator station modal. Best-effort — absence of buckets
-	// just means the node has nothing pulled to lineside yet.
+	// Lineside piles, for the modal's active bar and count-anomaly chip;
+	// none means nothing pulled to the bench yet.
 	nodeView.LinesideActive = b.activeBuckets[node.ID]
 	nodeView.LinesideStranded = b.strandedBuckets[node.ID]
 	// The chip and the buttons: from the node's live orders, which the
@@ -2000,19 +1727,11 @@ func (s *StationService) buildNodeTile(
 		nodeView.AutoReorderChip = domain.ReorderHoldChip(nodeView.ActiveClaim, held.Hold,
 			runtime.ReorderHoldNote, process.AutoReorderSwitchHMI)
 	}
-	// THE CUSTOMER'S HALF. A call and the part: this node has an outstanding
-	// order for something a loader operator has said they cannot supply.
-	//
-	// THE SUPPLIER IS NOT A CUSTOMER OF ITSELF. This used to attach the
-	// refusal wherever the payload matched, and the comment here called that
-	// "the same test either way". It is not. A loader window's own orders ARE
-	// the calls it is being asked to fill, so the window that just refused a
-	// part always matched its own refusal — and the operator who had said
-	// "no parts" was immediately asked to choose whether to wait for them or
-	// change over. Reported from Springfield the first time it was pressed.
-	//
-	// Keyed on the core node name because that is what the refusal stores and
-	// what a shared loader is identified by across its process nodes.
+	// The customer's half: this node has a live order for a part a loader
+	// has refused. The supplier is not its own customer: a window's own
+	// orders are the calls it was asked to fill, so its own refusal (keyed
+	// by core node name, as the refusal stores it) is skipped.
+	// Scar: service-supplier-not-its-own-customer
 	if len(b.byPayload) > 0 {
 		for i := range nodeView.Orders {
 			o := nodeView.Orders[i]
@@ -2081,8 +1800,8 @@ func (s *StationService) tileLoader(l *domain.Loader, coreNode string) *domain.T
 // parts: the catalog's types for those parts, in catalog order, each once;
 // every type in the catalog when the parts match none (or there are no parts),
 // so an operator is never left in front of an empty menu on a node nobody has
-// finished configuring. The rule the board's panels applied to the plant-wide
-// catalog before they read this list. Pinned by TestCarriersFor.
+// finished configuring.
+// PIN: TestCarriersFor
 func carriersFor(catalog []protocol.PayloadBinTypeInfo, parts []string) []string {
 	pick := func(match func(protocol.PayloadBinTypeInfo) bool) []string {
 		var out []string
@@ -2105,10 +1824,10 @@ func carriersFor(catalog []protocol.PayloadBinTypeInfo, parts []string) []string
 }
 
 // countWaits is the board's sentence for a sequential position the line has
-// moved onto before its bin arrived. A RELEASE on the other side always moves
-// the line here (owner, 2026-09-30); while no bin is bound, the tick path holds
-// the count in pending_uop_delta and replays it when the bin binds. Built from
-// the claim and runtime the view already holds: no read.
+// moved onto before its bin arrived: a RELEASE on the other side moves the
+// line here, and while no bin is bound the tick path holds the count in
+// pending_uop_delta for the bin's bind. From the claim and runtime in hand: no
+// read.
 func countWaits(coreNode string, claim *processes.NodeClaim, rt *processes.RuntimeState) string {
 	if claim.ABPartner() == "" {
 		return ""

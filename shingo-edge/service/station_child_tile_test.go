@@ -13,12 +13,9 @@ import (
 	"shingoedge/store/stations"
 )
 
-// station_child_tile_test.go — Fix A part 2: the affordance widening.
-//
-// Three narrowings hid a changeover node from its own station. A press-index
-// extension position is auto-created with no operator_station_id, so it fell
-// through every one and appeared on no board at all — which is why the
-// operators fork-trucked those positions.
+// The tests in this file hold a press-index extension position (made with no
+// operator_station_id) on the board of the changeover that works it
+// (adoptChangeoverParticipants).
 
 // positionScenario builds a process with one stationed press node and one
 // STATIONLESS position node, an active changeover with a task on the press, and an
@@ -73,8 +70,8 @@ func positionScenario(t *testing.T) (db *store.DB, stationID, pressNodeID, posit
 			t.Fatalf("insert participant %s: %v", p.name, err)
 		}
 	}
-	// NOTE: deliberately NO changeover_station_tasks row. That absence was the
-	// third narrowing — it used to blank the task map for the whole station.
+	// Deliberately no changeover_station_tasks row: its absence must not
+	// blank the station's task map.
 	return db, stationID, pressNodeID, positionNodeID, changeoverID
 }
 
@@ -145,9 +142,8 @@ func TestBuildView_StationlessPositionRendersAsChildTile(t *testing.T) {
 	}
 }
 
-// TestBuildView_TaskAttachesWithoutAStationTaskRow covers the third narrowing:
-// the station has NO changeover_station_tasks row, which used to blank the task
-// map entirely and leave every node on the station taskless.
+// TestBuildView_TaskAttachesWithoutAStationTaskRow: a station with no
+// changeover_station_tasks row still gets its nodes' tasks.
 func TestBuildView_TaskAttachesWithoutAStationTaskRow(t *testing.T) {
 	db, stationID, pressNodeID, _, _ := positionScenario(t)
 	svc := NewStationService(db)
@@ -171,16 +167,11 @@ func TestBuildView_TaskAttachesWithoutAStationTaskRow(t *testing.T) {
 	t.Fatal("press node missing from its own station view")
 }
 
-// fanOutScenario is the position scenario's sibling, and the shape that broke at
-// Hopkinsville on 2026-07-28. Instead of riding along as an `indexed_over`
-// child of the press's task, the stationless position gets its OWN task — which is
-// what a changeover does when it fans out and drops every press position
-// independently (a tote->bin style change, where all four positions leave).
-//
-// Station resolution walks own -> owning-task's-node. For a SELF-owning task
-// both hops land on the same stationless row, so the position resolves to NO
-// station and renders on no board at all. Two robots parked at those positions
-// could not be released because there was no tile to press.
+// fanOutScenario is the position scenario's sibling: the stationless position
+// gets its own task, as a changeover that fans out does (a tote-to-bin change
+// drops every press position independently). Station resolution walks own,
+// then the owning task's node; for a self-owning task both are the same
+// stationless row, so the position resolves to no station.
 func fanOutScenario(t *testing.T) (db *store.DB, stationID, pressNodeID, positionNodeID int64) {
 	t.Helper()
 	db = testdb.Open(t)
@@ -257,10 +248,13 @@ func fanOutScenario(t *testing.T) (db *store.DB, stationID, pressNodeID, positio
 	return db, stationID, pressNodeID, positionNodeID
 }
 
-// TestBuildView_FannedOutPositionStillRenders is the regression pin for HK
-// 2026-07-28: a stationless position that owns its OWN task must still appear on
-// the board running the changeover, or the robot parked there can never be
-// released.
+// TestBuildView_FannedOutPositionStillRenders: a stationless position that
+// owns its own task appears on the board running the changeover, or the robot
+// parked there can never be released.
+//
+// Scar: at Hopkinsville a tote-to-bin changeover fanned out, two press
+// positions vanished from the board, and the two robots parked at them could
+// not be released: there was no tile to press.
 func TestBuildView_FannedOutPositionStillRenders(t *testing.T) {
 	db, stationID, _, positionNodeID := fanOutScenario(t)
 	svc := NewStationService(db)
@@ -338,14 +332,14 @@ func positionView(t *testing.T, db *store.DB, stationID, nodeID int64) *domain.S
 	return nil
 }
 
-// TestBuildView_FannedOutPositionGetsSynthesizedClaim is the regression pin for HK
-// 2026-08-05 (P400 changeover 51, tote -> bin). The position renders — that was
-// fixed on 2026-07-28 — but it rendered CLAIMLESS, and the operator modal keys
-// its whole action region off the claim. The tile glowed release-ready off the
-// TASK while the modal behind it offered no buttons at all, so two robots sat
-// at a staged wait until the operator cancelled their orders.
+// TestBuildView_FannedOutPositionGetsSynthesizedClaim: a fanned-out position's
+// tile carries the per-position claim the planner built, since the operator
+// modal keys its whole action region off the claim.
 //
-// The view must derive the same per-position claim the planner built.
+// Scar: at Hopkinsville such a position rendered claimless: the tile glowed
+// release-ready off its task while the modal offered no buttons, and two
+// robots sat at a staged wait until the operator cancelled their orders and
+// drove the bins out by hand.
 func TestBuildView_FannedOutPositionGetsSynthesizedClaim(t *testing.T) {
 	db, stationID, pressNodeID, positionNodeID := fanOutScenario(t)
 
@@ -394,11 +388,9 @@ func TestBuildView_FannedOutPositionGetsSynthesizedClaim(t *testing.T) {
 // release), then the pair "WAITING FOR OTHER ROBOT" hold (releases_as_pair and
 // two linked legs), then the plain `staged` single-order RELEASE.
 //
-// A fanned-out position is a standalone evac with no sibling leg, so it must fall
-// all the way through to the LAST branch — the same one the front position used
-// successfully at Hopkinsville. Landing on either two-robot branch would give
-// the operator a disabled WAITING button and reproduce the outage in a new
-// costume, which is why this asserts the misses and not just the hit.
+// A fanned-out position is a standalone evac with no sibling leg, so it falls
+// through to the last branch, as the front position does; either two-robot
+// branch would give a disabled WAITING button, so the misses are asserted too.
 func TestBuildView_FannedOutPositionRoutesToPlainRelease(t *testing.T) {
 	db, stationID, _, positionNodeID := fanOutScenario(t)
 

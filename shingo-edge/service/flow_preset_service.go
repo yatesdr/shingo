@@ -1,29 +1,12 @@
-// flow_preset_service.go — the Presets tab's read, and the two writes behind it.
-//
-// WHAT A PRESET IS (SYNTH R-L1, locked): a named, versioned, PAYLOAD-FREE
-// shape of a flow, owned by one process. Naming is an engineer's act on the
-// desktop; the floor never names one.
-//
-// The three things this file computes, and why each is computed rather than
-// stored:
-//
-//   - MEMBERS — the styles whose live claims point at the preset. Provenance,
-//     read off the claim rows.
-//   - DRIFTED — the members whose collapsed, payload-stripped shape is no
-//     longer the preset's. COMPUTED FROM TRUTH, never from the stored version:
-//     a claim that says "I came from v2" is not evidence that it still looks
-//     like v2, and treating the version as the oracle is exactly the mistake
-//     the round rejected (it reports the correct styles as drifted when a
-//     bulk apply redefines the flow under them).
-//   - CANDIDATES — the migration offer. One entry per distinct shape among the
-//     process's styles that matches no ACTIVE preset, with the styles behind it
-//     and a suggested name. Grouping is by shape key, which ignores the part,
-//     so a dozen styles running two shapes offer TWO rows and not a dozen.
-//
-// APPLY IS NOT HERE, and that is deliberate: the desktop applies a preset to
-// one style at a time through flow/preview then flow/save, so a preset can
-// never change a style without a preview on screen. Nothing in this file
-// writes a claim except the provenance stamp.
+// The Presets tab's read and the writes behind it. A preset is a named,
+// versioned, payload-free shape of a flow, owned by one process and named only
+// on the desktop. Computed, never stored: its members (styles whose claims
+// point at it), its drifted members (shape computed from the claims, never
+// from the stored version a claim names) and the candidates (one per distinct
+// shape matching no active preset, grouped by shape key, which ignores the
+// part). Apply is not here: the desktop applies a preset one style at a time
+// through flow/preview then flow/save, and this file writes no claim but the
+// provenance stamp.
 
 package service
 
@@ -36,13 +19,10 @@ import (
 	"shingoedge/store/processes"
 )
 
-// THE METHODS HANG OFF ProcessService, not a service of their own. A preset is
-// per-process configuration and its rows live in the processes aggregate
-// (store/processes/flow_presets.go), beside the routing set ProcessService
-// already owns — and www's ServiceAccess interface has a width tripwire that
-// asks for an owner conversation before it grows. A new accessor for four
-// methods on an existing aggregate is exactly the casual widening that guard
-// exists to stop.
+// The preset methods hang off ProcessService: a preset is per-process
+// configuration in the processes aggregate (store/processes/flow_presets.go),
+// beside the routing set ProcessService owns, and www's ServiceAccess
+// interface is held to its width.
 
 // PresetsView is the whole GET: the active presets with their members and
 // drift, and the shapes nobody has named.
@@ -109,23 +89,12 @@ type styleFlow struct {
 	presetVersion int
 }
 
-// PresetsFor is the Presets tab's read.
-//
-// COST: FIVE QUERIES, AND FLAT IN THE STYLE COUNT. styleFlows below reads the
-// styles once and ListLiveClaimsByProcess once, then buckets the claims by
-// style in memory; this adds the presets list, the positions and the routing
-// set the shapes resolve against. Five at 40 styles, five at 400.
-// TestPresetsFor_QueryCount is the pin and prints the number on every run.
-//
-// This said "one claims query per style … ~92 indexed queries" and named a
-// measurement in a report to back it. It was never true of this function —
-// styleFlows was a per-process read the day it was written — and the pin that
-// would have caught it was a bare `n > 6` that printed nothing, so a passing
-// run gave nobody a number to check the prose against. It prints one now.
-//
-// No cache, because a cached drift figure is a stored drift oracle by another
-// name, and the round was explicit that drift comes from truth every time it
-// is asked.
+// PresetsFor is the Presets tab's read: five queries, flat in the style count
+// (styleFlows reads the styles and the live claims once each and buckets them
+// in memory; then the presets, the positions and the routing set). No cache: a
+// cached drift figure would be a stored drift oracle, and drift is computed
+// from the claims every time.
+// PIN: TestPresetsFor_QueryCount, TestPresets_DriftIsComputedFromTruth
 func (s *ProcessService) PresetsFor(processID int64) (*PresetsView, error) {
 	flows, err := s.styleFlows(processID)
 	if err != nil {
@@ -191,23 +160,10 @@ func (s *ProcessService) PresetsFor(processID int64) (*PresetsView, error) {
 		out.Presets = append(out.Presets, row)
 	}
 
-	// ── the shapes nobody has named ──────────────────────────────────────
-	//
-	// A STYLE ALREADY UNDER AN ACTIVE PRESET IS NOT ON OFFER, even when its
-	// shape has drifted away from that preset and so "matches no active
-	// preset". §1a's wording allows either reading; the section's own name
-	// settles it. This is the MIGRATION offer, and a part carrying provenance
-	// has been migrated — what has happened to it since is drift, which the
-	// preset's own row reports and whose control is `Apply to parts…`.
-	//
-	// Offering it twice was worse than noise. The first D6 shot showed the one
-	// drifted member of `Index Swap · PLN_01 / PLN_04` sitting under FOUND
-	// IN YOUR FLOWS as a shape to name — with a suggested name of `2‑robot
-	// index · PLN_01 / PLN_04`, character for character, because the field it
-	// drifted on is not one a suggested name is built from. Naming it would
-	// have written version 2 of that preset holding a DIFFERENT shape, under a
-	// name that means the first one. Two rows, one name, two shapes, and the
-	// engineer with no way to tell from the list which was which.
+	// The shapes nobody has named. A style under an active preset is not on
+	// offer, even drifted (its drift is the preset row's): offered, its
+	// suggested name could be the preset's own, and naming it would write a
+	// second version of that name holding a different shape.
 	seen := map[string]int{} // shape key -> index into out.Candidates
 	for _, f := range flows {
 		if len(f.cells) == 0 || activeKeys[f.key] {
@@ -335,8 +291,8 @@ func (s *ProcessService) create(processID int64, name, createdBy string, cells [
 	return id, nil
 }
 
-// Rename renames every version of a preset's name and nothing else (owner
-// ruling R6). Provenance is by id and does not move, so a member keeps
+// Rename renames every version of a preset's name and nothing else.
+// Provenance is by id and does not move, so a member keeps
 // pointing at the same version of the same shape.
 func (s *ProcessService) Rename(id int64, name string) error {
 	return s.db.RenameFlowPreset(id, name)

@@ -12,13 +12,9 @@ import (
 	"shingoedge/store/stations"
 )
 
-// Springfield 2026-08-26: the loader was correct on Core and no screen existed
-// for it, and neither end said so. Core cannot see edge stations, and the Edge
-// draws a board only where somebody put the loader's windows into a process by
-// hand.
-//
-// The threshold — ZERO bound windows, not "some unbound" — is the design
-// decision these pin. Partial binding is the normal state of a real loader.
+// The tests in this file hold LoaderBoardGaps' threshold, no bound window at
+// all rather than some unbound (partial binding is a real loader's normal
+// state), and CreateLoaderBoard.
 
 func boardFixture(t *testing.T) (*store.DB, *StationService) {
 	t.Helper()
@@ -52,6 +48,12 @@ func bindWindow(t *testing.T, db *store.DB, processID int64, stationID *int64, n
 	}
 }
 
+// TestLoaderBoardGaps_ReportsALoaderWithNoScreen: a Core loader none of whose
+// windows is on a station here is a gap.
+//
+// Scar: at Springfield a loader was correct on Core and no screen existed for
+// it, and neither end said so: Core cannot see the Edge's stations, and the
+// Edge drew a board only where someone had put the windows on one by hand.
 func TestLoaderBoardGaps_ReportsALoaderWithNoScreen(t *testing.T) {
 	t.Parallel()
 	db, svc := boardFixture(t)
@@ -208,11 +210,10 @@ func cacheDedicated(t *testing.T, db *store.DB, key string, nodes, kinds []strin
 	}}), "ReplaceCoreLoaders")
 }
 
-// "MAKE A SCREEN" PUTS A LOADER'S WINDOWS ON IT, NOT ITS BUFFER SPOTS (round
-// 9; owner, 2026-11-16: "it shouldnt put its buffer spots on the screen"). The
-// board draws a dedicated loader's buffer spots from the loader (the buffer
-// strip); one on the screen as well is a second tile with no part. The homes
-// go on in Core's order; the gap the screen closes names the homes only.
+// TestCreateLoaderBoard_PutsTheHomesOnTheScreenNotTheBufferSpots: "Make a
+// screen" puts a loader's windows on it, not its buffer spots, which the board
+// draws from the loader (the buffer strip); the homes go on in Core's order,
+// and the gap the screen closes names the homes only.
 func TestCreateLoaderBoard_PutsTheHomesOnTheScreenNotTheBufferSpots(t *testing.T) {
 	t.Parallel()
 	db, svc := boardFixture(t)
