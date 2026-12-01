@@ -1,25 +1,14 @@
-// Package fedshape holds the case table that pins one shape test on both
-// sides: is a claim a press fed from behind? Its paired position is set and is
-// no core node of a claim of the same process and style, so the paired
-// position is the outside cart's and the press draws its totes from it. Core
-// asks it in SQL (store/bins FedClaimSQL); the Edge asks it in Go
-// (domain.FedShape over domain.PairedClaimed, SEND BACK's line). Each side's
-// test reads this table, so the two cannot drift.
+// Package fedshape holds the case table for one shape question both sides ask:
+// is a claim a press fed from behind? Its paired position is set and is no
+// core node of a claim of the same process and style, so the press draws its
+// totes from the outside cart there. Core asks it in SQL (store/bins
+// FedClaimSQL), the Edge in Go (domain.FedShape, SEND BACK's line). The shape
+// is role-blind (the roles SEND BACK serves are domain.SendBackLine's) and
+// mode-blind: the Edge's save stores no paired position on a mode that names
+// none, so its mode-gated NodeClaim.DependentPositions answers every case the
+// same. A new case names the mode the Edge saves it under in that test.
 //
-// The shape is role-blind: a consume press of the shape reads fed. The roles
-// SEND BACK serves are the line's own test (domain.SendBackLine), not this
-// one's.
-//
-// The shape is mode-blind and the table carries no mode: the Edge's claim save
-// stores no paired position on a mode that names none, so a row of the table
-// is a claim as the save stores it, and the Edge's mode-gated definition
-// (NodeClaim.DependentPositions) answers every case the same
-// (store.TestFedShapeIsTheDependentPositions_ThroughTheSave, which names the
-// mode each case is saved under).
-//
-// It lives in shared/ for the reason loadervectors does: the one module both
-// shingo-core and shingo-edge import. ADDING A CASE: add it here, name the
-// mode the Edge saves it under in that test, and both sides must satisfy it.
+// PIN: TestFedClaimSQL_TheSharedShapeTable, TestFedShape_TheSharedShapeTable, TestFedShapeIsTheDependentPositions_ThroughTheSave
 package fedshape
 
 import (
