@@ -15,32 +15,12 @@ import (
 )
 
 // TestHeldBinDig_NeverParksOnTheOrdersOwnDestination pins that a dig does not
-// count the destination of the order it digs for as parking.
-//
-// A plain reshuffle's plan ends with a retrieve that delivers to the requesting
-// order's own destination: compound.go backfills the retrieve child's delivery
-// node from the parent, and the child claims the target bin when it is created.
-// So at release time that destination reads as inbound to the dig's own
-// retrieve, and the release-time resolver (dwellDestination) never offers it.
-// The plan-time count has to agree with that, or a dig starts that can never
-// put its blocker down.
-//
-// It did not agree for a soft-held order. A held-bin order holds its bin and its
-// destination as pending reservations and claims nothing, so the dropoff count
-// (orders.InFlightForDropoffSQL, holders only) reads its destination as free. When
-// that destination was the only free slot in the group, the dig was planned
-// against it, locked the lane, sent its first leg, and then refused that leg's
-// release under no-shuffle-slot on every pass: the one candidate was the order's
-// own delivery. planUnbury now excludes the destination PlanReshuffle's retrieve
-// will deliver to.
-//
-// Driven through the real engine. Every lane is marked, so the held-bin order is
-// sent to the lane's mark and the dig is the gate's own (proposeLaneClearDig),
-// not the held-bin path's PlanReshuffle: what keeps the destination out of its
-// parking is the slot rule every chooser reads (a slot a live order names as
-// its delivery is not free, nodes.SlotTakeableSQL), since the dig's order is the
-// one that names it. The release goes through the lift and then
-// EvaluateWaitLaneForStagedOrder.
+// count the destination of the order it digs for as parking, which the release
+// (dwellDestination) never offers. A held-bin order claims nothing, so the
+// dropoff count reads its destination free; the slot rule every chooser reads
+// keeps it out (a slot a live order names as its delivery is not free,
+// nodes.SlotTakeableSQL). The dig is the lane gate's own (proposeLaneClearDig),
+// released through the lift and then EvaluateWaitLaneForStagedOrder.
 //
 // MUTATION (not yet run): drop the delivery_node clause from slotTakeable. The
 // destination is offered as parking and the first assertion fires.

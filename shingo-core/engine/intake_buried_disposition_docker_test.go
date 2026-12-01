@@ -18,21 +18,19 @@ import (
 	"shingocore/store/orders"
 )
 
-// WHAT A BURIED PLAIN RETRIEVE LOOKS LIKE FROM THE OUTSIDE, ONCE
-// HandleOrderRequest RETURNS.
-//
-// These pin the observable end state of a plain retrieve whose source is buried
-// in a lane: the parent's status, its compound children, the first child's
-// dispatch, the queue cause on a congested lane, and the envelopes Core queues
-// for the Edge that asked. They say nothing about WHICH goroutine planned the
-// dig, on purpose: intake planned it until the two-holders fix moved the planning
-// to the scanner (intake_buried_two_holders_docker_test.go), and the end state an
-// Edge and an operator can see is what that move must keep.
+// What a buried plain retrieve looks like from the outside once
+// HandleOrderRequest returns: the parent's status, its compound children, the
+// first child's dispatch, the queue cause on a congested lane, and the
+// envelopes Core queues for the Edge that asked. The tests say nothing about
+// which goroutine plans the dig (the scanner's: see
+// intake_buried_two_holders_docker_test.go), only the end state an Edge and an
+// operator see.
+
+// edgeStatusRE reads an order status out of an envelope's payload.
+var edgeStatusRE = regexp.MustCompile(`"status":"([a-z_]+)"`)
 
 // edgeEnvelopesFor lists, in order, the envelope type and any order status Core
 // queued for the Edge about one order.
-var edgeStatusRE = regexp.MustCompile(`"status":"([a-z_]+)"`)
-
 func edgeEnvelopesFor(t *testing.T, db *store.DB, uuid string) []string {
 	t.Helper()
 	rows, err := db.Query(`SELECT msg_type, payload FROM outbox ORDER BY id`)

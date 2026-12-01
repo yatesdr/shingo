@@ -15,7 +15,8 @@ import (
 // fleetStopDetail opens every fleet-stop reason. It is a prefix, not decoration:
 // the cancel classifiers key an uncoded cancel as an RDS-origin cancel on it
 // (domain.IsFleetStopDetail), so the fleet's own words go AFTER it, never in
-// place of it. Pinned by TestFleetStopReason_StaysRDSOrigin.
+// place of it.
+// PIN: TestFleetStopReason_StaysRDSOrigin
 const fleetStopDetail = domain.FleetStopDetail
 
 // fleetStopReason renders why the fleet stopped an order, in the fleet's own

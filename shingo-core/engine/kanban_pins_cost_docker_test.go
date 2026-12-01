@@ -79,19 +79,12 @@ const (
 	// state and children's types.
 	parkedArm = 8
 	// parkedPass is that whole pass: the arm, then the acquire's lane admission and
-	// the hand to the fleet. Nothing in the tail is this work's; the second gate and
-	// resolve the arm used to leave in it went with the arm. 59 on order-carts' rows: the
-	// tail reads an order's cart as 4 SELECT order_bins where it read 5 SELECT orders.
-	// 60 since Core tells the station from the write: the dispatch's tell, one
-	// INSERT outbox in the hand's transaction. The vendor write that names no
-	// robot stays one statement (UpdateVendorKeepingRobot).
-	// 61 since `dispatched` is the fleet's yes: the hand writes only the ask (one
-	// UPDATE where the status write was three statements), and the yes writes
-	// `dispatched`, its history and its tell in a transaction of its own, where
-	// the vendor id was one bare statement (+BEGIN, +COMMIT).
-	// 50 since the lane questions ask LaneOf of the nodes the pass holds: node
-	// reads by id that only read again a node in hand (2026-11-25). 47 since the
-	// destination's settle reads its node once (dispatch.settleDropoff).
+	// the hand to the fleet. The tail reads an order's cart from order_bins; the
+	// hand writes the ask and the dispatch's tell (one INSERT outbox) in its
+	// transaction, and the fleet's yes writes `dispatched`, its history and its
+	// tell in a transaction of its own. The lane questions ask LaneOf of the nodes
+	// the pass holds, and the destination's settle reads its node once
+	// (dispatch.settleDropoff).
 	parkedPass = 47
 	// cancelReturnDoor is the cancel-return's store of a window's cancelled push into
 	// K, Z45 short: the position's loader, the door's one read, Z45's three.

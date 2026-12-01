@@ -17,23 +17,15 @@ import (
 	"shingocore/store/reservations"
 )
 
-// lane_unification_redrive_docker_test.go — the parked order's named releaser.
-//
-// The unification gives plain orders a new way to WAIT (a lane another robot is
-// inside). A refusal with no named releaser is a wedge, so the question this
-// file answers is not "does it park" — that is pinned in the dispatch package —
-// but "what un-parks it, and is that the EVENT or the 60-second sweep".
-//
-// It must be the event. StartPeriodicSweep runs at 60s (engine_lifecycle.go), so
-// a lane that clears at t=0 would otherwise hold every waiting order for up to a
-// minute — on the highest-traffic path in the system, for a lane that is already
-// free.
-//
-// The assertion window below is seconds against that 60s backstop, so a pass is
-// attributable to the subscription and not to the ticker.
+// The parked order's named releaser: a plain order that waits on a lane another
+// robot is inside is un-parked by the lane-clearing event, not the 60 s sweep
+// (StartPeriodicSweep), which would hold every waiting order up to a minute on
+// a lane already free. Whether it parks is the dispatch package's to show; the
+// assertion window here is seconds against that 60 s backstop, so a pass is
+// the subscription's and not the ticker's.
 
-// laneWithTwoSlots builds an NGRP + LANE + two depth-ordered slots, left at the
-// DEFAULT enforcement mode (`none`) — what both plants run.
+// laneWithTwoSlots builds an NGRP + LANE + two depth-ordered slots, with the
+// group marked.
 func laneWithTwoSlots(t *testing.T, db *store.DB, name string) (laneID int64, slots []*nodes.Node) {
 	t.Helper()
 	ngrpType, err := db.GetNodeTypeByCode(protocol.NodeClassNGRP)
@@ -53,16 +45,15 @@ func laneWithTwoSlots(t *testing.T, db *store.DB, name string) (laneID int64, sl
 	return lane.ID, []*nodes.Node{s0, s1}
 }
 
-// TestUnification_LaneClearingEventRedrivesAParkedPlainOrder.
-//
-// A retrieve whose only source bin sits in a lane that another order is inside.
-// It is held at the lane's mark. Then the occupant goes terminal — which releases its occupancy in
-// the SAME transaction as the status write (store/orders.go →
-// reservations.ReleaseByOrder) — and the terminal event re-drives the scanner.
+// TestUnification_LaneClearingEventRedrivesAParkedPlainOrder: a retrieve whose
+// only source bin sits in a lane another order is inside is held at the lane's
+// mark. The occupant then goes terminal, which releases its occupancy in the
+// same transaction as the status write (reservations.ReleaseByOrder), and the
+// terminal event re-drives the scanner.
 //
 // MUTATION (verified): remove EventOrderCancelled from the triggerFulfillment
-// subscriptions in wiring.go. The order stays in sourcing and this test times
-// out — the sweep would eventually take it, 60 seconds later.
+// subscriptions in wiring.go. The order stays parked and this test times out;
+// the sweep would take it 60 seconds later.
 func TestUnification_LaneClearingEventRedrivesAParkedPlainOrder(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -73,12 +64,10 @@ func TestUnification_LaneClearingEventRedrivesAParkedPlainOrder(t *testing.T) {
 	// no other source and the order's path must run through this lane.
 	testdb.CreateBinAtNode(t, db, sd.Payload.Code, slots[0].ID, "REDRIVE-BIN")
 
-	// Somebody is inside the lane. `dispatched` keeps it out of the scanner's
-	// acquiring set — an occupant that the scanner also tries to fulfil would
-	// fail on its own account and muddy what this test is watching — while still
-	// being terminalizable below.
-	// Its route ends in the lane, as an occupant's does: the terminal event finds
-	// the lane through it (LaneIDsForOrder).
+	// Somebody is inside the lane, `dispatched`: out of the scanner's acquiring
+	// set, so it does not fail on its own account, and still terminalizable
+	// below. Its route ends in the lane, as an occupant's does: the terminal
+	// event finds the lane through it (LaneIDsForOrder).
 	occupant := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID = "redrive-occupant"
 		o.DeliveryNode = slots[1].Name
@@ -134,12 +123,10 @@ func TestUnification_LaneClearingEventRedrivesAParkedPlainOrder(t *testing.T) {
 	// Seconds, against a 60s sweep: this is the event's doing.
 	waitUntilOffTheMark(t, db, "redrive-1", 10*time.Second)
 
-	// END-OF-SCENARIO LEDGER SWEEP. The occupancy assertion above is scoped to
-	// this lane and this occupant, which is the fact this test is about; the
-	// sweep asks the broader one — the cancelled occupant left NO hold of any
-	// kind anywhere, and neither did anything else that went terminal on the way
-	// here. Cheap, and it turns every scenario into a check on the release paths
-	// it happens to run through. See testdb.AssertNoOrphanedHolds.
+	// End-of-scenario ledger sweep (testdb.AssertNoOrphanedHolds): beyond this
+	// lane and occupant, the cancelled occupant and anything else that went
+	// terminal on the way left no hold anywhere, which checks every release path
+	// the scenario runs through.
 	testdb.AssertNoOrphanedHolds(t, db)
 }
 

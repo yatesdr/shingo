@@ -190,9 +190,9 @@ func TestForecast_AProduceCellIsProjectedFromItsProduceRate(t *testing.T) {
 
 // The forecast's clock is the wall clock its rates are measured in (the
 // ledger's applied_at, Postgres NOW()) and the Edges stamp opens in, never the
-// sim clock: a projection is a wall time. RED at 3d8dce49: under a process
-// clock ten hours ahead the projection landed ten hours out. Not parallel: it
-// sets the process clock, which no other test may see.
+// sim clock: a projection is a wall time, so under a process clock ten hours
+// ahead it still lands near now. Not parallel: it sets the process clock, which
+// no other test may see.
 // serial: it sets the process clock (clock.SetDefault), which every engine's loops read
 func TestForecast_TheProjectionIsWallTime(t *testing.T) {
 	prev := clock.Default()
