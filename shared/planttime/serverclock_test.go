@@ -11,8 +11,8 @@ import (
 	"shingo/shared/planttime"
 )
 
-// On a plant there is no SimClock, so the page is told wall time at 1x and
-// wears no badge. This is the production path and it must stay boring.
+// TestServerClock_PlantIsWallAtOneTimesAndUnbadged: with no SimClock (a
+// plant), the page is told wall time at 1x and wears no badge.
 func TestServerClock_PlantIsWallAtOneTimesAndUnbadged(t *testing.T) {
 	clock.SetDefault(clock.Real())
 	sc := planttime.CurrentServerClock()
@@ -30,14 +30,18 @@ func TestServerClock_PlantIsWallAtOneTimesAndUnbadged(t *testing.T) {
 	}
 }
 
-// On a sim stack the page is told SIMULATED now and the multiplier, and the
-// badge says so. Simulated time that does not label itself is how a screenshot
-// of the rig gets read as a screenshot of a plant.
+// TestServerClock_SimReportsSimulatedNowAndLabelsItself: on a sim stack the
+// page is told simulated now and the multiplier, and the badge says so.
+//
+// Scar: the UI once computed every elapsed reading as the browser's Date.now()
+// minus a server stamp. On the sim rig simulated time ran weeks ahead of the
+// wall, so every difference was negative, formatDuration clamped it to zero,
+// and every live duration read "0 s" for months, the one instrument that
+// tells backpressure from a wedge.
 func TestServerClock_SimReportsSimulatedNowAndLabelsItself(t *testing.T) {
-	// A PAST origin, like a real anchor: sim-now = epoch + speed x (wallNow -
-	// anchor), so the clock is already well ahead of the wall by the time this
-	// reads it. (A future origin would make elapsed negative and put simulated
-	// time BEHIND — not a shape a minted anchor can produce.)
+	// A past origin, like a real anchor: sim-now = epoch + speed x (wallNow -
+	// anchor), so the clock is already ahead of the wall. A future origin
+	// would put simulated time behind, which no minted anchor produces.
 	epoch := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	sim, _ := clock.BuildSimClock(epoch, epoch, 2, 0)
 	clock.SetDefault(sim)
@@ -54,9 +58,8 @@ func TestServerClock_SimReportsSimulatedNowAndLabelsItself(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Now %q: %v", sc.Now, err)
 	}
-	// Simulated, not wall: the whole point, and the drift is the defect stated
-	// as a value. At 2x from a 2020 origin the clock stands roughly six years
-	// ahead of the machine's real one.
+	// Simulated, not wall: at 2x from a 2020 origin the clock stands years
+	// ahead of the machine's.
 	if d := time.Until(got); d < 365*24*time.Hour {
 		t.Errorf("Now = %s is only %s ahead of wall; a 2x clock from 2020 should be years ahead", got, d)
 	}
@@ -73,9 +76,9 @@ func TestServerClock_SimReportsSimulatedNowAndLabelsItself(t *testing.T) {
 	}
 }
 
-// The inline the page head carries has to be valid JSON, because the template
-// drops it straight into `window.SHINGO_CLOCK = {{ serverClock }}` — a broken
-// literal there takes every script on the page with it.
+// TestServerClockJS_IsParseableJSON: the inline the page head carries is valid
+// JSON, as the template drops it into `window.SHINGO_CLOCK = {{ serverClock }}`
+// and a broken literal there stops every script on the page.
 func TestServerClockJS_IsParseableJSON(t *testing.T) {
 	clock.SetDefault(clock.Real())
 	var sc planttime.ServerClock
