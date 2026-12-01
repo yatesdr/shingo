@@ -9,29 +9,12 @@ import (
 	"strings"
 )
 
-// Fingerprinting: what counts as "this object changed".
-//
-// A hash over a map object is what makes an edit a first-class event — it is
-// how a reader sees where a series breaks. Getting its SCOPE wrong is what
-// makes that reader waste a day, and there are two ways to get it wrong in
-// opposite directions.
-//
-// TOO WIDE. Hash the whole object and a zone's series breaks when somebody
-// changes its label font size. TextFontSize is present on all eleven
-// Springfield areas and colorPen/colorBrush on all of them too — and those
-// colours are the editor's fixed default PER CLASS, not a decision anyone
-// made about a particular area, which is exactly why they cannot mean
-// anything changed.
-//
-// TOO NARROW. Hash only the geometry and a lane whose maxspeed was halved
-// reports as continuous. maxspeed is set on a share of the curves in the
-// robot's .smap (counted once at one plant; the scene has grown since and it
-// was not counted again), and a tech who slows a lane to fix a localization
-// problem has made precisely the change this system exists to evaluate. That
-// failure is silent and in the dangerous direction: the reader believes before
-// and after are comparable.
-//
-// So: two hashes over three classes of field.
+// Fingerprinting: what counts as "this object changed". A hash over a map
+// object is how a reader sees where a series breaks, and its scope can be
+// wrong both ways. Too wide, and a zone's series breaks when someone changes
+// its label font. Too narrow (geometry only), and a lane whose maxspeed a
+// tech halved to fix localization reads as continuous: silent, and in the
+// dangerous direction. So, two hashes over three classes of field:
 //
 //	shape       endpoints, handles, polygon vertices, reflector position
 //	            → ShapeHash AND DefHash. Changing it RE-ATTRIBUTES samples:
@@ -43,15 +26,13 @@ import (
 //	cosmetic    colours, label font, label orientation
 //	            → neither.
 //
-// THE COSMETIC SET IS AN ALLOW-LIST AND EVERYTHING UNKNOWN IS INCLUDED. A
-// vendor firmware update that adds a property should break the series
-// conservatively and be reviewed, rather than pass silently because nobody
-// taught the hash about it. This is the same rule the wire drift test applies
-// one layer up, for the same reason.
+// The cosmetic set is an allow-list and everything unknown is included: a
+// property a firmware update adds breaks the series conservatively and is
+// reviewed. PIN: TestAreaFingerprint_UnknownPropertiesAreIncluded
 
-// cosmeticKeys are the object properties that carry no measurable meaning.
-// Adding to this list is a decision to make a class of edit invisible to
-// every "did my change help" question — do it deliberately.
+// cosmeticKeys are the object properties that carry no measurable meaning,
+// each with why. Adding one makes a class of edit invisible to every "did my
+// change help" question.
 var cosmeticKeys = map[string]string{
 	"TextFontSize": "the size of the label drawn over the zone in the editor",
 	"TextColor":    "label ink",
@@ -73,22 +54,18 @@ type Fingerprint struct {
 	DefHash string
 }
 
-// AreaFingerprint hashes one area.
-//
-// The colours are excluded even though they are attributes rather than
-// properties: every ReflectorArea in SPRAMRMAP carries the identical
-// colorPen/colorBrush pair and both LocConfigAreas carry a different
-// identical pair, which is the evidence that they are a class default and not
-// a per-area decision.
+// AreaFingerprint hashes one area. The colours are excluded though they are
+// attributes, not properties: each class carries one identical pair (at
+// Springfield, every ReflectorArea one and both LocConfigAreas another), a
+// class default and not a per-area decision.
+// PIN: TestAreaFingerprint_CosmeticEditsDoNotCount
 func AreaFingerprint(a Area) Fingerprint {
 	shape := newDigest()
 	shape.str("area")
 	shape.str(a.Name)
-	// The class is SHAPE, not behaviour: ReflectorArea and LocConfigArea are
-	// different kinds of region, and re-declaring one as the other changes
-	// what the polygon means even if not one vertex moved. It is also the
-	// strongest predictor in the data, so a silent change here would be the
-	// most expensive one available.
+	// The class is shape, not behaviour: re-declaring a ReflectorArea as a
+	// LocConfigArea changes what the polygon means though no vertex moved,
+	// and the class is what predicts lost readings.
 	shape.str(a.Class)
 	for _, p := range a.Polygon {
 		shape.float(p.X)
@@ -116,9 +93,8 @@ func ReflectorFingerprint(r Reflector) Fingerprint {
 	d.str(r.Kind)
 	d.float(r.X)
 	d.float(r.Y)
-	// Absent width is hashed as absent, not as zero. Three of Springfield's
-	// 71 carry no width, and collapsing that to 0.0 would make a reflector
-	// whose width was later measured look like a change that never happened.
+	// Absent width is hashed as absent, not as zero, so a width measured
+	// later reads as the change it is.
 	if r.Width == nil {
 		d.str("width:absent")
 	} else {
@@ -144,22 +120,14 @@ func sortedNonCosmetic(props map[string]any) []string {
 }
 
 // MaxVertexDelta is how far an object moved between two versions, in metres.
+// The hash detects and this decides: coordinates are stored to three
+// decimals, so a re-registration nudging the plant 2 mm changes every hash,
+// and with the magnitude alongside, "moved 4 mm, series continues" and "moved
+// 2.3 m, series breaks" are decided at query time. In the diff log, thousands
+// of objects at millimetres reads as a rescan, a few at metres as a re-route.
 //
-// THE HASH IS A DETECTOR, NOT A DECISION, and this is the number that makes
-// the difference usable. Map coordinates are stored to three decimals, so a
-// re-registration nudging the whole plant by 2 mm changes EVERY hash in it —
-// at the 5x map that is thousands of series breaking on one day for a change
-// that moved nothing. With the magnitude alongside, the break decision
-// happens at query time: "changed by 4 mm, series continues" and "changed by
-// 2.3 m, series breaks" are different sentences and the model can say both.
-//
-// It is also what turns the diff log from "something happened" into "what
-// kind of thing happened": 3,585 objects at a median of 0.004 m reads as a
-// rescan at a glance, 17 objects at a median of 2.3 m reads as a re-route.
-//
-// Returns +Inf when the two versions cannot be compared vertex-to-vertex —
-// a polygon that gained or lost a corner is a redraw, not a move, and
-// pretending to measure it would invent a small number for a large change.
+// It returns +Inf when the versions cannot be compared vertex to vertex: a
+// polygon that gained or lost a corner is a redraw, not a move.
 func MaxVertexDelta(before, after []Point) float64 {
 	if len(before) != len(after) {
 		return math.Inf(1)

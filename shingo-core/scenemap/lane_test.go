@@ -45,12 +45,10 @@ func TestFingerprintLane_IsOrderIndependent(t *testing.T) {
 	}
 }
 
-// Divergent twins are a VISIBLE EVENT, not a silent pick.
-//
-// RoboShop lets each direction be drawn separately. Springfield's 193 pairs
-// all mirror today, so lane-grain is safe — and this flag is what makes the
-// day that stops being true findable rather than a coin toss over which twin
-// the version row happened to record.
+// TestFingerprintLane_DivergentTwinsAreFlagged pins that divergent twins are a
+// visible event, not a silent pick: RoboShop lets each direction be drawn
+// separately, and the flag makes a pair that stops mirroring findable rather
+// than a coin toss over which twin the version row recorded.
 func TestFingerprintLane_DivergentTwinsAreFlagged(t *testing.T) {
 	for name, mutate := range map[string]func([]LaneEdge) []LaneEdge{
 		"one direction re-classed": func(e []LaneEdge) []LaneEdge {
@@ -95,9 +93,9 @@ func TestFingerprintLane_DivergentTwinsAreFlagged(t *testing.T) {
 	}
 }
 
-// A one-way lane has no twin, so agreement is vacuously true and Directed
-// says so. Nineteen of Springfield's 212 lanes are one-way, including the
-// whole LM13-LM141-LM140-LM14 corridor.
+// TestFingerprintLane_OneWayLane pins that a one-way lane has no twin, so
+// agreement is vacuously true and Directed says 1. A plant has such lanes
+// (at Springfield, the LM13-LM141-LM140-LM14 corridor among them).
 func TestFingerprintLane_OneWayLane(t *testing.T) {
 	v, err := FingerprintLane([]LaneEdge{{
 		Instance: "LM13-LM141", Class: "StraightPath", FromName: "LM13", ToName: "LM141",
@@ -208,8 +206,9 @@ func TestLaneShape_IsCanonicalAcrossRowOrder(t *testing.T) {
 	}
 }
 
-// The real scene, both directions, straight from the fixture: every twin pair
-// agrees, which is what makes lane-grain versioning safe at this plant today.
+// TestFingerprintLane_RealSpringfieldPairsAgree reads the fixture's scene, both
+// directions: every twin pair in it agrees, which is what makes lane-grain
+// versioning safe for that map.
 func TestFingerprintLane_RealSpringfieldPairsAgree(t *testing.T) {
 	raw, err := os.ReadFile(filepath.FromSlash("testdata/spramrmap-trimmed.json"))
 	testutil.MustNoErr(t, err, "read fixture")

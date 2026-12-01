@@ -1,25 +1,11 @@
 // Package scenemap parses a SEER robot's own map file (.smap) into the two
-// things RDS does not expose: the declared areas and the reflector positions.
+// things RDS does not expose: the declared areas and the reflector positions
+// (RDS's /scene lists no advanced areas, and no endpoint lists reflectors).
 //
-// WHY THIS EXISTS AT ALL. RDS's /scene returns advancedAreaList: [] — it
-// drops the areas — and has never exposed reflectors under any endpoint. So
-// Core holds the travel network and nothing whatsoever about why localization
-// works or fails on it. Every area and reflector fact in this project's
-// findings came from a hand-pull off one robot.
-//
-// That gap hid the single most actionable finding the work produced: nine
-// polygons declaring reflector localization, containing zero reflectors
-// between them, with 849 of 850 no-estimate readings falling inside them.
-// None of it needed telemetry. It was visible in this file alone.
-//
-// WHAT THIS PACKAGE DELIBERATELY DOES NOT PARSE. The .smap also carries the
-// drivable network — advancedCurveList, the same curves Core already holds in
-// scene_edges from RDS, which agreed to 0.000000 m on every shared point when
-// they were compared at one plant (the scene has grown since; not compared
-// again). Parsing it here would give the plant two
-// queryable copies of one network on two transports with nothing saying which
-// wins. The curves stay in the archived blob, unparsed, and scene_edges
-// remains the one answer to "where is lane X".
+// It does not parse the drivable network (advancedCurveList): Core holds the
+// same curves in scene_edges from RDS, and a second queryable copy on another
+// transport would leave nothing saying which wins. The curves stay in the
+// archived blob, and scene_edges is the answer to "where is lane X".
 package scenemap
 
 import (
@@ -31,9 +17,9 @@ import (
 )
 
 // ClassReflectorArea and ClassLocConfigArea are the two area kinds seen at
-// Springfield. The class is the strongest predictor in the dataset: every
-// ReflectorArea carrying traffic loses 23-71% of its readings and neither
-// LocConfigArea loses any. Compare on this, never on the instance name.
+// Springfield. The class is what predicts lost confidence readings (every
+// ReflectorArea carrying traffic lost a share of them, neither LocConfigArea
+// any), so compare on it, not on the instance name.
 const (
 	ClassReflectorArea = "ReflectorArea"
 	ClassLocConfigArea = "LocConfigArea"
@@ -49,22 +35,18 @@ type Map struct {
 
 // Area is one declared region on the robot's map.
 type Area struct {
-	// Name is the map's instanceName, ZERO-PADDED as stored ("08").
-	//
-	// THE ROBOT REPORTS IT UNPADDED. rbk_report.area_ids carries "8" for the
-	// same area, so a join on the literal strings silently returns nothing —
-	// no error, no row, just a quiet zero where the finding should be. Use
-	// NormalizeAreaID on anything arriving from the wire before comparing.
+	// Name is the map's instanceName, zero-padded as stored ("08"). The robot
+	// reports it unpadded (rbk_report.area_ids carries "8"), so a join on the
+	// literal strings returns no rows and no error: pass anything from the
+	// wire through NormalizeAreaID first.
 	Name  string
 	Class string
-	// Polygon is the boundary, in order, and NOT CLOSED — the last vertex
-	// does not repeat the first. A point-in-polygon that assumes closure
-	// drops the final edge and leaks along one side.
+	// Polygon is the boundary, in order, and not closed: the last vertex does
+	// not repeat the first (PointInPolygon closes it).
 	Polygon []Point
-	// ColorPen and ColorBrush are ARGB integers from the vendor's editor.
-	// Kept for provenance and excluded from every hash: they are the
-	// editor's defaults per class, not a decision anyone made about this
-	// area. See Fingerprint.
+	// ColorPen and ColorBrush are ARGB integers from the vendor's editor,
+	// kept for provenance and excluded from every hash: they are the editor's
+	// defaults per class, not a decision about this area (Fingerprint).
 	ColorPen   int64
 	ColorBrush int64
 	// Properties are the typed key/values the editor writes. UseAutoReloc
@@ -77,9 +59,9 @@ type Area struct {
 type Reflector struct {
 	Index int
 	Kind  string // plane | cylinder
-	// Width is metres. ABSENT on some cylinders — three of Springfield's 71
-	// carry no width at all — so this is a pointer: 0.0 would claim a
-	// zero-width reflector, which is a measurement nobody made.
+	// Width is metres, absent on some cylinders, so a pointer: 0.0 would claim
+	// a zero-width reflector, a measurement nobody made.
+	// PIN: TestParse_AbsentWidthIsNotZero
 	Width *float64
 	X     float64
 	Y     float64
@@ -108,14 +90,10 @@ type rawMap struct {
 		} `json:"attribute"`
 		Property []rawProperty `json:"property"`
 	} `json:"advancedAreaList"`
-	// Reflectors is reflectorPosList and ONLY reflectorPosList.
-	//
-	// THE TRAP: rssiPosList sits beside it with 3,067 entries of bare {x, y}
-	// spanning well outside the drivable network — it is the laser scan
-	// cloud. The Robokit protocol PDF places the comment "Reflector point
-	// array" ambiguously between the two fields. Counting the wrong one
-	// reports 3,067 reflectors in a plant that has 71, which would make the
-	// nine empty polygons look fully equipped.
+	// Reflectors is reflectorPosList, not rssiPosList beside it: that is the
+	// laser scan cloud (thousands of bare {x, y}), which the vendor's protocol
+	// document labels ambiguously. Counted, it reports thousands of reflectors
+	// in a plant with dozens. PIN: TestParse_ScanCloudIsNotTheReflectorList
 	Reflectors []struct {
 		Type  string   `json:"type"`
 		Width *float64 `json:"width"`
@@ -133,11 +111,8 @@ type rawProperty struct {
 	StringValue *string  `json:"stringValue"`
 }
 
-// value returns the typed field, ignoring the base64 `value` twin.
-//
-// Every property carries BOTH a typed field and `value`, which is base64 of
-// the ASCII rendering — "MA==" for 0. The typed field is the usable one; the
-// base64 exists for the editor.
+// value returns the typed field, ignoring the base64 `value` twin every
+// property also carries (the ASCII rendering, "MA==" for 0, for the editor).
 func (p rawProperty) value() any {
 	switch {
 	case p.BoolValue != nil:
@@ -152,10 +127,9 @@ func (p rawProperty) value() any {
 	return nil
 }
 
-// Parse reads a .smap payload.
-//
-// The map arrives as the response body of Robokit #4011 verbatim — it is the
-// map object itself, not wrapped in an envelope.
+// Parse reads a .smap payload: Robokit #4011's response body verbatim, the
+// map object itself with no envelope. A body with no header.mapName is an
+// error.
 func Parse(payload []byte) (*Map, error) {
 	var raw rawMap
 	if err := json.Unmarshal(payload, &raw); err != nil {
@@ -194,17 +168,10 @@ func Parse(payload []byte) (*Map, error) {
 }
 
 // NormalizeAreaID makes a robot-reported area id comparable to a map-stored
-// one.
-//
-// The robot reports "8"; the map stores "08". Both are correct in their own
-// world and neither side is going to change, so the join has to normalise.
-// Zero-padding to the map's width rather than stripping, because the map's
-// form is what lands in the database and a query written against the table
-// should match what it sees there.
-//
-// Only pads a purely numeric id — an id that is not a number is passed
-// through untouched rather than mangled, since nothing documents that area
-// names must be numeric.
+// one: the robot reports "8", the map stores "08". It zero-pads to the map's
+// form, which is what lands in the database, rather than stripping. Only a
+// numeric id is padded; any other passes through untouched, as nothing says
+// area names are numeric.
 func NormalizeAreaID(id string) string {
 	s := strings.TrimSpace(id)
 	if s == "" {
@@ -218,15 +185,10 @@ func NormalizeAreaID(id string) string {
 }
 
 // ReflectorsInside counts the reflectors that fall within an area's polygon.
-//
-// THE NUMBER IS PROVENANCE, NOT A PREDICTOR, and the distinction is
-// load-bearing enough to state here rather than in a design note. It is worth
-// storing — it is one integer, it is the input to any future sensor-coverage
-// work, and "this declared reflector zone contains zero reflectors" is the
-// most actionable sentence this project has produced. It must NOT drive a
-// mark, a badge or a band: measured, the reflector count inside a zone has no
-// predictive power over the no-estimate rate and the sign runs backwards.
-// What predicts is the CLASS.
+// The number is provenance, not a predictor: worth storing ("this reflector
+// zone holds zero reflectors" is actionable), but it should not drive a mark,
+// a badge or a band, as the count inside a zone does not predict the
+// no-estimate rate (its sign runs backwards). The class does.
 func (m *Map) ReflectorsInside(a Area) int {
 	n := 0
 	for _, r := range m.Reflectors {
@@ -238,10 +200,9 @@ func (m *Map) ReflectorsInside(a Area) int {
 }
 
 // PointInPolygon reports whether p lies inside the polygon, by ray casting.
-//
-// The polygon is NOT closed on the wire, so the loop wraps the last vertex to
-// the first itself. Forgetting that drops one edge and leaks along a side —
-// which on Springfield's axis-aligned rectangles means an entire wall.
+// The polygon is not closed on the wire, so the loop wraps the last vertex to
+// the first itself; without that, one edge drops and points leak along it.
+// PIN: TestPointInPolygon_ClosesTheRingItself
 func PointInPolygon(p Point, poly []Point) bool {
 	if len(poly) < 3 {
 		return false
