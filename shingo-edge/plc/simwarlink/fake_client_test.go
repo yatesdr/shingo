@@ -60,8 +60,9 @@ func TestFakeListsEveryPLCConnected(t *testing.T) {
 	}
 }
 
-// ListTags must key by "plcName.tagName" (the real WarLink shape Manager.applyTags
-// strips) and carry an int64 value (Manager.toInt64 accepts it).
+// TestFakeListTagsShape: ListTags keys by "plcName.tagName" (the real WarLink
+// shape Manager.applyTags strips) and carries an int64 value (Manager.toInt64
+// accepts it).
 func TestFakeListTagsShape(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -84,9 +85,10 @@ func TestFakeListTagsShape(t *testing.T) {
 	}
 }
 
-// Counters climb by uop_per_tick each tick_interval. Advance one interval at a
-// time and confirm each increment lands before the next (the cap-1 ticker
-// channel coalesces if we outrun the goroutine).
+// TestFakeCountersClimbOnClock: counters climb by uop_per_tick each
+// tick_interval. It advances one interval at a time and waits for each
+// increment before the next (the cap-1 ticker channel coalesces if the test
+// outruns the goroutine).
 func TestFakeCountersClimbOnClock(t *testing.T) {
 	m := clock.NewManual(fakeStart)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -133,9 +135,10 @@ func keysOf(m map[string]plc.WarlinkTag) []string {
 	return ks
 }
 
-// A curtain is a writable BOOL tag: the sim's stand-in for the cell's bypass
-// button (S7). A bool write creates or flips it, its PLC is listed, the poll
-// sees it as a BOOL, and a direct read returns it; a counter stays unwritable.
+// TestFakeCurtainIsAWritableBool: a curtain is a writable BOOL tag, the sim's
+// stand-in for the cell's bypass button. A bool write creates or flips it, its
+// PLC is listed, the poll sees it as a BOOL, and a direct read returns it; a
+// counter stays unwritable.
 func TestFakeCurtainIsAWritableBool(t *testing.T) {
 	ctx := context.Background()
 	f := NewFakeClient(ctx, twoProcessCfg(), clock.NewManual(time.Unix(0, 0)))
