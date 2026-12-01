@@ -77,8 +77,8 @@ func TestMissionDetailStageClassIsTheStatusSet(t *testing.T) {
 }
 
 // TestMissionDetailCarriesNoVendorStateMap fails if the page translates vendor
-// states: a ban on the VALUES, not on a function name, since a second copy of
-// the mapping anywhere on the page is the defect and a rename would sidestep a
+// states. It bans the VALUES, not a function name: a second copy of the
+// mapping anywhere on the page is the defect, and a rename would sidestep a
 // name check. STOPPED is exempt by name: missionWasStopped asks what the FLEET
 // did, so the vendor's own word is right there; any OTHER vendor state in this
 // file is a new second mapper.
