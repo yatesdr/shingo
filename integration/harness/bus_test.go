@@ -13,24 +13,13 @@ import (
 	coremessaging "shingocore/store/messaging"
 )
 
-// =============================================================================
-// Skeleton self-tests
-//
-// These verify the Bus API compiles, constructs, and routes envelopes
-// end-to-end. They use minimal in-process fake stores (not real DBs)
-// because:
-//   1. Edge SQLite + Core Postgres setup is a separate concern (testdb
-//      exposure is the next round of work).
-//   2. The Bus's contract — "pump moves payloads from outbox to ingestor
-//      and acks" — can be verified in isolation. If Bus is broken, no
-//      scenario test built on top of it will be reliable.
-//
-// When the next round adds real DB construction, scenario tests live
-// alongside in this package and use the same Bus API.
-// =============================================================================
+// The Bus's own tests run on in-memory fake stores, with no database: the
+// Bus's contract (pump moves a payload from an outbox to the far ingestor and
+// acks it) holds apart from either side's store, and every scenario in
+// integration/scenarios stands on it.
 
-// fakeEdgeStore is a minimal in-memory implementation of EdgeOutboxOps.
-// Production tests will pass a real *shingoedge/store.DB instead.
+// fakeEdgeStore is a minimal in-memory implementation of EdgeOutboxOps; a
+// scenario passes the Edge's *store.DB instead.
 type fakeEdgeStore struct {
 	pending []edgemessaging.Message
 	acked   []int64
@@ -152,10 +141,7 @@ func (h *recordingHandler) HandleOrderRequest(env *protocol.Envelope, p *protoco
 }
 
 // newRecordingIngestor builds an Ingestor + Router pair that wires the
-// recordingHandler's two captured types and ignores the rest. Replaces
-// the pre-3.4h router.NewMessageHandlerIngestor helper — these tests
-// only need OrderRequest and OrderRelease, so registering 17 types via
-// a god-interface was always overkill.
+// recordingHandler's two captured types and drops the rest.
 func newRecordingIngestor(h *recordingHandler) *protocol.Ingestor {
 	ing := protocol.NewIngestor(nil)
 	r := router.New[string]()

@@ -7,18 +7,13 @@ import (
 )
 
 // pump drains an outbox once: every pending message is published through
-// the supplied Publisher and acked. Returns the count of messages
-// delivered.
+// the supplied Publisher and acked. It returns the count of messages taken,
+// a failed publish included.
 //
-// This intentionally re-implements protocol/outbox/drainer.go's drain()
-// loop minus the retry/dead-letter branches. The production drainer's
-// retry logic is timer-driven and async; tests need synchronous, single-
-// pass delivery for deterministic assertions. If a future test needs to
-// exercise retry behavior, use memPublisher.FailNext to inject a single
-// failure and call pump twice — the second call goes through.
-//
-// debugTag is included in panic messages so a test that drains both sides
-// can tell which one failed.
+// It is protocol/outbox's Drainer.drain run once, synchronously, so a test's
+// assertions are deterministic; it has no dead-letter branch and no timer. A
+// failed publish (memPublisher.FailNext) spends a retry and stays pending for
+// the next pump. debugTag names the direction in a panic's message.
 func pump(store outbox.Store, publisher outbox.Publisher, debugTag string) int {
 	msgs, err := store.ListPendingOutbox(100)
 	if err != nil {

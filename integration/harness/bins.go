@@ -12,25 +12,15 @@ import (
 )
 
 // BinsFeed is Core's bins feed as a plant runs it, for a scenario whose Core
-// subscribes the feed and routes what it carries (testharness.NewCore with
-// the feed's hooks, bins.watch and edge.heartbeat routed): the Edge publishes
-// its watch list through its own door, Core answers it with a snapshot
-// (HandleBinWatch), Core pushes after the changes it is told of (BinsChanged,
-// BinsOrderStarted, BinsOrderEnded), and the Edge's copy is confirmed by
-// Core's ack to the Edge's heartbeat. Nothing is built, applied or acked
-// here.
-//
-// NO WAIT AND NO CLOCK. Core arms each push on a 300 ms timer; at the end of
-// every pump the Bus runs what is armed now instead (FlushPushes) and pumps
-// what it sent, until nothing is armed. A heartbeat goes at the start, with
-// the watch list (the boot burst's two), and again once a heartbeat interval
-// of wall time has passed, as the heartbeater's loop sends one: a copy is
-// decided from only while the last ack is younger than
-// engine.ActableAckWithin.
-//
-// A write Core is not told of (a fixture's own write) reaches the Edge when
-// the scenario asks (Bus.PushBins): the Edge sends its watch list again, as a
-// reconnect's boot burst does, and Core answers it with a fresh snapshot.
+// subscribes the feed and routes bins.watch and edge.heartbeat
+// (testharness.NewCore with its feed hooks): the Edge sends its watch list,
+// Core answers with a snapshot (HandleBinWatch) and pushes after the changes
+// it is told of (BinsChanged, BinsOrderStarted, BinsOrderEnded), and Core's
+// heartbeat ack keeps the Edge's copy actable (engine.ActableAckWithin).
+// Nothing waits on Core's push timer: after every pump the Bus runs what is
+// armed (FlushPushes) and pumps what it sent, and heartbeats again once
+// heartbeatEvery of wall time has passed. A fixture's own write, which Core is
+// not told of, reaches the Edge when the scenario calls Bus.PushBins.
 type BinsFeed struct {
 	t    *testing.T
 	core *coremessaging.CoreDataService
