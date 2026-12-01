@@ -240,7 +240,7 @@ type storageCandidate struct {
 
 // bestStorageCandidate picks the best slot. Precedence:
 //  0. the group pick's rungs (rung: a free member pinned to the cart's part
-//     before any other; inert in a group no member of which is pinned),
+//     before any other; inert in a group with no member pinned to a part),
 //  1. consolidate with a matching payload (hasMatch),
 //  2. pack to the back: the deeper lane or slot (higher depth), under LKND as
 //     under DPTH, which differ only in which lane wins,

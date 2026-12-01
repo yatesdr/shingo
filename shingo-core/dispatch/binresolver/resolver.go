@@ -1,3 +1,10 @@
+// Package binresolver turns a synthetic node (a node group, or a lane in one)
+// into the physical child an order takes a bin from or puts one into
+// (NodeResolver; ResolveMode is the direction), and asks the carrier questions
+// that choice depends on: what a bin's type is (BinTypeStatement) and whether
+// that type may stand at a node (CarrierAllowedAt). It reads through Store and
+// writes nothing; the planner-purity depguard rule in .golangci.yml keeps the
+// store and the hold writers out of it.
 package binresolver
 
 import (

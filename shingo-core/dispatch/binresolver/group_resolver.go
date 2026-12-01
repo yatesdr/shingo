@@ -89,7 +89,7 @@ type GroupResolver struct {
 	// false when no such lift clears it (plan.Planner.ClearAtStep). The
 	// dispatch pass's re-made choice sets it (plan.Planner.ReComplexSteps,
 	// which has the order and its swap sibling); nil asks nothing, and nor
-	// does a group no member of which is pinned.
+	// does a group no member of which is pinned to a part.
 	Trade TradeFunc
 	// LiftFrom narrows a retrieve from a loader's group to bins standing on
 	// these member nodes, the spots a swap's returning cart can land on once

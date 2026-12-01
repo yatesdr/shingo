@@ -305,7 +305,7 @@ func eligSQLBuild(t *testing.T, db *store.DB, binTypeID, otherTypeID, orderID in
 }
 
 // eligSQLBin writes one fixture bin and returns its id. Direct INSERT rather
-// than the aggregate so created_at and loaded_at are pinned: FIFO order is a
+// than the aggregate so created_at and loaded_at are fixed: FIFO order is a
 // timestamp comparison, and a fixture that drifted with the wall clock would
 // make the golden non-reproducible.
 func eligSQLBin(t *testing.T, db *store.DB, binTypeID, orderID, nodeID int64,
@@ -388,8 +388,8 @@ func eligSQLVerdicts(ctx context.Context, t *testing.T, db *store.DB,
 	row.InventoryPreflightPresent = eligVerdict(present)
 
 	// The empty-carrier predicate is an exported fragment, not a function, so
-	// the fragment itself is interpolated — the same way the status pair is
-	// pinned in store/bins. Anything else would be a restatement.
+	// the fragment itself is interpolated, as store/bins does with the status
+	// pair. Anything else would be a restatement.
 	var empty bool
 	q := `SELECT EXISTS (SELECT 1 ` + bins.BinFromClause + bins.EmptyCarrierWhere + ` AND b.id = $1)`
 	if err := db.DB.QueryRow(q, f.FlatBinID).Scan(&empty); err != nil {
