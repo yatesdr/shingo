@@ -16,18 +16,12 @@ import (
 	"shingocore/store/sourceability"
 )
 
-// sourceability_loader_sample_test.go — the Q3 finding, as a test.
-//
-// MEASURED AT SPRINGFIELD, 2026-09-21: 22 monitored demand_registry bindings,
-// and NOT ONE of them at a node any style claim names for the same payload.
-// Samples were written per style_claims row of the running style, so the
-// score's threshold arm had nothing to join — against a history of 2,931
-// threshold episodes to 937 cell ones. Three quarters of the plant's demand was
-// unscoreable, and would have stayed unscoreable for the whole collection
-// window, because no forecast was ever recorded about the places it came from.
-//
-// The fixture below is that shape: a binding at a loader node, and a claim
-// somewhere else entirely.
+// Loader samples: a monitored demand binding is sampled at its own node, so the
+// score's threshold arm has a forecast to join even where no style claim names
+// that node for the payload. The fixture is that shape: a binding at a loader
+// node, and a claim somewhere else entirely. At Springfield no monitored
+// binding sat at a node a style claim names, so samples written per style claim
+// left most of the plant's demand unscoreable.
 
 // seedRateFor gives the payload a plant-wide consumption rate by writing one
 // consume tick into the ledger the rate scan reads. Without a rate there is no
@@ -42,11 +36,9 @@ func seedRateFor(t *testing.T, db *store.DB, binID int64, payload string, consum
 	testutil.MustNoErr(t, err, "seed consumption tick")
 }
 
-// TestLoaderSample_ThresholdEpisodeAtALoaderNodeIsScoreable is the whole point
-// of B8: a threshold episode at a monitored binding's node finds a forecast.
-//
-// RED AT BASE — HasSample false, because the only samples were cell samples and
-// none of them stood at that node.
+// TestLoaderSample_ThresholdEpisodeAtALoaderNodeIsScoreable: a threshold
+// episode at a monitored binding's node finds a forecast (HasSample), though no
+// cell sample stands at that node.
 func TestLoaderSample_ThresholdEpisodeAtALoaderNodeIsScoreable(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -107,18 +99,13 @@ func TestLoaderSample_ThresholdEpisodeAtALoaderNodeIsScoreable(t *testing.T) {
 	}
 }
 
-// TestLoaderSample_DebouncedVerdictSurvivesAnUnreadableActiveStyle is item 3.
-//
-// RED AT BASE — B6 put ActiveStyles inside BuildInputs, which the 300 ms
-// debounce also calls, so a read error there took out the DEBOUNCED VERDICT:
-// the path that tells an Edge what it can source, failing for a map only the
-// two-minute pass's samples consume.
-//
-// THE SEAM IS THE COLUMN, NOT THE TABLE. loadStylesAndClaims selects
-// process_id and style_id FROM process_styles, so dropping the table would fail
-// BuildInputs either way and prove nothing about where ActiveStyles is read.
-// Dropping is_active leaves the table readable and breaks precisely the one
-// query that moved.
+// TestLoaderSample_DebouncedVerdictSurvivesAnUnreadableActiveStyle: ActiveStyles
+// is read by the two-minute pass, not inside BuildInputs, which the 300 ms
+// debounce also calls, so a read error there cannot take out the debounced
+// verdict, the path that tells an Edge what it can source. The seam is the
+// column, not the table: loadStylesAndClaims selects process_id and style_id
+// FROM process_styles, so dropping the table would fail BuildInputs either way;
+// dropping is_active leaves the table readable and breaks only ActiveStyles.
 func TestLoaderSample_DebouncedVerdictSurvivesAnUnreadableActiveStyle(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

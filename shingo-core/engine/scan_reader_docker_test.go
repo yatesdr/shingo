@@ -47,10 +47,9 @@ func (s *slowPassStore) ListAcquiringOrders() ([]*orders.Order, error) {
 // handles it, so whatever the reader waited is in it. Behind a burst of triggers
 // during a pass that wait is two passes at most. The path is the one the reader
 // drives: envelopes as bytes, one goroutine, the ingestor, the routed handlers
-// (the door of an order request, then the heartbeat) and the registry row.
-//
-// RED at 6bd55616: the door waited out every triggered pass, and the stored
-// offset said the Edge was five seconds behind.
+// (the door of an order request, then the heartbeat) and the registry row. A
+// door that waited out every triggered pass would store an offset saying the
+// Edge was seconds behind.
 func TestHeartbeatOffset_CarriesAtMostTwoPassesOfTheScanLock(t *testing.T) {
 	t.Parallel()
 	const (

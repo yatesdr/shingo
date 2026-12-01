@@ -352,7 +352,7 @@ func TestNamedBinMove_ALockedBinIsRefused(t *testing.T) {
 }
 
 // A STATION'S MOVE HOLDS ITS DROP FROM ITS ISSUE WHEN THE DROP IS ONE CARRIER'S AT
-// A TIME (Need.Window, since 2026-10-25): a pending slot row on a storage
+// A TIME (Need.Window): a pending slot row on a storage
 // drop at the commit that writes its row, and nothing on a plain node, which its
 // acquire holds no more than before. The drop is the one the decision settled
 // (plan.Plan.Dest), so the row is on the node the move goes to. An exclusive drop

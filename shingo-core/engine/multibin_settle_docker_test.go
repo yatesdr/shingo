@@ -293,10 +293,9 @@ func TestMultiBinSettle_LandedBinGetsNoInstruction(t *testing.T) {
 // Scar: on the lane-stress rig a dig leg setting a bin down wiped another
 // order's claim on it, through the single-bin door first.
 //
-// MUTATION (verified): make the claimed_by predicate in ApplyMultiBinArrival
-// always true — i.e. restore the unconditional unclaim — and the STRANGER arm
-// fires with the rig's own failure, "claimed by nobody, not by this order".
-// Delete the EXISTS clause instead and the SIBLING arm fires.
+// MUTATION (verified): make ApplyMultiBinArrival's claimed_by predicate always
+// true and the STRANGER arm fires ("claimed by nobody, not by this order");
+// delete the EXISTS clause and the SIBLING arm fires.
 func TestMultiBinSettle_CompoundChildScopesItsUnclaim(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

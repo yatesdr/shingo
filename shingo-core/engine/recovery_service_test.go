@@ -95,17 +95,14 @@ func TestReapplyOrderCompletion_Success(t *testing.T) {
 	}
 }
 
-// TestReapplyOrderCompletion_SkipsCMSBuildForReplay pins the emit site.
-// A reapply re-runs the side effects of a completion whose bin is already
-// at the destination; the CMS ledger booked that move the first time, and
-// a second source-decrement / dest-increment pair is a phantom transfer
-// across the plant's inventory boundary.
-//
-// The first half of the test is not scenery. Without it the zero-row
-// assertion at the end passes just as well for a node tree that could
-// never have produced a CMS row at all — an untagged boundary, a bin with
-// no manifest, a subscriber that was never wired. Proving the same tree
-// DOES emit for a real move is what makes the second half mean anything.
+// TestReapplyOrderCompletion_SkipsCMSBuildForReplay pins the emit site: a
+// reapply re-runs the side effects of a completion whose bin is already at the
+// destination, and the CMS ledger booked that move the first time, so a second
+// source-decrement / dest-increment pair is a phantom transfer across the
+// plant's inventory boundary. The first half proves the same tree does emit for
+// a real move, so the zero-row assertion cannot pass on a tree that could never
+// produce a CMS row (an untagged boundary, a bin with no manifest, no
+// subscriber).
 func TestReapplyOrderCompletion_SkipsCMSBuildForReplay(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -560,9 +557,9 @@ func TestReissueTerminate_RejectsNonFailed(t *testing.T) {
 	})
 	testutil.MustNoErr(t, err, "seed order")
 
-	// A LIVE order is refused. Since 2026-11-05 an ended order of either kind —
-	// failed or cancelled — is accepted (a cancel's terminate can be refused by
-	// the fleet as well), so the refusal names "has not ended", not "not failed".
+	// A LIVE order is refused. An ended order of either kind, failed or
+	// cancelled, is accepted (a cancel's terminate can be refused by the fleet as
+	// well), so the refusal names "has not ended", not "not failed".
 	err = eng.ReissueTerminate(res.OrderID, "op")
 	if err == nil {
 		t.Fatal("expected error for a live order")

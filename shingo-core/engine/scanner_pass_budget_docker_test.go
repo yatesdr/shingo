@@ -373,9 +373,9 @@ func TestBudget_C2cGroupGateEvent(t *testing.T) {
 // statement that reads the group's per-lane store slots
 // (nodes.ReadGroupSlotState).
 
-// c2cGateEventFixture builds the like-for-like fixture and returns the counting
-// engine's store, its counter and backend, the group's lanes and slots, the
-// occupants by lane, and the full lane's mouth bin.
+// c2cGateEvent is the like-for-like fixture c2cGateEventFixture builds: the
+// counting engine's store, its counter and backend, the group's lanes and
+// slots, the occupants by lane, and the full lane's mouth bin.
 type c2cGateEvent struct {
 	db, cdb   *store.DB
 	counter   *store.QueryCounter
@@ -388,6 +388,7 @@ type c2cGateEvent struct {
 	away      *nodes.Node
 }
 
+// c2cGateEventFixture builds the like-for-like fixture with this many waiters.
 func c2cGateEventFixture(t *testing.T, prefix string, waiters int) c2cGateEvent {
 	t.Helper()
 	db, cfg := testdb.OpenWithConfig(t)

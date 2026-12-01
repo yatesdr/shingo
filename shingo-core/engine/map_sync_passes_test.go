@@ -16,8 +16,7 @@ import (
 	"shingocore/store/sceneversion"
 )
 
-// map_sync_passes_test.go — how often the map sync fetches a map, pass by pass
-// (memory close-out addendum B, 2026-09-24).
+// How often the map sync fetches a map, pass by pass.
 //
 // passes runs mapSyncPass's decision and apply steps against a real database
 // every 5 minutes of simulated time: read the latest version, ask

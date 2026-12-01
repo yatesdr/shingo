@@ -174,8 +174,8 @@ func TestStage2Pull_MovesOldestOwnCartIntoFreeWindow(t *testing.T) {
 	}
 }
 
-// TestStage2Pull_TheMoveBelongsToTheStationTheLandingAddresses (brief M eighth
-// answers, N7): a window pull's move, so its delivered notice, belongs to the
+// TestStage2Pull_TheMoveBelongsToTheStationTheLandingAddresses: a window
+// pull's move, so its delivered notice, belongs to the
 // station that publishes the window, the one the window's landing is
 // addressed to (plantclaims.ClaimingStationsSQL, read by
 // ResolveLandingAddress), whatever the window's node assignment says. Two

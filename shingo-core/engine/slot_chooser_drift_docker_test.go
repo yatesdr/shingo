@@ -18,18 +18,14 @@ import (
 	"shingocore/store/reservations"
 )
 
-// slot_chooser_drift_docker_test.go — the engine's half of the drift guard in
-// dispatch/slot_chooser_drift_docker_test.go: no chooser offers a slot its own
-// claim door refuses. The chooser here, chooseDeclared (the carried-bin
-// return's: the cancelled order's automatic return and the bins page's Return
-// button), picks a destination before an order exists, in a claim's source
-// group, stored into through storeInto, and hands it to an order that claims
-// through the dispatcher's ReserveStorageDropoff (claimStoreSlot for a
-// storage-classed node). Stage 2's window list is dispatch's now, and its row
-// is in dispatch's half.
-//
-// The candidate is a lane slot, so the claim door is real. The "free" row is
-// the control.
+// The engine's half of the drift guard in dispatch/slot_chooser_drift_docker_test.go:
+// no chooser offers a slot its own claim door refuses. The chooser here,
+// chooseDeclared (the carried-bin return's: a cancelled order's automatic
+// return and the bins page's Return button), picks a destination before an
+// order exists, in a claim's source group through storeInto, and hands it to an
+// order that claims through the dispatcher's ReserveStorageDropoff
+// (claimStoreSlot for a storage-classed node). The candidate is a lane slot, so
+// the claim door is real; the "free" row is the control.
 
 type engDriftFixture struct {
 	prefix    string

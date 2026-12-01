@@ -94,7 +94,7 @@ func TestSourceabilityPage_GridClaimsAndQueue(t *testing.T) {
 	}
 }
 
-// TestSourceabilityPage_DropsClaimlessDefault proves the round-2 rule: a
+// TestSourceabilityPage_DropsClaimlessDefault proves the page's rule: a
 // "Default" style with no claims is dropped from the page (plant-spec noise),
 // while a non-Default claimless style still surfaces as not_configured so the
 // operator knows to configure it.

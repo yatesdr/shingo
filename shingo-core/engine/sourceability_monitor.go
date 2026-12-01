@@ -132,7 +132,8 @@ func (m *SourceabilityMonitor) SetSentFunc(fn func(station string)) { m.sentFn.S
 
 // publish is every send of a report. The state it reports has landed and the
 // send has not, so what SetSentFunc's fn reads is what the send leaves the
-// station holding (pinned by TestSourcingFeed_AnEdgeApplyingEveryPushIsNotFlagged).
+// station holding.
+// PIN: TestSourcingFeed_AnEdgeApplyingEveryPushIsNotFlagged
 func (m *SourceabilityMonitor) publish(station string, r protocol.SourcingStateReport) {
 	if fn := m.sentFn.Load(); fn != nil {
 		(*fn)(station)

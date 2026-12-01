@@ -55,9 +55,9 @@ func (e *Engine) HardReleaseOrder(orderID int64, actor string) error {
 // to stop: it has ended (Status is terminal), or its cart is set down where
 // the order takes it (SetDown: delivered, or landed and still in_transit,
 // store.DB.OrderTrips). It is a refusal, not a fault, so a door answers 409
-// with its sentence (www apiCancelOrder; pinned by
-// TestPinOrders_CancelFailureAnswers and
-// TestPinOrders_CancelRefusesAnOrderWhoseCartIsSetDown).
+// with its sentence (www apiCancelOrder).
+// PIN: TestPinOrders_CancelFailureAnswers
+// PIN: TestPinOrders_CancelRefusesAnOrderWhoseCartIsSetDown
 type OrderFinishedError struct {
 	Status  protocol.Status
 	SetDown bool

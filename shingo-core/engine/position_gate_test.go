@@ -17,12 +17,11 @@ import (
 // The plant's one-bin-per-node invariant, taught to the simulator.
 //
 // A robot cannot lower a bin onto a position that already holds one, so in the
-// field the block never reports FINISHED — the robot stalls until it clears. The
-// sim has no physics and completes blocks on a timer, so on 2026-07-13 it
-// "delivered" the empty onto a press before the other robot had lifted the full bin
-// out. Core, handed a physically impossible event, correctly concluded the bin
-// still recorded there must be a stale ghost and evicted it. Core was right; the
-// sim was lying. These pin the gate that stops it lying.
+// field the block never reports FINISHED: the robot stalls until it clears. The
+// sim has no physics and completes blocks on a timer, so without the gate it
+// "delivers" an empty onto a press before the other robot has lifted the full
+// bin out, and Core, handed a physically impossible event, evicts the bin still
+// recorded there as a stale ghost. These hold the gate (CanEnterPosition).
 
 func TestPositionGate_HoldsWhenAnotherOrderOwnsTheBin(t *testing.T) {
 	t.Parallel()
@@ -128,24 +127,16 @@ func TestPositionGate_ExemptsSyntheticNodes(t *testing.T) {
 	}
 }
 
-// TestPositionGate_HoldsWhenTheOrderIsUnresolvable pins the ONE arm in this gate
-// that fails CLOSED, against a header two lines above it that says lookup
-// failures never block.
-//
-// It reads backwards from every other read failure here and it is right.
-// Occupancy is a fact ALREADY READ by the time this arm is reached; the only
-// unknown left is whether the resident belongs to the arriving order. Passing
-// would let a robot lower a bin onto an occupied node, which is the impossible
-// event the whole gate exists to keep out of Core's model. Every other failure
-// in this function leaves occupancy itself unknown, where inventing a stall out
-// of a missing row is the worse error.
-//
-// TEST-CERTIFIED, NOT RUN-CERTIFIED. The population is an order the fleet knows
-// and Core cannot look up by vendor id. No fixture produces one and the
-// simulator never will, so a clean run says nothing about this arm either way.
-// It also means the arm must be carved OUT of the extracted occupancy core, or
-// anything that later reuses that core inherits a fail-closed decision it never
-// asked for.
+// TestPositionGate_HoldsWhenTheOrderIsUnresolvable pins the one arm of the gate
+// that fails closed. Occupancy is a fact already read by then, and the only
+// unknown left is whether the resident belongs to the arriving order: passing
+// would let a robot lower a bin onto an occupied node, the impossible event the
+// gate keeps out of Core's model. Every other read failure leaves occupancy
+// itself unknown, where inventing a stall is the worse error. The population is
+// an order the fleet knows and Core cannot look up by vendor id, which no
+// fixture or simulator run produces, so this test is the arm's only check; the
+// arm stays at its call site, out of positionOccupiedBy, so a reuse of that
+// core does not inherit a fail-closed decision.
 func TestPositionGate_HoldsWhenTheOrderIsUnresolvable(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

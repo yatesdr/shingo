@@ -105,19 +105,14 @@ func feedString(feed []feedRow) string {
 	return strings.Join(b, " | ")
 }
 
-// TestSourcingFeed_EachStationGetsItsOwnProcesses is the per-station feed
-// (Stage A2, the Pi diet; the mapping is process_styles.station_uid by owner
-// ruling 2026-09-25). It replaced a characterisation pinned at the base
-// (3e9c09b6): every full pass sent a snapshot of the WHOLE plant to every
-// station ("*") — PRESS-B's verdicts written on PRESS-A's Pi, where nothing
-// reads them. Ruling, brief A2 item 1:
+// TestSourcingFeed_EachStationGetsItsOwnProcesses is the per-station feed (the
+// mapping is process_styles.station_uid), not a snapshot of the whole plant to
+// every station ("*"), which writes one press's verdicts on another's Pi:
 //   - a station's snapshot is its own processes plus every process with no
 //     recorded station (so its full replace stays complete for what it reads);
 //   - the snapshot is what the heartbeat compare sends (StationReport, the
 //     FeedSourcing row) when the Edge's digest differs, and the monitor
-//     itself pushes one only to a station whose style disappeared. The first
-//     pass's snapshot to every station, the 30-minute backstop and the
-//     registration snapshot went with the feed's descriptor row;
+//     itself pushes one only to a station whose style disappeared;
 //   - a full pass sends only what changed, per station, and a station with no
 //     change is sent nothing;
 //   - an unrouted process's delta goes to every station, as before.
@@ -185,8 +180,8 @@ func TestSourcingFeed_EachStationGetsItsOwnProcesses(t *testing.T) {
 
 // TestPlantClaims_TheLastPublishingStationIsKept: the mirror records the
 // station that published a process; a second station publishing the same
-// process is reported back (the ingest logs it) and becomes the recorded one —
-// the last writer, owner ruling 2026-09-25.
+// process is reported back (the ingest logs it) and becomes the recorded one:
+// the last writer wins.
 func TestPlantClaims_TheLastPublishingStationIsKept(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

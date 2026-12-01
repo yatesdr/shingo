@@ -150,9 +150,9 @@ func TestCreateBinMove_MissingDestNode(t *testing.T) {
 }
 
 // TestCreateBinMove_FleetRefusalQueues: a bin move the fleet refuses waits
-// under fleet_unavailable like every other order, instead of failing (the orc's
-// Q2 ruling, v4 §2.1). The door no longer dispatches; acquiring does, and its
-// fleet-refusal disposition is the demotion to queued with the paper kept.
+// under fleet_unavailable like every other order, instead of failing. The door
+// does not dispatch; acquiring does, and its fleet-refusal disposition is the
+// demotion to queued with the paper kept.
 func TestCreateBinMove_FleetRefusalQueues(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -283,19 +283,13 @@ func TestCancelOrder_MissingOrder(t *testing.T) {
 // TestCancelOrder_ACancelReadBeforeTheYesStopsTheFleetJob: an order the UI
 // cancel ends naming a fleet job has had a stop sent to the fleet for that job,
 // when the handover's yes lands between the cancel's read of the order and its
-// ending. The wire door's twin is
-// dispatch.TestHandover_ACancelQueuedBehindTheYesStopsTheFleetJob.
-//
-// A person's bin move is acquired at its door and handed to the fleet. Inside
-// the create, a transaction of the test's own takes the move's row, so the yes
-// waits for it. CancelOrder is started: it reads the order (no fleet job yet)
-// and its ending, through CancelOrderWithCascade and
-// LifecycleService.CancelOrder, waits behind the yes. The test lets the row go;
-// the yes commits, and the ending lands on a `dispatched` row.
-//
-// RED AT a63768f5 (docket B20): CancelOrder decided the stop from the copy
-// CancelOrder read. Green since the ending stops the job it finds on the
-// row.
+// ending (the wire door's twin is dispatch's
+// TestHandover_ACancelQueuedBehindTheYesStopsTheFleetJob). Inside the create of
+// a person's bin move, a transaction of the test's own takes the move's row, so
+// the yes waits for it. CancelOrder reads the order (no fleet job yet), and its
+// ending (CancelOrderWithCascade, LifecycleService.CancelOrder) waits behind
+// the yes; the yes commits, and the ending, which stops the job it finds on the
+// row, lands on a `dispatched` row.
 func TestCancelOrder_ACancelReadBeforeTheYesStopsTheFleetJob(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

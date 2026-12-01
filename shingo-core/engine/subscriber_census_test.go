@@ -1,13 +1,8 @@
 package engine
 
-// subscriber_census_test.go — every subscription on Core's event bus, and the
-// order they are made in.
-//
-// The bus calls its subscribers in the order they subscribed, on the emitter's
-// goroutine (protocol/eventbus: "Subscribers are called in registration order
-// on the emitting goroutine"). So where a subscribe call sits is behaviour: a
-// subscriber finds done whatever the ones before it did, and nothing else says
-// which those are. Three sets subscribe, each in its own package:
+// Every subscription on Core's event bus, in the order made: the bus calls its
+// subscribers in registration order on the emitting goroutine
+// (protocol/eventbus), so where a subscribe call sits is behaviour. Three sets:
 //
 //   - the engine's own reactions: wireEventHandlers, called from Start, and the
 //     two sets it calls (the cancel-return notices first, the lane gate after
@@ -15,21 +10,11 @@ package engine
 //   - main's, for messaging: the bins feed, after Start;
 //   - the web layer's: SetupEngineListeners, from www.NewRouter, last.
 //
-// The census reads two things with go/ast from every non-test file of the
-// module (build tags ignored) but the test harness's (testharness/: a rig's
-// copy of main's composition, held to main by TestNewCore_MakesWhatMainMakes):
-// each function's subscriptions in source order, and where each such function
-// is called. Together they are the order the
-// subscriptions are made in, so a subscription that is added, removed or moved,
-// and a call that moves, fails here and says what to change.
-//
-// What it cannot see: a subscription made through a wrapper not named
-// Subscribe, SubscribeTypes or SubscribeTyped (none exists); which of a
-// function's subscriptions a given engine makes (16 sit behind three nil
-// checks: the lane gate's 12 behind the dispatcher's, two behind the threshold
-// monitor's, two behind the sourceability monitor's); what a handler does. The
-// order the subscribers run in on a real engine is
-// TestBusOrder_ADeliveryAndACancel (cmd/shingocore).
+// The census reads with go/ast each function's subscriptions in source order
+// and where each such function is called, over every non-test file but the
+// harness's (held to main by TestNewCore_MakesWhatMainMakes). It cannot see a
+// handler's body or which nil-checked subscriptions an engine makes; the run
+// order on a real engine is cmd/shingocore's TestBusOrder_ADeliveryAndACancel.
 
 import (
 	"fmt"
@@ -300,16 +285,15 @@ var coreKafkaReads = map[string]int{
 }
 
 // TestCoreReadsTheOrdersTopicOnOneReader pins that Core reads the orders topic
-// on one reader: coreKafkaReads against the tree, both ways. It is a census of
-// the source, so it cannot see a reader the running process starts twice from
-// one site (Subscribe does not refuse a topic it already reads), nor a
+// on one reader: coreKafkaReads against the tree, both ways. A census of the
+// source, it cannot see a reader the running process starts twice from one
+// site (Subscribe does not refuse a topic it already reads), nor a
 // re-configure's new reader starting while a handler past Close's limit still
-// runs (messaging Client.Close).
+// runs (messaging Client.Close). The inbox dedup (middleware.NewInboxDedup)
+// and the delta apply (uop readBinScope) both stand on it.
 //
-// The inbox dedup (middleware.NewInboxDedup, docket B11) and the delta apply
-// (uop readBinScope, docket B18) both stand on it. Red by mutation, 2026-11-25:
-// a second msgClient.Subscribe of the orders topic in main, and a second go
-// c.readLoop in Subscribe, each fail here.
+// MUTATION: a second msgClient.Subscribe of the orders topic in main, or a
+// second go c.readLoop in Subscribe, fails here.
 func TestCoreReadsTheOrdersTopicOnOneReader(t *testing.T) {
 	t.Parallel()
 	w := walkCoreBus(t)

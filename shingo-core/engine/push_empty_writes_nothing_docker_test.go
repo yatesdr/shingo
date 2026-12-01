@@ -16,23 +16,15 @@ import (
 	"shingocore/store"
 )
 
-// push_empty_writes_nothing_docker_test.go — PUSH EMPTY, Core's half.
-//
-// The Edge's PUSH EMPTY (Engine.PushEmptyOut) reads node-bins and sends one
-// order: a move from the unloader window to its outbound that names no part
-// (createUnloaderEmptyOut). Core has no push-empty handler; what it sees is that
-// move. This drives it as the Edge sends it, through intake, the pickup block
-// and the delivery, and reads the carrier's row whole before and after.
-//
-// What changes is the move's own: where the carrier is (node_id, and the
-// arrival's status and staged_at), and what the lift writes
-// (bins.LiftToTransitTx: the anomaly note cleared, the generation bumped, one
-// ledger row "lifted", and last_lift_at — every lift's stamp, the vacate
-// fact's floor). Its type, payload, manifest, count and findings are not
-// written, and none of the three statements that empty a carrier runs on it
-// (no clear_for_reuse, clear_and_claim or released_empty row). The changed set
-// is pinned by name, so a write that starts to ride the move (a stamp, a count, a
-// type) moves the set, and the carried columns are named once more below.
+// PUSH EMPTY, Core's half. The Edge's PUSH EMPTY (its Engine.PushEmptyOut)
+// sends one order: a move from the unloader window to its outbound that names
+// no part. Core has no push-empty handler; this drives that move as the Edge
+// sends it, through intake, the pickup block and the delivery, and reads the
+// carrier's row whole before and after. Only the move's own columns change:
+// where the carrier is (node_id, the arrival's status and staged_at) and what
+// the lift writes (bins.LiftToTransitTx). Its type, payload, manifest, count
+// and findings are not written, and no statement that empties a carrier runs on
+// it. The changed set is named in full, so a write that rides the move moves it.
 
 func pushEmptyBinRow(t *testing.T, db *store.DB, id int64) map[string]any {
 	t.Helper()

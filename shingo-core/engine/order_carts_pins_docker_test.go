@@ -2,12 +2,9 @@
 
 package engine
 
-// order_carts_pins_docker_test.go — U0 of the order-carts stream: an order's
-// carts are order_bins rows, one per lift, kept after the order ends. Each pin
-// names what it asserts at main f8f22f19 (red or green) in its header; the
-// predictions are in the design folder's PINS.md
-// (press6-buffer-design-2026-10-30). The rows are read with raw SQL so every
-// pin compiles at the pre-change tree.
+// An order's carts are order_bins rows, one per lift, kept after the order
+// ends. A pin's "RED at main" says what the tree did before the carts became
+// rows. The rows are read with raw SQL.
 
 import (
 	"fmt"

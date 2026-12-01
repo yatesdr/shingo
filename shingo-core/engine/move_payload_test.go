@@ -35,22 +35,15 @@ func emptyIntentMoveOrder(t *testing.T, db *store.DB, binID int64, source, deliv
 	return o
 }
 
-// TestMove_DispatchesAgainstTheBinsPayload is the capability guard.
+// TestMove_DispatchesAgainstTheBinsPayload: a move order names no payload, but
+// it knows which bin it moves, and the fleet request carries the robot group
+// that bin's payload asks for; the order row records what it moved. The robot
+// group is a capability constraint (a payload set for a 1500 kg group must not
+// go to a 600 kg robot), and dispatch picks the advanced load sequence from the
+// same field, so a payload with a child-cart interlock gets its own load.
 //
-// A move order names no payload — the operator is not asked for one, and the
-// planner resolves the source bin without writing its payload back. So every
-// move went to the fleet with no robot group at all, which means the vendor's
-// default: whichever robot is free.
-//
-// That is not a labelling problem. The robot group is a CAPABILITY constraint —
-// a payload configured for a 1500 kg group could be handed to a 600 kg robot,
-// and nothing in the system would have said so. Dispatch also picks the advanced
-// load sequence from the same field, so a payload with a child-cart interlock
-// would get the plain single-block load.
-//
-// The order does know which bin it is moving. This asserts the fleet request
-// carries the group that bin's payload asks for, and that the order row records
-// what it moved.
+// Scar: every move once went to the fleet with no robot group, the vendor's
+// default of whichever robot is free.
 func TestMove_DispatchesAgainstTheBinsPayload(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

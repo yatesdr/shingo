@@ -18,14 +18,11 @@ import (
 	"shingocore/store/nodes"
 )
 
-// stranded_fixround_docker_test.go — the four holes the round-2 dev review found
-// in the freeze's lifecycle and in what an operator is told afterwards.
-//
-// Each of these was RED against the ten-commit branch. They are here as a set
-// because they are one story: a frozen observation is only worth acting on
-// while it describes something this process actually watched and has not been
-// overtaken by time, and every sentence written about it has to be the same
-// sentence next tick or the dedup that keeps it out of the journal cannot work.
+// The freeze's lifecycle and what an operator is told afterwards, as one set: a
+// frozen observation is only worth acting on while it describes something this
+// process watched and has not been overtaken by time, and every sentence
+// written about it has to be the same sentence next tick, or the dedup that
+// keeps it out of the journal cannot work.
 
 // logSink captures the engine's log lines so a test can assert that a line was
 // PRINTED, not merely that the database changed.
@@ -113,18 +110,13 @@ func newEngineWithSweepInterval(t *testing.T, db *store.DB, d time.Duration) *En
 
 // ── P1: the observation expires; the answer is not re-taken ────────────────
 
-// AN EXPIRED OBSERVATION DECLINES. It does not get replaced by a fresh one.
-//
-// The freeze holds the one reading that describes where the bin was set down.
-// When the placement cannot be made — an occupied slot, a point that does not
-// resolve — that reading is retried, and after the inference window it stops
-// being worth acting on: hours later an operator may have moved the bin by
-// hand. Declining is the honest answer.
-//
-// What must NOT happen is the answer being re-taken. The robot has gone back to
-// work by then and is standing somewhere Core CAN name, so a re-taken reading
-// resolves cleanly and places the bin at a station it was never set down at —
-// the exact pin drift the freeze exists to prevent, arriving one window late.
+// TestCarriedBin_AnExpiredObservationDeclinesAndIsNeverRetaken: the freeze
+// holds the one reading of where the bin was set down. A placement that cannot
+// be made (an occupied slot, a point that does not resolve) is retried, and
+// past the inference window it declines: hours later an operator may have moved
+// the bin by hand. The reading is never re-taken: the robot is back at work by
+// then, standing somewhere Core can name, so a re-taken reading would place the
+// bin at a station it was never set down at, the drift the freeze prevents.
 func TestCarriedBin_AnExpiredObservationDeclinesAndIsNeverRetaken(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -431,17 +423,14 @@ func TestBranchA_AReplanDoesNotLaunderAStalePickup(t *testing.T) {
 
 // ── The witness only advances from a live reading ──────────────────────────
 
-// A DECK READ FROM A ROBOT THAT IS NOT THERE IS NOT A READING.
-//
-// robotsCache is never pruned, and RDS goes on listing a robot it has lost with
-// ConnectionStatus 0 — so a deck last seen loaded sits in the cache being re-read
-// by every sweep for as long as the dropout lasts. Stamping the witness from that
-// records when Core last looked at its own memory, not when it last heard from
-// the robot, and a mark that is refreshed by Core looking at itself can never go
-// stale: the gap decline becomes unreachable in production while still passing a
-// test that ages the map by hand.
-//
-// Nothing here touches the maps except to READ the mark and assert it held still.
+// TestCarriedBin_ADisconnectedRobotDoesNotRefreshTheWitness: a deck read from
+// a robot that is not there is not a reading. robotsCache is never pruned, and
+// RDS goes on listing a lost robot with ConnectionStatus 0, so a deck last seen
+// loaded is re-read by every sweep for as long as the dropout lasts; a witness
+// stamped from that records when Core looked at its own memory, never goes
+// stale, and makes the gap decline unreachable in production while a test that
+// ages the map by hand still passes. The test only reads the mark, and asserts
+// it held still.
 func TestCarriedBin_ADisconnectedRobotDoesNotRefreshTheWitness(t *testing.T) {
 	db := testdb.Open(t)
 	// Bound = 2 x this. Everything below happens in real elapsed time.

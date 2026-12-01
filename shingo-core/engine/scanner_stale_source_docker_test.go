@@ -17,9 +17,9 @@ import (
 // scanner finds the bin and writes the order's source_node and bin_id to the
 // row, and the gated create classifies the order it was handed. That struct
 // must carry the source the scanner filled, or the classifier resolves a stale
-// source, errors, and leaves the order staged with no cause: only the floor
-// frees it (demo 103, 267, 409 on 297290ba; latent at the base, 19 times in the
-// before run). A bin in a free lane goes straight in.
+// source, errors, and leaves the order staged with no cause, which only the
+// floor frees (a demo run's orders showed it). A bin in a free lane goes
+// straight in.
 func TestScanner_AGatedRetrieveIsClassifiedOnTheSourceTheScannerFilled(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

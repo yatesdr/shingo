@@ -30,21 +30,14 @@ func stepsDoneOf(t *testing.T, db *store.DB, orderID int64) int {
 
 // blocksHandled counts the distinct blocks of each order the engine's block
 // subscriber has FINISHED handling, so a test reads steps_done only once the
-// block's count is written.
-//
-// THE LEG ROW IS NOT THAT POINT. handleBlockCompleted writes the block's
-// mission_events row (recordBlockLeg) and then, in a separate statement,
-// steps_done (countStepDone); a read between the two found steps_done one
-// block behind. This file used to wait for the leg row, and on CI's slower
-// runner the read landed in that gap (2026-10-30, main 9c86018f: "after 3 of
-// the load sequence's blocks steps_done is 0, want 1").
-//
-// WHY A SUBSCRIBER: eventbus.Emit calls subscribers synchronously, in the
-// order they subscribed, on the poller's goroutine, and the engine subscribes
-// handleBlockCompleted in wireEventHandlers, inside Start. One subscribed
-// after Start sees a block only after handleBlockCompleted has returned for
-// it, both writes done. Distinct block ids, because a replayed block is
-// emitted again.
+// block's count is written. The leg row is not that point: handleBlockCompleted
+// writes the block's mission_events row (recordBlockLeg) and then, in a separate
+// statement, steps_done (countStepDone), and a read between the two, as a slow
+// CI runner made, finds steps_done one block behind. eventbus.Emit calls
+// subscribers synchronously, in the order they subscribed, and the engine
+// subscribes handleBlockCompleted inside Start, so one subscribed after Start
+// sees a block only once both writes are done. Distinct block ids, because a
+// replayed block is emitted again.
 type blocksHandled struct {
 	mu   sync.Mutex
 	seen map[int64]map[string]bool
