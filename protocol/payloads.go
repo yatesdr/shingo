@@ -1317,6 +1317,15 @@ type LoaderInfo struct {
 	// quietly, and the board says it waits for the line. False, also what a
 	// Core predating this field sends, is the empty-out to OutboundDest.
 	PulledDirectly bool `json:"pulled_directly,omitempty"`
+	// HoldLoaded marks a stage-2 loader whose loaded carts hold until the
+	// operator pushes them (or the dwell expires): the load registers, the
+	// tile says holding, and no demand fires until the push. False, also what
+	// a Core predating this field sends, is the load-and-source-at-once.
+	HoldLoaded bool `json:"hold_loaded,omitempty"`
+	// DwellMinutes is HoldLoaded's safety net, in minutes: the cart
+	// auto-releases this long after a load with no push. Zero, also what a
+	// Core predating this field sends, reads as the default 5.
+	DwellMinutes int `json:"dwell_minutes,omitempty"`
 	// BoardHidesIdle: the station's board leaves off cards and homes with
 	// nothing to do (an operator-ordered station still shows an empty spot).
 	// BoardShowsAllParts: the board lists every part the station takes, not

@@ -2070,6 +2070,9 @@ func (s *StationService) tileLoader(l *domain.Loader, coreNode string) *domain.T
 		parts = append(parts, domain.TileLoaderPart{Code: c})
 	}
 	tl := &domain.TileLoader{
+		// Name is the loader's own - the stage-2 banner matches the bins
+		// feed's group lines by it (the group is named after this loader).
+		Name:               l.Name(),
 		Role:               string(l.Role()),
 		Layout:             string(l.Layout()),
 		Replenishment:      string(l.Replenishment()),

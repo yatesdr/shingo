@@ -1203,3 +1203,23 @@ func (e *Engine) loadOntoLabelledCarrier(nodeID int64, node *processes.Node, cla
 	}
 	return fmt.Errorf("bin at node %s already loaded with %s — wait for outbound move", node.Name, b.PayloadCode)
 }
+
+// PushBin releases a held cart: the operator sent it on its way. The ask is
+// bin.push; Core clears the hold and the demand resolver finds the bin
+// sourceable on its next pass. A refused push redraws the window from Core's
+// rows before its sentence shows - the same courtesy a LOAD's refusal gets.
+func (e *Engine) PushBin(binID int64) error {
+	_, err := askLateOrRefuse(e, protocol.AskBinPush, protocol.BinPushRequest{BinID: binID},
+		func(late *protocol.BinPushResponse, lerr error) {
+			if lerr != nil {
+				log.Printf("bin_ops: PUSH bin %d, answered late: %v", binID, lerr)
+			}
+		})
+	if errors.Is(err, ErrAskPending) {
+		return fmt.Errorf("push bin: %w", err)
+	}
+	if err != nil {
+		return fmt.Errorf("push bin: %w", e.refused(err))
+	}
+	return nil
+}

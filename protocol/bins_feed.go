@@ -155,6 +155,9 @@ type NodeBinsRow struct {
 	HeldSince   string `json:"held_since,omitempty"`
 	HeldFor     string `json:"held_for,omitempty"`
 	HeldUOP     int    `json:"held_uop,omitempty"`
+	// HoldPushAt is the stage-2 hold's deadline (RFC 3339) - the tile's
+	// countdown reads it; empty is not held.
+	HoldPushAt string `json:"hold_push_at,omitempty"`
 	// DisplayUOP is the carrier's count (bins.uop_remaining) as this row was
 	// built, for a screen to show beside its part and for nothing to decide
 	// on: NodeBinsDigest leaves it out, so a count tick pushes nothing and it

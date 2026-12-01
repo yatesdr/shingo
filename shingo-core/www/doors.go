@@ -119,6 +119,7 @@ type AskDoor struct {
 func (d *Doors) AskDoors() []AskDoor {
 	return []AskDoor{
 		{protocol.AskBinLoad, d.AskBinLoad, false},
+		{protocol.AskBinPush, d.AskBinPush, false},
 		{protocol.AskBinCount, d.AskBinCount, false},
 		{protocol.AskBinClear, d.AskBinClear, false},
 		{protocol.AskQualityHold, d.AskQualityHold, false},
@@ -141,6 +142,21 @@ func errText(err error) string { return err.Error() }
 // AskBinLoad answers protocol.AskBinLoad: the LOAD's body (binLoad).
 func (d *Doors) AskBinLoad(_ string, raw json.RawMessage) asks.Result {
 	return askDoor(raw, errText, d.binLoad)
+}
+
+// AskBinPush answers protocol.AskBinPush: the stage-2 hold's release. The
+// operator pushed the cart; the hold goes and the demand resolver finds the
+// bin sourceable on its next pass.
+func (d *Doors) AskBinPush(_ string, raw json.RawMessage) asks.Result {
+	return askDoor(raw, errText, func(req protocol.BinPushRequest) asks.Result {
+		if req.BinID == 0 {
+			return badRequest("bin_id is required")
+		}
+		if err := d.engine.BinService().PushBin(req.BinID); err != nil {
+			return refused(http.StatusInternalServerError, fmt.Sprintf("push bin %d: %v", req.BinID, err))
+		}
+		return accepted(protocol.BinPushResponse{Status: "ok"})
+	})
 }
 
 // AskBinCount answers protocol.AskBinCount: the count's body (binCount), for

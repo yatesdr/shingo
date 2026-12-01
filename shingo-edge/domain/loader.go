@@ -148,6 +148,7 @@ func (p Position) IsBuffer() bool {
 // cannot mutate the aggregate's state.
 type Loader struct {
 	id            LoaderID
+	name          string // Core's loader name - the stage-2 banner's group match
 	role          LoaderRole
 	layout        LoaderLayout
 	replenishment LoaderReplenishment
@@ -165,6 +166,8 @@ type Loader struct {
 	takesBare          bool   // stage 2 of a two-stage unloader: its windows take stage 1's bare carts (see TakesBare)
 	autoPush           bool   // a freed window re-pulls this unloader's next full (see WithAutoPush)
 	pulledDirectly     bool   // finished carts stay for the process to pull off its windows (see PulledDirectly)
+	holdLoaded         bool   // loaded carts hold until the operator pushes them or the dwell expires (see HoldLoaded)
+	dwellMinutes       int    // HoldLoaded's safety net: the minutes a cart stays held with no push (see DwellMinutes)
 	boardHidesIdle     bool   // the board leaves off spots with nothing to do (see BoardHidesIdle)
 	boardShowsAllParts bool   // the board lists every part, not only the running style's (see BoardShowsAllParts)
 	noClearPartials    bool   // dedicated only: the board offers no home clear (see NoClearPartials)
@@ -286,6 +289,7 @@ func NewDedicatedPositionsLoader(id LoaderID, role LoaderRole, repl LoaderReplen
 // ── Accessors (the fields are unexported; these are read-only) ───────
 
 func (l *Loader) ID() LoaderID                       { return l.id }
+func (l *Loader) Name() string                       { return l.name }
 func (l *Loader) Role() LoaderRole                   { return l.role }
 func (l *Loader) Layout() LoaderLayout               { return l.layout }
 func (l *Loader) Replenishment() LoaderReplenishment { return l.replenishment }
@@ -380,6 +384,12 @@ func WithAutoPush(on bool) LoaderOption {
 	return func(l *Loader) { l.autoPush = on }
 }
 
+// WithName carries Core's loader name - the stage-2 banner's group match
+// (CoreLoader.Name, owned by Core's bin_loaders.name).
+func WithName(name string) LoaderOption {
+	return func(l *Loader) { l.name = name }
+}
+
 // WithPulledDirectly marks a loader, any but a stage 1, whose finished carts the
 // process pulls straight off its windows (CoreLoader.PulledDirectly, owned by
 // Core's bin_loaders.pulled_directly).
@@ -391,6 +401,31 @@ func WithPulledDirectly(on bool) LoaderOption {
 // windows for the process to pull: its CLEAR sends the cart nowhere, and the
 // board says the cart waits for the line.
 func (l *Loader) PulledDirectly() bool { return l.pulledDirectly }
+
+// WithHoldLoaded marks a stage-2 loader whose loaded carts hold until the
+// operator pushes them or the dwell expires (CoreLoader.HoldLoaded, owned by
+// Core's bin_loaders.hold_loaded).
+func WithHoldLoaded(on bool) LoaderOption {
+	return func(l *Loader) { l.holdLoaded = on }
+}
+
+// HoldLoaded reports whether this loader's loaded carts hold for the push.
+func (l *Loader) HoldLoaded() bool { return l.holdLoaded }
+
+// WithDwellMinutes carries the hold's safety net, in minutes (CoreLoader.
+// DwellMinutes, owned by Core's bin_loaders.dwell_minutes). Zero means the
+// default 5.
+func WithDwellMinutes(min int) LoaderOption {
+	return func(l *Loader) {
+		l.dwellMinutes = min
+		if l.dwellMinutes <= 0 {
+			l.dwellMinutes = 5
+		}
+	}
+}
+
+// DwellMinutes reports the hold's safety net, in minutes.
+func (l *Loader) DwellMinutes() int { return l.dwellMinutes }
 
 // WithBoardSettings carries how the station's board draws (CoreLoader's
 // BoardHidesIdle and BoardShowsAllParts, owned by Core's bin_loaders). Display

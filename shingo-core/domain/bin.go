@@ -47,6 +47,9 @@ type Bin struct {
 	AnomalyNote string    `json:"anomaly_note,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
+	// HoldPushAt is the stage-2 hold's deadline: when a loaded cart becomes
+	// sourceable if nobody pushes it first. NULL is not held.
+	HoldPushAt *time.Time `json:"hold_push_at,omitempty"`
 	// Joined fields
 	BinTypeCode string `json:"bin_type_code"`
 	// BinFamilyID is its bin type's carrier family: what a CLEAR may not change.

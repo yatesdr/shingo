@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"shingocore/store"
+	"shingocore/store/bins"
 	"shingocore/store/demands"
 	"shingocore/store/inventory"
 	"shingocore/store/loaders"
@@ -72,6 +73,12 @@ var ErrAcceptPartialsPartialHome = errors.New("this loader's windows are a parti
 // unloader's next full when a window frees; a produce loader pulls no fulls, so
 // it would be stored, shown, and do nothing.
 var ErrAutoPushProduce = errors.New("only an unloader can re-pull its next full: a produce loader pulls no fulls")
+
+// ErrHoldLoadedConsume refuses hold_loaded on a consume loader. The hold keeps
+// a loaded cart sourceable until the operator pushes it; a consume loader's
+// fulls are unloaded, not sourced, so the hold would store, show, and do
+// nothing.
+var ErrHoldLoadedConsume = errors.New("only a produce loader can hold its loaded carts: a consume loader's fulls are unloaded, not sourced")
 
 // LoaderService wraps the bin_loaders store CRUD with the demand re-derive.
 type LoaderService struct {
@@ -286,6 +293,13 @@ type LoaderUpdate struct {
 	// whatever was sent. Any loader but a pair's stage 1
 	// (ErrPulledDirectlyStageOne).
 	PulledDirectly bool
+	// HoldLoaded: a stage-2 loader's toggle - a bin loaded onto a carrier at
+	// one of its windows holds until the operator pushes it (or the dwell
+	// expires). Produce only; set on a saved loader.
+	HoldLoaded bool
+	// DwellMinutes is HoldLoaded's safety net: the minutes a loaded cart stays
+	// held when nobody pushes. Zero reads as the default (5).
+	DwellMinutes int
 	// BoardHidesIdle: the Edge board leaves off cards and homes with nothing
 	// to do. Display only; any station.
 	BoardHidesIdle bool
@@ -399,6 +413,17 @@ func (s *LoaderService) Update(in LoaderUpdate) error {
 	if in.AutoPush && cur.Role != loaders.RoleConsume {
 		return ErrAutoPushProduce
 	}
+	// The hold is a stage-2's way of working: a consume loader's fulls are
+	// unloaded, not sourced, so holding them would store, show, and do
+	// nothing. Refused at the door like its siblings.
+	if in.HoldLoaded && cur.Role == loaders.RoleConsume {
+		return ErrHoldLoadedConsume
+	}
+	cur.HoldLoaded = in.HoldLoaded
+	cur.DwellMinutes = in.DwellMinutes
+	if cur.DwellMinutes <= 0 {
+		cur.DwellMinutes = 5
+	}
 	cur.AutoPush = in.AutoPush
 	cur.BoardHidesIdle = in.BoardHidesIdle
 	cur.BoardShowsAllParts = in.BoardShowsAllParts
@@ -424,6 +449,15 @@ func (s *LoaderService) Update(in LoaderUpdate) error {
 	cur.Name = name
 	if err := s.db.UpdateLoader(*cur); err != nil {
 		return err
+	}
+	// THE TOGGLE WENT OFF: clear any active holds on this loader's bins. The
+	// operator's expectation is that turning the hold off reverts to the old
+	// behavior immediately - held carts release, not stay stuck until the
+	// dwell expires.
+	if cur.HoldLoaded && !in.HoldLoaded {
+		if err := bins.ClearHoldsForLoader(s.db.DB, id); err != nil {
+			log.Printf("loader %d: hold toggled off but clearing holds failed: %v", id, err)
+		}
 	}
 	for _, c := range carried {
 		c.node.Name = stageGroupName(cur, c.suffix)

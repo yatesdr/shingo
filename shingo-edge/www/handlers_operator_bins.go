@@ -394,3 +394,31 @@ func (h *Handlers) apiAckSupplyRefusal(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")
 }
+
+
+// apiPushBin releases a held cart: the stage-2 hold's push (bin.push). The
+// body carries the bin; the node in the path is the tile the tap came from -
+// the push is the bin's, but the redraw scope is the tile's.
+func (h *Handlers) apiPushBin(w http.ResponseWriter, r *http.Request) {
+	id, err := parseID(r, "id")
+	if err != nil || id == 0 {
+		writeError(w, http.StatusBadRequest, "invalid node id")
+		return
+	}
+	var req struct {
+		BinID int64 `json:"bin_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.BinID == 0 {
+		writeError(w, http.StatusBadRequest, "bin_id is required")
+		return
+	}
+	if err := h.orchestration.PushBin(req.BinID); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")
+}

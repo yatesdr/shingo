@@ -60,6 +60,14 @@ type CoreLoader struct {
 	// false, the clear, is also what a row from a Core predating the field
 	// reads as.
 	NoClearPartials bool
+	// HoldLoaded: a stage-2 loader's loaded carts hold until the operator
+	// pushes them or the dwell expires. Core owns it
+	// (bin_loaders.hold_loaded); false is also what a row from a Core
+	// predating the field reads as.
+	HoldLoaded bool
+	// DwellMinutes is HoldLoaded's safety net, in minutes. Core owns it; 0
+	// reads as the default 5.
+	DwellMinutes int
 	// EdgeStationUID is the station uid of the Edge Core names to work this
 	// loader, and EdgeDisplayName that Edge's name (bin_loaders.
 	// edge_station_uid; v57). Blank, also what a row from a Core predating
@@ -128,11 +136,11 @@ func (db *DB) ReplaceCoreLoaders(loaders []protocol.LoaderInfo) error {
 
 	for _, l := range loaders {
 		if _, err := tx.Exec(
-			`INSERT INTO core_loaders (loader_key, role, name, layout, replenishment, outbound_dest, inbound_source, funnel_windows, leaves_bare, takes_bare, auto_push, pulled_directly, board_hides_idle, board_shows_all_parts, no_clear_partials, edge_station_uid, edge_display_name, synced_at)
-			 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'))`,
+			`INSERT INTO core_loaders (loader_key, role, name, layout, replenishment, outbound_dest, inbound_source, funnel_windows, leaves_bare, takes_bare, auto_push, pulled_directly, board_hides_idle, board_shows_all_parts, no_clear_partials, hold_loaded, dwell_minutes, edge_station_uid, edge_display_name, synced_at)
+			 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'))`,
 			l.LoaderKey, l.Role, l.Name, l.Layout, l.Replenishment, l.OutboundDest, l.InboundSource, l.FunnelWindows,
 			l.LeavesBare, l.TakesBare, l.AutoPush, l.PulledDirectly, l.BoardHidesIdle, l.BoardShowsAllParts, l.NoClearPartials,
-			l.EdgeStationUID, l.EdgeDisplayName,
+			l.HoldLoaded, l.DwellMinutes, l.EdgeStationUID, l.EdgeDisplayName,
 		); err != nil {
 			return fmt.Errorf("insert core_loader %s/%s: %w", l.LoaderKey, l.Role, err)
 		}
@@ -158,7 +166,7 @@ func (db *DB) ReplaceCoreLoaders(loaders []protocol.LoaderInfo) error {
 
 // ListCoreLoaders returns every cached loader assembled with positions+payloads.
 func (db *DB) ListCoreLoaders() ([]CoreLoader, error) {
-	rows, err := db.Query(`SELECT loader_key, role, name, layout, replenishment, outbound_dest, inbound_source, funnel_windows, leaves_bare, takes_bare, auto_push, pulled_directly, board_hides_idle, board_shows_all_parts, no_clear_partials, edge_station_uid, edge_display_name FROM core_loaders ORDER BY loader_key`)
+	rows, err := db.Query(`SELECT loader_key, role, name, layout, replenishment, outbound_dest, inbound_source, funnel_windows, leaves_bare, takes_bare, auto_push, pulled_directly, board_hides_idle, board_shows_all_parts, no_clear_partials, hold_loaded, dwell_minutes, edge_station_uid, edge_display_name FROM core_loaders ORDER BY loader_key`)
 	if err != nil {
 		return nil, fmt.Errorf("list core_loaders: %w", err)
 	}
@@ -176,7 +184,7 @@ func (db *DB) ListCoreLoaders() ([]CoreLoader, error) {
 
 // GetCoreLoader returns the cached loader with loaderKey, or nil.
 func (db *DB) GetCoreLoader(loaderKey string) (*CoreLoader, error) {
-	rows, err := db.Query(`SELECT loader_key, role, name, layout, replenishment, outbound_dest, inbound_source, funnel_windows, leaves_bare, takes_bare, auto_push, pulled_directly, board_hides_idle, board_shows_all_parts, no_clear_partials, edge_station_uid, edge_display_name FROM core_loaders WHERE loader_key=?`, loaderKey)
+	rows, err := db.Query(`SELECT loader_key, role, name, layout, replenishment, outbound_dest, inbound_source, funnel_windows, leaves_bare, takes_bare, auto_push, pulled_directly, board_hides_idle, board_shows_all_parts, no_clear_partials, hold_loaded, dwell_minutes, edge_station_uid, edge_display_name FROM core_loaders WHERE loader_key=?`, loaderKey)
 	if err != nil {
 		return nil, fmt.Errorf("get core_loader %s: %w", loaderKey, err)
 	}
@@ -202,6 +210,7 @@ func scanCoreLoaders(rows *sql.Rows) ([]CoreLoader, error) {
 			&l.OutboundDest, &l.InboundSource, &l.FunnelWindows,
 			&l.LeavesBare, &l.TakesBare, &l.AutoPush, &l.PulledDirectly,
 			&l.BoardHidesIdle, &l.BoardShowsAllParts, &l.NoClearPartials,
+		&l.HoldLoaded, &l.DwellMinutes,
 			&l.EdgeStationUID, &l.EdgeDisplayName); err != nil {
 			return nil, fmt.Errorf("scan core_loader: %w", err)
 		}
@@ -263,4 +272,25 @@ func (db *DB) attachCoreLoaderChildren(l *CoreLoader) error {
 		l.Payloads = append(l.Payloads, p)
 	}
 	return yrows.Err()
+}
+
+// LoaderWindowNames returns every cached loader position's node name, each
+// once. The bins feed watches these alongside the claims' places, so a
+// loader's windows are tracked from the moment the loader syncs - not only
+// after a claim references them.
+func (db *DB) LoaderWindowNames() ([]string, error) {
+	rows, err := db.Query(`SELECT DISTINCT position_node FROM core_loader_positions WHERE position_node <> ''`)
+	if err != nil {
+		return nil, fmt.Errorf("list loader window names: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
 }

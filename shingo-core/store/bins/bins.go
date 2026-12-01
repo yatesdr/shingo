@@ -159,7 +159,7 @@ const BinJoinQuery = `SELECT b.id, b.bin_type_id, b.label, b.description, b.node
 	COALESCE(b.quality_hold, false) AS quality_hold,
 	COALESCE(n.is_synthetic, false) AS node_synthetic,
 	NOT COALESCE(n.enabled, true) AS node_disabled,
-	b.totes_on_cart, bt.totes_per_layer, b.held_since
+	b.totes_on_cart, bt.totes_per_layer, b.held_since, b.hold_push_at
 	` + BinFromClause
 
 // BinFromClause is the FROM/JOIN half of every bin-reading query, split out of
@@ -744,6 +744,7 @@ func emptyCarrierWhere(destExpr, groupExpr string) string {
 	                            SELECT g.id FROM nodes g WHERE g.parent_id = ` + groupExpr + `))
 	                          AND NOT ` + helpers.LiveClearOnNodeSQL(`(SELECT cn.name FROM nodes cn WHERE cn.id = h.position_node_id)`) + `)
 	  AND NOT bt.bare
+	  AND (b.hold_push_at IS NULL OR b.hold_push_at <= NOW())
 	  AND ` + helpers.BinNotOnQualityHoldSQL
 }
 
@@ -1049,7 +1050,7 @@ func ScanBin(row interface{ Scan(...any) error }) (*Bin, error) {
 		&b.LoadedAt, &b.AnomalyAt, &b.AnomalyNote, &b.CreatedAt, &b.UpdatedAt, &b.BinTypeCode, &b.NodeName, &b.UOPCapacity,
 		&b.CarrierRequiredRobotGroup, &b.BinTypeBare, &b.BinFamilyID, &b.PayloadRobotGroup,
 		&b.PayloadNearEmptyEnabled, &b.PayloadNearEmptyGroup, &b.PayloadNearEmptyPct,
-		&reservedBy, &b.QualityHold, &b.AtSyntheticNode, &b.AtDisabledNode, &b.TotesOnCart, &b.TotesPerLayer, &b.HeldSince)
+		&reservedBy, &b.QualityHold, &b.AtSyntheticNode, &b.AtDisabledNode, &b.TotesOnCart, &b.TotesPerLayer, &b.HeldSince, &b.HoldPushAt)
 	if err != nil {
 		return nil, err
 	}
@@ -2415,4 +2416,41 @@ func FindPartialToFinish(db *sql.DB, payloadCode string, places []string, exclud
 	ORDER BY COALESCE(b.held_since, b.loaded_at, b.created_at) ASC, b.id ASC
 	LIMIT 1`
 	return ScanBin(db.QueryRow(q, a.vals...))
+}
+
+// HoldForPush sets the stage-2 hold's deadline on a bin: now + minutes. The
+// time IS the release - the empty finders read the column directly, so no
+// sweeper exists to forget to run. The bin must be the caller's to hold: the
+// load path holds the carrier it just loaded, and PushBin clears it.
+func HoldForPush(db *sql.DB, binID int64, minutes int) error {
+	if minutes <= 0 {
+		minutes = 5
+	}
+	_, err := db.Exec(`UPDATE bins SET hold_push_at = NOW() + make_interval(mins => $2), updated_at = NOW() WHERE id = $1`, binID, minutes)
+	if err != nil {
+		return fmt.Errorf("hold bin %d for push: %w", binID, err)
+	}
+	return nil
+}
+
+// PushBin clears the stage-2 hold: the operator sent the cart on its way.
+// Idempotent - a push on an unheld bin writes nothing.
+func PushBin(db *sql.DB, binID int64) error {
+	_, err := db.Exec(`UPDATE bins SET hold_push_at = NULL, updated_at = NOW() WHERE id = $1 AND hold_push_at IS NOT NULL`, binID)
+	if err != nil {
+		return fmt.Errorf("push bin %d: %w", binID, err)
+	}
+	return nil
+}
+
+// ClearHoldsForLoader clears hold_push_at on every bin at a loader's windows:
+// the toggle went off, so no cart at this loader holds anymore.
+func ClearHoldsForLoader(db *sql.DB, loaderID int64) error {
+	_, err := db.Exec(`UPDATE bins SET hold_push_at = NULL, updated_at = NOW()
+		WHERE node_id IN (SELECT position_node_id FROM bin_loader_homes WHERE loader_id = $1)
+		AND hold_push_at IS NOT NULL`, loaderID)
+	if err != nil {
+		return fmt.Errorf("clear holds for loader %d: %w", loaderID, err)
+	}
+	return nil
 }

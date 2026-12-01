@@ -129,6 +129,18 @@ type Loader struct {
 	// named as they stand. FALSE for every loader until a plant turns it on.
 	PulledDirectly bool `json:"pulled_directly"`
 
+	// HoldLoaded: a stage-2 loader's toggle - a bin loaded onto a carrier at
+	// one of its windows holds until the operator pushes it (or the dwell
+	// expires), so the load can finish before an order takes the cart away.
+	// FALSE is today's behavior: the load registers and the cart is
+	// sourceable at once.
+	HoldLoaded bool `json:"hold_loaded"`
+
+	// DwellMinutes is HoldLoaded's safety net: the minutes a loaded cart
+	// stays held when nobody pushes. The default is 5; the dwell is the
+	// loader's, because the hold is the loader's way of working.
+	DwellMinutes int `json:"dwell_minutes"`
+
 	// BoardHidesIdle: the station's Edge board leaves off a card or home
 	// with nothing to do, and says how many it left off. An operator-ordered
 	// station still shows an empty spot, since that is where the operator orders
@@ -235,7 +247,7 @@ type Config struct {
 }
 
 // loaderCols is every loader read's column list.
-const loaderCols = `id, name, role, layout, replenishment, outbound_dest, inbound_source, archived_at, funnel_windows, accept_partials, auto_push, second_stage_loader_id, fed_directly, pulled_directly, board_hides_idle, board_shows_all_parts, no_clear_partials, station_uid, ` + drainCols
+const loaderCols = `id, name, role, layout, replenishment, outbound_dest, inbound_source, archived_at, funnel_windows, accept_partials, auto_push, second_stage_loader_id, fed_directly, pulled_directly, hold_loaded, dwell_minutes, board_hides_idle, board_shows_all_parts, no_clear_partials, station_uid, ` + drainCols
 
 // drainCols are the four drain boxes (v165), in Drainable's order, for every
 // read and both writes.
@@ -251,7 +263,7 @@ func scanLoader(s scanner) (Loader, error) {
 	err := s.Scan(&l.ID, &l.Name, &l.Role, &l.Layout, &l.Replenishment,
 		&l.OutboundDest, &l.InboundSource, &archivedAt, &l.FunnelWindows,
 		&l.AcceptPartials, &l.AutoPush, &secondStageID, &l.FedDirectly, &l.PulledDirectly,
-		&l.BoardHidesIdle, &l.BoardShowsAllParts, &l.NoClearPartials, &l.StationUID, &drains[0], &drains[1], &drains[2], &drains[3])
+		&l.HoldLoaded, &l.DwellMinutes, &l.BoardHidesIdle, &l.BoardShowsAllParts, &l.NoClearPartials, &l.StationUID, &drains[0], &drains[1], &drains[2], &drains[3])
 	if archivedAt.Valid {
 		l.ArchivedAt = &archivedAt.Time
 	}
@@ -271,11 +283,12 @@ func CreateLoader(db *sql.DB, l Loader) (int64, error) {
 	err := db.QueryRow(`
 		INSERT INTO bin_loaders (name, role, layout, replenishment, outbound_dest, inbound_source,
 			funnel_windows, accept_partials, auto_push,
-			second_stage_loader_id, fed_directly, pulled_directly, board_hides_idle, board_shows_all_parts, no_clear_partials, station_uid, `+drainCols+`)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`,
+			second_stage_loader_id, fed_directly, pulled_directly, hold_loaded, dwell_minutes,
+			board_hides_idle, board_shows_all_parts, no_clear_partials, station_uid, `+drainCols+`)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING id`,
 		l.Name, l.Role, l.Layout, l.Replenishment, outboundUnlessPulledDirectly(l), inboundUnlessFedDirectly(l), l.FunnelWindows,
 		l.AcceptPartials, l.AutoPush,
-		helpers.NullableInt64(l.SecondStageLoaderID), l.FedDirectly, l.PulledDirectly,
+		helpers.NullableInt64(l.SecondStageLoaderID), l.FedDirectly, l.PulledDirectly, l.HoldLoaded, l.DwellMinutes,
 		l.BoardHidesIdle, l.BoardShowsAllParts, l.NoClearPartials, l.StationUID, drains[0], drains[1], drains[2], drains[3],
 	).Scan(&id)
 	if err != nil {
@@ -362,13 +375,14 @@ func UpdateLoader(db *sql.DB, l Loader) error {
 			outbound_dest=$4, inbound_source=$5, funnel_windows=$6,
 			accept_partials=$7, auto_push=$8,
 			second_stage_loader_id=$9, fed_directly=$10, pulled_directly=$11,
-			board_hides_idle=$12, board_shows_all_parts=$13, no_clear_partials=$14, station_uid=$15,
-			drains_empty=$16, drains_tops_bottoms=$17, drains_leftover=$18, drains_unverified=$19,
+			hold_loaded=$12, dwell_minutes=$13,
+			board_hides_idle=$14, board_shows_all_parts=$15, no_clear_partials=$16, station_uid=$17,
+			drains_empty=$18, drains_tops_bottoms=$19, drains_leftover=$20, drains_unverified=$21,
 			config_gen=config_gen+1, updated_at=NOW()
-		WHERE id=$20`,
+		WHERE id=$22`,
 		l.Name, l.Layout, l.Replenishment, outboundUnlessPulledDirectly(l), inboundUnlessFedDirectly(l), l.FunnelWindows,
 		l.AcceptPartials, l.AutoPush,
-		helpers.NullableInt64(l.SecondStageLoaderID), l.FedDirectly, l.PulledDirectly,
+		helpers.NullableInt64(l.SecondStageLoaderID), l.FedDirectly, l.PulledDirectly, l.HoldLoaded, l.DwellMinutes,
 		l.BoardHidesIdle, l.BoardShowsAllParts, l.NoClearPartials, l.StationUID, drains[0], drains[1], drains[2], drains[3], l.ID)
 	if err != nil {
 		return fmt.Errorf("update loader %d: %w", l.ID, err)

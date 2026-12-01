@@ -141,6 +141,8 @@ CREATE TABLE public.bin_loaders (
     drains_leftover boolean DEFAULT false NOT NULL,
     drains_unverified boolean DEFAULT false NOT NULL,
     no_clear_partials boolean DEFAULT false NOT NULL,
+    hold_loaded boolean DEFAULT false NOT NULL,
+    dwell_minutes integer DEFAULT 5 NOT NULL,
     station_uid text DEFAULT ''::text NOT NULL,
     CONSTRAINT bin_loaders_layout_check CHECK ((layout = ANY (ARRAY['shared_window'::text, 'dedicated_positions'::text]))),
     CONSTRAINT bin_loaders_replenishment_check CHECK ((replenishment = ANY (ARRAY['operator'::text, 'threshold'::text]))),
@@ -308,6 +310,7 @@ CREATE TABLE public.bins (
     anomaly_note text DEFAULT ''::text NOT NULL,
     undeclared_carrier_at timestamp with time zone,
     held_since timestamp with time zone,
+    hold_push_at timestamp with time zone,
     CONSTRAINT bins_totes_on_cart_check CHECK ((totes_on_cart >= 0))
 );
 
@@ -2514,3 +2517,5 @@ ALTER TABLE ONLY public.scene_reflectors
 
 ALTER TABLE ONLY public.scene_reflectors
     ADD CONSTRAINT scene_reflectors_map_version_id_fkey FOREIGN KEY (map_version_id) REFERENCES public.scene_map_versions(id);
+
+

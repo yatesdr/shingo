@@ -287,6 +287,7 @@ const boardActs = {
         case 'unload': confirmUnloadSwap(a.node, a.carriers, a.discarding, a.leavesBare, a.lit, a.cart); break;
         case 'unload-held': confirmUnloadHeld(a.node, a.heldFor, a.count, a.stageTwo, a.pack, a.part); break;
         case 'push-empty': confirmPushEmpty(a.node, a.carriers, a.bare, a.lit, a.stageTwo, a.cart); break;
+        case 'push': confirmPush(a.node, a.bin, a.payload, a.cart); break;
         case 'clear-home': confirmClearLoaderHome(a.node, a.home, a.spot, a.partial); break;
         case 'modal': openModalRef(a.node); break;
         case 'request-empty': postFromBar(a, '/api/process-nodes/' + a.node + '/request-empty', {}); break;
@@ -706,6 +707,31 @@ function confirmPushEmpty(nodeID, carriers, bare, lit, stageTwo, cartType) {
     cancel.addEventListener('click', () => overlay.remove());
     panel.appendChild(cancel);
 
+    overlay.appendChild(panel);
+    overlay.addEventListener('click', evt => { if (evt.target === overlay) overlay.remove(); });
+    showOverlay(overlay);
+}
+
+// confirmPush shows the stage-2 hold's release: the same picker panel the
+// load used, one state later - the cart is loaded and holding, and the
+// button sends it on its way. The type rides the button the way EMPTY ON
+// carried it, because that is the operator's whole vocabulary: tap, panel,
+// button. Core clears the hold and the demand resolver takes it from there.
+function confirmPush(nodeID, binID, payload, cartType) {
+    const overlay = el('div', { className: 'os-co-picker-overlay' });
+    const panel = el('div', { className: 'os-co-picker' });
+    panel.appendChild(el('div', { className: 'os-co-picker-title', textContent: 'Release cart' }));
+    panel.appendChild(el('div', { className: 'os-co-picker-subtitle',
+        textContent: 'Send the loaded cart on its way - the line waiting for it gets the order.' }));
+    const push = el('button', { className: 'os-co-picker-btn', textContent: 'PUSH · ' + (cartType || payload || '') });
+    push.addEventListener('click', function() {
+        overlay.remove();
+        postAction('/api/process-nodes/' + nodeID + '/push-bin', { bin_id: binID }, loadViewRef);
+    });
+    panel.appendChild(push);
+    const cancel = el('button', { className: 'os-co-picker-btn cancel', textContent: 'CANCEL' });
+    cancel.addEventListener('click', () => overlay.remove());
+    panel.appendChild(cancel);
     overlay.appendChild(panel);
     overlay.addEventListener('click', evt => { if (evt.target === overlay) overlay.remove(); });
     showOverlay(overlay);
@@ -1232,7 +1258,27 @@ export function renderFooter() {
     const co = view.active_changeover;
 
     if (co) {
-        const nodes = claimedNodes();
+    const nodes = claimedNodes();
+
+    // THE STAGE-2 BANNER: what the pulling lines' levels ask for, above the
+    // board - the operator loading a cart reads the bin type before choosing.
+    // The data rides the view (Stage2Wants, the bins feed's group lines); a
+    // board that is not a stage 2 hides the strip.
+    let banner = document.getElementById('stage2-banner');
+    if (!banner) {
+        banner = el('div', { id: 'stage2-banner', className: 'stage2-banner' });
+        grid.parentNode.insertBefore(banner, grid);
+    }
+    const wants = (getView().Stage2Wants) || [];
+    if (wants.length) {
+        banner.textContent = 'This stage 2 feeds: ' + wants.map(function(w) {
+            return w.bin_type + ' \u00d7 ' + w.want;
+        }).join('   \u00b7   ');
+        banner.style.display = '';
+    } else {
+        banner.style.display = 'none';
+    }
+
         const coNodes = nodes.filter(n => n.changeover_task);
         const done = coNodes.filter(n => n.changeover_task.state === 'switched' || n.changeover_task.state === 'verified').length;
         footerStatus.textContent = co.from_style_name + ' \u2192 ' + co.to_style_name +

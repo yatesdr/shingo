@@ -51,6 +51,7 @@ const AskTTL = 25 * time.Second
 // request type and its answer body that door's response type.
 const (
 	AskBinLoad       = "bin.load"         // POST /api/telemetry/bin-load: BinLoadRequest → BinLoadResponse
+	AskBinPush       = "bin.push"         // the stage-2 hold's release: BinPushRequest  BinPushResponse
 	AskBinCount      = "bin.count"        // POST /api/telemetry/bin-count: BinCountRequest → BinCountResponse
 	AskBinClear      = "bin.clear"        // POST /api/telemetry/bin-clear: BinClearRequest → BinClearResponse
 	AskQualityHold   = "bin.quality_hold" // POST /api/telemetry/bin-quality-hold: its {bin_id, hold, by} body → {"ok": true}
@@ -78,7 +79,7 @@ const (
 
 // AskKinds is every kind Core answers, in a fixed order.
 func AskKinds() []string {
-	return []string{AskBinLoad, AskBinCount, AskBinClear, AskQualityHold, AskClearHome,
+	return []string{AskBinLoad, AskBinPush, AskBinCount, AskBinClear, AskQualityHold, AskClearHome,
 		AskPreflight, AskReleasePoints, AskHeldPartials, AskReseat, AskLoaderRetrieve, AskPartCreate}
 }
 

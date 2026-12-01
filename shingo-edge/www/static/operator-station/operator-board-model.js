@@ -873,6 +873,11 @@ function unloadAct(tile, lit) {
 function windowAct(tile, kind, lit) {
     const bin = tile.bin_state || {};
     if (kind === 'grid') {
+        // THE STAGE-2 HOLD: a holding cart's tap is the push panel - the
+        // release rides the same tap-panel flow as the load did.
+        if (bin.payload_code && bin.hold_push_at) {
+            return { kind: 'push', node: tile.node.id, bin: bin.bin_id, payload: bin.payload_code, cart: bin.bin_type_code };
+        }
         if (bin.payload_code) return unloadAct(tile, lit);
         // A bare cart at a stage-2 window (takesBare) carries its card
         // (stageTwo, stageTwoOn); anywhere else stageTwo is null.
@@ -1065,18 +1070,10 @@ function windowCards(consumers, ctx) {
         const bin = t.bin_state;
         const loader = loaderOf(t);
         if (!bin || !bin.occupied) {
-            // An empty window of a stage-2 (takesBare) still shows its one
-            // action: the load-empty panel, so "no bin" opens to loading the
-            // empty carrier instead of reading as a blank spot.
-            if (ctx.kind === 'grid') {
-                if (takesBare(t)) {
-                    ctx.windows.push(ctx.card(t, 'cart', [3], {
-                        window: true, headline: 'no bin', tone: 'plain', word: 'TAP TO LOAD',
-                        reason: '', act: windowAct(t, ctx.kind, null),
-                    }));
-                }
-                return;
-            }
+            // A window with nothing on it draws no card: there is nothing to
+            // load onto and nothing to push. The operator requests an empty
+            // and the system brings a cart; the card appears when it lands.
+            if (ctx.kind === 'grid') return;
             const code = partCodes(t).find(function (c) { return partAct(t, c) === 'unload'; });
             if (code) {
                 ctx.other('Unload', ctx.card(t, 'unload', [0], {
@@ -1127,8 +1124,16 @@ function windowCards(consumers, ctx) {
         // pulsing until it is (flash; SPR 2026-10-28, shipping could not see a
         // bin arrive or at which spot). A held partial is no full to unload and
         // stays plain: its card's act is the held panel (unloadAct).
-        const arrived = full && !bin.held_since;
+        // THE STAGE-2 HOLD: a hold-enabled loader's loaded cart holds until the
+        // operator pushes it (or the dwell expires) - the tile says holding,
+        // carries the countdown, and its act is the push panel. The deadline is
+        // Core's (bin.hold_push_at, RFC 3339); the countdown ticks in the view.
+        // Once the deadline passes the hold is over - the bin is sourceable
+        // again and the tile drops back to the normal loaded view.
+        const holding = full && !!bin.hold_push_at && Date.parse(bin.hold_push_at) > Date.now();
+        const arrived = full && !bin.held_since && !holding;
         let state = arrived ? 'ARRIVED' : '';
+        if (holding) state = 'HOLDING';
         if (leaving && !noneShort) state = robot ? 'CLEARED · ROBOT COMING' : 'CLEARED · WAITING TO MOVE';
         const count = typeof bin.display_uop === 'number' ? bin.display_uop
             : (bin.held_since && typeof bin.held_uop === 'number' ? bin.held_uop : null);
@@ -1146,6 +1151,16 @@ function windowCards(consumers, ctx) {
         else {
             const height = heightLabel(bin);
             headline = (own || bin.bin_label || 'Unknown bin') + ' · empty' + (height ? ' · ' + height : '');
+        }
+        if (holding) {
+            const deadline = Date.parse(bin.hold_push_at);
+            if (!isNaN(deadline)) {
+                const secs = Math.max(0, Math.round((deadline - Date.now()) / 1000));
+                const label = secs >= 120 ? Math.ceil(secs / 60) + ' min' : secs + ' sec';
+                headline += ' — holding, push to release (' + label + ')';
+            } else {
+                headline += ' — holding, push to release';
+            }
         }
         ctx.windows.push(ctx.card(t, 'cart', [arrived ? 1 : 2], {
             window: true, headline: headline,

@@ -79,12 +79,15 @@ func projectCoreLoader(l store.CoreLoader) (*domain.Loader, error) {
 			payloadSet = append(payloadSet, domain.PayloadCode(p.PayloadCode))
 		}
 		return domain.NewSharedWindowLoader(id, role, repl, windows, payloadSet,
+			domain.WithName(l.Name),
 			domain.WithInboundSource(l.InboundSource),
 			domain.WithFunnelWindows(l.FunnelWindows),
 			domain.WithLeavesBare(l.LeavesBare),
 			domain.WithTakesBare(l.TakesBare),
 			domain.WithAutoPush(l.AutoPush),
 			domain.WithPulledDirectly(l.PulledDirectly),
+			domain.WithHoldLoaded(l.HoldLoaded),
+			domain.WithDwellMinutes(l.DwellMinutes),
 			domain.WithBoardSettings(l.BoardHidesIdle, l.BoardShowsAllParts),
 			domain.WithOutboundDest(l.OutboundDest))
 
@@ -101,11 +104,14 @@ func projectCoreLoader(l store.CoreLoader) (*domain.Loader, error) {
 		// meaningless here. NoClearPartials is passed here only: a home clear
 		// is a dedicated loader's.
 		return domain.NewDedicatedPositionsLoader(id, role, repl, positions,
+			domain.WithName(l.Name),
 			domain.WithInboundSource(l.InboundSource),
 			domain.WithLeavesBare(l.LeavesBare),
 			domain.WithTakesBare(l.TakesBare),
 			domain.WithAutoPush(l.AutoPush),
 			domain.WithPulledDirectly(l.PulledDirectly),
+			domain.WithHoldLoaded(l.HoldLoaded),
+			domain.WithDwellMinutes(l.DwellMinutes),
 			domain.WithBoardSettings(l.BoardHidesIdle, l.BoardShowsAllParts),
 			domain.WithNoClearPartials(l.NoClearPartials),
 			domain.WithOutboundDest(l.OutboundDest))

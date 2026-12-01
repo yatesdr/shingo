@@ -104,6 +104,8 @@ func TestServiceAccessWidth(t *testing.T) {
 // had already drifted, and is left for the width study rather than re-derived.)
 // (2026-11-14: +1, FlipAutoReorder, a line's auto-reorder switch from
 // Processes and the station board, POST /processes/{id}/auto-reorder and
+// (2026-11-30: +1, PushBin, the stage-2 hold's release - the operator's push
+// on a held cart, bin.push through the orchestration like its siblings.)
 // /operator-stations/{id}/auto-reorder (the reorder-idle build brief, E4). An
 // orchestration verb because turning it on reads the engine's counter read
 // health. 94 entries. Not owner-approved yet: the stage report asks.)
@@ -234,6 +236,7 @@ func TestEngineOrchestrationWidth(t *testing.T) {
 		"FetchMarketBins",
 		"FlowFingerprint",
 		"LoadBin",
+		"PushBin",
 		"LocalContainment",
 		"LocalNodeBins",
 		"OrderManager",

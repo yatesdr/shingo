@@ -33,6 +33,7 @@ const (
 func edgeMigrations() []migrate.Migration {
 	return []migrate.Migration{
 		{Version: 60, Name: "converge_and_drop_dead_columns", Fn: v60Up, Verify: v60Verify},
+		{Version: 61, Name: "core_loaders_hold_loaded", Fn: v61Up, Verify: v61Verify},
 	}
 }
 

@@ -567,6 +567,9 @@ func binRow(name string, b *bins.Bin) protocol.NodeBinsRow {
 		row.HeldSince = b.HeldSince.UTC().Format(time.RFC3339)
 		row.HeldUOP = b.UOPRemaining
 	}
+	if b.HoldPushAt != nil {
+		row.HoldPushAt = b.HoldPushAt.UTC().Format(time.RFC3339)
+	}
 	return row
 }
 

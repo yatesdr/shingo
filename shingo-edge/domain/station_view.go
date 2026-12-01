@@ -35,6 +35,9 @@ type NodeBinState struct {
 	// Partial only: its JSON carries its own stocked (stationBinState).
 	Stocked *bool `json:"stocked,omitempty"`
 	Partial bool  `json:"partial,omitempty"`
+	// HoldPushAt is the stage-2 hold's deadline (RFC 3339): the loaded cart
+	// waits for the operator's push until then. Empty is not held.
+	HoldPushAt string `json:"hold_push_at,omitempty"`
 }
 
 // CurtainPoint is one curtained node's interlock settings, as the view
@@ -315,6 +318,13 @@ type OperatorStationView struct {
 	// (Process.AutoReorderSwitchHMI). The board posts its flip to
 	// /operator-stations/{id}/auto-reorder.
 	AutoReorderSwitch *StationAutoReorderSwitch `json:"auto_reorder_switch,omitempty"`
+	// Stage2Wants is the stage-2 banner's data: what the loader's group is
+	// kept stocked with, from the bins feed's group lines - the bin types and
+	// the counts the pulling lines' levels ask for. Empty when the loader is
+	// not a stage 2, its group is unlevelled, or the feed holds no line for
+	// it. The board draws it as the banner above the tiles: the operator
+	// loading a cart reads what the line wants before choosing the bin.
+	Stage2Wants []protocol.NodeBinsWant `json:"stage2_wants,omitempty"`
 	// CellVersion is the cell picture's version, and the picture itself is NOT
 	// here (owner ruling 4, 2026-09-17: "maps don't change often, especially
 	// near process nodes… why is this info flying over the wire so much?").
@@ -500,6 +510,9 @@ type EmptiesRow struct {
 // loader the node belongs to, at this node. It replaces the synthesised claim
 // on the station's JSON and the loader fields that used to ride beside it.
 type TileLoader struct {
+	// Name is the loader's own name - the stage-2 banner matches the bins
+	// feed's group lines by it, the group being named after this loader.
+	Name string `json:"name,omitempty"`
 	// Role is Core's: produce (a loader filling cells) or consume (an
 	// unloader emptying them).
 	Role string `json:"role"`

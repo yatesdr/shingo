@@ -236,7 +236,14 @@ func BinSourceableSQLFor(payloadExpr, ownerExpr string) string {
 
 // binSourceable composes the predicate around its held arm, the one part that
 // differs between the blind and the owner-aware asking.
+//
+// THE STAGE-2 HOLD: a cart loaded onto a hold-enabled stage-2 window waits
+// for the operator's push (or its dwell) before it is anybody's source - the
+// hold's deadline is on the bin, NULL is not held, and the time IS the
+// release. One arm here covers every full-sourcing read; the empty finders
+// carry the same arm in their own fragment.
 func binSourceable(payloadExpr, heldArm string) string {
 	return BinCarriesSourceableStockSQL + ` AND ` + BinAtLiveNodeSQL +
+		` AND (b.hold_push_at IS NULL OR b.hold_push_at <= NOW())` +
 		` AND ` + heldArm + PayloadBinTypeRuleArm(payloadExpr)
 }
