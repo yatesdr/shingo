@@ -32,11 +32,13 @@ type Config struct {
 	// StationUID is this edge's identity: opaque, fixed once set, and the
 	// value that travels as protocol.Address.Station. Empty on a first start:
 	// main.ensureIdentity mints and persists a random uid, and Core holds the
-	// station unclaimed until a human names it. Replacement hardware takes the
-	// old station's uid, by hand or with the restored backup (the archive
-	// carries the config), so the station's history stays attached. Nothing
-	// composes a default, and no screen sets it: the Configuration page shows
-	// it as text and refuses a save that carries a different one.
+	// station unclaimed until a human names it.
+	//
+	// Replacement hardware takes the old station's uid, by hand or with the
+	// restored backup (the archive carries the config), so the station's
+	// history stays attached. Nothing composes a default, and no screen sets
+	// it: the Configuration page shows it as text and refuses a save that
+	// carries a different one.
 	// PIN: TestPinEdgeConfig_StationID
 	StationUID string `yaml:"station_uid"`
 
@@ -89,13 +91,12 @@ type DemandConfig struct {
 	// HysteresisPercent is the recovery margin, as a percentage of the claim's
 	// reorder_point: a cell episode opens when remaining UOP falls to or below
 	// reorder_point and closes only once it climbs back above reorder_point +
-	// margin. Without one, a cell sitting at its reorder point mints an episode
-	// each time a tick nudges it across. The number is a knob, not derived from
-	// anything: 10% of the reorder point (DefaultHysteresisPercent), floored at
-	// MinHysteresisUOP. A swap refills a node far above any margin, so it
-	// governs only the oscillation case; raise it if a plant reports flapping
-	// episodes. A number for one plant belongs in that plant's config, not in
-	// the default.
+	// margin. Unset is 10% (DefaultHysteresisPercent), floored at
+	// MinHysteresisUOP; raise it if a plant reports flapping episodes.
+	//
+	// Without a margin, a cell at its reorder point mints an episode each time
+	// a tick nudges it across. The number is a knob, not derived; a swap
+	// refills a node far above it, so it governs only the oscillation case.
 	HysteresisPercent *float64 `yaml:"hysteresis_percent"`
 
 	// IdleCancelAfter is how long a line counts no part before the Edge sends
@@ -315,9 +316,10 @@ type SimOperatorsConfig struct {
 	LoaderAutoLoad    time.Duration `yaml:"loader_auto_load"`    // default 5s
 	UnloaderAutoClear time.Duration `yaml:"unloader_auto_clear"` // default 8s
 	// SwapRelease is the simulated reaction time between a swap reaching its
-	// wait (status "staged") and the operator pushing Release; default 3s. It
-	// is a knob because the default closes the window a scenario watching a
-	// held release has (docs/dev-env/sim.md, "The sim operator releases
+	// wait (status "staged") and the operator pushing Release; default 3s.
+	//
+	// It is a knob because the default closes the window a scenario watching
+	// a held release has (docs/dev-env/sim.md, "The sim operator releases
 	// everything on a timer").
 	SwapRelease time.Duration `yaml:"swap_release"`
 	// LinesidePullPercent is how much of a pack the consume operator pulls into
@@ -331,11 +333,12 @@ type SimOperatorsConfig struct {
 	LinesidePullPercent int `yaml:"lineside_pull_percent"`
 	// PairRelease routes a staged swap through ReleaseStagedOrders, the
 	// operator's RELEASE button, instead of releasing each leg on its own
-	// (ReleaseOrderWithLineside, the API door). Off by default. The button
-	// releases the pair, so what the pair path owns (the produce paperwork's
-	// order, the deferred-sibling re-fire, the disposition split across the
-	// legs) runs in the sim only with it on. It replaces the per-leg release
-	// rather than joining it: run both and the per-leg release wins the race,
+	// (ReleaseOrderWithLineside, the API door). Off by default.
+	//
+	// The button releases the pair, so what the pair path owns (the produce
+	// paperwork's order, the deferred-sibling re-fire, the disposition split
+	// across the legs) runs in the sim only with it on. It replaces the
+	// per-leg release: run both and the per-leg release wins the race,
 	// leaving the pair path nothing to release.
 	PairRelease bool `yaml:"pair_release"`
 	// Changeovers are the changeovers the sim operator runs as a person at the
