@@ -10,8 +10,8 @@ is the whole set.
 
 | File | Test | What it pins |
 |---|---|---|
-| `integration/scenarios/order_projection_drift_test.go` | `TestOrderProjection_NoFieldDropsSilently` | TestOrderProjection_NoFieldDropsSilently is the gate. |
-| `integration/scenarios/order_projection_drift_test.go` | `TestOrderProjection_KnownDroppedAreStillDropped` | TestOrderProjection_KnownDroppedAreStillDropped is the other direction, and it is what stops knownDropped from rotting into a list of things that used to be true. |
+| `integration/scenarios/order_projection_drift_test.go` | `TestOrderProjection_NoFieldDropsSilently` | TestOrderProjection_NoFieldDropsSilently fails on any projection field, outside knownDropped, whose value is in no column of the Edge's stored row. |
+| `integration/scenarios/order_projection_drift_test.go` | `TestOrderProjection_KnownDroppedAreStillDropped` | TestOrderProjection_KnownDroppedAreStillDropped is the other direction: it fails on a knownDropped entry whose field the Edge now stores, so the map cannot rot into a list of things that used to be true. |
 | `protocol/docs_drift_test.go` | `TestWireProtocolDocNoExpiryProseCountsTheSet` | TestWireProtocolDocNoExpiryProseCountsTheSet holds the sentence of docs/wire-protocol.md that counts the NoExpiry subjects in words ("N subjects carry NO expiry at all") to the number of subjects whose DataTTLFor is NoExpiry. |
 | `protocol/loader_derivation_drift_test.go` | `TestLoaderQuestionHasOneDerivationPoint` | TestLoaderQuestionHasOneDerivationPoint fails on a read of SwapModeManualSwap in any module's production code that loaderModeReaders does not allow, on a count that differs from its entry, and on an entry whose file no longer reads it. |
 | `protocol/terminal_status_sql_drift_test.go` | `TestTerminalStatusSQLHasOneSpelling` | TestTerminalStatusSQLHasOneSpelling refuses a hand-spelled copy of the terminal-status set in SQL anywhere outside protocol/: a query that types the four values out agrees with protocol.TerminalStatusSQLList() until a terminal status is added or renamed. |
