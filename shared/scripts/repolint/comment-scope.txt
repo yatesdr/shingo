@@ -92,3 +92,4 @@ shared/scripts/testcost
 shared/scripts/release
 shared/scripts/docgen
 shared/scripts/anonymiseplantpull
+shingo-edge/internal/askbridge
