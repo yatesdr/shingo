@@ -13,8 +13,8 @@ import (
 )
 
 // TestDevYAMLParses verifies shingoedge.dev.yaml parses with the expected sim
-// knobs (and the warlink-disabled-in-sim invariant). Unknown keys are silently
-// ignored, so we assert expected VALUES — catches a mistyped key.
+// knobs (and WarLink off in the sim). Unknown keys are silently ignored, so it
+// asserts values, which catches a mistyped key.
 func TestDevYAMLParses(t *testing.T) {
 	cfg, err := Load(filepath.Join("..", "shingoedge.dev.yaml"))
 	testutil.MustNoErr(t, err, "load dev config")
@@ -30,18 +30,9 @@ func TestDevYAMLParses(t *testing.T) {
 	if cfg.WarLink.Mode != "poll" {
 		t.Errorf("warlink.mode = %q, want poll", cfg.WarLink.Mode)
 	}
-	// SHAPE, NOT CENSUS. This used to assert the exact process count and that
-	// process[0] was PRESS-1 ticking at 10s/1. Both are fixture values, not
-	// invariants: shingoedge.dev.yaml is the mutable dev config for a mutable dev
-	// plant, and its rates get retuned on every rebalance. Adding one leg to
-	// the demo plant failed this test with no signal about the config loader —
-	// the same busywork the seeddev tests were decoupled from the demo plant to end.
-	// TestHysteresisMargin below already states the rule this now follows.
-	//
-	// The stated purpose — "unknown keys are silently ignored, so assert values,
-	// which catches a mistyped key" — is served BETTER this way. A typo'd
-	// `tick_intervall` leaves TickInterval zero on EVERY process, and this checks
-	// every process; pinning process[0] only ever caught it in the first one.
+	// Shape, not census: the dev plant's process count and rates are fixture
+	// values it retunes on every rebalance. A typo'd `tick_intervall` leaves
+	// TickInterval zero on every process, and this checks every one.
 	if len(cfg.Sim.Processes) == 0 {
 		t.Fatal("sim.processes is empty — the sim has nothing to tick")
 	}
@@ -57,9 +48,9 @@ func TestDevYAMLParses(t *testing.T) {
 			t.Errorf("process[%d] (%s) uop_per_tick = %d, want positive", i, pr.PLCName, pr.UOPPerTick)
 		}
 	}
-	// The headless operator must be ON — a sim with no operator loads nothing and
-	// clears nothing, and every loop in the plant stalls. The DELAY is a knob and is
-	// only checked for being set: 5s was a tuning choice, not a contract.
+	// The headless operator must be on: a sim with no operator loads and
+	// clears nothing, and every loop in the plant stalls. The delay is a knob,
+	// checked only for being set.
 	if !cfg.Sim.Operators.Enabled {
 		t.Error("sim.operators.enabled must be true — nothing loads or clears without it")
 	}
@@ -90,10 +81,9 @@ sim:
 	}
 }
 
-// The hysteresis margin is a KNOB with a conservative default, not a constant.
-// The design says "close above threshold + margin" and names no value, so
-// nothing here should read as a derived number — these pin the shape (scales
-// with the reorder point, never zero, configurable) rather than blessing 10%.
+// TestHysteresisMargin pins the margin: the default (10% of the reorder
+// point), the floor for a small or absent reorder point, a configured value,
+// and a nonsense one falling back to the floor rather than going negative.
 func TestHysteresisMargin(t *testing.T) {
 	var cfg Config
 
@@ -129,19 +119,16 @@ func TestHysteresisMargin(t *testing.T) {
 	}
 }
 
-// TestDefaultsSnapshotIsCurrent is Phase 1's staleness test applied to
-// BEHAVIOUR instead of schema, and the parallel is exact.
+// TestDefaultsSnapshotIsCurrent renders the shipped defaults (RenderDefaults)
+// and compares them with the committed file, naming the regeneration command
+// when they differ: a retuned default shows as a changed line. It pins the
+// shipped default, not a plant's yaml: a plant's own override touches nothing
+// here.
 //
-// The shipped defaults are the schema of how this system behaves when nobody
-// has said otherwise. There was no file you could open to see them, they are
-// scattered across Defaults() and accessor fallbacks, and retuning one is a
-// one-character edit that is invisible in review. Nobody catches a default
-// drifting by reading code; they catch it by seeing a line change colour.
-//
-// This pins the SHIPPED default, not a plant's yaml. A plant overriding
-// hysteresis_percent locally does not touch this file — which is right, because
-// a local tuning decision is local. Changing what EVERYONE gets is what should
-// require acknowledgement.
+// Scar: an engine hysteresis test once pinned 10%; at a margin of 0 it would
+// have stayed green while asserting nothing, since the band it checked would
+// not exist. A test leaning on a default goes vacuous when it is retuned, and
+// this file is the backstop for every default no property test holds.
 func TestDefaultsSnapshotIsCurrent(t *testing.T) {
 	// DefaultsSnapshotPath is module-root relative; the test runs in config/.
 	path := filepath.Join("..", filepath.FromSlash(DefaultsSnapshotPath))
@@ -159,10 +146,10 @@ func TestDefaultsSnapshotIsCurrent(t *testing.T) {
 		DefaultsRegenCommand, firstDefaultsDiff(want, got))
 }
 
-// The rendering must be identical run to run, or the staleness test fails
-// forever on a tree nobody has touched. Defaults() GENERATES a random session
-// secret, which is exactly the trap — secrets are redacted, both for this and
-// because a snapshot that renders them is a snapshot that commits them.
+// TestRenderDefaults_IsDeterministicAndRedactsSecrets: the rendering is
+// identical run to run, or the staleness test fails on a tree nobody touched.
+// Defaults() generates a random session secret, so secrets are redacted, for
+// that and because a snapshot that renders them commits them.
 func TestRenderDefaults_IsDeterministicAndRedactsSecrets(t *testing.T) {
 	first, second := RenderDefaults(), RenderDefaults()
 	if first != second {
@@ -192,14 +179,10 @@ func firstDefaultsDiff(a, b string) string {
 	return "(identical)"
 }
 
-// THE GOLDEN-FILE GENERATOR IS ITSELF CODE WHOSE FAILURE MODE IS SILENT, so it
-// needs tests more than most. Both ways it has already broken were invisible:
-// a non-deterministic value fails the staleness test forever on a tree nobody
-// touched, and an unredacted secret is a credential in git that nobody notices.
-//
-// Rendering twice and comparing catches random values, timestamps and
-// map-iteration order all at once — whatever the source, without having to
-// anticipate which.
+// TestRenderDefaults_Deterministic renders twice and compares, which catches a
+// random value, a timestamp and map-iteration order alike, whatever the
+// source: a generator that drifts fails the staleness test on a tree nobody
+// touched.
 func TestRenderDefaults_Deterministic(t *testing.T) {
 	first, second := RenderDefaults(), RenderDefaults()
 	if first != second {
@@ -208,9 +191,8 @@ func TestRenderDefaults_Deterministic(t *testing.T) {
 	}
 }
 
-// The output scan is the backstop behind the struct tag and the name
-// heuristic. It is deliberately dumb: it does not know what a secret is, only
-// that a long opaque blob has no business in a defaults file.
+// TestRenderDefaults_NoUnredactedSecrets runs the output scan, the backstop
+// behind the struct tag and the name heuristic, over the real rendering.
 func TestRenderDefaults_NoUnredactedSecrets(t *testing.T) {
 	if bad := ScanForUnredactedSecrets(RenderDefaults()); len(bad) > 0 {
 		t.Errorf("credential-shaped values reached the snapshot — these would be committed to git:\n  %s",
@@ -218,8 +200,9 @@ func TestRenderDefaults_NoUnredactedSecrets(t *testing.T) {
 	}
 }
 
-// And the scan has to be able to FAIL, or it is decoration. A generated secret
-// rendered verbatim is exactly the thing it exists to catch.
+// TestScanForUnredactedSecrets_CatchesALeak: the scan fails on a generated
+// secret rendered verbatim, the thing it exists to catch, and does not fire on
+// ordinary config.
 func TestScanForUnredactedSecrets_CatchesALeak(t *testing.T) {
 	leaked := "web.session_secret = d9c7c94ef0d19db0f5be0f88f44494d3456162d74abcafc507d38e2c5d8db10e"
 	if bad := ScanForUnredactedSecrets(leaked); len(bad) == 0 {

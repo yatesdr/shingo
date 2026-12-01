@@ -1,3 +1,7 @@
+// Package config is the Edge's configuration: the YAML file loaded over
+// Defaults(), the live Config every service reads under its lock or through
+// an accessor, and the save path that changes it (Clone, apply, LockSave,
+// Adopt).
 package config
 
 import (
@@ -18,24 +22,22 @@ import (
 type Config struct {
 	mu lockcheck.RWMutex[lockorder.Config] `yaml:"-"`
 
-	// saveMu is the ONE SAVE PATH's mutex (see LockSave). It is a different
-	// lock from mu: mu guards each read and write of a field, saveMu guards a
-	// whole copy → apply → validate → write → swap sequence, so two writers
-	// cannot interleave and write each other's old values back. Always taken
-	// BEFORE mu, never while holding it.
+	// saveMu is the save path's mutex (LockSave). mu guards each read and
+	// write of a field; saveMu guards a whole copy → apply → validate → write
+	// → swap sequence, so two writers cannot write each other's old values
+	// back. It ranks before mu (lockorder.ConfigSave), so the lock guard fails
+	// a take of it while mu is held.
 	saveMu lockcheck.Mutex[lockorder.ConfigSave] `yaml:"-"`
 
-	// StationUID is this edge's identity. It is opaque, it never changes, and
-	// it is the value that travels as protocol.Address.Station. Empty on a
-	// first start: main.ensureIdentity mints a random uid and persists it,
-	// and Core holds the station unclaimed until a human names it.
-	//
-	// Replacement hardware for an existing station takes THAT station's uid
-	// instead, put here by hand or restored with the backup archive
-	// (backup/snapshot.go includes the config), so the station's history
-	// stays attached. Nothing composes a default from other fields, and no
-	// screen sets it: the Configuration page shows it as text and refuses a
-	// save that carries a different one (PIN: TestPinEdgeConfig_StationID).
+	// StationUID is this edge's identity: opaque, fixed once set, and the
+	// value that travels as protocol.Address.Station. Empty on a first start:
+	// main.ensureIdentity mints and persists a random uid, and Core holds the
+	// station unclaimed until a human names it. Replacement hardware takes the
+	// old station's uid, by hand or with the restored backup (the archive
+	// carries the config), so the station's history stays attached. Nothing
+	// composes a default, and no screen sets it: the Configuration page shows
+	// it as text and refuses a save that carries a different one.
+	// PIN: TestPinEdgeConfig_StationID
 	StationUID string `yaml:"station_uid"`
 
 	DatabasePath string        `yaml:"database_path"` // the SQLite database file
@@ -85,40 +87,22 @@ const (
 // DemandConfig tunes demand-episode detection.
 type DemandConfig struct {
 	// HysteresisPercent is the recovery margin, as a percentage of the claim's
-	// reorder_point. A cell episode opens when remaining UOP falls to or below
-	// reorder_point and closes only once it climbs back ABOVE
-	// reorder_point + margin.
-	//
-	// WITHOUT A MARGIN a cell sitting exactly at its reorder point mints an
-	// episode every time a tick nudges it across — thousands of 20-second noise
-	// episodes, and the demand surface becomes unreadable at precisely the
-	// plants where each episode matters most. Bites hardest at a low-mix plant,
-	// which is why it goes in from the start rather than after someone sees it.
-	//
-	// THE NUMBER IS NOT DERIVED FROM ANYTHING. The design says "close above
-	// threshold + margin" and deliberately names no value, so this is a
-	// conservative default and a knob, not a constant someone reverse-engineers
-	// later. 10% of the reorder point, floored at 1 UOP so a small reorder point
-	// still gets a real margin.
-	//
-	// It is small on purpose: in normal operation a swap refills the node to
-	// roughly bin capacity, far above any margin, so this only governs the
-	// oscillation case. Raise it if a plant reports flapping episodes.
-	//
-	// TUNING IT ON THE SIM IS ONLY MEANINGFUL AFTER THE CLOCK INJECTION that
-	// landed with this work: the threshold monitor's windows previously ran on
-	// wall time while the activity they gate ran at 15x sim speed, so anything
-	// calibrated against them was calibrated against the wrong ratio.
-	//
-	// A specific number for a specific plant is a question for a human, not a
-	// default to quietly change here.
+	// reorder_point: a cell episode opens when remaining UOP falls to or below
+	// reorder_point and closes only once it climbs back above reorder_point +
+	// margin. Without one, a cell sitting at its reorder point mints an episode
+	// each time a tick nudges it across. The number is a knob, not derived from
+	// anything: 10% of the reorder point (DefaultHysteresisPercent), floored at
+	// MinHysteresisUOP. A swap refills a node far above any margin, so it
+	// governs only the oscillation case; raise it if a plant reports flapping
+	// episodes. A number for one plant belongs in that plant's config, not in
+	// the default.
 	HysteresisPercent *float64 `yaml:"hysteresis_percent"`
 
 	// IdleCancelAfter is how long a line counts no part before the Edge sends
 	// back the robots parked at its station waits and switches those
-	// positions' auto-reorder off (engine/idle_cancel.go). The owner's one
-	// number. <= 0 uses DefaultIdleCancelAfter. A sim run shortens it in its
-	// own config to watch the rule fire.
+	// positions' auto-reorder off (engine/idle_cancel.go). <= 0 uses
+	// DefaultIdleCancelAfter. A sim run shortens it in its own config to watch
+	// the rule fire.
 	IdleCancelAfter time.Duration `yaml:"idle_cancel_after"`
 }
 
@@ -208,31 +192,11 @@ type MessagingConfig struct {
 type KafkaConfig struct {
 	Brokers []string `yaml:"brokers"` // Kafka broker addresses, host:port
 
-	// GroupID is the consumer group this edge joins. RUNTIME-ONLY — the
-	// `yaml:"-"` is the fix, not an omission.
-	//
-	// IT USED TO PERSIST, AND THAT IS A MEASURED LIVE DEFECT AT BOTH PLANTS.
-	// main.go writes the DERIVED value into this field at boot; the field
-	// carried a yaml tag; and Config.Save() marshals the whole struct. So any
-	// of the nine runtime Save() call sites — saving a PLC setting, a traffic
-	// setting, anything — wrote `group_id: shingo-edge-plant-a.line-1` into
-	// /etc/shingo/shingoedge.yaml. Measured on line 22 of the Edge yaml at
-	// Springfield (mtime Jul 16) and Hopkinsville (mtime May 27).
-	// install-edge.sh never wrote it; a Save did.
-	//
-	// KafkaGroupID() then short-circuited on the non-empty value FOREVER, so
-	// the group stayed pinned to the OLD station id across any rename. The
-	// consequence for this change is exact: renaming a station would have been
-	// COSMETIC ON THE WIRE — the edge would keep consuming under the old group
-	// and keep sharing it with any second edge, which is the "one edge is deaf"
-	// defect the rename was supposed to end.
-	//
-	// A rollout step that deletes the key from both files fixes the two files
-	// that exist. `yaml:"-"` fixes the mechanism: the value cannot be written
-	// back, cannot be read in, and cannot override the derivation. The rollout
-	// step stays anyway, because a stale key in a config file is a lie the next
-	// reader has to disprove, and because a rollback to a pre-v66 binary would
-	// re-arm it.
+	// GroupID is the consumer group this edge joins, set at boot from
+	// KafkaGroupID and runtime-only: `yaml:"-"` keeps a save from writing it
+	// and a file from loading one, so nothing overrides the derivation. A
+	// group_id key a file still carries is read by nothing.
+	// PIN: TestKafkaGroupID_IsDerivedAndNeverSaved
 	GroupID string `yaml:"-"`
 }
 
@@ -250,8 +214,8 @@ type BackupConfig struct {
 	Enabled          bool          `yaml:"enabled" json:"enabled"`                     // automatic backups on the schedule below
 	ScheduleInterval time.Duration `yaml:"schedule_interval" json:"schedule_interval"` // the automatic backup period
 
-	// Retention: how many backups are kept per time bucket (see
-	// shingo-edge/docs/backup-restore.md, Retention).
+	// Retention: how many backups are kept per time bucket
+	// (shingo-edge/docs/backup-restore.md, Retention).
 	KeepHourly  int `yaml:"keep_hourly" json:"keep_hourly"`
 	KeepDaily   int `yaml:"keep_daily" json:"keep_daily"`
 	KeepWeekly  int `yaml:"keep_weekly" json:"keep_weekly"`
@@ -271,9 +235,9 @@ type BackupS3Config struct {
 	InsecureSkipTLSVerify bool   `yaml:"insecure_skip_tls_verify" json:"insecure_skip_tls_verify"` // skip the endpoint's certificate check
 }
 
-// SimConfig configures the local-dev production/operator simulation (edge side).
-// Sim code is behind //go:build sim AND requires SHINGO_ALLOW_SIM=1 at runtime;
-// this struct only carries the knobs. See implementation-brief.md.
+// SimConfig configures the local-dev production/operator simulation (edge
+// side). Sim code is behind //go:build sim and needs SHINGO_ALLOW_SIM=1 at
+// runtime (cmd/shingoedge's simGuard); this struct carries the knobs.
 type SimConfig struct {
 	Enabled    bool               `yaml:"enabled"`     // the sim switch; needs a sim build and SHINGO_ALLOW_SIM=1
 	Seed       int64              `yaml:"seed"`        // PRNG seed; 0 = derive from time and log it
@@ -286,9 +250,9 @@ type SimConfig struct {
 	Operators  SimOperatorsConfig `yaml:"operators"`
 }
 
-// SimCalendarConfig defines the production calendar for the sim (G14).
-// When enabled, the readiness gate also checks shift boundaries — cells
-// don't cycle during breaks, between shifts, or on weekends.
+// SimCalendarConfig defines the production calendar for the sim. When enabled,
+// the readiness gate also checks shift boundaries: cells do not cycle during
+// breaks, between shifts, or on weekends.
 type SimCalendarConfig struct {
 	Enabled bool             `yaml:"enabled"` // default false (backward-compatible)
 	Shifts  []SimShiftConfig `yaml:"shifts"`  // ordered by start time; default 3×8h
@@ -319,7 +283,7 @@ func (s SimConfig) Scaled(d time.Duration) time.Duration {
 }
 
 // SimProcessConfig describes one fake PLC counter the fake WarLink advances.
-// PLCName/TagName must exactly match a reporting_points row the seed tool creates.
+// PLCName/TagName must exactly match a reporting_points row.
 //
 // The line (simwarlink.Line): each tick is one load, which clicks StationTag
 // (a counter on the same PLC, published beside TagName for the Edge's station
@@ -339,32 +303,22 @@ type SimProcessConfig struct {
 }
 
 // SimOperatorsConfig configures the auto-operator (loader auto-LOAD, unloader
-// auto-CLEAR, swap release, the scheduled changeovers). Global enable only;
-// per-node override is v2 (Q6).
-//
-// EVERY FIELD HAS A READER, and two keys once did not. changeover_auto_cutover
-// lived here from T3.2 until 2026-09-10 with a default of true and a `true` in
-// both dev yamls; cutover_delay went with it the same day, a duration nothing
-// read that EDGE 2 set to 4m under a comment promising a cutover at t+4. Two
-// agents in two days waited on the cutover the pair described. The readers, in
-// simOperator: loader_auto_load in loaderDelay, unloader_auto_clear in
-// unloaderDelay, swap_release in swapReleaseDelay, lineside_pull_percent in
-// consumeDisposition, pair_release in runRelease, changeovers in
-// driveChangeovers, unloader_taps in unloaderTapAt. Check that before adding
-// another.
+// auto-CLEAR, swap release, the scheduled changeovers), globally, not per
+// node. Every field should have a reader, in simOperator: loader_auto_load in
+// loaderDelay, unloader_auto_clear in unloaderDelay, swap_release in
+// swapReleaseDelay, lineside_pull_percent in consumeDisposition, pair_release
+// in release, changeovers in driveChangeovers, unloader_taps in
+// unloaderTapAt. A new key names its reader here.
+// Scar: config-sim-operator-key-without-reader
 type SimOperatorsConfig struct {
 	Enabled           bool          `yaml:"enabled"`             // the sim operator's switch
 	LoaderAutoLoad    time.Duration `yaml:"loader_auto_load"`    // default 5s
 	UnloaderAutoClear time.Duration `yaml:"unloader_auto_clear"` // default 8s
 	// SwapRelease is the simulated reaction time between a swap reaching its
-	// wait (status "staged") and the operator pushing Release. Default 3s.
-	//
-	// CONFIGURABLE BECAUSE THE DEFAULT CLOSES THE WINDOW UNDER TEST. Three
-	// seconds is a good imitation of a person, and it means a scenario built to
-	// observe a HELD release — one leg staged, its sibling still coming — has
-	// three seconds to look before the operator releases anyway. A sim run
-	// against the round-4 collision gate lost that window 480 times to this
-	// timer and reported the gate as never firing.
+	// wait (status "staged") and the operator pushing Release; default 3s. It
+	// is a knob because the default closes the window a scenario watching a
+	// held release has (docs/dev-env/sim.md, "The sim operator releases
+	// everything on a timer").
 	SwapRelease time.Duration `yaml:"swap_release"`
 	// LinesidePullPercent is how much of a pack the consume operator pulls into
 	// the lineside bucket to release a bin empty: at a release with the tracked
@@ -375,19 +329,14 @@ type SimOperatorsConfig struct {
 	// The floor practice it imitates: operators pull the last few parts
 	// lineside so the weld runs through the exchange.
 	LinesidePullPercent int `yaml:"lineside_pull_percent"`
-	// PairRelease routes a staged swap through ReleaseStagedOrders — the
-	// operator's RELEASE button — instead of releasing each leg on its own.
-	//
-	// DEFAULT OFF, and it is a different code path rather than a faster one.
-	// The per-leg auto-release calls ReleaseOrderWithLineside once per order,
-	// which is the API door; the button releases the PAIR, and everything the
-	// pair path owns — the collision gate, the produce paperwork ordering, the
-	// deferred-sibling re-fire, the disposition split across the two legs — has
-	// no sim coverage at all while the per-leg path is the only one that runs.
-	//
-	// The two must not both run: the per-leg release would win the race and the
-	// pair path would find nothing to release, which reads as the pair path
-	// being broken.
+	// PairRelease routes a staged swap through ReleaseStagedOrders, the
+	// operator's RELEASE button, instead of releasing each leg on its own
+	// (ReleaseOrderWithLineside, the API door). Off by default. The button
+	// releases the pair, so what the pair path owns (the produce paperwork's
+	// order, the deferred-sibling re-fire, the disposition split across the
+	// legs) runs in the sim only with it on. It replaces the per-leg release
+	// rather than joining it: run both and the per-leg release wins the race,
+	// leaving the pair path nothing to release.
 	PairRelease bool `yaml:"pair_release"`
 	// Changeovers are the changeovers the sim operator runs as a person at the
 	// station does: when the sim clock reaches At after the operator started,
@@ -430,21 +379,11 @@ type SimChangeover struct {
 	At      time.Duration `yaml:"at"`       // sim time after the sim operator starts
 }
 
-// Defaults returns a Config with sane defaults.
-// LoggingConfig gates what reaches stderr — under systemd, journald. The same
-// key and semantics as Core's (shingo-core/config.LoggingConfig).
-//
-// debuglog mirrors every dbg() call to stderr, and on the Edge nothing
-// restricted that mirror: at Hopkinsville on 2026-09-24 shingo-edge wrote
-// 13,092 journal lines an hour, 82% of them from outbox, inventory_delta,
-// kafka and reporter, which log per tick and per flush. journald was the
-// Pi's largest SD writer (55 KB/s) and rsyslog stored every line again.
-// (The reporter subsystem has since been deleted with production.report;
-// the other three remain.)
-//
-// The ring buffer, the browser log UI and the --log-debug file are NOT gated
-// by this. A muted subsystem is still fully readable in the UI and the file;
-// only the journal is quieter.
+// LoggingConfig gates what debuglog mirrors to stderr (under systemd, the
+// journal), with the key and semantics of Core's (shingo-core/config's
+// LoggingConfig). The ring buffer, the browser log UI and the --log-debug file
+// are not gated: a muted subsystem is still readable there; only the journal
+// is quieter.
 type LoggingConfig struct {
 	// StderrSubsystems is the allow-list of debuglog subsystems mirrored to
 	// stderr (under systemd, the journal).
@@ -465,9 +404,9 @@ type LoggingConfig struct {
 
 // DefaultStderrSubsystems is the allow-list applied when logging config is
 // absent: every Edge subsystem except the three that log per tick and per
-// flush (outbox, inventory_delta, kafka). Ruled by the orc on 2026-09-24;
-// those stay in the ring buffer, the UI and the debug file. (A fourth,
-// reporter, was muted by the same ruling and deleted with production.report.)
+// flush (outbox, inventory_delta, kafka), which stay in the ring buffer, the
+// UI and the debug file.
+// PIN: TestStderrSubsystems_AbsentUsesDefaults
 func DefaultStderrSubsystems() []string {
 	return []string{"edge_handler", "engine", "heartbeat", "orders", "plant_claims",
 		"plc", "production_ticks", "protocol", "release"}
@@ -487,15 +426,13 @@ func (l LoggingConfig) ResolveStderrSubsystems() []string {
 	return l.StderrSubsystems
 }
 
+// Defaults returns a Config with the shipped defaults: what Load starts from
+// before any yaml is read.
 func Defaults() *Config {
 	return &Config{
-		// NO IDENTITY DEFAULT. StationUID starts empty and main.ensureIdentity
-		// mints one at first start. An identity once defaulted here, composed
-		// from two struct fields into `plant-a.line-1`, and every unenrolled
-		// edge in the fleet ran under that one value nobody typed and nobody
-		// chose. The duplicate-edge failure was never somebody making a
-		// mistake; it was the system having a default answer to a question
-		// that has no default.
+		// No identity default: StationUID starts empty and main.ensureIdentity
+		// mints one at first start.
+		// PIN: TestLoad_TheRetiredStationIDIsNoIdentity
 		DatabasePath: "shingoedge.db",
 		PollRate:     DefaultPollRate,
 		WarLink: WarLinkConfig{
@@ -581,12 +518,10 @@ func (c *Config) Save(path string) error {
 	return os.WriteFile(path, data, 0644)
 }
 
-// stationID returns the station identity without locking (for internal use).
-//
-// THE UID AND NOTHING ELSE: nothing is composed and nothing stands in for
-// it. An edge without one returns ""; at boot main.ensureIdentity mints and
-// persists a uid before anything reads this, and refuses to start only when
-// it cannot mint one.
+// stationID returns the station identity without locking (for internal use):
+// the uid and nothing else, "" for an edge without one. At boot
+// main.ensureIdentity mints and persists a uid before anything reads this,
+// and refuses to start when it cannot mint one.
 func (c *Config) stationID() string {
 	return c.StationUID
 }
@@ -600,11 +535,9 @@ func (c *Config) StationID() string {
 }
 
 // AutoConfirm reports the station's auto-confirm setting under the read lock.
-//
 // The engine's loops, its event subscribers and the HTTP handlers read it on
-// their own goroutines while a save may rewrite it (applyStation → Adopt). A
-// direct c.Web.AutoConfirm read there is a data race with the save; this
-// accessor is the whole fix, the same shape StationID uses.
+// their own goroutines while a save may rewrite it (applyStation → Adopt), so
+// they read it here, not as c.Web.AutoConfirm.
 func (c *Config) AutoConfirm() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -630,26 +563,14 @@ func (c *Config) MessagingSettings() MessagingConfig {
 	return c.Messaging
 }
 
-// KafkaGroupID returns the Kafka consumer group ID for this edge.
-//
-// ALWAYS DERIVED. There is no configured override any more, and removing it is
-// guard 4 — the deafness defect closed structurally rather than by a rule
-// somebody has to follow.
-//
-// The defect: topics are created with NumPartitions=1, a consumer group
-// assigns one partition to exactly one member, and this group id was the only
-// thing distinguishing two edges. Two edges with the same station id joined one
-// group on one partition, so ONE OF THEM RECEIVED NO DISPATCH TRAFFIC AT ALL
-// while continuing to heartbeat, register and publish — no error anywhere.
-//
-// Deriving from the station uid means the group cannot collide unless the
-// identity does, and two edges should not draw one identity: a minted uid is
-// 64 random bits (NewStationUID), so only a copied one (a cloned SD card, a
-// restored or hand-edited config) can repeat. What made the old code unable
-// to make that promise was not the derivation, which was already right; it
-// was the `if GroupID != "" { return GroupID }` ahead of it, which let a
-// persisted copy of a previous derivation outlive the value it was derived
-// from. See KafkaConfig.GroupID for the measurement.
+// KafkaGroupID returns this edge's Kafka consumer group, always derived from
+// the station uid; nothing configured overrides it. Topics have one
+// partition and a group gives it to one member, so two edges in one group
+// leave one receiving no dispatch traffic while it heartbeats, registers and
+// publishes with no error. A minted uid is 64 random bits (NewStationUID), so
+// the group collides only when a uid is copied (a cloned SD card, a restored
+// or hand-edited config).
+// PIN: TestKafkaGroupID_IsDerivedAndNeverSaved
 func (c *Config) KafkaGroupID() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -682,11 +603,9 @@ func (c *Config) UnlockSave() { c.saveMu.Unlock() }
 // round trip: KafkaConfig.GroupID is `yaml:"-"`, set once at boot, and a yaml
 // clone would carry it as blank into the next ReconnectKafka. Slices and
 // pointers are copied, so nothing in the clone aliases the original. The
-// clone has its own (zero) mutexes. Takes the read lock.
-//
-// TestConfig_CloneAndAdoptCoverEveryField sets every field by reflection and
-// fails if Clone or Adopt drops one, so a field added later is not silently
-// lost on a save.
+// clone has its own (zero) mutexes. Takes the read lock. A field added later
+// is copied too, or a save would lose it.
+// PIN: TestConfig_CloneAndAdoptCoverEveryField
 func (c *Config) Clone() *Config {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -712,24 +631,16 @@ func (c *Config) Clone() *Config {
 	return out
 }
 
-// Adopt swaps a saved copy into this (the live) config, under the write lock.
-// Not `*c = *from` (that would overwrite the mutexes, and vet flags it) and
-// not a new pointer: the backup service holds a pointer into the live config,
-// and reads what it needs under the read lock. from must not be used after
-// (its slices and pointers are taken, not copied).
-//
-// ONLY A LEAF THAT DIFFERS IS WRITTEN, so a save's writes stay inside the
-// fields its sections own. That is a blast-radius rule, not the safety
-// mechanism: every reader of a leaf a save can change now takes c.mu through
-// an accessor (StationID, AutoConfirm, WarLinkSettings, MessagingSettings) or
-// holds a value a save handed it (plc.Manager's WarLink settings, the Kafka
-// client's MessagingSettings snapshot). Reading a live leaf directly without
-// the lock is the defect the 2026-10-20 stop fixed — the WarLink poll loop on
-// one side and apiSaveConfig's Adopt on the other; do not add another.
-// It walks the struct by reflection, so no field can be left out of the swap
-// (the same approach as Core's ReplaceFrom).
-// TestConfig_CloneAndAdoptCoverEveryField proves every field lands;
-// TestRace_AdoptLeavesUnchangedFieldsAlone proves the rest are left alone.
+// Adopt swaps a saved copy into this (the live) config, under the write lock:
+// not `*c = *from` (that would overwrite the mutexes) and not a new pointer
+// (the backup service holds one into the live config). from must not be used
+// after; its slices and pointers are taken, not copied. It walks the struct
+// by reflection, as Core's ReplaceFrom does, and writes only a leaf that
+// differs, so a save's writes stay inside the fields its sections own. That
+// bounds the blast radius; the safety is that every reader of a leaf a save
+// can change takes c.mu through an accessor (StationID, AutoConfirm,
+// WarLinkSettings, MessagingSettings) or holds a value a save handed it.
+// PIN: TestConfig_CloneAndAdoptCoverEveryField, TestRace_AdoptLeavesUnchangedFieldsAlone
 func (c *Config) Adopt(from *Config) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -767,8 +678,8 @@ func allExported(t reflect.Type) bool {
 }
 
 // assignFrom copies every exported field of from into c, for Clone (a fresh
-// struct nobody else holds). TestConfig_CloneAndAdoptCoverEveryField fails if
-// a field added later is missing here.
+// struct nobody else holds). A field added later is added here.
+// PIN: TestConfig_CloneAndAdoptCoverEveryField
 func (c *Config) assignFrom(from *Config) {
 	c.StationUID = from.StationUID
 	c.DatabasePath = from.DatabasePath
@@ -793,24 +704,13 @@ func cloneSlice[T any](s []T) []T {
 	return append(make([]T, 0, len(s)), s...)
 }
 
-// NewInstanceID returns a random id identifying ONE RUN of this process.
-//
-// Not persisted, not derived from anything about the box, and deliberately
-// not a UUID from a library — what it has to be is UNGUESSABLE-BY-A-CLONE and
-// FRESH-PER-BOOT, and 8 random bytes are both. It is the only thing that
-// separates two Pis flashed from the same SD image, which share a hostname,
-// share a station_uid and are otherwise byte-identical to Core.
-//
-// GENERATE IT ONCE, IN THE COMPOSITION ROOT. setupKafkaSubscribers runs again
-// on the Kafka-unreachable-at-startup retry path (main.go), so generating it
-// inside the Heartbeater would draw a new value on a retry and Core would read
-// a lease MOVE where nothing moved.
-//
-// A failed rand.Read yields "" rather than a constant. Core reads an empty
-// instance as "cannot judge" and neither alarms nor binds on it — the same
-// treatment an empty hostname gets. A fallback constant would be far worse:
-// every edge that hit the error would share one instance and look like the
-// clone case this exists to detect.
+// NewInstanceID returns a random id for one run of this process: not
+// persisted and derived from nothing about the box, so it separates two Pis
+// flashed from one SD image, which share a hostname and a station_uid. It
+// should be drawn once per run, in the composition root: a second draw
+// within a run would read to Core as a lease move where nothing moved. A
+// failed rand.Read yields "", which Core reads as "cannot judge" (as it does
+// an empty hostname), never a constant every failing edge would share.
 func NewInstanceID() string {
 	b := make([]byte, 8)
 	if _, err := rand.Read(b); err != nil {
@@ -828,19 +728,12 @@ func generateSecret() string {
 	return hex.EncodeToString(b)
 }
 
-// NewStationUID mints this edge's own identity when nobody has given it one.
-//
-// SAME SHAPE AS CORE'S MINTER, deliberately: 'stn-' + 16 hex. An operator
-// reading a log line, a Kafka consumer group or a yaml file cannot tell whether
-// Core minted the value or the edge did, and should not need to — the two are
-// the same kind of thing. What differs is only whether a human has said what
-// the station IS, and that lives on Core as claimed_at, not in the string.
-//
-// 64 bits is not birthday-collision-resistant and does not need to be. The
-// property that matters is that two unconfigured edges cannot draw the SAME
-// value, which is exactly what the old derived id did — 'plant-a.line-1' on
-// every one of them, composed from two struct defaults. Randomness is what
-// makes self-introduction safe; Core's unique index is what makes it certain.
+// NewStationUID mints this edge's own identity when nobody has given it one:
+// 'stn-' + 16 hex, the shape of Core's minter, so a log line, a consumer group
+// or a yaml file reads the same whichever side minted it; whether a human has
+// named the station lives on Core as claimed_at. 64 random bits is not
+// birthday-proof and need not be: what matters is that two unconfigured edges
+// should not draw the same value, and Core's unique index makes that certain.
 func NewStationUID() string {
 	b := make([]byte, 8)
 	if _, err := rand.Read(b); err != nil {

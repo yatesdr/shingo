@@ -29,9 +29,15 @@ func TestLoad_ARetiredKeyStillLoads(t *testing.T) {
 }
 
 // TestLoad_TheRetiredStationIDIsNoIdentity: messaging.station_id is read by
-// nothing, and nothing copies it into station_uid at load (no shim). A file
-// whose only identity it is loads with none, and the boot then mints a new
-// one (main.ensureIdentity), so that box would come up as a new station.
+// nothing, and nothing copies it into station_uid at load (no shim), nor does
+// Defaults give one. A file whose only identity it is loads with none, and the
+// boot then mints a new one (main.ensureIdentity), so that box would come up
+// as a new station.
+//
+// Scar: an identity once defaulted, composed from two struct fields into
+// `plant-a.line-1`, and every unenrolled edge in the fleet ran under that one
+// value nobody chose: two edges with one identity share a Kafka group, and
+// one of them hears nothing.
 func TestLoad_TheRetiredStationIDIsNoIdentity(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "shingoedge.yaml")

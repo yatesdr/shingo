@@ -5,12 +5,12 @@ import (
 	"testing"
 )
 
-// TestRace_AdoptLeavesUnchangedFieldsAlone: background loops read the live
-// config WITHOUT the lock (e.cfg.Web.AutoConfirm, ApplyWarLinkConfig's
-// e.cfg.WarLink, cfg.StationID() users). A swap that rewrote every field
-// raced each of them, even writing the same value. Adopt writes only the
-// leaves the save changed, so a reader of an unchanged field is not raced.
-// Meaningful under -race (go test -race -run TestRace_ ./config/).
+// TestRace_AdoptLeavesUnchangedFieldsAlone: Adopt writes only the leaves the
+// save changed, so a goroutine reading an unchanged field without the lock is
+// not raced, even by a save that writes the same value. The live readers take
+// the lock through an accessor (Config.AutoConfirm, WarLinkSettings,
+// StationID); this holds the rule beneath them. Meaningful under -race (go
+// test -race -run TestRace_ ./config/).
 func TestRace_AdoptLeavesUnchangedFieldsAlone(t *testing.T) {
 	live := Defaults()
 	live.Messaging.Kafka.Brokers = []string{"b1:9092"}

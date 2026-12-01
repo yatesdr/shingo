@@ -23,6 +23,14 @@ func loadYAML(t *testing.T, body string) *Config {
 	return cfg
 }
 
+// TestStderrSubsystems_AbsentUsesDefaults: with no logging key the default
+// allow-list applies, and it leaves out the subsystems that log per tick and
+// per flush (outbox, inventory_delta, kafka).
+//
+// Scar: with nothing restricting the mirror, a Hopkinsville Edge wrote about
+// 13,000 journal lines an hour, 82% of them from those subsystems (and the
+// since-deleted reporter); journald was the Pi's largest SD writer and rsyslog
+// stored every line again.
 func TestStderrSubsystems_AbsentUsesDefaults(t *testing.T) {
 	cfg := loadYAML(t, "poll_rate: 1s\n")
 
