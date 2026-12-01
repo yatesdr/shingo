@@ -1,56 +1,18 @@
-// notice.js — the one toast and the one banner (style guide §11, "The
-// notice"). Both draw into one fixed region at the top of the page, made on
-// first use: the banners across it, the toasts stacked below them on the
-// right, so a toast never covers a banner's button.
-//
-// TOAST LIFETIMES are one table, LIFETIME_MS, and no setting (the owner,
-// 2026-11-21): a success, an info and a warning 10 s, an error 5 min, and
-// {sticky:true} until it is closed. {sticky:false} is the level's own lifetime.
-// utils.js gave an error with {sticky:false} the short lifetime, because its
-// test read "not explicitly false" where it meant "not sticky"; here sticky is
-// the only switch.
-//
-// EVERY TOAST HAS A ×, which takes it down at once. A sticky toast goes only
-// by its × or by a click on its body.
-//
-// THE ACTION is a toast's one control, and a click on it never takes the
-// toast down: it stops at the control. An onClick that returns a promise is
-// run once: the control is disabled while it runs, and the toast goes when it
-// settles, done or failed (the station's exit toast takes the exit, re-sends
-// what was refused, then goes). Any other onClick leaves the toast as it is.
-//
-// ONE OF EACH. A toast whose words and level are already up is not stacked a
-// second time: the old one goes and the new one starts its lifetime again. A
-// page whose background reads fail every ten seconds says so once, not once
-// per read. A STICKY ONE STAYS: the same words while a sticky toast says them
-// add nothing, so a page's own "Signed out" never replaces the door's, and its
-// Sign-in link stays on screen. {fold:false} stacks the same words again, as
-// a toast of their own (the station: a tap held while its ask is out says it
-// was sent, beside the first).
-//
-// A CAP, {max: n}: with n toasts up, the oldest that is not sticky goes to make
-// room for the new one. A sticky toast never goes to make room, and a new one
-// is never refused: with n sticky ones up it is shown beside them. The station
-// passes 3 (a bug fixed there: about 9 s of failed polls cleared an
-// order-failed alert).
-//
-// THE BANNER is a line across the top of the page, one per key, that stays
-// until it is cleared or dismissed. banner() carries no words of its own.
-//
-// THE TWO BANNERS EVERY SURFACE SHOWS are worded here, once, for Core, Edge
-// admin and the station (S5): "A new version is available" with Refresh
-// (showNewBuildBanner, on the bus's build-changed; admin pages only, ruling
-// 4: a kiosk reloads instead), and "Lost connection to <Core|this Edge> ·
-// last answered <time>" (showLostConnectionBanner on the bus's disconnected,
-// clearLostConnectionBanner on its connected). They sit under two keys, and
-// both can show at once.
-//
-// NOTHING HAPPENS AT IMPORT: the region is made by the first toast or banner.
+// notice.js is the one toast and the one banner. Their rules (the lifetimes,
+// one toast per words and level, the cap, the action, the two banners every
+// surface shows) are docs/ui-style-guide/11-dialog-ux-confirmation-prompt-toast.md's
+// "The notice: one toast, one banner". Both draw into one region at the top of
+// the page, made by the first toast or banner: the banners across it, the
+// toasts stacked below them on the right, so a toast does not cover a
+// banner's button.
+// PIN: TestSharedComponentSpecs (testdata/components/notice.test.js)
 
 import { el } from '/static/shared/dom.js';
 import { formatClock, formatTime, serverNow, simSpeed } from '/static/shared/clock.js';
 
 const LEVELS = ['info', 'success', 'warning', 'error'];
+// LIFETIME_MS is each level's toast lifetime, and no setting changes it;
+// {sticky: true} is the one switch past it.
 const LIFETIME_MS = { success: 10000, info: 10000, warning: 10000, error: 5 * 60 * 1000 };
 
 let region = null;
@@ -206,10 +168,12 @@ export function clearBanner(key) {
 
 // ─── the build and the link ─────────────────────────────────────────────────
 
-// showNewBuildBanner says the server runs a new build, with Refresh. The bus
-// dispatches build-changed on every frame that carries the new build, so a
-// banner that is up is left as it is: redrawing it would take the focus off
-// its Refresh. Dismissed, it comes back on the next such frame.
+// showNewBuildBanner says the server runs a new build, with Refresh; the
+// admin hubs show it on the bus's build-changed, and a kiosk reloads instead
+// (bus.js setSSEReloadOnBuild). The bus dispatches build-changed on every
+// frame that carries the new build, so a banner that is up is left as it is:
+// redrawing it would take the focus off its Refresh. Dismissed, it comes back
+// on the next such frame.
 export function showNewBuildBanner() {
     const up = banners.get('build');
     if (up && up.isConnected) return up;

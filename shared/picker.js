@@ -1,12 +1,9 @@
-// picker.js — the picker's shell (style guide §34): a search box, the rows it
-// filters, the selection as chips, and an "Add and use" slot. It knows
-// nothing about nodes or parts. An adapter hands it rows and decides what each
-// row may be; the shell draws them, says why an excluded one is excluded, and
-// moves the selection. Extracted from the Processes page's own node picker,
-// which it replaced (S3): every node and part picker in the apps is this one.
-//
-// A ROW is { value, label, section?, note?, reason?, members?, values?,
-// search?, tags? }:
+// picker.js is the picker's shell (docs/ui-style-guide/34-picker.md): a
+// search box, the rows it filters, the selection as chips, and an "Add and
+// use" slot. It knows nothing about nodes or parts: an adapter hands it rows
+// and decides what each row may be, and the shell draws them, says why an
+// excluded one is excluded, and moves the selection. A row is { value, label,
+// section?, note?, reason?, members?, values?, search?, tags? }:
 //   section  a heading drawn above the first row of each run of the same one
 //   note     a quiet line on a row that can be picked
 //   reason   why this row cannot be picked: it is drawn greyed with the
@@ -29,25 +26,10 @@
 //            the nodes another process holds, which a list of free ones
 //            should not have to scroll past
 //
-// ONE LIST OPEN AT A TIME. A dropdown picker's list is a popover on the layer
-// (layer.js), so Escape and a press outside close it before the sheet under
-// it, and opening one picker's list closes another's. A picker made with
-// open: true (the positions checklist) keeps its list up and is not a layer.
-//
-// A DROPDOWN LOOKS LIKE ONE. Its search box carries a chevron, and a tap on the
-// box opens the list whether or not the box already has focus: on a touch
-// panel focus stays put after the list is closed, so a list that opened only
-// on focus could not be opened again without tapping somewhere else first.
-//
-// THE LIST SAYS HOW MUCH OF IT THERE IS. Its last line counts the rows: all of
-// them, or how many the search box left of how many there are, so a list cut
-// off by its own height reads as more to scroll and a filtered one says it is
-// filtered.
-//
-// THE SEARCH BOX IS NEVER REDRAWN: a keystroke redraws the rows and the chips,
-// never the field under the caret. It is marked data-scratch, so what is typed
-// into it is not work a sheet asks before discarding; a selection that moved
-// marks the picker data-dirty, which is.
+// A dropdown's search box carries a chevron, and a tap on it opens the list
+// with or without focus (on a touch panel focus stays put after a close). The
+// list's last line counts its rows, or how many the search left of how many.
+// PIN: TestSharedComponentSpecs (testdata/components/picker.test.js)
 
 import { el } from '/static/shared/dom.js';
 import { openLayer } from '/static/shared/layer.js';
@@ -503,13 +485,11 @@ export function createPicker(host, opts) {
 
     // ─── the list as a popover ──────────────────────────────────────────────
 
-    // A DROPDOWN'S LIST IS PLACED AGAINST THE WINDOW, NOT ITS CONTAINER
-    // (bins pop-up, HOP 2026-11-12). Hung under its box with position:
-    // absolute, it was clipped by any scrolling box it sat in — a modal is
-    // one — so a payload field near a pop-up's foot showed one row of its list.
-    // Fixed, it escapes the clip: under the box when there is room, above it
-    // when there is more room there, and never taller than the window allows.
-    // It follows the box while the page or a pop-up scrolls.
+    // A dropdown's list is placed against the window (position: fixed), not
+    // its container, so a scrolling box such as a modal does not clip it:
+    // under the box when there is room, above it when there is more room
+    // there, no taller than the window, following the box as the page scrolls.
+    // Scar: picker-dropdown-clipped-by-modal
     const LIST_MAX = 288;   // 18rem, the list's own CSS cap
     const LIST_MIN = 120;
     function place() {

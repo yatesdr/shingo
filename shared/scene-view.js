@@ -1,16 +1,10 @@
-// scene-view.js — a scene map's retained <svg>: the grid, the aisles, the point
-// glyphs, the route lines and the robots, kept for the life of the page.
-//
-// Moved whole, 2026-11-14, from Core's pages/dashboard-map.js (the robot map),
-// which keeps everything that decides WHAT is drawn (its orders, legs, focus,
-// calm rule, legends and rail) and hands this the items. Pinned there, by the
-// render pins theWholeSceneAsDrawn (the look, dashboard-map.scene.golden.txt)
-// and aFrameWithNothingStaticBuildsNothing and its siblings (what a frame
-// costs).
-//
-// The aisles are a scene's lanes as scene-net.js lists them, each physical
-// lane once. Geometry is scene-geom's, a lane's shape too (laneSpec); this
-// file spells the rest as SVG.
+// scene-view.js is a scene map's retained <svg>: the grid, the aisles, the
+// point glyphs, the route lines and the robots, kept for the life of the page.
+// The caller (Core's robot map, pages/dashboard-map.js; the Edge station's
+// robot panel, operator-robot-map.js) decides what is drawn and hands this the
+// items. The aisles are a scene's lanes as scene-net.js lists them, each
+// physical lane once; geometry, a lane's shape too, is scene-geom's.
+// PIN: TestJSUnits (Core's dashboard-map.render.test.js, theWholeSceneAsDrawn, aFrameWithNothingStaticBuildsNothing)
 
 import { laneSpec } from '/static/shared/scene-geom.js';
 
@@ -38,13 +32,10 @@ export function svgNode(name, attrs) {
 //     element whose key is still there next frame is kept and gets only the
 //     attributes that changed. A moving robot's group, halo and chevron are
 //     the same elements tick after tick, so the halo's CSS pulse runs on
-//     instead of restarting at every render as it did when the whole scene
-//     was rebuilt.
+//     instead of restarting at every render.
 //
-// It reaches only what it is given: the host and the look (colours) at
-// creation (look: flare, accent, accentGlow), and per frame the view, the
-// projector, the marker sizes and the items, plus this file's svgNode and
-// scene-geom's laneSpec, all pure.
+// It reaches only what it is given: the host and the look (flare, accent,
+// accentGlow) at creation, and per frame the view, projector, sizes and items.
 export function createSceneView(host, look) {
   // routeRecs and robotRecs: syncKids' records of the two in-place layers.
   var svg = null, layers = null, baseKey = null, nodesKey = null, routeRecs = [], robotRecs = [];
@@ -62,11 +53,10 @@ export function createSceneView(host, look) {
   function emptyLayer(g) { while (g.firstChild) g.removeChild(g.firstChild); }
   return {
     // f: view {minX, minY, w, h} and proj (world -> screen); unit, nodeR,
-    // robotR, fontS (marker sizes, user units); baseKey and lanes (the
-    // travel network: scene-net's lanes, world); nodesKey and nodes (a
-    // function, called on a nodes build only, listing drawNodeGlyph's
-    // items); routes (routeSpec's items) and robots (robotSpec's and
-    // chipSpecs' items).
+    // robotR, fontS (marker sizes, user units); baseKey and lanes (scene-net's
+    // lanes, world); nodesKey and nodes (a function, called on a nodes build
+    // only, listing drawNodeGlyph's items); routes (routeSpec's items) and
+    // robots (robotSpec's and chipSpecs' items).
     draw: function (f) {
       mount();
       var vb = f.view.minX + ' ' + f.view.minY + ' ' + f.view.w + ' ' + f.view.h;
@@ -141,21 +131,11 @@ function patchEl(rec, spec) {
   return rec;
 }
 
-// Faint grid — gives the floor a frame so the scene reads as a plant view
-// rather than dots in a void.
-//
-// THE CORNER BRACKETS ARE GONE, and the reason they read badly is the reason
-// they looked like a good idea: they were derived from the live view
-// (view.minX/minY/w/h) rather than from the plant, so they framed the VIEWPORT
-// instead of the floor. A frame that is redrawn at the new edges on every zoom
-// and every pan is not a frame — it is four marks that chase the cursor, and
-// on an auto-following display it never settles, because the ROI re-frames as
-// robots move. They also read as a box the map was clipped to, which is
-// exactly what they were not.
-//
-// The grid stays: it is keyed to WORLD coordinates, so it slides under the
-// scene as you pan instead of moving with you, which is what actually conveys
-// that the floor is a fixed thing you are looking around.
+// drawBackdrop draws a faint grid keyed to world coordinates, so it slides
+// under the scene as the view pans and the floor reads as a fixed place to
+// look around rather than dots in a void. Nothing frames the view's edges: a
+// frame there chases every pan and zoom and reads as a box the map is clipped
+// to.
 function drawBackdrop(svg, view, unit) {
   var step = unit * 0.08;
   var gridW = unit * 0.0012; // stroke width in user units — CSS px wouldn't scale
@@ -172,14 +152,11 @@ function drawBackdrop(svg, view, unit) {
 // drawAisles paints the travel network — the faint connective tissue under
 // everything else on the map. lanes is scene-net's list, each physical lane
 // once, a lane stored one way only included: [{a: {x, y}, b: {x, y}, h}] in
-// world coordinates, h the handles turned to run from a to b, or null.
-//
-// A lane with handles draws as a cubic <path>; one without stays a <line>
-// (scene-geom.js laneSpec, the lane shape the localization board draws too).
-// Both get the same map-aisle class and the same stroke width, so a bend
-// never reads as a different KIND of lane — only as the shape the fleet
-// actually drives. <path> carries fill:none (laneSpec): SVG's default fill is
-// black, and a filled aisle would blot the floor.
+// world coordinates, h the handles turned to run from a to b, or null. A lane
+// with handles draws as a cubic <path> and one without as a <line>
+// (scene-geom.js laneSpec), both with the map-aisle class and one stroke
+// width, so a bend reads as the shape the fleet drives, not another kind of
+// lane.
 function drawAisles(svg, lanes, nodeR, proj) {
   for (var i = 0; i < lanes.length; i++) {
     var shape = laneSpec(lanes[i], proj);
@@ -194,16 +171,16 @@ function drawAisles(svg, lanes, nodeR, proj) {
 // left out what is not drawn (nodeFacts).
 function drawNodeGlyph(svg, n, nodeR, proj, look) {
   var s = proj(n.x, n.y);
-  // The node's PRIMARY glyph, so an active node can take the accent on the
-  // glyph itself (P21) rather than via a separate ring drawn on top.
+  // The node's primary glyph, so an active node can take the accent on the
+  // glyph itself rather than on a separate ring drawn on top.
   var glyph;
   if (n.kind === 'action') {
     // Single dot — no ring.
     glyph = svgNode('circle', { cx: s[0], cy: s[1], r: nodeR * 1.0, fill: n.fill });
     svg.appendChild(glyph);
   } else if (n.kind === 'charge') {
-    // Thin ring (charge stays identifiable) + faint bolt; smaller than before
-    // so a row of chargers reads as a calm strip, not a noisy fence.
+    // Thin ring (charge stays identifiable) + faint bolt, small, so a row of
+    // chargers reads as a calm strip, not a noisy fence.
     glyph = svgNode('circle', {
       cx: s[0], cy: s[1], r: nodeR * 0.95, class: 'map-node-charge',
       fill: 'none', stroke: n.ring, 'stroke-width': nodeR * 0.22
@@ -245,13 +222,13 @@ function boltPoints(cx, cy, s) {
 // frozen lane also {color, dimmed}.
 //  - 'intent': the dashed line source→delivery of a pre-dispatch or staged
 //    order. No robot is driving that leg, so it gets structure, not motion.
-//    Never dimmed: under focus only the focused robot's intent line is drawn
-//    at all (pinned by clickToFocus).
+//    Not dimmed: under focus only the focused robot's intent line is drawn.
 //  - 'frozen': a static lane, no flow, drawn where laneVisible says; dimmed
 //    when the caller says (Core's map: while another robot is focused). A
-//    blocked/faulted robot is signalled on the ROBOT glyph itself (robotColor
-//    → red error state), so its lane draws the SAME neutral frozen treatment —
-//    the old loud red route line doubled the signal and was removed (2026-07).
+//    blocked or faulted robot is signalled on its glyph (robotColor's error
+//    red), so its lane takes the same neutral frozen treatment: a red route
+//    line beside it would say it twice.
+// PIN: TestJSUnits (Core's dashboard-map.render.test.js, clickToFocus)
 function routeSpec(rt, robotR) {
   var spelled = rt.pts.map(function (p) { return p[0] + ',' + p[1]; }).join(' ');
   if (rt.kind === 'intent') {
@@ -292,13 +269,8 @@ function robotSpec(r, robotR, proj, look) {
     kids.push({ key: 'halo', tag: 'circle', attrs: { cx: s[0], cy: s[1], r: robotR * 1.35, class: 'map-robot-halo', fill: r.color } });
   }
   if (r.moving) {
-    // In motion the chevron shows heading. Fleet Angle is radians
-    // (confirmed live); SVG rotate wants degrees, which the caller works out
-    // (headingDeg). (Open question worth re-checking: the reversed-arrow
-    // report was the comet LEG direction — the comet always ran
-    // robot→delivery, i.e. backwards on the pickup leg — now fixed via
-    // orderLeg. This chevron convention is the second candidate only if
-    // reversed CHEVRONS, not streaks, are ever seen again.)
+    // In motion the chevron shows heading. The fleet's angle is radians and
+    // SVG's rotate degrees; the caller converts (scene-geom.js headingDeg).
     kids.push({ key: 'heading', tag: 'g', attrs: { transform: 'translate(' + s[0] + ',' + s[1] + ') rotate(' + r.rot + ')' },
       kids: [{ key: 'chevron', tag: 'polygon', attrs: {
         points: chevronPoints(robotR), class: 'map-robot', fill: r.color, 'stroke-width': robotR * 0.16

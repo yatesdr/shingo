@@ -1,46 +1,31 @@
-// dom.js — the HTML escape and the DOM helpers Core and Edge share: escapeHtml
-// and the h`` template, the el() builder, delegated actions, the one tab
-// handler, and debounce (a timing helper with no better home).
+// dom.js is the HTML escape and the DOM helpers Core and Edge share:
+// escapeHtml and the h`` template, the el() builder, delegated actions, the
+// one tab handler, and debounce (a timing helper with no better home). It
+// imports nothing, and loading it only defines. h`` is for new HTML;
+// escapeHtml is for the string-concatenation sites that predate it.
 //
-// ES module, served at /static/shared/dom.js; a page imports each helper from
-// here. No imports, and nothing runs at import: loading it only defines.
-//
-// Design intent:
-//   - HTML construction: prefer h`` for new code, escapeHtml for the
-//     legacy string-concat sites that haven't been migrated yet.
-//   - DOM mutation: el(tag, props, children) wires listeners during
-//     construction; no orphaned addEventListener calls.
-//
-// escapeHtml IS NOT esc.js's esc, and they stay in two files. They differ by
-// one character (escapeHtml escapes `'` as &#39;, esc leaves it), each is
-// pinned as it is, and merging them would change one. esc.js is the station
-// renderers' file with no imports; escapeHtml sits here beside h, which runs
-// every interpolation through it, so a Core page (which never loads esc.js)
-// gets both from one request.
+// escapeHtml is not esc.js's esc, and the two stay in two files: escapeHtml
+// escapes `'` as &#39; and esc leaves it, each is held to its own outputs, and
+// a merge would change one. esc.js is the station renderers' file with no
+// imports; escapeHtml sits beside h, which runs every interpolation through it.
 
 // ─── String / DOM safety ────────────────────────────────────────────────
 
-// Last-resort escape for legacy innerHTML concatenation. Prefer h``.
-//
-// Safe for text between tags AND inside a quoted attribute, either quote.
-// It used to be DOM-based (text node in, innerHTML out), which escapes `&`,
-// `<` and `>` and leaves `"` and `'` alone; h`` runs every interpolation
-// through this, so `title="${note}"` could be broken out of by a quote in the
-// note. Pin: utils.escape.test.js. Core imports this one; its own copy and
-// the page-local ones are gone, and www/clock_globals_drift_test.go's
-// TestEscapeHtmlDefinedOnce keeps it that way. Edge's shingoedge.js re-exports
-// this one; operator-util.js carries its own text-only copy (another stream's
-// pages).
+// escapeHtml escapes s for text between tags and inside a quoted attribute,
+// either quote; null, undefined and '' are ''. h`` runs every interpolation
+// through it; prefer h`` in new code. This is its one definition in either
+// server's pages.
+// PIN: TestJSUnits (utils.escape.test.js), TestEscapeHtmlDefinedOnce (Core's www)
 const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export function escapeHtml(s) {
     if (s === null || s === undefined || s === '') return '';
     return String(s).replace(/[&<>"']/g, (c) => HTML_ESCAPES[c]);
 }
 
-// Tagged-template HTML builder. Static parts pass through; interpolations
-// are escaped, arrays joined unescaped (for `${rows.map(r => h`...`)}`
-// patterns), null/undefined/false dropped, and pre-built safe HTML can
-// opt out via `${ { __html: true, value: precomputed } }`.
+// h is the tagged-template HTML builder. Static parts pass through;
+// interpolations are escaped, arrays joined unescaped (for
+// `${rows.map(r => h`...`)}`), null/undefined/false dropped, and pre-built
+// safe HTML opts out as `${ { __html: true, value: precomputed } }`.
 //
 //   container.innerHTML = h`<div class="x">${name}</div>${rows.map(r => h`<p>${r}</p>`)}`;
 export function h(strings, ...values) {
@@ -61,15 +46,11 @@ export function h(strings, ...values) {
     return out;
 }
 
-// DOM element builder.
+// el is the DOM element builder: el(tag, props, children).
 //   props: any HTML attribute name (lowercased), className, dataset
 //          (object of data-* keys), style (object of CSS properties),
 //          onclick / onchange / etc. (camelCased → addEventListener).
 //   children: string, Node, array (recursively), or null/undefined/false (skipped).
-//
-// Single signature across all surfaces; operator-util.js's previous
-// two-arg form (tag, children) is migrated to (tag, null, children) as
-// part of the consistency refactor.
 export function el(tag, props, children) {
     const node = document.createElement(tag);
     if (props) {
@@ -110,45 +91,21 @@ function appendChildren(node, children) {
 
 // delegateActions wires event listeners on `root` that dispatch to
 // entries in `handlerMap` based on the event target's nearest
-// `[data-action]` (or `[data-action-<event>]`) ancestor.
-//
-// Default event is 'click'. Pass opts.events as an array to listen
-// for several event types at once with the same handler map. Each
-// event type uses its own attribute pair:
+// `[data-action]` (or `[data-action-<event>]`) ancestor. The event is
+// 'click' unless opts.event names another or opts.events lists several:
 //
 //   click     → data-action
 //   change    → data-action-change
 //   input     → data-action-input
-//   blur      → data-action-blur     (registered as 'focusout' so it
-//                                     bubbles)
+//   blur      → data-action-blur     (listened to as focusout, which bubbles)
 //   keydown   → data-action-keydown
 //   submit    → data-action-submit
 //
-// Usage:
-//   delegateActions(document.body, {
-//       openCreateProcessModal: (el, evt) => { … },
-//       deleteClaim: (el, evt) => removeClaim(parseInt(el.dataset.id, 10)),
-//   });
-//
-//   // multi-event registration — same map, several listeners
-//   delegateActions(document.body, {
-//       updatePreview: () => buildAndShow(),
-//   }, { events: ['change', 'input'] });
-//
-// The handler receives (…args from verb:arg encoding, matchedElement, event).
-// `this` is the matched element so handler bodies that used
-// `onclick="foo(this)"` semantics keep working without a signature
-// change.
-//
-// Idempotent per (root, event) pair: a dataset sentinel keyed on the
-// event prevents double-binding when called multiple times for the
-// same root + event.
-//
-// HTMX-swap pattern: page scripts that mount on document.body
-// continue working when HTMX swaps a subtree — the listener is on
-// the outer root that survives the swap. For partial swaps that need
-// post-swap setup, call delegateActions(newRoot) on the swapped-in
-// container; the dataset sentinel prevents double-firing.
+// data-action="verb:a:b" calls handlerMap.verb(a, b, matchedElement, event)
+// with `this` the matched element. Calls on one root and event bind one
+// listener (a dataset sentinel), so a listener on document.body serves the
+// subtrees htmx swaps in.
+// PIN: TestJSUnits (utils.delegateactions.test.js)
 export function delegateActions(root, handlerMap, opts) {
     opts = opts || {};
     if (Array.isArray(opts.events)) {
@@ -167,14 +124,10 @@ export function delegateActions(root, handlerMap, opts) {
     const sentinel = opts.sentinel
         || 'delegated' + (event === 'click' ? '' : '_' + event);
 
-    // Stash a per-(root, sentinel) handler map on the root so multiple
-    // delegateActions calls compose instead of clobbering. The first
-    // call binds the listener and creates the map; subsequent calls
-    // (often from sibling page-script modules that all attach to
-    // document.body) merge their handlers into the same map. Without
-    // this, the sentinel below dropped every map after the first on
-    // the floor, which left half the buttons on pages like Nodes
-    // (where three modules each register their own handlers) unwired.
+    // One map per (root, sentinel), merged across calls: sibling modules on
+    // document.body each register their own verbs, and the listener the
+    // first call binds serves them all.
+    // PIN: TestJSUnits (utils.delegateactions.test.js, "two calls on one root: the second map's verbs fire too")
     const mapKey = '__delegateActionsMap_' + sentinel;
     let mergedMap = root[mapKey];
     if (!mergedMap) {
@@ -206,8 +159,8 @@ export function delegateActions(root, handlerMap, opts) {
             return;
         }
 
-        // Allow verb:arg1:arg2 encoding to match the prior auto-
-        // dispatcher convention. Pure-verb actions still work.
+        // verb:arg1:arg2 passes its args ahead of the element and event; a
+        // bare verb passes none.
         const parts = String(action).split(':');
         const verb = parts[0];
 
@@ -238,11 +191,11 @@ export function delegateActions(root, handlerMap, opts) {
     });
 }
 
-// switchTab is the one tab handler (style guide §22). Bound as a delegated
-// action, data-action="switchTab:<key>" on a .tab inside a .tabs bar: it marks
-// the bar's tab whose data-tab is key active, and shows the .tab-panel sibling
-// of the bar whose id is "tab-<key>", hiding the others. A page that loads a
-// panel on first view wraps it rather than copying it:
+// switchTab is the one tab handler (docs/ui-style-guide/22-tabs.md). Bound as
+// a delegated action, data-action="switchTab:<key>" on a .tab inside a .tabs
+// bar: it marks the bar's tab whose data-tab is key active, and shows the
+// .tab-panel sibling of the bar whose id is "tab-<key>", hiding the others. A
+// page that loads a panel on first view wraps it rather than copying it:
 //     switchTab: (key, el) => { switchTab(key, el); if (key === 'fleet') loadFleet(); }
 // Returns key.
 export function switchTab(key, el) {
@@ -256,7 +209,7 @@ export function switchTab(key, el) {
     return key;
 }
 
-// Debounce — delays calling fn until ms after the last invocation.
+// debounce returns fn delayed until ms after the last call.
 export function debounce(fn, ms) {
     let timer;
     return function(...args) {
