@@ -573,3 +573,11 @@ drawing numbers; a second family, not invented at all, had come off a plant.
 A later scrub found codes disguised by a dropped dot or a prefix. The
 synthetic-part-numbers rule forbids every shape it lists.
 PIN: TestRules (its synthetic-part-numbers cases)
+
+### schemadump-vintage-past-rebuild
+A table rebuild migration reads the live table's shape and returns early on a
+database already past it, so a column it adds on the way reaches only the
+databases that take the rebuilt path. Both vintages the convergence test built
+predated the v33 style_node_claims rebuild, and it passed while six columns
+reached fresh installs only. The rule forbids a vintage list with none past the newest rebuild.
+Owes a test: the newest table-rebuild migration in edgeMigrations is older than some entry of schemadump.Vintages.
