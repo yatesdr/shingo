@@ -1,59 +1,21 @@
-// desktop-bodies.js — every request body the Processes page sends, in one
-// place, built from explicit inputs and nothing else.
+// desktop-bodies.js: every request body the Processes page sends, in one
+// place, built from explicit inputs. Each handler the desktop writes to writes
+// every field it decodes (no partial update on the process PUT, the style PUT
+// or either station handler), so a field left out is set to its zero value:
+// every builder starts from the row as it stands and overlays the change, and
+// a Go test posts exactly these bodies to the real router and reads the rows
+// back. PIN: TestDesktopWritePaths_EveryBodyNamesEveryColumnItsHandlerWrites
 //
-// WHY THIS FILE EXISTS. Every handler the desktop writes to WRITES EVERY FIELD
-// IT DECODES. There is no partial update on the process PUT, the style PUT or
-// either station handler: a field left out of the body is a field set to its
-// zero value. U9d wired four of them from bodies that named only what the
-// screen had changed, and every one was a data-loss bug —
-//
-//   - the settings save left out production_state and group_id. The direction
-//     of the first one is NOT what 82f05880's message said: store's Update
-//     coerced an empty productionState to "active_production", so the missing
-//     field did not blank the column, it FORCED it — and the value it destroyed
-//     was 'changeover_active'. Saving an unrelated setting on D5 while the
-//     floor was mid-changeover told the rest of the system the changeover was
-//     over. The missing group_id did clear the FK: nil is the handler's
-//     "Ungrouped";
-//   - rename and Expected CATID left out process_id (a 400) and description
-//     (blanked, had the 400 not fired first);
-//   - the operator-screen edit left out code, area_label, sequence,
-//     controller_node_id and device_mode, and `enabled` defaulting to false
-//     switched a live HMI off to fix a typo in its note.
-//
-// production_state and device_mode have since RETIRED: the state is derived
-// from the style pointers on both surfaces, the fixed-HMI mode had no second
-// value, and the store stopped coercing (so an omitted state no longer forces
-// production). The bodies here name neither.
-//
-// The fix in each case is the same shape — start from the row as it stands and
-// overlay the change — and the reason to put the eight builders here rather
-// than beside the eight call sites is that a handler-level test can then post
-// EXACTLY what the page posts. www/desktop_write_paths_test.go runs this file
-// under node, takes the bodies it produces, sends them to the real router, and
-// reads the rows back. A builder that stops naming a column is a red test
-// rather than a field quietly zeroed in production.
-//
-// NOTHING HERE READS PAGE STATE. Every input is an argument, which is what
-// makes the file runnable outside a browser. Classic script plus CommonJS, the
-// way composer-model.js is loaded, so the page gets it on window and the test
-// harness can require() it.
+// Nothing here reads page state: every input is an argument. A classic script
+// plus CommonJS, as composer-model.js is, for the page's window and require().
 
 'use strict';
 
-// processSettings — PUT /api/processes/{id}, D5's Save settings.
-//
-// process is the row as it stands; draft is D5's editor state.
-//
-// production_state is NOT here, and that is safe only because the store's
-// empty-to-active_production coercion went with it (it FORCED every saved
-// process into production, ending a live changeover on the strength of an edit
-// to a counter tag). The state is derived from the style pointers now and this
-// page never reads or writes it.
-//
-// group_id is the draft's, because the group picker is on this screen, and
-// null is the handler's "Ungrouped" — which is why sending nothing ungrouped
-// every process that was saved.
+// processSettings: PUT /api/processes/{id}, the Settings tab's Save. process is
+// the row as it stands, draft the editor's state. No production_state: it is
+// derived from the style pointers and this page neither reads nor writes it.
+// group_id is the draft's (the group picker is on this screen), and null is
+// the handler's "Ungrouped", so it is always sent.
 function processSettings(process, draft) {
     return {
         name: draft.name || '',
@@ -71,21 +33,12 @@ function processSettings(process, draft) {
     };
 }
 
-// processCreate — POST /api/processes, the Add-process sheet's first write.
-//
-// EVERY FIELD THE HANDLER DECODES, and here that is a choice rather than the
-// rescue it is on the PUT: an INSERT with a field left out gets the column's
-// zero, which for a brand-new process is the right value anyway. Spelling them
-// is what makes the defaults READABLE — an empty counter and an unset auto-arm
-// are decisions this sheet is deliberately not asking about (they belong in
-// Settings, beside the press that is already running), not fields nobody
-// thought of.
-//
-// production_state is NOT here: a new process is in production by the store's
-// own default, and the page does not speak a state it can never set.
-//
-// group_id is null for Ungrouped — the handler's own spelling, and the reason
-// sending nothing ungrouped every process that was saved.
+// processCreate: POST /api/processes, the Add-process sheet's first write. It
+// names every field the handler decodes: on an INSERT a field left out gets the
+// column's zero, right for a new process anyway, but spelled the defaults are
+// readable (an empty counter and an unset auto-arm are Settings' questions).
+// No production_state: a new process is in production by the store's default.
+// group_id is null for Ungrouped, the handler's own spelling.
 function processCreate(draft) {
     return {
         name: (draft && draft.name) || '',
@@ -181,7 +134,7 @@ function styleCreate(name, processID, catid) {
     };
 }
 
-// processGroupCreate — POST /api/process-groups, P0's "Add group".
+// processGroupCreate: POST /api/process-groups, the Processes list's "Add group".
 //
 // A group is pure taxonomy: the Processes list groups its rows by it, and
 // nothing else reads it — no dispatch, count or routing — so the two fields
@@ -204,15 +157,11 @@ function processActiveStyle(styleID) {
     return { style_id: Number(styleID) };
 }
 
-// stationWrite — POST /api/operator-stations and PUT /api/operator-stations/{id}.
-//
-// BOTH HANDLERS DECODE THE WHOLE StationInput. An edit therefore starts from
-// the station as it stands: code, area_label, sequence and controller_node_id
-// are not on the sheet and must survive it, and `enabled` has to be spoken
-// because a missing bool decodes false and would switch a live HMI off.
-// device_mode is NOT here any more — the fixed-HMI column retired with the
-// field, and the handlers no longer decode it. A new screen takes the defaults
-// the retired page sent for one.
+// stationWrite: POST /api/operator-stations and PUT /api/operator-stations/{id}.
+// Both handlers decode the whole StationInput, so an edit starts from the
+// station as it stands: code, area_label, sequence and controller_node_id are
+// not on the sheet and survive it, and `enabled` is spoken, as a missing bool
+// decodes false and would switch a live HMI off.
 function stationWrite(station, processID, editing, change) {
     const base = editing ? {
         process_id: (station && station.process_id) || processID,
@@ -230,29 +179,20 @@ function stationWrite(station, processID, editing, change) {
     return Object.assign(base, change || {});
 }
 
-// routingEnable — PATCH /api/processes/{id}/routing-nodes/{rowID}.
-//
-// `enabled` and nothing else. THE SWITCH IS THE APPROVAL and the SERVER
-// records it: enabling a backfilled row stamps origin='engineer' and the
-// session user, so a page sending an origin of its own would be a page
-// deciding authorship. It used to send one, and the handler dropped it.
+// routingEnable: PATCH /api/processes/{id}/routing-nodes/{rowID}, `enabled` and
+// nothing else. The switch is the approval and the server records it
+// (origin='engineer' and the session user on a backfilled row): a page that
+// sent an origin would be deciding authorship.
 function routingEnable(enabled) {
     return { enabled: !!enabled };
 }
 
-// routingAdd — POST /api/processes/{id}/routing-nodes. origin and called_by are
-// server-stamped and the input type does not accept them from a body.
-//
-// SEQUENCE IS NOT DECORATION. composer-model's defaultRouting picks a cell's
-// default source and destination by LOWEST SEQUENCE within the role, so it is
-// the mechanism that decides which name a new position opens on. Every row
-// this page wrote sent nothing and got 0, and the backfill inserts 0 too, so
-// every row in every role tied at zero and the documented ordering was inert —
-// the default fell out of whatever order SQLite returned.
-//
-// `after` is how many rows the role already has, so a name lands at the end of
-// its role and the first one added stays the default. It is an argument rather
-// than page state, like every other input in this file.
+// routingAdd: POST /api/processes/{id}/routing-nodes; origin and called_by are
+// server-stamped, not taken from a body. Sequence is not decoration:
+// composer-model's defaultRouting picks a cell's default source and
+// destination by lowest sequence within the role, so `after` (how many rows the
+// role has) puts a new name at the end of its role, and the first one added
+// stays the default. An argument, like every input here.
 function routingAdd(name, role, after) {
     return {
         core_node_name: name, role: role, label: name, enabled: true,
@@ -260,28 +200,15 @@ function routingAdd(name, role, after) {
     };
 }
 
-// routingSet — PUT /api/processes/{id}/routing-nodes, the WHOLE list.
-//
-// ONE BODY FOR A SHEET THAT WRITES A SET. routingAdd above is still the Routing
-// tab's, which adds one name and wants one refusal about it; this is Add
-// process, where six names was six requests to a Pi with one SQLite connection
-// — six transactions, any of which could be the one that fails after the
-// others landed.
-//
-// NO SEQUENCE FIELD, deliberately, and it is the difference that matters: the
-// ORDER OF THE LIST is the sequence, counted per role by the server
-// (service.PutRoutingNodes). A page that numbered the rows itself would be a
-// second implementation of "which name is a new position's default", beside
-// routingAdd's `after`, and they would disagree the first time one of them
-// learned that the roles are counted apart.
-//
-// origin, called_by and enabled are not here for the same reason they are not
-// on routingAdd: the server stamps authorship, and naming a row in this list
-// IS the switch.
-//
-// remove is the names taken out (name and role), in the same write: the server
-// adds and takes out in one transaction, all or nothing, and answers each
-// removal's warning. Absent when nothing is taken out.
+// routingSet: PUT /api/processes/{id}/routing-nodes, the whole list, one body
+// for a sheet that writes a set (Add process), where a request per name would
+// be a transaction each on one SQLite connection, any of them failing after
+// the others landed (routingAdd stays the Routing tab's one name). No sequence
+// field: the list's order is the sequence, counted per role by the server
+// (service.PutRoutingNodes), not a second implementation of the default.
+// origin, called_by and enabled are not here: the server stamps authorship and
+// naming a row is the switch. remove is the names taken out (name and role),
+// in the same all-or-nothing write; absent when none.
 function routingSet(rows, remove) {
     const row = r => ({
         core_node_name: String((r && r.core_node_name) || ''),
@@ -303,20 +230,13 @@ function processPayloads(codes) {
     return { payloads: (codes || []).map(String) };
 }
 
-// flowPresetCreate — POST /api/processes/{id}/presets, the naming modal.
-//
-// EXACTLY ONE SOURCE, and the handler refuses more or fewer: a shape comes from
-// a style's saved flow (D1's `Save as preset…`), from one of the offered
-// candidate shapes, or from cells the engineer drew (a "New shape" draft —
-// pick-a-part U2), and those are different acts. Naming a candidate also
-// stamps the styles that already run it; the other two stamp nothing.
-//
-// created_by is NOT here and never becomes a field: the session is the author,
-// the same rule the routing set's origin and the flow save's source are held
-// to. A page that named an author would be a page deciding authorship.
-//
-// A recipe draft's groups (Set up groups) ride with its cells, as drawn: the
-// server checks them by name and stores them beside the cells.
+// flowPresetCreate: POST /api/processes/{id}/presets, the naming modal. Exactly
+// one source (the handler refuses more or fewer): a style's saved flow (Save
+// as preset…), an offered candidate shape, or cells the engineer drew (a New
+// shape draft); naming a candidate also stamps the styles that run it.
+// created_by is not here: the session is the author, as for the routing set's
+// origin and the flow save's source. A recipe draft's groups (Set up groups)
+// ride with its cells; the server checks them by name and stores them.
 function flowPresetCreate(name, from) {
     const body = { name: name || '' };
     if (from && from.styleID) body.from_style_id = Number(from.styleID);
@@ -326,17 +246,12 @@ function flowPresetCreate(name, from) {
     return body;
 }
 
-// flowMint — POST /api/processes/{id}/flow/mint, the desktop's New part
-// flow (pick-a-part U3). The desktop names a node per part; the station's
-// builder (composer-model.js mintBody) sends codes only. Never cells, never
-// an author: the handler decides both.
-//
-// THE STATION'S BYTES, AND ONE FIELD MORE. overrides is the Spots step's moves
-// (recipe node → the node it should use instead), absent when there are
-// none, exactly as mintBody writes it: same keys, same order, so a pick with
-// no node and the same moves is mintBody's body byte for byte
-// (processes-desktop.popover-acts.test.js pins it). The node a part names is
-// its slot's spot where the moves put it.
+// flowMint: POST /api/processes/{id}/flow/mint, the desktop's New part flow.
+// The desktop names a node per part; the station's builder (composer-model.js
+// mintBody) sends codes only; neither sends cells or an author, the handler's.
+// overrides is the Spots step's moves (recipe node → the node to use), absent
+// when none, as mintBody writes it, so a pick with no node and the same moves
+// is mintBody's body byte for byte. PIN: TestJSUnits/processes-desktop.popover-acts.test.js
 function flowMint(presetID, picks, stationID, overrides) {
     const body = {
         preset_id: Number(presetID) || 0,
@@ -347,17 +262,13 @@ function flowMint(presetID, picks, stationID, overrides) {
     return body;
 }
 
-// flowPresetApplySave — POST /api/processes/{id}/flow/save, one row of the
-// apply modal.
-//
-// THE SAME DOOR AS D1'S OWN SAVE, with two columns added. Apply is not an
-// endpoint (handlers_flow_presets.go): a preset reaches a style through
-// flow/preview and then this, on that preview's fingerprint, so a preset can
-// never change a style without a preview on screen.
-//
-// BOTH PROVENANCE FIELDS OR NEITHER. The handler refuses an id without a
-// version — provenance nobody can read is worse than none — so they are
-// written from one object and cannot be half-sent.
+// flowPresetApplySave: POST /api/processes/{id}/flow/save, one row of the apply
+// modal, the same door as the desktop's own Save with two columns added. Apply
+// is not an endpoint (handlers_flow_presets.go): a preset reaches a style
+// through flow/preview and then this, on that preview's fingerprint, so a
+// preset changes no style without a preview on screen. Both provenance fields
+// or neither (the handler refuses an id without a version): written from one
+// object, they cannot be half-sent.
 function flowPresetApplySave(styleID, cells, fingerprint, stationID, preset) {
     const body = {
         to_style_id: Number(styleID),
@@ -373,18 +284,13 @@ function flowPresetApplySave(styleID, cells, fingerprint, stationID, preset) {
 }
 
 // ── the lane rule every leg picker shares ────────────────────────────────────
-//
-// NOT A BODY, AND HERE ANYWAY, for the apply loop's reason below: the pickers
-// need a DOM, the rule does not, and the page calls this rather than spelling
-// it again.
-//
-// A LEG NAMES A NODE OR A GROUP, NEVER A LANE. The claim and routing saves
-// refuse a lane on every leg, staging included (domain.CoreNodeKinds), so no
-// list that feeds a leg offers one. And where Core picks (a source or a
-// destination) a leg names the group, never one of its members: choosing the
-// member is Core's job. A staging spot names the exact node, a member or not.
-// One predicate, the node as Core's list sent it (the server marks a member
-// with its group, handlers_catalog.go).
+// Not a body, but here: the pickers need a DOM and the rule does not, and the
+// page calls this rather than spell it again. A leg names a node or a group,
+// not a lane: the claim and routing saves refuse a lane on every leg
+// (domain.CoreNodeKinds). Where Core picks (a source or a destination) a leg
+// names the group, not a member; a staging spot names the exact node. One
+// predicate, on the node as Core's list sent it (handlers_catalog.go marks a
+// member with its group).
 const LANE_ON_A_LEG = 'a lane — a flow names its group, or the spot itself, never a lane';
 const MEMBER_ON_A_PICK = 'a member of a group — Core picks the member, so a source or destination names the group';
 
@@ -434,21 +340,12 @@ function applyOrder(styles, runningStyleID) {
 }
 
 // applyOutcome says what a save's response means for one row: retry it once
-// after a fresh preview, record it saved, or record the refusal by name.
-//
-// A 409 IS THE ORDINARY OUTCOME OF THE ROW BEFORE THIS ONE, not an engineer's
-// mistake — the save that just landed moved the rows this one was fingerprinted
-// against. The loop used to stop there and leave the row unwritten under a
-// sentence about previewing, so the engineer re-ran the whole apply to pick it
-// up.
-//
-// ONCE, and `attempt` is what makes that true: a second 409 means something is
-// genuinely moving the rows underneath — another session, or a changeover —
-// and retrying into that is a loop rather than a fix.
-//
-// ONLY A STALE 409. A 409 without `stale` is a rule refusing the save
-// (writeFlowRefusal, as saveOutcome reads it); a retry gets the same answer,
-// so it was a second save and a second preview for nothing.
+// after a fresh preview, record it saved, or record the refusal by name. A
+// stale 409 is the ordinary outcome of the row before (its save moved the rows
+// this one was fingerprinted against), so the row is retried, once (attempt):
+// a second means something is moving the rows. A 409 without `stale` is a rule
+// refusing the save (writeFlowRefusal), which a retry would only repeat.
+// PIN: TestJSUnits/apply-loop.test.js
 function applyOutcome(status, body, attempt) {
     if (status === 409 && body && body.stale && (attempt || 1) < 2) {
         return { retry: true, text: 'the flow changed since you previewed — previewing again' };
@@ -462,24 +359,13 @@ function applyOutcome(status, body, attempt) {
     };
 }
 
-// saveOutcome says what a flow/save response means for the Save button, as one
-// decision with one set of branches.
-//
-// EVERY REFUSAL BY NAME. The page used to handle 409 and 422 and then redraw
-// the bar saying nothing at all for anything else, so a 403 (the flow-composer
-// gate), a 400 (an unknown station, a half-written preset provenance) and a 500
-// all read to the engineer as a Save button that did not work. The server names
-// its refusals — that is what the sentences on flow/save are for.
-//
-// 409 IS TWO THINGS. `stale` means the rows moved under the fingerprint, which
-// is ordinary and self-healing: re-preview and say so. A 409 without it is a
-// rule refusing the save (the running-position move is the one that matters),
-// and that one has a sentence naming the style and the positions, which must
-// reach the screen instead of being flattened into "checking it again".
-//
-// Here rather than in the page because the page is what a screenshot cannot
-// check: this is the same lift applyOutcome got, for the same reason, and
-// apply-loop.test.js drives both.
+// saveOutcome says what a flow/save response means for the Save button, one
+// decision with one set of branches. Every refusal by name: a 403 (the
+// flow-composer gate), a 400 or a 500 says the server's sentence, not a Save
+// button that did nothing. A 409 is two things: `stale` (the rows moved under
+// the fingerprint) re-previews and says so; without it a rule refused the save
+// (the running-position move), and its sentence naming the style and positions
+// reaches the screen. PIN: TestJSUnits/apply-loop.test.js
 function saveOutcome(status, body) {
     const b = body || {};
     if (status === 409) {

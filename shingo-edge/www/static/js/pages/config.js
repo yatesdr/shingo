@@ -1,22 +1,13 @@
-// config.js — the Edge Configuration page (U3).
-//
-// One page, one Save (docs/ui-style-guide/33-settings-pages.md). The settings
-// in shingoedge.yaml go through ONE request, PUT /api/config, for the dirty
-// sections only; the shifts live in the database and keep PUT /api/shifts,
-// sent only when the shift rows are dirty (an own-save section). Actions that
-// are not settings — Test connection, Refresh, Test brokers, Back up now,
-// Show backups, Restore, Change password — are their own buttons and never
-// touch the draft.
-//
-// A load makes no request: the live words, the restart notice and the backup
-// status come in the render. The backup list is fetched only when storage is
-// configured and someone opens it (E6).
-//
-// Each button answers on its own line, so its request goes through the HTTP
-// door (shared/http.js) with the notice off and the line says the door's
-// sentence. A lapsed session is a refusal (the login page the 303 lands on
-// is not a save): the door has put "Signed out" with its Sign-in link on the
-// notice (shown), and the line says only that it failed.
+// config.js: the Edge Configuration page. One page, one Save
+// (docs/ui-style-guide/33-settings-pages.md): the settings in shingoedge.yaml
+// go through one request, PUT /api/config, for the dirty sections only; the
+// shifts live in the database and keep PUT /api/shifts, sent when their rows
+// are dirty. Actions that are not settings (Test connection, Refresh, Test
+// brokers, Back up now, Show backups, Restore, Change password) are their own
+// buttons and leave the draft alone. A load makes no request; the backup list
+// is fetched when storage is configured and someone opens it. Each button
+// answers on its own line through the HTTP door with the notice off, and a
+// lapsed session's "Signed out" is the notice's (shown), the line saying it failed.
 
 import { api } from '/static/js/shingoedge.js';
 import { delegateActions, el } from '/static/shared/dom.js';
