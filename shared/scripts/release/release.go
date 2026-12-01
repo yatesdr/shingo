@@ -105,10 +105,19 @@ func (r *Release) say(format string, args ...any) {
 }
 
 // Run checks every precondition, the cheap ones first so a wrong VERSION does
-// not wait behind the gate, then writes the release: CHANGELOG.md's
-// `## Unreleased` renamed to the version's heading under a fresh empty one,
-// committed as `release: vX.Y.Z`, an annotated tag, and one atomic push of
-// main and the tag.
+// not wait behind the gate, writing nothing when one refuses:
+//
+//   - a malformed VERSION; HEAD not on main, or not origin/main after a fetch;
+//     any change in the worktree, untracked included; a tag that exists;
+//   - a red changelog check or an empty `## Unreleased`;
+//   - a VERSION below the least the changes since the last tag allow (Required);
+//   - without CI, a red `bash scripts/gate.sh full --unscoped`, or a worktree,
+//     HEAD or origin/main that moved while it ran.
+//
+// Then it writes the release: `## Unreleased` renamed to the version's heading
+// under a fresh empty one, committed as `release: vX.Y.Z`, an annotated tag,
+// and one atomic push of main and the tag, never forced.
+// PIN: TestRelease_ANonFastForwardPushIsRefusedNeverForced, TestRelease_CutsCommitsTagsAndPushes
 func (r *Release) Run() error {
 	var v Version
 	if r.Version != "" {
@@ -281,13 +290,10 @@ func (r *Release) write(v Version, base string) error {
 // database), protocol/'s source changed (the wire Core and Edge share), or a
 // config yaml key was added or removed (a config file one version reads the
 // other may refuse or ignore); PATCH otherwise. paths and added are
-// ChangedPaths and AddedMigrations since tag.
-//
-// "Source" is IsSource, as the changelog check reads it: a doc or a test under
-// protocol/ changes no binary, and every stream restamps the docs
-// (docs-verify), protocol/migrate/README.md among them, so counting any path
-// would make every release MINOR and tell a plant to migrate when nothing on
-// the wire moved.
+// ChangedPaths and AddedMigrations since tag. "Source" is IsSource: a doc or a
+// test under protocol/ changes no binary, and every stream restamps the docs,
+// so counting any path would make every release MINOR.
+// PIN: TestPlan_AProtocolDocOrTestIsPatch
 func Required(root, tag string, paths []string, added map[string][]int) (Bump, []string, error) {
 	var reasons []string
 	for _, reg := range Registries {
