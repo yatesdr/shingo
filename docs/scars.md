@@ -677,3 +677,10 @@ bin held, and operators used it as an HMI workaround: at a plant a partial bin o
 3600 parts reached the supermarket recorded empty. The rule forbids a release there
 that does not ask the remaining count (empty or 0 clears; N sends the partial back).
 Owes a test: the Orders page's release with a typed count posts send_partial_back with that count.
+
+### picker-dropdown-clipped-by-modal
+A picker's dropdown list hung under its box with position: absolute was
+clipped by any scrolling box it sat in: in the Bins pop-up at Hopkinsville a
+payload field near the pop-up's foot showed one row of its list. The rule
+forbids placing the list against its container: it is fixed to the window.
+Owes a test: a dropdown in a scrolling modal opens position: fixed, above its box when there is more room there, no taller than the window.
