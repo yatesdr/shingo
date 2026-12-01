@@ -7,25 +7,13 @@ import (
 	"strings"
 )
 
-// Colour science for the UI drift tests.
-//
-// This exists because the guard that came out of the invisible-chip incident
-// checks CLASS PRESENCE, not contrast — see shingo-core/www/chip_drift_test.go.
-// `.chip-err` shipped at 1.2:1 twice, and a presence check would have passed
-// both times: the rule was there, it was just unreadable. A check named for
-// contrast has to compute contrast.
-//
-// The functions are exported so the per-surface drift tests (Core's and
-// Edge's www packages) can measure their own stylesheets with the same maths
-// rather than each growing its own copy. Same reason chips.go is production
-// code rather than a _test.go helper.
-//
-// Everything here is WCAG 2.2's definitions verbatim: sRGB, the 0.03928
-// linearisation knee, the 0.2126/0.7152/0.0722 luminance weights, and the
-// (L1+0.05)/(L2+0.05) ratio. TestContrastMathMatchesWCAGReference pins the
-// output against the published worked examples, because a contrast test whose
-// arithmetic is wrong is the same failure as a contrast test that never
-// measured: green, and meaningless.
+// Colour science for the UI drift tests, which compute contrast rather than
+// check that a class has a rule (a rule can be there and unreadable). Exported
+// so Core's and the Edge's www tests measure their stylesheets with the same
+// maths. It is WCAG 2.2's definitions verbatim: sRGB, the 0.03928
+// linearisation knee, the 0.2126/0.7152/0.0722 luminance weights and the
+// (L1+0.05)/(L2+0.05) ratio, checked against the published worked examples.
+// PIN: TestContrastMathMatchesWCAGReference
 
 // RGB is an 8-bit-per-channel sRGB colour held as floats so a composite of a
 // translucent fill over a surface does not lose precision to rounding before
@@ -33,11 +21,8 @@ import (
 type RGB struct{ R, G, B float64 }
 
 // ParseHexColor parses #rgb / #rrggbb (case-insensitive, leading # optional).
-//
-// It deliberately does NOT accept rgb()/hsl()/color-mix() — a caller handing
-// one of those in has a value this package cannot honestly measure, and
-// returning a zero colour would make it black and pass whatever floor was
-// being tested. Fail loudly instead.
+// It refuses rgb(), hsl() and color-mix(), which it cannot measure: a zero
+// colour would read as black and pass whatever floor was tested.
 func ParseHexColor(s string) (RGB, error) {
 	h := strings.TrimPrefix(strings.TrimSpace(s), "#")
 	if len(h) == 3 {

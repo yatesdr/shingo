@@ -11,29 +11,16 @@ import (
 	"shingo/protocol"
 )
 
-// Contrast guards for the shared token surfaces.
-//
-// The guard this repo already had for the invisible-chip incident —
-// shingo-core/www/chip_drift_test.go — asserts that every `.chip-<x>` has a
-// rule somewhere. Its own header says the incident it came from was
-// `.chip-err` shipping at 1.2:1. A presence check cannot see 1.2:1. The rule
-// existed both times; it was the ratio that was wrong, so the guard named for
-// the incident could not have caught the incident.
-//
-// These tests compute the ratio. Every pair below is read out of the
-// stylesheet, resolved through the real cascade, and measured; nothing is
-// hardcoded except the WCAG floors and the reference values that pin the
-// arithmetic.
+// Contrast guards for the shared token surfaces. A rule's presence
+// (Core's TestEveryChipModifierHasAStylesheetRule) cannot see a ratio, so
+// these compute it: every pair is read out of the stylesheet, resolved through
+// the cascade and measured; only the WCAG floors and the reference values are
+// typed.
 
 // TestContrastMathMatchesWCAGReference pins the colour maths against W3C's
-// published worked examples before any other test in this file is believed.
-//
-// This is the load-bearing test of the pair. Every other assertion here is
-// "the computed ratio is at least N" — and a luminance function with the
-// linearisation knee dropped, or the coefficients transposed, still returns
-// plausible numbers in the 1..21 band. It would fail nothing and check
-// nothing. Contrast is exactly the kind of quantity where a wrong
-// implementation is invisible in the output.
+// published worked examples before any other test in this file is believed:
+// a luminance function with the knee dropped or the weights transposed still
+// returns plausible ratios, so every floor test would pass on wrong maths.
 func TestContrastMathMatchesWCAGReference(t *testing.T) {
 	cases := []struct {
 		fg, bg string
@@ -64,26 +51,10 @@ func TestContrastMathMatchesWCAGReference(t *testing.T) {
 }
 
 // TestSignalBadgeTextClearsAA measures every badge in shared/status-classes.css
-// — text colour against the pill background it is printed on — in both themes,
-// and fails below WCAG AA for normal text.
-//
-// The file's own header already claims this: "All text-on-pill pairs clear
-// WCAG AA (>=4.5:1) in both themes." Until now that was a sentence. Two of the
-// individual rules go further and quote a specific figure in their comment
-// (faulted "5.40:1 on the pill (AA)", dark faulted "7.92:1 (AAA)") — numbers
-// somebody computed once, by hand, off to the side, and which nothing has
-// re-checked since.
-//
-// The margin is thinner than the comment suggests. Light `sourcing` sat at
-// 4.63:1 — thirteen hundredths above the floor — before C1 made its badge an
-// alias of queued's. A half-step darkening of a pill like that to make it read
-// as "warmer" would put it under, and there is no eyeball that catches 4.4
-// versus 4.6 on a shop-floor LCD.
-//
-// Statuses are enumerated from protocol.AllStatuses() rather than from the
-// stylesheet, so a status added to the protocol whose rule is missing fails
-// here as "unresolved", not as a silent skip. A check has to know whether it
-// had the input to check.
+// (text against the pill it is printed on) in both themes, and fails below
+// WCAG AA for normal text: the claim the file's header makes. Statuses come
+// from protocol.AllStatuses(), not the stylesheet, so a status with no rule
+// fails as unresolved rather than being skipped.
 func TestSignalBadgeTextClearsAA(t *testing.T) {
 	css := readShared(t, "status-classes.css")
 	light, dark := badgePalette(t, css)
@@ -216,28 +187,11 @@ var vizRoles = map[string]vizRole{
 }
 
 // TestVizTokenContrastAgainstSurfaces measures every --viz-* token against
-// both surfaces it can be painted on — --surface (cards, where every chart in
-// this app currently lives) and --bg (the page behind them) — in both themes.
-//
-// Two surfaces and not one because the tokens are theme-scoped but not
-// container-scoped: nothing stops a sparkline being dropped straight onto the
-// page, and `--viz-teal` at 3.74:1 on a card is 3.46:1 on the page. Both are
-// above the mark floor today; the point of measuring both is that the second
-// number exists at all.
-//
-// Chart text is held to AA against --surface and only to the non-text floor
-// against --bg, because charts are painted inside .card. That asymmetry used
-// to be load-bearing: --viz-secondary aliases --text-muted, which measured
-// 4.69:1 on a card and 4.33:1 on the page, so moving a chart's labels out of
-// a card stopped them meeting AA — and not because of anything chart-shaped,
-// but because --text-muted had never met AA on --bg for anything.
-//
-// --text-muted was nudged to #68717a on 2026-07-26 and now clears AA on both
-// surfaces (4.58:1 on --bg, 4.96:1 on --surface), so that particular trap is
-// gone. The asymmetry in the floors STAYS, because it is about where charts
-// live rather than about this one token: a future --viz-* mark colour is
-// still only held to 3:1 on the page, and the reason to keep measuring both
-// surfaces is that the second number exists at all.
+// both surfaces it can be painted on, --surface (the cards charts live in) and
+// --bg (the page), in both themes: the tokens are theme-scoped, not
+// container-scoped, so nothing stops a sparkline landing on the page. Chart
+// text is held to AA on --surface and only to the non-text floor on --bg,
+// because charts are painted inside .card.
 func TestVizTokenContrastAgainstSurfaces(t *testing.T) {
 	src := readShared(t, "tokens.css")
 	themes := tokenThemes(t, src)
@@ -381,23 +335,12 @@ func vizFloorCitation(role vizRole, surfaceTok string) string {
 	return "WCAG 2.2 SC 1.4.11 Non-text Contrast — a chart mark is a graphical object required to understand the content"
 }
 
-// TestVizSequentialRampIsOrdered holds the sequential ramp to the property
-// its own token comment claims — "Steps are ordered by luminance (monotonic
-// light->dark) so a heatmap reads correctly in greyscale" — because that
-// sentence is the reason the interior steps are exempt from a contrast floor.
-// Without it, "exempt" would just mean "unchecked".
-//
-// Adjacent steps also have to be separable from each other. 1.15:1 is not a
-// WCAG number, it is the weakest separation at which two flat fills are still
-// told apart side by side; the ramp's real minimum today is 1.37:1, so the
-// floor has margin without being decorative.
-//
-// The DIVERGING ramp needs a DIFFERENT property and now has its own test —
-// see TestVizDivergingRampIsOrdered below. It used to be excluded here with
-// the note that the defect was latent and would be "promoted the moment
-// something renders signed data with it". The localization board's change
-// annotation renders a signed delta, so it was promoted and the tokens were
-// re-solved.
+// TestVizSequentialRampIsOrdered holds the sequential ramp to its token
+// comment's claim, ordered by luminance so a heatmap reads in greyscale,
+// which is why its interior steps have no contrast floor. Adjacent steps stay
+// 1.15:1 apart, not a WCAG number but the weakest separation at which two
+// flat fills side by side are told apart. The diverging ramp has its own
+// property (TestVizDivergingRampIsOrdered).
 func TestVizSequentialRampIsOrdered(t *testing.T) {
 	src := readShared(t, "tokens.css")
 	themes := tokenThemes(t, src)
@@ -440,35 +383,16 @@ func TestVizSequentialRampIsOrdered(t *testing.T) {
 	}
 }
 
-// TestVizDivergingRampIsOrdered holds the diverging ramp to the property a
-// diverging ramp actually has, which is not the sequential one.
+// TestVizDivergingRampIsOrdered holds the diverging ramp, two arms meeting at a
+// neutral zero, to three properties: each arm's contrast against --surface
+// rises away from the mid; steps ±1 and ±2, being marks, clear the non-text
+// floor while the mid, near the surface to encode zero, is exempt; adjacent
+// steps keep 1.15:1. The arms mirror, so a caller should pair the ramp with
+// position, a label or a sign.
 //
-// A sequential ramp runs one direction end to end. A diverging ramp has TWO
-// ARMS meeting at a neutral zero, so the contract is that contrast against
-// the surface rises monotonically AWAY FROM THE MIDDLE in both directions.
-// Testing it for end-to-end monotonicity would be testing the wrong thing and
-// it would fail on a correct ramp.
-//
-// Three properties:
-//
-//  1. Each arm rises monotonically away from the mid, against --surface. This
-//     is what the ramp got wrong: both moderate steps used to sit CLOSER to
-//     the surface than the neutral zero, so the ramp read bright, dark, grey,
-//     dark, bright, and a moderate value receded below "normal".
-//
-//  2. Steps +-1 and +-2 clear the non-text floor. They are marks — a lane
-//     stroke, a bar — and SC 1.4.11 applies. The MID is deliberately exempt
-//     for the same reason the sequential interior steps are: sitting close to
-//     the surface is how it encodes zero.
-//
-//  3. Adjacent steps stay separable, on the same 1.15:1 floor the sequential
-//     ramp uses.
-//
-// What is NOT asserted, because a diverging ramp cannot have it: greyscale
-// separability of the two arms. They mirror by construction, so lightness
-// carries magnitude and hue carries sign. The consequence for callers is that
-// a diverging ramp must never be the only channel distinguishing above from
-// below — pair it with position, a label, or a sign.
+// Scar: both moderate steps once sat closer to the surface than the zero, so
+// the ramp read bright, dark, grey, dark, bright and a moderate value receded
+// below normal.
 func TestVizDivergingRampIsOrdered(t *testing.T) {
 	src := readShared(t, "tokens.css")
 	themes := tokenThemes(t, src)
@@ -532,28 +456,16 @@ func TestVizDivergingRampIsOrdered(t *testing.T) {
 	}
 }
 
-// TestSubstrateRampContrast holds the --sub-* ramp to the three properties its
-// token comment states and nothing has ever checked.
+// TestSubstrateRampContrast holds the --sub-* ramp to its token comment's
+// three properties: steps 4 and 5, which carry meaning (ticks, dots), clear
+// the non-text floor in both themes; the ramp rises strictly in contrast
+// against its surface; and light and dark reproduce each other's ratios
+// within 0.05, the comment's "re-derive, do not eyeball" as an assertion.
+// Steps 1-3 have no floor: a hairline at 3:1 is a border.
 //
-// The comment is unusually specific — it lists the derived ratios for both
-// themes to two decimals and says "Re-derive the same way if any step moves;
-// do not eyeball a light value". That instruction exists because the first
-// light pass WAS eyeballed: an HSL lightness flip of the dark ramp put light
-// step 4 at 2.33:1, so a tick mark that read in dark would have shipped
-// invisible in light. sRGB luminance is not symmetric about mid-grey.
-//
-// The three properties:
-//
-//  1. Steps 4 and 5 clear the non-text floor in BOTH themes. These carry
-//     meaning — tick marks, structural dots, emphasis structure.
-//  2. The whole ramp is strictly increasing in contrast against its own
-//     surface. A ramp whose steps cross is not a ramp.
-//  3. Light and dark reproduce each other's ratios within 0.05. This is the
-//     derivation rule the comment demands, turned into an assertion: it is
-//     what makes a light value "solved" rather than "picked".
-//
-// Steps 1-3 have NO contrast floor and that is deliberate — a hairline rule at
-// 3:1 is not a hairline, it is a border.
+// Scar: the first light pass flipped the dark ramp's HSL lightness and put
+// light step 4 at 2.33:1, so a tick mark that read in dark was invisible in
+// light: sRGB luminance is not symmetric about mid-grey.
 func TestSubstrateRampContrast(t *testing.T) {
 	src := readShared(t, "tokens.css")
 	themes := tokenThemes(t, src)
@@ -622,17 +534,12 @@ var (
 	hexPattern        = regexp.MustCompile(`^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
 )
 
-// badgePalette resolves status-classes.css into the declarations that actually
-// win for each badge class, per theme.
-//
-// It models the cascade rather than grepping for the last hex near a class
-// name, because the file relies on it: `.badge` sets a background and colour
-// for everything, `.badge-<status>` overrides at equal specificity by source
-// order, and `[data-theme="dark"] .badge-<status>` overrides both at higher
-// specificity. Reading only the dark block would miss any property a dark rule
-// does not restate; reading only the literal nearest to the class name would
-// silently pick the base .badge values for any status whose rule is missing —
-// and the base is readable, so the missed status would pass.
+// badgePalette resolves status-classes.css into the declarations that win for
+// each badge class, per theme. It models the cascade the file relies on
+// (`.badge`, then `.badge-<status>` by source order, then the higher
+// specificity of `[data-theme="dark"] .badge-<status>`) rather than reading
+// the nearest hex, which would give a status with no rule the readable base
+// values and pass it.
 func badgePalette(t *testing.T, css string) (light, dark map[string]map[string]string) {
 	t.Helper()
 	css = cssCommentPattern.ReplaceAllString(css, " ")
@@ -702,7 +609,7 @@ func badgePalette(t *testing.T, css string) (light, dark map[string]map[string]s
 		dark[c] = d
 	}
 
-	// A badge that reads a token (.badge-faulted, .badge-failed: U1) is
+	// A badge that reads a token (.badge-faulted, .badge-failed) is
 	// resolved per theme through tokens.css, the same table the page uses: the
 	// light rule's var() takes the :root value, and in dark, where the rule is
 	// not restated, the [data-theme="dark"] value. A var() that does not end in

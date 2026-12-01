@@ -3,20 +3,11 @@ package shared
 import "math"
 
 // Colour-vision-deficiency simulation and perceptual difference, for holding
-// the Signal palette to the claim its own header makes: that an operator
-// scanning twenty rows can "distinguish dispatched / in_transit / staged /
-// reshuffling at a glance without reading the label".
-//
-// That claim is about HUE, and roughly one man in twelve does not receive the
-// hue the palette is sending. WCAG contrast says nothing about it — two
-// colours can sit at a comfortable 6:1 against their own backgrounds and still
-// be the same colour to each other for a dichromat. Contrast answers "can this
-// be read"; this answers "can these two be told apart", and the Signal palette
-// exists entirely to answer the second question.
-//
-// The --viz-* palette got this pass when it was built (tokens.css records teal
-// being inserted to separate the indigo/violet collapse under protanopia).
-// Signal never did, and Signal carries the riskier ramp.
+// the Signal palette to its header's claim that an operator can tell
+// dispatched, in_transit, staged and reshuffling apart at a glance. That is a
+// claim about hue, which contrast cannot see: two colours can each read at 6:1
+// against their background and be one colour to a dichromat. Contrast answers
+// "can this be read"; this answers "can these two be told apart".
 
 // CVDType is a dichromacy. Anomalous trichromacy (the commoner, milder form —
 // protanomaly, deuteranomaly) is deliberately not modelled: dichromacy is its
@@ -107,12 +98,9 @@ func SimulateCVD(c RGB, t CVDType) RGB {
 // ─── CIELAB and CIEDE2000 ────────────────────────────────────────────────
 //
 // Contrast ratio is the wrong instrument for "are these two the same colour":
-// it is a pure luminance quotient, so two hues at identical lightness score
-// 1.00:1 no matter how far apart they look. Signal's whole ACTIVE band is
-// built that way on purpose — four hues at one calm weight — so measuring it
-// with contrast would report the band as maximally collapsed when it is
-// working exactly as designed. Perceptual difference is the instrument that
-// answers the question actually being asked.
+// a luminance quotient scores two hues at one lightness 1.00:1 however far
+// apart they look, and Signal's ACTIVE band is four hues at one weight by
+// design. Perceptual difference answers the question.
 
 // Lab is CIELAB under a D65 white point.
 type Lab struct{ L, A, B float64 }

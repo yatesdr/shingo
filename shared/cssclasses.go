@@ -1,23 +1,10 @@
-// cssclasses.go — reading class SELECTORS out of a stylesheet literally.
-//
-// Companion to CSSDeclaresClass in chips.go, which answers "is this class
-// reachable at all". This file answers the different question that U5 turned
-// out to be about: "is this class declared BARE, in more than one of the
-// stylesheets a single page loads."
-//
-// U5's invisible chip was not a contrast bug with a colour fix. Two unrelated
-// components were both called `.chip`, both selectors were (0,1,0), and Core's
-// style.css loads after shared/components.css — so the picker's navy fill won
-// on every health chip in the app and `.chip-err`'s near-black ink landed on it
-// at 1.2:1. d01156b1 fixed that by scoping one side to `.chip-container .chip`,
-// which cures the symptom: the two names still collide, and the next unscoped
-// `.chip` rule in a later sheet re-breaks it.
-//
-// BARE is the whole predicate. A compound or descendant selector
-// (`.chip-container .chip`, `.board-status.status-failed`) is scoped on
-// purpose — it says which .chip it means. A bare single class says "every
-// element with this name, anywhere", which is the only shape that can collide
-// silently across two files that never mention each other.
+// Class selectors read out of a stylesheet literally, for the question
+// CSSDeclaresClass (chips.go) does not ask: is a class declared bare in more
+// than one stylesheet a page loads (Core's
+// TestNoBareClassDeclaredInTwoCoLoadedStylesheets)? A compound or descendant
+// selector says which element it means; a bare single class means every
+// element with the name, the one shape that collides silently across two
+// files that never mention each other.
 
 package shared
 

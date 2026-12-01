@@ -11,27 +11,13 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// identity_hue_drift_test.go — the robot identity hues, and the style guide's
-// account of them.
-//
-// The three tokens are the only saturated colours on a cell picture or a plant
-// map that are not a status, and the guide devotes a section to why (§ "Robot
-// identity hues"). Two things can go wrong quietly:
-//
-//   - A hue moves in tokens.css and the guide keeps quoting the old one. The
-//     guide is where the next person looks before touching them, and a guide
-//     that quotes a dead value is worse than one that says nothing.
-//   - A hue is added to tokens.css and never written down, which is how
-//     --chart-grid ended up derived from the text ramp: a token with no entry
-//     in the guide is a token nobody knows the rule for.
-//
-// The per-surface names (--os-robot-1 / --os-robot-2 / --os-station) are
-// aliases, not copies: operator.css declares them as var(--robot-1) and so on,
-// and processes-desktop.css declares the same names, so there is no second
-// value to drift. That both surfaces declare every --os-* name the glyph file
-// reads is TestBothSurfacesDeclareTheGlyphFilesTokens, in
-// shingo-edge/www/css_dead_token_test.go. This test is the other axis: the
-// master against the prose.
+// The robot identity hues and the style guide's account of them
+// (docs/ui-style-guide/04-design-tokens.md, "Robot identity hues"). The three
+// tokens are the only saturated colours on a cell picture or plant map that
+// are not a status. These tests hold the master to the prose: a hue that moves
+// while the guide quotes the old one, or is added and never written down, is
+// a rule nobody can find. That both surfaces declare every --os-* alias the
+// glyph file reads is the Edge's TestBothSurfacesDeclareTheGlyphFilesTokens.
 
 // identityHues is the set, and the guide's table must carry every one.
 var identityHues = []string{"--robot-1", "--robot-2", "--station"}
@@ -103,20 +89,14 @@ func readStyleGuide(t *testing.T) string {
 	return b.String()
 }
 
-// ── the ink on a fill, and the scrim (U9 fix-up) ─────────────────────────────
+// ── the ink on a fill, and the scrim ─────────────────────────────────────────
 //
-// Two tokens with the same failure mode as the hues above, arrived at from the
-// other direction: they did not exist, so every component that needed them
-// wrote the literal. White on --accent-solid was `#fff` in five places across
-// three files, and the modal backdrop was rgba(0,0,0,.5) on Edge and
-// rgba(0,0,0,.45) on Core — two scrims nobody had decided were different.
-//
-// What this holds is the pair of properties that make them worth having:
-//
-//   - the token exists and the guide quotes its value, exactly as for a hue;
-//   - the components that used to carry the literal now read the token, on
-//     BOTH admin surfaces. That is the load-bearing half. A token nothing
-//     references is a token the next literal ignores.
+// Two tokens with the hues' failure mode from the other direction: where a
+// token is missing, each component writes its own literal (two scrims, .5 on
+// the Edge and .45 on Core, that nobody chose to differ). These hold that each
+// token exists, the guide quotes its value, and the components read it on
+// both admin surfaces, since a token nothing reads is one the next literal
+// ignores.
 
 // surfaceInkTokens is the pair, with whether the dark theme is allowed to
 // override it. The ink is not: the fill under it is theme-invariant, so
@@ -185,13 +165,9 @@ func TestSurfaceInkTokensAreReadByBothAdminSurfaces(t *testing.T) {
 		{filepath.Join("..", "shingo-edge", "www", "static", "css", "shingoedge.css"), decl("color", "--on-accent-solid")},
 		{filepath.Join("..", "shingo-core", "www", "static", "style.css"), decl("background", "--scrim")},
 		{filepath.Join("..", "shingo-core", "www", "static", "style.css"), decl("color", "--on-accent-solid")},
-		// processes-desktop.css HAS NO SCRIM ROW, and that is the point: the
-		// Processes page's #pd-scrim used to carry a .pd-scrim rule that was
-		// .modal-overlay's declarations under a second name. It carries the
-		// base class now, so the one scrim declaration on this surface is
-		// shingoedge.css's above — pinned there, once.
-		// .pd-btn.primary, the one match, moved to components.css with the
-		// settings shape (U1), grouped with .set-btn.primary.
+		// No processes-desktop.css row: the Processes page's #pd-scrim
+		// carries .modal-overlay, so its one scrim is shingoedge.css's above.
+		// .pd-btn.primary sits in components.css with .set-btn.primary.
 		{"components.css", decl("color", "--on-accent-solid")},
 	} {
 		body, err := os.ReadFile(c.path)
@@ -204,18 +180,12 @@ func TestSurfaceInkTokensAreReadByBothAdminSurfaces(t *testing.T) {
 	}
 }
 
-// TestTheStationPictureCarriesNoLiteralColour: the exception is retired.
+// TestTheStationPictureCarriesNoLiteralColour holds flow-picture.css, the one
+// stylesheet the station and the Processes page share, to tokens only.
 //
-// flow-picture.css carried four declarations with a literal colour, moved
-// verbatim out of operator.css by U9a's extraction, and the guide named them
-// as the one known exception "until the station reads shared/tokens.css".
-// operator-display.html links it now, so the condition is met and the
-// literals are tokens — which is not cosmetic: the near-white two of them used
-// is --text-strong's DARK value, and on a light Processes page it put the
-// position name in near-white on a white card.
-//
-// The test survives inverted. A literal creeping back into the one stylesheet
-// two surfaces share is exactly the thing worth catching.
+// Scar: it carried literal colours once, and the near-white two of them used
+// was --text-strong's dark value, which put a position's name in near-white on
+// a white card on the light Processes page.
 func TestTheStationPictureCarriesNoLiteralColour(t *testing.T) {
 	path := filepath.Join("..", "shingo-edge", "www", "static", "operator-station", "flow-picture.css")
 	body, err := os.ReadFile(path)

@@ -46,14 +46,10 @@ func TestSharedComponentSpecs(t *testing.T) {
 // confirm / prompt, toast and api (TestHelperPins, testdata/helper-pins) on
 // the components and holds the answers in testdata/components/golden. The
 // cases are the same ones, so a golden here diffs line for line against a
-// hub's: when wave C swaps a hub's names onto the components, that hub's
-// golden moves to read as these do, header aside.
-//
-// Regenerate with
+// hub's: a hub whose names move onto the components sees its golden come to
+// read as these do, header aside. Regenerate, then read the diff:
 //
 //	go test . -run TestSharedComponentPins -update-components-golden
-//
-// and read the diff.
 func TestSharedComponentPins(t *testing.T) {
 	t.Parallel()
 	nodePath, err := exec.LookPath("node")

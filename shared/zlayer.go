@@ -6,18 +6,10 @@ import (
 	"strings"
 )
 
-// Layer-scale drift support (D19).
-//
-// The layer tokens in tokens.css only mean something if everything uses them.
-// One raw `z-index: 10000` re-establishes the ratchet the scale exists to end:
-// the next person needs to cover it, picks 10001, and within a release there
-// are three topmost layers again. That is not hypothetical — it is what the
-// tree looked like before the scale, with 2000, 9999 and 10000 all claiming
-// the top.
-//
-// So the guard is on the SHAPE, not on any particular file: any z-index
-// declaration whose value is not a --z-* token (or an explicit keyword) is a
-// finding, wherever it lives — stylesheet, template <style> block, or a
+// Layer-scale drift support. The layer tokens in tokens.css mean something
+// only if everything uses them: one raw `z-index: 10000` invites 10001 next.
+// So any z-index declaration whose value is not a --z-* token or a keyword is
+// a finding, wherever it lives: a stylesheet, a template <style> block, or a
 // cssText string built in JS.
 
 // zIndexDeclPattern matches a z-index declaration and captures its value, in
@@ -41,10 +33,9 @@ var zIndexKeywords = map[string]bool{
 // first: prose about z-index in a comment above a rule is normal, and without
 // the strip the comment explaining the scale would report itself.
 //
-// A value carrying !important is returned even when it IS a token. An
-// !important on a z-index is the escape hatch that makes a layer system
-// unenforceable — whoever writes the next one copies it, and after two of
-// them the scale describes the code rather than governing it.
+// A value carrying !important is returned even when it is a token: it is the
+// escape hatch that, copied, makes the scale describe the code rather than
+// govern it.
 func RawZIndexUses(src string) []string {
 	src = cssCommentPattern.ReplaceAllString(src, " ")
 	src = jsLineCommentPattern.ReplaceAllString(src, " ")

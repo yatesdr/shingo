@@ -20,9 +20,8 @@ import (
 var updateHelperPinsGolden = flag.Bool("update-helper-pins-golden", false,
 	"rewrite testdata/helper-pins/*.txt from the UI helpers as they run today")
 
-// TestHelperPins characterises the UI helpers on each surface as they are
-// BEFORE the shared-UI brief's S2 replaces the three copies with one set, so
-// the swap behind each name shows up as that surface's golden moving:
+// TestHelperPins characterises the UI helpers on each surface as they run, so a
+// change behind a name shows as that surface's golden moving:
 //
 //   - modal.<surface>.txt: showModal / hideModal — open and close classes,
 //     Escape, backdrop click, body scroll lock, focus, fields cleared on hide;
@@ -41,18 +40,12 @@ var updateHelperPinsGolden = flag.Bool("update-helper-pins-golden", false,
 //   - hubs.txt: which copy each hub exports under each helper name.
 //
 // The surfaces are core-hub (shingo-core/www/static/app.js) and edge-hub
-// (shingo-edge/www/static/js/shingoedge.js); the bus pins load bus.js.
-// utils.js, the third surface, is deleted, and the shared modules that
-// replace it run the same case lists in testdata/components. The
-// harness and its DOM, clock, fetch and EventSource stubs are in
-// testdata/helper-pins-harness (pins.js says what each golden covers; world.js
-// how a page is built). Every source file loads under node unmodified.
-//
-// Regenerate with
+// (shingo-edge/www/static/js/shingoedge.js); the bus pins load bus.js, and the
+// shared components run the same case lists (TestSharedComponentPins). The
+// harness and its stubs are in testdata/helper-pins-harness (pins.js, world.js).
+// Regenerate, then read the diff, since an unread golden holds nothing:
 //
 //	go test . -run TestHelperPins -update-helper-pins-golden
-//
-// and read the diff: a regenerated golden pins nothing unless someone read it.
 func TestHelperPins(t *testing.T) {
 	t.Parallel()
 	nodePath, err := exec.LookPath("node")
@@ -175,7 +168,7 @@ func helperPinsFirstDiff(want, got string) (line int, w, g string, ok bool) {
 var sharedHelperCopies = map[string]string{
 	// The station's own builder: it sets properties where dom.js's el sets
 	// attributes (operator-util.js's comment), and the station's touch layer is
-	// not extracted (brief v2 S2).
+	// not shared.
 	"shingo-edge/www/static/operator-station/operator-util.js el": "station's own el",
 	// Page-local helpers that share a name and not a signature.
 	"shingo-core/www/static/pages/robots.js switchTab": "wraps dom.js's (imported as showTab) to load a panel on first view, style guide §22",
@@ -191,10 +184,9 @@ var sharedExportsNoImporter = map[string]string{
 	// node tests (testdata/js) and for a page that needs one.
 	"bus.js closeSSEBus":           "teardown, read by utils.dashboard.test.js",
 	"clock.js renderLiveDurations": "one repaint, read by utils.livedurations.test.js",
-	// The shared components, which no page imports until wave C swaps the
-	// hubs and the Processes page onto them.
+	// The shared components' own constants, read by their node tests.
 	"http.js REQUEST_TIMEOUT_MS": "the deadline, read by testdata/components/http.test.js",
-	// The banner primitive: S5's two banners are worded inside notice.js
+	// The banner primitive: the two banners are worded inside notice.js
 	// (showNewBuildBanner, showLostConnectionBanner), so the hubs and the
 	// station import those, and a page's own banner would use these.
 	"notice.js banner":      "the primitive under S5's two, read by testdata/components/notice.test.js",
