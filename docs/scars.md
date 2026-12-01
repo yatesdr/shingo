@@ -588,3 +588,25 @@ and set in both dev yamls, and cutover_delay, which a dev config set under a
 comment promising a cutover. Two agents in two days waited on the cutover the
 pair described. The rule forbids a SimOperatorsConfig key nothing reads.
 Owes a test: every SimOperatorsConfig field is read by the engine's sim operator (a source census over engine/sim_operator*.go).
+
+### messaging-writer-batch-timeout
+With kafka-go's one-second default batch timeout and the outbox drainer
+publishing one message at a time, a Hopkinsville Edge's wire ran near one
+message a second against 0.7-0.9 a second of telemetry: order.complex_request
+sat a 252 s mean (446 s worst) in the outbox, orders wedged in "submitted".
+The rule forbids leaving the writer's BatchTimeout at kafka-go's default.
+Owes a test: a Publish through the Client's writer to a broker that answers at once returns well inside a second.
+
+### messaging-core-status-refusal-invisible
+A refused Core status push was logged to the process log only, which lands
+in journald, not the debug log people grep: at Springfield it fired ten
+times in one day, each a refused move to queued, and stayed invisible until
+journald was read. The rule forbids a refused push missing the debug log.
+Owes a test: HandleOrderUpdate with a status push the Edge refuses writes a debug-log line naming the order.
+
+### messaging-heartbeat-loop-exit-on-panic
+The heartbeat loop once recovered a panic and exited: the process ran on
+with no heartbeats, Core's deadman tripped about 30 s later, and the Edge was
+marked stale over and over. The rule forbids the loop ending on a panic: it
+restarts after 5 s, with a warning each time.
+Owes a test: a Heartbeater whose heartbeat send panics once sends a heartbeat again after the backoff.
