@@ -118,3 +118,4 @@ integration/scenarios
 shingo-edge/engine
 shingo-core/www
 protocol
+protocol/auth
