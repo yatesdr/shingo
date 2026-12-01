@@ -1,16 +1,12 @@
 package main
 
-// gosrc.go — the repo's Go source read as syntax, for the generators that
-// render a doc table from code.
-//
-// NO TYPE CHECKER. The shared module may not import shingocore/... or
-// shingoedge/..., and type-checking those trees would pull in every third-party
-// dependency they have. So a package is parsed file by file and a name is
-// resolved the way a reader resolves it: a package qualifier through the file's
-// imports, a receiver's field through its struct, a constant through its
-// declaration. Files are filtered by build constraints as a linux/amd64 build
-// with no tags sees them, which is what a plant runs, so the answer does not
-// depend on the machine the generator runs on.
+// gosrc.go: the repo's Go source read as syntax, for the generators that
+// render a doc table from code. There is no type checker (the shared module
+// may not import shingocore or shingoedge): a name resolves as a reader
+// resolves it, a qualifier through the file's imports, a field through its
+// struct, a constant through its declaration. Files are filtered by build
+// constraints as a linux/amd64 build with no tags sees them, whatever machine
+// runs the generator.
 
 import (
 	"fmt"

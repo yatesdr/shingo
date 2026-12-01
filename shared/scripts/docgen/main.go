@@ -1,29 +1,18 @@
-// Command docgen rewrites the generated blocks of the repo's markdown docs.
-//
-// WHY. A table that transcribes something the code already states (a message
-// type registry, a schema, a route list, a config key list) is a copy, and a
-// hand-kept copy drifts the first time the code moves without it. Each such
-// table is emitted here from its source of truth instead, and the drift test
-// fails the gate when the committed block is not what the generator emits.
-//
-// THE BLOCK. Hand prose stays around it; only the lines between the markers
-// are the generator's:
+// Command docgen rewrites the generated blocks of the repo's markdown docs: a
+// table the code already states (a registry, a schema, a route list, a config
+// key list) is emitted from its source of truth, not kept by hand, and
+// TestGeneratedBlocksAreCurrent fails on a committed block that differs. Only
+// the lines between the markers are the generator's:
 //
 //	<!-- generated: <source> [args...] -->
 //	...emitted markdown...
 //	<!-- /generated -->
 //
-// <source> names the generator by the source of truth it reads (a path, and a
-// symbol where one file feeds several generators). The longest registered
-// name that is a whole-word prefix of the marker text picks the generator;
-// the words after it are its arguments.
-//
-// Usage:
+// The longest registered name that whole-word prefixes the marker picks the
+// generator, the rest are its arguments; `make docs-gen` runs the first form.
 //
 //	go run ./scripts/docgen [-root DIR]          rewrite every block in place
 //	go run ./scripts/docgen [-root DIR] -check   list stale blocks, exit 1 if any
-//
-// `make docs-gen` runs the first. The second is what the drift test asserts.
 package main
 
 import (

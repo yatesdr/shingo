@@ -1,16 +1,12 @@
 package main
 
-// datamodel.go — the generated blocks of docs/data-model.md, the protocol
-// vocabularies the tables store (order types, swap modes; statuses are
-// wire.go's table), and a named Core table's columns for a doc that shows one
-// in place (wire-protocol.md's edge_registry), read from Core's committed
-// baseline.
-//
-// The baseline is pg_dump of a migrated Postgres (`make schema-baseline`), so a
-// column the generator shows is one a new database is born with. It carries
-// the COMMENT ON statements migration 185 applies
-// (shingo-core/store/schema/comments.sql): a column's becomes its Comment, a
-// table's its first note. Its seed rows are not shape, and are read past.
+// datamodel.go: the generated blocks of docs/data-model.md (the protocol
+// vocabularies the tables store; statuses are wire.go's) and a named Core
+// table's columns for a doc that shows one, read from Core's committed
+// baseline: a column shown is one a new database is born with. The baseline
+// carries shingo-core/store/schema/comments.sql's COMMENT ON statements: a
+// column's becomes its Comment, a table's its first note. Seed rows are not
+// shape, and are read past.
 
 import (
 	"fmt"

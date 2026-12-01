@@ -1,32 +1,15 @@
 package main
 
-// loops.go — the loop inventory in docs/sweeps-and-monitors.md: every
+// loops.go: the loop inventory in docs/sweeps-and-monitors.md, every
 // background loop a service's Engine.Start starts, where it lives, what starts
-// it, its cadence, and the first sentence of its doc comment.
-//
-// WHAT COUNTS AS STARTED. Engine.Start is read statement by statement, and so
-// is each Engine method it calls (one level of helpers, the way the
-// startRobotPollLoops-style helpers exist only to keep Start under its
-// statement budget). In those bodies:
-//
-//   - `go x.f(...)` starts f, when f's body loops (a for, or a timer);
-//   - `go func() {...}()` that loops is the enclosing function's own loop;
-//   - a call to a method of any other type whose body has a `go` statement
-//     (x.Run(ctx), x.StartPeriodicSweep(d), x.StartPolling()) starts what that
-//     body launches: its looping closures are the method's loop, and each
-//     looping named goroutine is a loop of its own;
-//   - a call through an interface to a method named Start*, Run* or Loop* is a
-//     loop the implementation owns, listed with no cadence.
-//
-// Closures passed as callbacks (event subscriptions) are not read: a goroutine
-// an event handler spawns is per-event work, not a background loop.
-//
-// THE CADENCE is the first timer the loop takes (NewTicker, Tick, a
-// `<-x.After(d)`, NewTimer, Sleep), its duration resolved to a value where one
-// is written in the tree: a constant to its value, a parameter to the argument
-// the caller passed, a local to what it was assigned (and to its fallbacks), a
-// receiver field to the composite literal that sets it, a config field to its
-// yaml key. What cannot be resolved is printed as the expression.
+// it, its cadence and its doc's first sentence. Start and the Engine methods it
+// calls are read statement by statement: `go x.f()` where f loops, a looping
+// `go func(){}()`, a call to a method whose body launches a looping goroutine,
+// and a call through an interface to Start*, Run* or Loop* (no cadence). A
+// goroutine an event handler spawns is per-event work and not read. The
+// cadence is the loop's first timer, its duration resolved where the tree
+// writes one (a constant, an argument, an assignment, a composite literal, a
+// yaml key), else printed as the expression.
 
 import (
 	"fmt"

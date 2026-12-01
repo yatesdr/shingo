@@ -1,23 +1,12 @@
 package main
 
-// routes.go — the HTTP route table and the page rosters, read off each
-// module's chi router.
-//
-// THE SOURCE IS NewRouter in <module>/www/router.go, read as AST: every
-// r.Get/Post/Put/Patch/Delete/Handle literal, inside the r.Group and r.Route
-// closures that scope its path prefix and its middleware, plus the bodies of
-// any h.register* helper NewRouter calls (a file built only under the `sim`
-// tag marks its routes sim-only). The auth group is the middleware stack: a
-// route registered after r.Use(<auth middleware>) in its closure needs a login.
-//
-// A PAGE is a route whose handler renders one of the module's
-// www/templates/*.html: its body (or a method it calls on h, two levels deep,
-// or a package-level var it reads, such as a kind-to-template map) names the
-// file as a string literal. Both routers render that way — Core clones a page
-// set per templates/*.html file (fs.Glob) and Edge parses one set — so the
-// literal names the template in both. The title is the template's first <h1>
-// (else its <title>) when that is static text.
-//
+// routes.go: the HTTP route table and the page rosters, read off each module's
+// chi router: NewRouter in <module>/www/router.go as AST, every route literal
+// inside the Group and Route closures that scope its prefix and middleware,
+// and the h.register* helpers it calls (a `sim`-tagged file's routes are
+// sim-only). A route after r.Use(<auth middleware>) needs a login. A page is a
+// route whose handler (two levels deep, or a var it reads) names a
+// www/templates/*.html literal; its title is the first static <h1> or <title>.
 // Three generators share the parse:
 //
 //	<!-- generated: shingo-core/www/router.go routes -->  every Core route, grouped
