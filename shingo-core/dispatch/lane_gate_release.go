@@ -493,12 +493,10 @@ type gateCandidate struct {
 // group evaluators (gateStagedForLane, gateStagedForGroup), the periodic lane
 // check (laneWaiters) and stagedAtMarkByLane; DwellerLanesSharingGroupWith,
 // which only tests call, reads it too. It returns the order's plan and the
-// wait it is parked at.
-//
-// Gate-staged and not faulted, as before, and one thing more: a dig leg is not
-// waiting until it has lifted its blocker (digLegNotYetLifted). Two readers
-// with two answers found two different sets, and the event path released a dig
-// leg before its lift that the periodic check had learned to leave alone.
+// wait it is parked at. An order waits when it is gate-staged and not
+// faulted, and a dig leg only once it has lifted its blocker
+// (digLegNotYetLifted), so every reader finds the same set.
+// PIN: TestC2bPin_AnUnliftedDigLegIsNotStandingOutside
 func waitingAtLane(c *orders.GateCandidate) ([]resolvedStep, resolvedStep, bool) {
 	o := c.Order
 	if !IsGateStaged(o) || o.Status == StatusFaulted {

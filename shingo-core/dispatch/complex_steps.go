@@ -169,8 +169,8 @@ func splitSegment(steps []resolvedStep, waitIndex int) (segment []resolvedStep, 
 
 // widenStopsAt reports whether supply widening stops at this step: any wait but
 // a lane wait — a station wait or a vacate wait, both of which separate two
-// states of the world (widenSupplyPickups says why). Pinned by
-// TestWidenStopsAtAStationOrVacateWait.
+// states of the world (widenSupplyPickups says why).
+// PIN: TestWidenStopsAtAStationOrVacateWait
 func widenStopsAt(step resolvedStep) bool {
 	return step.Action == protocol.ActionWait && step.WaitKind != WaitKindLane
 }

@@ -86,51 +86,30 @@ func (s *LifecycleService) CreateInboundOrder(stationID string, p *protocol.Orde
 	payloadCode := p.PayloadCode
 	// Wire-protocol normalization: edge may send OrderTypeRetrieve + RetrieveEmpty=true.
 	// Promote that pair to the canonical OrderTypeRetrieveEmpty so downstream code
-	// dispatches on a single field. Preserves p.PayloadDesc as the operator's note;
-	// it used to be clobbered with the literal string "retrieve_empty" here.
+	// dispatches on a single field. p.PayloadDesc stays the operator's note.
 	orderType := p.OrderType
 	if p.RetrieveEmpty && p.OrderType == OrderTypeRetrieve {
 		orderType = OrderTypeRetrieveEmpty
 	}
-	// Refuse a kind of order Core cannot carry out, here, before anything
-	// exists.
-	//
-	// The type used to be taken verbatim all the way into the INSERT. Nothing
-	// looked at it until the planner went to pick a handler, found none, and
-	// failed the order — by which point the row was written, its history had
-	// two entries, and order.received had been announced for an order that was
-	// never going to move. Springfield has one of these from June: a `store`
-	// order, a word that was never a kind of order at all, sitting in the table
-	// as a failure that looks like something was attempted.
-	//
-	// Asked of the planner rather than a list kept here. A list would be a copy
-	// of the planner's map maintained by hand, and the first thing to disagree
-	// with it would be a planner registered at runtime — which is a supported
-	// thing to do, so a hardcoded list would quietly break it.
-	//
-	// AFTER the retrieve_empty promotion above, deliberately: an older Edge
-	// sends retrieve plus a flag, and it is the promoted value that has to be
-	// servable, because the promoted value is what gets planned.
+	// Refuse a kind of order Core cannot carry out before anything exists. It is
+	// asked of the planner, not a list kept here, since a planner may be
+	// registered at runtime; and after the retrieve_empty promotion, since the
+	// promoted type is what gets planned.
+	// PIN: TestHandleOrderRequest_UnknownType
 	if s.serves != nil && !s.serves(orderType) {
 		return nil, "", lifecycleErr(string(protocol.TermUnknownType),
 			fmt.Sprintf("unknown order type: %s", orderType), nil)
 	}
-	// A move carries one bin, always: one robot, one bin, one bin_id on the row.
-	// The Edge will send a larger count — its own screens let an operator type
-	// one — and we copied it verbatim, so a move could be stored, displayed and
-	// confirmed as "4" while moving a single bin. Nothing in Core branches on
-	// the number; the one thing it does is get printed on the order screen, so
-	// the whole effect of the old value was to tell a person something untrue.
-	//
-	// Floored for moves ONLY. On a retrieve the count is the Edge's to declare —
-	// the batch path reads it to decide how many separate orders to create, and
-	// the Edge declares it back on confirm.
+	// A move carries one bin (one robot, one bin_id on the row), so it is
+	// stored as 1 whatever the Edge's screen let an operator type: the order
+	// screen prints the number. Only a move: a retrieve's count is the Edge's to
+	// declare, and the batch path reads it to decide how many orders to create.
 	quantity := p.Quantity
 	if orderType == OrderTypeMove {
 		quantity = 1
 	}
 	// Intake site 1 of 3 for the demand grain. Stamped from the envelope here,
-	// where the sender's statement is in hand; never inferred later from a NULL.
+	// where the sender's statement is in hand, not inferred later from a NULL.
 	originID, originClass := classifyInboundOrigin(p.OriginID, p.OriginClass, stationID, p.OrderUUID)
 	// THE SENDER IS SPLIT ONCE, HERE: a Core actor's name (a Core page's
 	// envelope) is the order's requested_by and leaves its station blank;
@@ -150,8 +129,8 @@ func (s *LifecycleService) CreateInboundOrder(stationID string, p *protocol.Orde
 		PayloadDesc:     p.PayloadDesc,
 		PayloadCode:     payloadCode,
 		SkipAutoConfirm: p.SkipAutoConfirm,
-		// Stage 4: stamp the sourcing intent as data at intake (label→data
-		// carve-out) so the finder + scanner read it, not the type.
+		// The sourcing intent, stamped as data at intake so the finder and
+		// scanner read it, not the type.
 		SourceIntent: SourceIntentForType(orderType),
 		OriginID:     originID,
 		OriginClass:  originClass,
@@ -163,15 +142,11 @@ func (s *LifecycleService) CreateInboundOrder(stationID string, p *protocol.Orde
 		// the decision below and stored, so every find of the order reads it.
 		Want: p.Want,
 	}
-	// A MOVE MAY NAME THE ONE BIN IT IS FOR, and is then issued for it: the
-	// bin, read once here, is the cart the issue holds softly (Need.Cart), so a
-	// move parked by its gate or its slot holds its cart all the while, and the
-	// decision's pick is that cart, never another bin on the source. The issue's
-	// hold is the at-source check: its statement takes that bin only while it
-	// stands on the source (reservations.NamedBinSQL). A station's move is a
-	// person's act, so it takes a stranger's pending hold out loud. Any other
-	// type naming a bin is not a shape a station sends; the field is ignored
-	// there.
+	// A move may name its one bin, and is then issued for it: the issue holds
+	// that cart softly (Need.Cart) while it stands on the source
+	// (reservations.NamedBinSQL), so a parked move keeps its cart and the pick
+	// is that cart. A station's move is a person's act, so it takes a stranger's
+	// pending hold out loud. Another type's named bin is ignored.
 	var cart *bins.Bin
 	if orderType == OrderTypeMove && p.BinID > 0 {
 		b, err := s.db.GetBin(p.BinID)
@@ -228,16 +203,11 @@ func (s *LifecycleService) CreateInboundOrder(stationID string, p *protocol.Orde
 		}
 		if cart != nil {
 			need.Cart = cart.ID
-			// AND ITS DROP, when the decision settled it on a position one
-			// carrier's at a time (OneCarrierAt, the acquire's own rule): the drop
-			// is then the move's window, held from its issue (Need.Window): another
-			// order's pending hold on it is the station's to take out loud, and a
-			// robot's refuses the move with nothing written (holdWindow). The
-			// settled drop is the decision's when it moved it (pl.Dest), else the
-			// one the station named. A drop the gate held (no plan) or a line
-			// holds nothing here, and neither does a drop named in dot notation:
-			// the row stores it as named, which a window (stored by its own name)
-			// would change. The acquire holds what it settles.
+			// And its drop, when the decision settled it on a position that takes
+			// one carrier at a time (OneCarrierAt): the move's window, held from
+			// its issue (Need.Window; holdWindow). The settled drop is pl.Dest, else
+			// the node the station named by its own name; a drop the gate held (no
+			// plan) or one named in dot notation holds nothing here.
 			drop := pl.Dest
 			if drop == nil && pl.Outcome == plan.OutcomeFound {
 				if n, err := s.db.GetNodeByDotName(order.DeliveryNode); err == nil && n != nil && n.Name == order.DeliveryNode {
@@ -256,32 +226,21 @@ func (s *LifecycleService) CreateInboundOrder(stationID string, p *protocol.Orde
 	}
 	s.failTakenForCart(taken, order, cart)
 	s.logWindowTaken(taken, order)
-	// Emitted by the CALLER, not by admit, and deliberately with the RAW
-	// wire values: p.OrderType rather than the promoted orderType, and
-	// p.DeliveryNode rather than the possibly-resolved order.DeliveryNode. Those
-	// are what the sender said, and this event reports receipt of a request. A
-	// Core-originated order has no sender, which is why this does not belong
-	// inside the shared body: AdmitCoreAsk emits its own with Core's values, and
-	// TestCensus_OrderReceivedAtBirth says, door by door, which others do.
+	// Emitted here, not in admit, with the raw wire values (p.OrderType,
+	// p.DeliveryNode): the event reports receipt of what the sender said, and a
+	// Core-born order has no sender. AdmitCoreAsk emits its own;
+	// TestCensus_OrderReceivedAtBirth states each door's answer.
 	s.emitter.EmitOrderReceived(order.ID, order.EdgeUUID, stationID, p.OrderType, payloadCode, p.DeliveryNode)
 	// The hold the issue set pushes the containment snapshot, as the hold door's
 	// write does (PayloadService.SetBinHold).
 	if holdBy != "" {
 		s.emitter.EmitBinHeld(*order.NamedBinID)
 	}
-	// The Edge that sent this request already has a row for it — it created the
-	// row before sending. Projecting it back would be Core telling a station
-	// about its own order.
-	//
-	// It is projected anyway, deliberately, and this is the option the plan
-	// called worth taking: it gives the projection path real production traffic
-	// before it becomes load-bearing, on orders that are low-volume and already
-	// visible, where a bug shows up as a redundant update rather than as a
-	// missing order. The applier is an upsert by UUID, and the projection carries
-	// the order's version: an Edge that versions applies its status only when it
-	// is newer, so a projection that lands after the order moved on changes
-	// nothing. An Edge that does not version wrote its status over the row
-	// whatever arrived since; that was the defect this path was kept to find.
+	// The sending Edge already has this row, and it is projected back anyway:
+	// real traffic on the projection path, where a bug shows as a redundant
+	// update, not a missing order. The applier upserts by UUID, and an Edge
+	// applies the projected status only when its version is newer, so a late
+	// projection changes nothing.
 	s.projectOrder(order)
 	return order, payloadCode, nil
 }

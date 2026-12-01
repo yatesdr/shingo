@@ -15,9 +15,10 @@ import (
 	"shingocore/store/payloads"
 )
 
-// dedicatedHome wires a dedicated_positions loader with the given (payload-pinned)
-// home positions and no buffer, returning the loader id and the created position
-// nodes in order. A nil/"" payload makes an UNPINNED home (kind=home, blank).
+// dedicatedHome wires a dedicated_positions loader with the given home
+// positions, each pinned to its payload, and no buffer, returning the loader id
+// and the created position nodes in order. A "" payload makes an UNPINNED home
+// (kind=home, blank).
 func dedicatedHome(t *testing.T, db *store.DB, role string, names []string, payloads_ []string) (int64, []*nodes.Node) {
 	t.Helper()
 	loaderID, err := db.CreateLoader(store.Loader{

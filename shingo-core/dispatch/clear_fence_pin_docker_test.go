@@ -20,7 +20,8 @@ import (
 // (CheckDropoffCapacity) stay off those nodes from the children's birth by the
 // in-flight count's dig-leg arm (orders.InFlightForDropoffSQL): a child naming
 // its bin and not yet handed to the fleet counts as inbound to its delivery
-// node. Pinned on an empty node, so occupancy cannot be the answer.
+// node. Tested on an empty node, so occupancy cannot be the answer.
+// PIN: TestClearFence_ChildDropCountsInboundFromBirth
 
 // TestClearFence_ChildDropCountsInboundFromBirth: a pending child naming its
 // bin makes its (empty) delivery node read in-flight to the plain capacity gate

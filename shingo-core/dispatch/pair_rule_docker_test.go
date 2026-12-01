@@ -11,7 +11,7 @@ import (
 	"shingocore/store/orders"
 )
 
-// pair_rule_docker_test.go — the pair rule (complex_pair.go), pinned by what it
+// pair_rule_docker_test.go — the pair rule (complex_pair.go), tested by what it
 // does: both legs of a coordinated swap are admitted in the same scanner pass or
 // neither is, and a parked pair holds nothing. Two legs go through
 // DispatchPreparedComplex and the outcome is read; TestComplexDispatch_AsksAdmission

@@ -1,3 +1,11 @@
+// Package dispatch is Core's order engine: it takes an order from its sender
+// (an Edge's request, a Core page or keeper), plans it through the planner
+// (dispatch/plan), admits it, takes hard what it holds at dispatch (its Hand:
+// lanes, slots, bins), asks the fleet for the job (fleet.Backend) and moves
+// its status through LifecycleService, Core's order state machine. Lane
+// gates, digs and reshuffles, clears and the queue's releasers live here too.
+// The design is on docs/order-builder-dispatch.md, docs/order-lifecycle.md,
+// docs/lanes.md and docs/queue-releasers.md.
 package dispatch
 
 import (
@@ -881,8 +889,8 @@ func (d *Dispatcher) checkOwnership(env *protocol.Envelope, order *orders.Order)
 	// THE REQUESTER, NOT THE STATION: core-direct's and core-test's pages send as
 	// Edges under the actor's name, and own exactly their own orders, as when the
 	// actor sat in the station column. Compared with the blank station alone, an
-	// envelope with no station would own every actor's order. Pinned by
-	// TestPinDispatch_OwnershipBySender.
+	// envelope with no station would own every actor's order.
+	// PIN: TestPinDispatch_OwnershipBySender
 	return env.Src.Station == order.Requester()
 }
 

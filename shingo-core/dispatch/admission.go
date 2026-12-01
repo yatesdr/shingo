@@ -42,9 +42,9 @@ func (v GateVerdict) Cause() QueueCause { return v.cause }
 // single lane to name (the ordering gate).
 func (v GateVerdict) Lane() string { return v.lane }
 
-// Admitted, RefusedAt and RefusedBy build a verdict, so no call site spells
-// "admitted" as a struct literal that a future field would silently default.
-// The zero value is a refusal without a cause.
+// Admitted is the verdict that admits. It, RefusedAt and RefusedBy build a
+// verdict, so no call site spells "admitted" as a struct literal that a future
+// field would silently default. The zero value is a refusal without a cause.
 func Admitted() GateVerdict { return GateVerdict{admitted: true} }
 
 // RefusedAt is a refusal with its cause and the lane that did the refusing.

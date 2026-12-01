@@ -277,7 +277,7 @@ func PlanLaneMouthClear(db *store.DB, targetSlot, lane *nodes.Node, groupID int6
 func planLaneMouthClearFor(db *store.DB, targetSlot, lane *nodes.Node, groupID int64, asker reservations.DigAsker, rankFor int64, own domain.OwnDrop) (*ReshufflePlan, error) {
 	// No exclusion: this plan has no retrieve, so no child of it is bound for the
 	// requester's destination. Whether a complex requester's reserved destination
-	// can be the only parking this count sees is not pinned.
+	// can be the only parking this count sees has no test.
 	plan, _, err := planUnbury(db, nil, targetSlot, lane, groupID, asker, rankFor, own, nil)
 	if err != nil {
 		return nil, err

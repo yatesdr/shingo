@@ -13,7 +13,7 @@ import (
 )
 
 // A supply that empties a staging node and refills it, the shape the
-// step-aware occupancy (binsAtStep) is pinned on. Helpers are
+// step-aware occupancy (binsAtStep) is tested on. Helpers are
 // pair_rule_helpers_docker_test.go's.
 
 // ── the clear-and-restage pair ───────────────────────────────────────────────

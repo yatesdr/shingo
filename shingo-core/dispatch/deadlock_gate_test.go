@@ -40,9 +40,7 @@ func TestDeadlockGate_CoordinatedToOccupiedLine_NotGated(t *testing.T) {
 
 	// Coordinated (StepsJSON), no wait, delivering TO the occupied line, no sibling
 	// link — so the pair rule reads it as a solo order and is not the reason it
-	// could hold. (This said "swapLegHeld", which was the dispatch-time swap gate;
-	// that gate is deleted and the sibling link now decides pair membership
-	// instead, so the fixture's intent is unchanged and its reason has moved.)
+	// could hold.
 	order := &orders.Order{
 		EdgeUUID: "coord-occ-line", StationUID: "line-1", OrderType: OrderTypeComplex,
 		Status: StatusQueued, Quantity: 1, PayloadCode: bp.Code,
@@ -66,7 +64,7 @@ func TestDeadlockGate_CoordinatedToOccupiedLine_NotGated(t *testing.T) {
 
 // TestDeadlockGate_PlainRetrieveToOccupiedLine_Gated is the dedicated companion:
 // a PLAIN retrieve delivering to an occupied line MUST be gated (the full
-// occupancy gate) — the round-7 no-leak requirement. The fast-path lives only in
+// occupancy gate): the coordinated fast-path does not leak. It lives only in
 // the coordinated branch, so a single-transport order to an occupied line stays
 // blocked, never dispatches into the collision.
 func TestDeadlockGate_PlainRetrieveToOccupiedLine_Gated(t *testing.T) {

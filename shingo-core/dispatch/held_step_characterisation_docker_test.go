@@ -58,7 +58,7 @@ var (
 
 // steps renders an order's persisted steps_json with stamp ids named, and a
 // stamp's times (the vacate kind's stamped_at and held_at, Core's clock) as
-// <T>: present or absent is pinned, the instant is not.
+// <T>: present or absent is compared, the instant is not.
 func (r *htRig) steps(uuid string) string {
 	r.t.Helper()
 	o := prReloadUUID(r.t, r.db, uuid)

@@ -26,16 +26,8 @@ import (
 // one leg's slot, each lifted leg needed a slot inside the other's locked lane,
 // and seventeen orders stranded with no releaser.
 
-// parkingGroup builds a marked group of digs and parking:
-//
-//	PK-GRP
-//	├── PK-LA   d1 blocker · d2 target       <- dig A
-//	├── PK-LB   d1 blocker · d2 target       <- dig B (when twoDigs)
-//	├── PK-LS   parkLane free slots          <- parking in a lane
-//	└── PK-P1..Pn  parks direct children     <- parking beside the lanes
-//
-// It returns the group, the two dug lanes and their slots, the parking lane's
-// slots and the direct parks.
+// parkingFixture is what parkingGroup built: the group, the two dug lanes and
+// their slots, the parking lane's slots and the direct parks.
 type parkingFixture struct {
 	grp, la, lb, ls *nodes.Node
 	aSlots, bSlots  []*nodes.Node
@@ -43,6 +35,13 @@ type parkingFixture struct {
 	bp              *payloads.Payload
 }
 
+// parkingGroup builds a marked group of digs and parking:
+//
+//	PK-GRP
+//	├── PK-LA   d1 blocker · d2 target       <- dig A
+//	├── PK-LB   d1 blocker · d2 target       <- dig B (when twoDigs)
+//	├── PK-LS   parkLane free slots          <- parking in a lane
+//	└── PK-P1..Pn  parks direct children     <- parking beside the lanes
 func parkingGroup(t *testing.T, db *store.DB, prefix string, twoDigs bool, laneDepthA, parkLane, parks int) parkingFixture {
 	t.Helper()
 	grpType, err := db.GetNodeTypeByCode("NGRP")

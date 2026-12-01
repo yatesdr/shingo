@@ -26,9 +26,9 @@ import (
 // that spells them the same cannot tell which one the code wrote.
 
 // A removal order resetting the line's UOP is the Edge's, and so is the test:
-// handleNormalReplenishment does not touch the line's UOP, a removal order's
-// delivery is gated out on the Edge's delivered side, and shingo-edge/engine
-// TestRuntimeBinding_RemovalOnlyOrderDoesNotResetCache pins it.
+// handleNormalReplenishment does not touch the line's UOP, and a removal
+// order's delivery is gated out on the Edge's delivered side.
+// PIN: TestRuntimeBinding_RemovalOnlyOrderDoesNotResetCache (shingo-edge/engine)
 
 // payloadWithDistinctPart creates a payload whose code and whose one template part
 // number are deliberately different strings, and returns the payload and the part

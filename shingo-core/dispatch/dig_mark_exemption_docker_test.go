@@ -222,7 +222,7 @@ func stagedDwellerHoldingItsRow(t *testing.T, db *store.DB, d *Dispatcher, name 
 	// Stated, not produced: a gated lane defers its destination hold to the
 	// mark (resolveOrderLaneHolds), so no plain door writes this row. The
 	// fixture asserts the row as a fact and asks admitMouth what it does with
-	// it; the exemption stays pinned in case a door produces the shape again.
+	// it; the exemption keeps its test in case a door produces the shape again.
 	if adm := d.acquireOrderLanes(o.ID,
 		[]laneHold{{laneID: wall.ID, mode: reservations.ModeInbound}}); adm.err != nil || !adm.admitted {
 		t.Fatalf("fixture: the dweller must take its own inbound mouth row: adm=%v err=%v",

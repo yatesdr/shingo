@@ -24,7 +24,7 @@ const (
 	// SourceIntentOnDeck is the carried-bin recovery: the bin is already on the
 	// pinned robot's deck, so there is nothing to source and nothing to pick
 	// up. It is the one intent that changes the PLAN rather than the search —
-	// the order is a single unload — and the one that pins a vehicle.
+	// the order is a single unload — and the one that names a vehicle.
 	SourceIntentOnDeck = "on_deck"
 )
 
@@ -38,13 +38,14 @@ var plainFamily = []protocol.OrderType{
 
 // SourceIntentForType maps an order's type to its sourcing intent. It is called
 // only at intake, where reading the type to stamp the data field is the legitimate
-// label→data conversion (Stage-5 forbidigo carve-out) — every downstream reader
-// keys on order.SourceIntent, never the type.
+// label→data conversion (a forbidigo carve-out in .golangci.yml); downstream
+// readers key on order.SourceIntent, not the type.
 //
-// One arm per plain type (plainFamily, pinned), and no default: a type added to
-// the family without an arm here is caught by the pin, not sent quietly to the
-// full finder. Every other type (complex, sourced per leg; an unknown one, which
+// One arm per plain type (plainFamily), and no default: a type added to the
+// family without an arm here should fail the pin, not go quietly to the full
+// finder. Every other type (complex, sourced per leg; an unknown one, which
 // intake refuses) is full, the direction that keeps the scanner's payload guard.
+// PIN: TestPlainFamily_EveryTypeHasItsIntentAndItsPlanner
 func SourceIntentForType(t protocol.OrderType) string {
 	switch t {
 	case OrderTypeRetrieve:

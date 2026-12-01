@@ -12,14 +12,15 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// declaredQueueCauses reads the constant declarations out of queue_cause.go.
-// Go cannot enumerate a package's constants, and a hand-written list is what
-// a totality test guards against, so the declarations are the enumeration.
+// declaredCause is one QueueCause constant as queue_cause.go declares it.
 type declaredCause struct {
 	name  string // the Go constant identifier
 	value QueueCause
 }
 
+// declaredQueueCauses reads the constant declarations out of queue_cause.go.
+// Go cannot enumerate a package's constants, and a hand-written list is what
+// a totality test guards against, so the declarations are the enumeration.
 func declaredQueueCauses(t *testing.T) []declaredCause {
 	t.Helper()
 	src, err := os.ReadFile(filepath.Join(repoRootFor(t), "shingo-core", "dispatch", "queue_cause.go"))

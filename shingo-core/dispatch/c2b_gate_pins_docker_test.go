@@ -99,6 +99,10 @@ func TestC2bPin_AGatedCreateTheValveRefusesSaysWhoItWaitsBehind(t *testing.T) {
 // whose wait comes before its pickup stands at the mark and is counted.
 // Counting the unlifted leg would tell a dig on a sibling lane that its robot
 // is out of the way when it is not.
+//
+// Scar: the event path and the periodic lane check once each kept their own
+// answer to who is waiting, and the event path released a dig leg before its
+// lift that the periodic check had learned to leave alone.
 func TestC2bPin_AnUnliftedDigLegIsNotStandingOutside(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

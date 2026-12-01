@@ -12,14 +12,13 @@ import (
 	"shingocore/store/reservations"
 )
 
-// TestDigRow_SurvivesChildPickup pins Hold A's lifetime: the dig's mouth row
-// (mode dig, owned by the compound parent) survives a child's pickup. The
-// per-visit handoff (HandleTransitForLaneGate → releaseOrderLaneFor, with
-// laneOwnerFor resolving a child to its parent) is right for a plain order but
-// must not eat a dig row, whose claim spans every leg; the exemption is the mode
-// predicate in reservations.ReleaseLaneHandoff's DELETE. The fixture keeps a
-// remaining leg holding the still-buried target, so the row survives because the
-// dig still needs the lane (flip 2 releases a dig with nothing left in the lane).
+// TestDigRow_SurvivesChildPickup: the dig's mouth row (mode dig, owned by the
+// compound parent) survives a child's pickup. The per-visit handoff
+// (HandleTransitForLaneGate → releaseOrderLaneFor, with laneOwnerFor resolving
+// a child to its parent) must not eat a dig row, whose claim spans every leg;
+// the exemption is the mode predicate in reservations.ReleaseLaneHandoff's
+// DELETE. A remaining leg holds the still-buried target, so the dig still needs
+// the lane (a dig with nothing left in the lane is released).
 //
 // MUTATION: drop the mode predicate from ReleaseLaneHandoff's DELETE: this fires.
 //

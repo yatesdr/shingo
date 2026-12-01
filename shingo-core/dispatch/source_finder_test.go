@@ -757,7 +757,7 @@ func TestIntakeAndReplayAgree(t *testing.T) {
 	}
 }
 
-// ── MG2-4: the typed ask, pinned at mint ──────────────────────────────────
+// ── the typed ask, fixed at mint ──────────────────────────────────────────
 //
 // An ask carrying an origin that names an open kanban episode sources
 // THAT type and never re-derives one. These pin the routing consequence: the

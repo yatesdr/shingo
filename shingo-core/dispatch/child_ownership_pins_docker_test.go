@@ -134,7 +134,7 @@ func TestPinDispatch_ForeignStationRefusal(t *testing.T) {
 
 // TestPinDispatch_OwnershipBySender pins checkOwnership for the five kinds of order
 // whose station Core writes, each born through its sender's door: an Edge's
-// retrieve (stn-aaaa1111) and the test page's Kafka retrieve (core-test), both
+// retrieve (its station uid) and the test page's Kafka retrieve (core-test), both
 // HandleOrderRequest from an Edge-role envelope; the orders page's Manual Order
 // (core-operator, Core-role, www apiManualOrderSubmit); the test page's direct
 // complex order (core-direct, www dispatchComplex); and a Core-born order with no

@@ -1,11 +1,12 @@
 //go:build docker
 
 // terminal_release_test.go — reaching any terminal status releases the order's
-// reservations. The one-bin test pins a specific bricking: a leaked 'confirmed'
-// bin row held the bin through the uq_reservations_bin_active partial unique
-// index, and its re-acquirability probe is about that index.
-// TestEveryTerminalTransitionReleasesEveryHoldKind walks the same matrix over the
-// whole ledger; the two stay separate so each fails for one reason.
+// reservations. TestEveryTerminalTransitionReleasesReservations holds one bin:
+// a leaked 'confirmed' bin row would hold the bin through the
+// uq_reservations_bin_active partial unique index, and its re-acquirability
+// probe is about that index. TestEveryTerminalTransitionReleasesEveryHoldKind
+// walks the same matrix over the whole ledger; the two stay separate so each
+// fails for one reason.
 
 package dispatch
 

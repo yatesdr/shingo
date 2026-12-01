@@ -576,12 +576,13 @@ func (s *LifecycleService) Park(ord *orders.Order, actor string) error {
 // Dispatch is the fleet's yes: the one write of `dispatched`, made when the
 // fleet has created the job Core asked it for (vendorOrderID, the order's ask).
 // One statement guarded on the status the order rests in and on that ask moves
-// it to `dispatched` naming the job, with robotID (the robot the create pinned,
-// or none: a robot from an earlier attempt is not this job's), and clears the
-// ask and the wait; its history row and the station's tell commit with it
-// (store.DB.FleetYes). ConcurrentTransition means the row no longer holds the
-// ask: nothing moves a row with an ask open but an ending, so the order ended
-// while the fleet was creating its job, and the caller cancels that job.
+// it to `dispatched` naming the job, with robotID (the robot the create
+// assigned, or none: a robot from an earlier attempt is not this job's), and
+// clears the ask and the wait; its history row and the station's tell commit
+// with it (store.DB.FleetYes). ConcurrentTransition means the row no longer
+// holds the ask: nothing moves a row with an ask open but an ending, so the
+// order ended while the fleet was creating its job, and the caller cancels that
+// job.
 func (s *LifecycleService) Dispatch(ord *orders.Order, vendorOrderID, robotID, actor string, actions map[string]string) error {
 	from := ord.Status
 	if !protocol.IsValidTransition(from, StatusDispatched) {

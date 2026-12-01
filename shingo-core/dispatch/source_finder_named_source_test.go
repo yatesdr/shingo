@@ -214,8 +214,9 @@ func TestNamedSourcePin_LoaderPositionSourceStaysScoped(t *testing.T) {
 // ── READ COUNTS ─────────────────────────────────────────────────────────────
 //
 // countingFinderDB counts the FinderDB reads a full-intent cascade can make,
-// so a path's cost is a pinned number. The resolver's own reads for a LANE
-// source are pinned in binresolver (TestResolveRetrieveInLane_ReadsNoMoreThanTheGroupPath).
+// so a path's cost is a fixed number. The resolver's own reads for a LANE
+// source are binresolver's.
+// PIN: TestResolveRetrieveInLane_ReadsNoMoreThanTheGroupPath
 type countingFinderDB struct {
 	*fakeFinderDB
 	reads int

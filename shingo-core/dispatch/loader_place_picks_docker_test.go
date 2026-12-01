@@ -1082,8 +1082,8 @@ func TestLoaderPark_AStampedReturnIsSentOnTheLift(t *testing.T) {
 // loader's positions standing in a group: where it lands.
 
 // groupPickRow is one return into a group. world is "group" (the loader's
-// positions in PV-LGRP, groupLoader), "unpinned" (the same, every home with no
-// part pinned) or "spr" (the buffers in a plant group and the homes in none,
+// positions in PV-LGRP, groupLoader), "unpinned" (the same, no home pinned to a
+// part) or "spr" (the buffers in a plant group and the homes in none,
 // marketBuffers; the leg names that group). stand puts a cart of the named
 // payload on a role ("" an empty); a role not named stands free. cart is the
 // returning cart's payload ("" an empty); the order is PART-X's either way.

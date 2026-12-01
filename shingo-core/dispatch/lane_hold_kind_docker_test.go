@@ -179,13 +179,12 @@ func TestDigWait_SentenceNamesADigOnlyWhenOneIsDigging(t *testing.T) {
 	})
 }
 
-// TestAdmit_ForeignSourceLockRefusesUnderItsOwnName: admission's dig arm still
+// TestAdmit_ForeignSourceLockRefusesUnderItsOwnName: admission's dig arm
 // refuses on a foreign source lock, under the source lock's cause, and a real
 // excavation keeps its own name; both halves together, since a name-only check
 // would pass if the arm stopped refusing. A dig fixture is tagged as an
-// excavation: an untagged dig-mode row reads as a source lock (as
-// TestAdmit_ForeignDigRefusesAndOwnDigDoesNot and TestLaneGate_CauseDig tag
-// theirs).
+// excavation, as its siblings' are: an untagged dig-mode row reads as a source
+// lock.
 //
 // MUTATION: return CauseLaneDigActive unconditionally from the arm; this test
 // fails on the cause.
