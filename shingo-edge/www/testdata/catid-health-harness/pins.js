@@ -1,29 +1,12 @@
-// pins.js — the CATID health items on the Processes page: the requests one
-// refresh of the list sends with N processes that have a red or amber item,
-// the one count each row draws from them, what the 10 s refresh, window focus
-// and a process's own tabs read, and that the page opens no stream (the
-// "catid-health" SSE hint is gone). Brief S4's "pin first" for the strip, moved
-// with S4's change: the list shows no strip, one count per row, one request.
-//
-// Run by www/catid_health_page_pins_test.go (TestCatidHealthPagePins), which
-// compares what this prints against www/testdata/catid-health-page/*. It
-// prints ONE JSON object, golden file name -> text, and nothing else.
-//
-// THE ANSWERS ARE THE ROUTES' OWN. Every /api/catid-health and
-// /api/processes/{id}/catid-health answer is read from the bodies
-// TestCatidHealthBodiesPins serves through the real handlers over a real
-// engine (www/testdata/catid-health/*.txt), so a change to what the routes
-// serve moves these goldens too. Regenerate that pin first.
-//
-// THE PAGE IS U0's HARNESS, unmodified (../process-setup-harness/
-// page-harness.js): the page module byte for byte, its classic scripts off
-// processes.html's own tags, fetch recorded. Two things that harness leaves
-// out are added here at the one seam it has, the realm it builds
-// (vm.createContext), without touching it:
-//   - setInterval is recorded, not dropped, so a pin can run the page's 10 s
-//     refresh by hand (the callback boot() registers) and count what it reads;
-//   - EventSource is a recorder, so a pin can say whether the page opens a
-//     stream at all, and what it listens to.
+// pins.js prints, as one JSON object of golden name -> text, what
+// TestCatidHealthPagePins compares with testdata/catid-health-page/: the
+// requests the Processes page's CATID health counts send on a boot of the
+// list, its 10 s refresh, window focus and a process's tabs; the one count
+// each list row draws; and that the page opens no event stream. The routes'
+// answers are TestCatidHealthBodiesPins' goldens (testdata/catid-health/), so
+// regenerate that one first. The page runs unmodified in
+// ../process-setup-harness/page-harness.js; open() below gives the realm that
+// harness builds an EventSource recorder and a setInterval recorder of its own.
 
 'use strict';
 
@@ -82,8 +65,8 @@ function server(summary, items, refuse) {
 
 // ── the page, with its intervals and its streams recorded ───────────────────
 
-// open boots the page through U0's harness, the realm given a recording
-// setInterval and EventSource first (see the header).
+// open boots the page through the harness, its realm given a recording
+// setInterval and EventSource first.
 async function open(opts) {
     const rec = { intervals: [], streams: [] };
     const make = vm.createContext;
@@ -129,7 +112,7 @@ function reqs(label, calls) {
 }
 
 // The list's health counts: each process row's count box (#pd-h-<id>), as
-// drawn; and whether a strip is drawn anywhere (S4: none).
+// drawn; and whether a strip (#pd-catid) is drawn anywhere.
 function stripLines(page, ids, names) {
     const out = ['  #pd-catid on the page: ' + (page.byId('pd-catid') ? 'yes' : 'no')];
     for (const id of ids) {
@@ -201,7 +184,7 @@ async function listPins() {
         lines.push(...reqs('the tick', page.since(at)), ...errors(page));
         lines.push('  counts after: ' + (counts() === before ? 'unchanged (advisory)' : 'CHANGED'));
     }
-    // Item 5: two styles whose names differ by a trailing space.
+    // The twin (item5-*.txt): two styles whose names differ by a trailing space.
     {
         const items = {};
         items[TWIN.items.url] = TWIN.items;
@@ -228,7 +211,7 @@ async function processPins() {
     const pd = pageData(STAGE[3]);
     pd.activeProcessId = 4;
     // #tab=flows: the fixture's process cannot run yet, so a bare open lands on
-    // Setup (U2), whose tab the 10 s tick does not re-read.
+    // Setup, whose tab the 10 s tick does not re-read.
     const page = await open({ page: pd, search: '?process=4', hash: '#tab=flows', serve: server(SUMMARY[3], ITEMS) });
     const health = c => /catid-health/.test(c.url);
     lines.push('', ...reqs('boot on Flows (health reads only)', page.since(0).filter(health)));
@@ -250,7 +233,7 @@ async function processPins() {
     lines.push('  #pd-catid on the page: ' + (page.byId('pd-catid') ? 'yes' : 'no'));
     // The health section as the Settings tab draws it (healthSection, the
     // page's own function): every item, red and amber beside the info ones,
-    // worst first, with their verbs (S4 item 2, one renderer).
+    // worst first, with their verbs.
     const healthHTML = String(page.pd('healthSection')() || '');
     lines.push('', '## the Settings tab\'s Health (healthSection: every item, worst first, with its verbs)',
         ...(healthHTML ? splitMarkup(healthHTML) : ['  (none)']));
