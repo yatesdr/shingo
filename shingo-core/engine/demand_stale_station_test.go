@@ -112,6 +112,11 @@ func monitorHoldsBinding(m *ThresholdMonitor, b thresholdEntry) bool {
 // failure this pins against is an oscillator — mint, close, re-arm, mint — and
 // counting only OPEN episodes would report a perfectly healthy plant while it
 // ran.
+//
+// Scar: the stale pass also emptied the station's demand_registry, long after
+// the demand-signal path that read it was deleted. The monitor's next pass then
+// closed the open demand threshold_removed while its orders still drove robots
+// at the loader, and an engine copy of the pass's body kept the suite green.
 func TestStaleStation_KeepsRegistryEpisodeAndOrders(t *testing.T) {
 	t.Parallel()
 
