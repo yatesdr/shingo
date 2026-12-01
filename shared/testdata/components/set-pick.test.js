@@ -125,11 +125,10 @@ test('a box\'s hint is one line above the list while that box is open, and none 
     eq(hints(), []);
 });
 
-// THE FILTER STICKS WITH THE HEAD (round 6): drawn under the list's padding it
-// scrolled up under the stuck head, and at one scroll a strip of its border
-// was all that showed, a box collapsed to a line. It is in the head now, with
-// the views and the prefixes, and a box switched (the head drawn again) keeps
-// it and what was typed in it.
+// The filter sticks with the head, with the views and the prefixes, and a box
+// switched (the head drawn again) keeps it and what was typed in it.
+// Scar: drawn under the list's padding, the filter scrolled up under the stuck
+// head, and at one scroll a strip of its border was all that showed.
 test('the name filter and the views are in the sticky head, and stay there when another box opens', async () => {
     const f = await setPick({ filters: ['ALN', 'SMN'] });
     const head = () => f.s.el.querySelector('.setpick-head');
@@ -165,11 +164,11 @@ test('the views: Groups only lists the groups as they are; Free only keeps what 
     eq(f.rows().indexOf('ALN_03') >= 0, true, 'All draws it again');
 });
 
-// THE HEAD'S OFFSET FOLLOWS THE BOXES (round 10). The head sticks under the
-// stuck boxes at their height (--setpick-boxes-h), set as they draw; a window
-// resize that wraps the four boxes onto another line changed their height and
-// left the offset stale until the next pick. The pick watches the boxes'
-// size itself, so each page that draws it has it.
+// The head's offset follows the boxes: the head sticks under the stuck boxes at
+// their height (--setpick-boxes-h), and the pick watches their size itself, so
+// each page that draws it has it.
+// Scar: a window resize that wrapped the four boxes onto another line changed
+// their height and left the offset stale until the next pick.
 test("the head's offset is the boxes' height, and follows them when they reflow with no pick (a window resize)", async () => {
     const observers = [];
     const f = await setPick({}, (p) => {

@@ -4,8 +4,8 @@
 //
 // The plant is the Core picker pins' (shingo-core/www/core_pickers_pins_test.go
 // corePickerFixture), as /api/nodes answers it, plus the Edge's row shapes.
-// "cannot happen:" cases name a P0 bug (census U1 §4, REPORT-v2-stop1-P0) at
-// the line it lives at today, and hold that the adapter cannot do it.
+// A "cannot happen:" case names a bug a page's own copy had, and where, and
+// holds that the adapter cannot do it.
 
 'use strict';
 

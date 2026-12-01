@@ -128,7 +128,7 @@ test('cannot happen: a backdrop close leaves the body scroll-locked (shingoedge.
     eq([f.open(f.m1), f.r.doc.body.style.overflow], [false, '']);
 });
 
-// ── backdrop (ruling 2) ─────────────────────────────────────────────────────
+// ── backdrop ────────────────────────────────────────────────────────────────
 
 test('a backdrop click closes nothing unless the entry opts in', async () => {
     const f = modals();

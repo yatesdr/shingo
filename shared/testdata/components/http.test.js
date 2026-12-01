@@ -125,7 +125,7 @@ test('a failure is shown once, by the door; {notice:false} leaves it to the call
     eq(g.toasts().length, 0, 'a success says nothing');
 });
 
-// ── a lapsed session (ruling 3) ─────────────────────────────────────────────
+// ── a lapsed session ────────────────────────────────────────────────────────
 
 test('a 401 goes on the notice even with {notice:false}, once, and says shown (only the notice has Sign in)', async () => {
     const f = door(LOGIN_PAGE);
@@ -138,6 +138,9 @@ test('a 401 goes on the notice even with {notice:false}, once, and says shown (o
     eq([c.error, c.shown, g.toasts().length], ['Signed out', true, 1], 'a plain 401 too');
 });
 
+// Scar: the Edge's admin routes answer an expired session with a 303 to
+// /login, fetch follows it, and the Processes page read the login page's 200
+// as "saved".
 test('cannot happen: a lapsed session\'s login page reads as done (processes-desktop.js postJSON)', async () => {
     const f = door(LOGIN_PAGE);
     f.r.window.location.pathname = '/processes';
