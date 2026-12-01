@@ -4,7 +4,7 @@ Verified against: 3549e82d
 
 What a changeover does at each line position of a process, for every swap type a line can be set to (1-Robot Swap,
 2-Robot Swap, Index Swap, Sequential A/B with a partner and without; a loader's manual swap has no changeover). The
-rules are numbered as in the owner's draft (design round 12). A rule marked **built** is kept by the code named and
+rules keep the owner's numbering. A rule marked **built** is kept by the code named and
 pinned by the test named; what is not built is listed at the end. The rules end at START: they say what the plan
 orders. What the orders then do (the releases, the cutover, a cancel, a retry, a restart) is the order lifecycle's
 ([order-lifecycle.md](order-lifecycle.md)), and the table does not cover it.
@@ -26,7 +26,7 @@ record. Its `check:`
 column is rule 12, its `spots:` column the step of rule 6 each spot-holding swap took, its `alt:` column the other
 reading of rule 7, its `end:` column whether every position the entering style uses ends with the right kind of
 bin (an empty on a produce position, a full of the entering part on a consume one), read from the plan's orders; a
-row where two styles set a bin on one staging node reads `known:` (the plant owns that, owner 2026-11-28). Two sections follow: the normal swap, each type with itself at REQUEST, with the orders it sends
+row where two styles set a bin on one staging node reads `known:` (the plant owns that). Two sections follow: the normal swap, each type with itself at REQUEST, with the orders it sends
 and what the save says of the claim; and the axes the product does not cross, each only with the types whose rule
 reads it (a role change, a source that is one spot or a group by Core's node list, a kept spot, an empty seat,
 tool-change marks, equal stagings).
@@ -44,8 +44,8 @@ and the entering style's set down. At a back both presses share across a front t
 it is right for the entering style (an empty of a carrier type that fits); else it is swapped. A press position only
 the entering style uses is brought its bin (a plain delivery), or swapped when the one answer to "is there a bin on
 this node" (`binOnNode`, from Core's bins record) reads a bin there; where the Edge's copy of Core's record cannot
-answer, it is swapped only when the Edge's seat binds a bin there, as before (owner, 2026-11-28: no lift first at a
-node the Edge cannot see). Tests:
+answer, it is swapped only when the Edge's seat binds a bin there, as before: no lift first at a node the Edge cannot
+see. Tests:
 `TestDiffStyleClaims_Swap`, `_Drop`, `_Add`, `_Unchanged`; `TestChangeoverRules_9_TheIndexShiftsOnlyIntoAnIndexOnItsPositions`,
 `TestPressPositions_ANewPositionReadsCoresRecord`, `TestPressPositions_ANewBackPositionIsDeliveredToUnlessABinIsBound`,
 `TestChangeoverRules_2_APressBackTheOtherStyleUsesIsSwapped`; the table, whose rows rule 12 checks.
@@ -71,12 +71,12 @@ START. Kept as the code stood. No test asserts it for every row; every row of th
 **6. Spots belong to the line.** At a swapped position the new bin waits, in this order and no other: at the entering
 style's own place (its inbound staging, or its source when it is a 2-Robot Swap set to No staging and the swap has a
 robot to wait there: the leaving style's 2-Robot Swap; a one-robot swap goes on to the next step; the source may be
-one spot or a group, where Core sends the wait to the member the pickup after it resolves, owner 2026-11-28); with
+one spot or a group, where Core sends the wait to the member the pickup after it resolves); with
 none, at the leaving style's inbound staging; with none, at the node it is fetched from, when that node is one spot
 (not a group or a lane, by Core's node list) and not a keep-staged spot; with none, rule 8. A kept spot is never
 where the new bin waits for a blank staging: keep-staged needs a staging node, so an entering 1-Robot or 2-Robot
-Swap with a kept spot and no inbound staging is refused, naming the entering style's inbound staging (owner,
-2026-11-28; brief J's refusal at REQUEST, now rule 6's own). A normal swap is rule 6 with its claim on both sides
+Swap with a kept spot and no inbound staging is refused, naming the entering style's inbound staging (the refusal at
+REQUEST is rule 6's own). A normal swap is rule 6 with its claim on both sides
 (rule 14), so REQUEST and a changeover give one answer. A one-robot swap parks the old bin at the leaving style's
 outbound staging, which every 1-Robot Swap that saves has; a row without one is refused by name (rule 13). A
 borrowed spot is never a line position of either style and never a keep-staged spot. Whether a borrowed spot is
@@ -98,7 +98,7 @@ where it differs. Test: `TestChangeoverRules_Table`.
 **8. With nowhere to hold the new bin, one robot takes the old bin out, then fetches the new one.** A 1-Robot or
 2-Robot Swap reaches it when no step of rule 6 gives a place: neither style has an inbound staging it may use, and
 the new bin is fetched from a lane, from no node at all, or from a group by a swap with no robot to wait there. A
-1-Robot Swap with No staging (both stagings blank, owner 2026-11-28) always reaches it: it has nowhere to park the
+1-Robot Swap with No staging (both stagings blank) always reaches it: it has nowhere to park the
 old bin. A normal swap reaches it too, from a 1-Robot Swap with No staging or a 2-Robot Swap rule 6 gives no place,
 as one order released by the line's Swap (`BuildSwapDispatch`); it needs an outbound destination and an inbound
 source, refused by name without them. The line stands bare longer, and the changeover preview, the save and the
@@ -129,7 +129,7 @@ held, its task left as a swap still to request, and its order is created when th
 when it fails (a retried first leg that delivers creates it then). The plan holds both sides' trips; it is the
 ordering of their orders that is special, and no other swap type has it. It exists because Core claims every pickup
 bin of an order at dispatch: created at START, the second side's order, parked at its station wait, held the
-entering part's bin the first side needed, and neither moved (`changeover_sequential_order.go`, 2026-10-20). Test:
+entering part's bin the first side needed, and neither moved (`changeover_sequential_order.go`). Test:
 `TestSequentialChangeover_ThePullingLegWaitsForThePartnersDelivery`.
 
 **12. The whole plan is checked.** No line position is lifted twice or set down on twice; every position the entering
