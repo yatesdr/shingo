@@ -14,18 +14,10 @@ import (
 	"shingocore/store"
 )
 
-// lineside_report_handler_test.go — what the handler stores, and what one
-// report costs.
-//
-// The report is a checksum: the handler upserts each row (latest-wins on
-// reported_at) and, when a row moved, compares the report against Core's
-// replica (lineside_divergence_test.go pins the comparison). It triggers no
-// evaluation: the fire paths read Core's count and nothing else.
-//
-// These tests used to pin which payloads the handler passed to the monitor's
-// OnLinesideReports (round 4 lane D). That trigger is deleted with the ruling
-// that decisions read Core's count; the row-level halves of those tests, which
-// the comparison's gate still stands on, are kept here.
+// What the lineside report handler stores, and what one report costs. The
+// handler upserts each row (latest-wins on reported_at) and, when a row moved,
+// compares the report against Core's replica (lineside_divergence_test.go pins
+// the comparison). It triggers no evaluation: the fire paths read Core's count.
 
 func newLinesideService(t *testing.T, db *store.DB) *CoreDataService {
 	t.Helper()
@@ -58,10 +50,10 @@ func storedReportedAt(t *testing.T, db *store.DB, station, node, payload string)
 	return at, true
 }
 
-// A NEWER report carrying exactly the values already stored still moves the row
+// TestLinesideReport_NewerIdenticalValuesStillMovesTheRow pins that a newer
+// report carrying exactly the values already stored still moves the row
 // (reported_at advances). The comparison runs only for a report that moved a
-// row, so this is what keeps a quiet line's seats checked: a line that has not
-// moved for an hour is still reporting, and still compared.
+// row, so this keeps a quiet line's seats compared.
 func TestLinesideReport_NewerIdenticalValuesStillMovesTheRow(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -84,10 +76,10 @@ func TestLinesideReport_NewerIdenticalValuesStillMovesTheRow(t *testing.T) {
 	}
 }
 
-// THE STATION IS THE ENVELOPE'S. A body naming another station stores nothing
-// under that one: the handler reads env.Src.Station, as the register and the
-// heartbeat do (TestHandlers_TheStationIsTheEnvelopes). An Edge fills both
-// from one variable at v0.19.0, whose JSON copy is what the body here carries.
+// TestLinesideReport_TheStationIsTheEnvelopes pins that the station is the
+// envelope's: a body naming another station stores nothing under that one, as
+// for the register and the heartbeat (TestHandlers_TheStationIsTheEnvelopes).
+// A v0.19.0 Edge fills both from one variable; the body here is its JSON.
 func TestLinesideReport_TheStationIsTheEnvelopes(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -114,11 +106,10 @@ func TestLinesideReport_TheStationIsTheEnvelopes(t *testing.T) {
 	}
 }
 
-// An upsert that fails skips that entry and only that entry: the others are
-// still written. The failure is forced with a NUL byte in the part code, which a
-// Postgres text column refuses (it used to be a count the INTEGER column could
-// not hold; v149 dropped that column). The failed entry is also left out of the
-// comparison.
+// TestLinesideReport_UpsertErrorSkipsOnlyThatEntry pins that an upsert that
+// fails skips that entry and only that entry: the others are still written,
+// and the failed one is left out of the comparison. The failure is forced with
+// a NUL byte in the part code, which a Postgres text column refuses.
 func TestLinesideReport_UpsertErrorSkipsOnlyThatEntry(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -143,18 +134,18 @@ func TestLinesideReport_UpsertErrorSkipsOnlyThatEntry(t *testing.T) {
 	}
 }
 
-// WHAT ONE REPORT COSTS CORE. One upsert per well-formed entry, whatever the
-// delivery turns out to be; a blank entry costs nothing. A report that moved a
-// row then costs the comparison's two reads — Core's side of the report (the
-// named carriers with their dedup rows, the counted carriers at the station's
-// seats, and the bucket mirror, as one statement) and the station's open
-// episodes — whatever its row count, plus, only when an episode opens or
-// closes, one transaction: an INSERT per opened episode and one UPDATE for all
-// the closed ones. A redelivery moves no row and costs the upserts only.
+// TestLinesideReport_StatementsPerEnvelope pins what one report costs Core: one
+// upsert per well-formed entry, a blank entry nothing. A report that moved a
+// row then costs the comparison's two reads (Core's side of the report as one
+// statement, and the station's open episodes) whatever its row count, plus,
+// only when an episode opens or closes, one transaction: an INSERT per opened
+// episode and one UPDATE for all the closed ones. A redelivery moves no row and
+// costs the upserts only.
 //
-// Before lane A of the memory build this was 3 on both deliveries (the upserts;
-// the evaluation it triggered was the monitor's cost, 5-7 statements per
-// payload, and is gone).
+// Scar: at Springfield envelope ids were redelivered two to four times each,
+// and a requeued dead letter can land an hour-old report after a current one;
+// TypeData passes no inbox dedup, so the moved-row gate is what keeps either
+// from opening or closing an episode on stale values.
 func TestLinesideReport_StatementsPerEnvelope(t *testing.T) {
 	t.Parallel()
 	_, cfg := testdb.OpenWithConfig(t)

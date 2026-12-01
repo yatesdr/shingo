@@ -15,11 +15,10 @@ import (
 	"shingocore/service"
 )
 
-// hold_dropped_handler_test.go — what Core writes for an Edge's dropped produce
-// hold (strict pack, lane P0): one hold_dropped row on bin_uop_exception per
-// envelope, with no bin (a hold has no carrier), the part on the row, the
-// dropper as actor, the station in station_uid, and the seat, quantity and
-// reason in detail.
+// What Core writes for an Edge's dropped produce hold: one hold_dropped row on
+// bin_uop_exception per envelope, with no bin (a hold has no carrier), the part
+// on the row, the dropper as actor, the station in station_uid, and the seat,
+// quantity and reason in detail.
 
 func holdDropEnvelope(id, station string) *protocol.Envelope {
 	return &protocol.Envelope{
@@ -103,9 +102,10 @@ func TestHoldDropped_WritesOneRowWithNoBin(t *testing.T) {
 	}
 }
 
-// A message with no station on it and none on the envelope, or no node, is
-// still the only record of parts leaving the count: it is written, not
-// dropped. A missing occurred_at takes Core's clock.
+// TestHoldDropped_IncompleteMessageIsStillWritten pins that a message with no
+// station on its envelope, or no node, is written, not dropped: it is still the
+// only record of parts leaving the count. A missing occurred_at takes Core's
+// clock.
 func TestHoldDropped_IncompleteMessageIsStillWritten(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -125,12 +125,8 @@ func TestHoldDropped_IncompleteMessageIsStillWritten(t *testing.T) {
 // InventoryService makes): the envelope's station, never the dropper the
 // message names as called_by. Two Edges drop at the same seat, part and reason,
 // interleaved: each is its own run. A message whose envelope names no station
-// is still a run, under a blank station. Hold drops are by sending station,
-// never by order, so the five order kinds of the actor split do not apply: no
-// Core actor and no Core-born path sends a hold drop.
-//
-// Red when a run names the dropper or nothing instead of its station, or when
-// two stations' drops are merged into one run.
+// is still a run, under a blank station. Red when a run names the dropper or
+// nothing instead of its station, or when two stations' drops merge into one.
 func TestHoldDropped_PinARunNamesItsStation(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

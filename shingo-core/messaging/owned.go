@@ -6,25 +6,20 @@ import (
 	"shingo/protocol"
 )
 
-// owned.go — Core's half of the Edge-owned map (protocol.AllOwned): THE RULE
-// of protocol/feeds.go run the other way. The Edge owns its plant claims, its
-// bins watch list and its cell catalog, and Core holds a copy of each. The
-// Edge quotes one digest per family on its heartbeat (EdgeHeartbeat.Owned);
-// Core answers every family it can read with the digest of what it holds and,
-// only where that differs from the quote, the members themselves
-// (EdgeHeartbeatAck.Owned); the Edge sends what differs (shingo-edge engine
-// owned.go, answerOwned). Core keeps nothing for this beyond what it already
-// holds: the claims report rows, the watch list in memory, the edge_cells
-// rows, each read here as members.
-//
-// An Edge that sends no Owned is answered none
-// (TestHeartbeatAck_TheOwnedMapPerFamily). Each family converging on two
-// Edges, end to end: integration TestScenario_TwoEdges_EveryOwnedFamilyConverges.
+// Core's half of the Edge-owned map (protocol.AllOwned): the rule of
+// protocol/feeds.go run the other way. The Edge owns its plant claims, its bins
+// watch list and its cell catalog, and quotes one digest per family on its
+// heartbeat (EdgeHeartbeat.Owned); Core answers every family it can read with
+// the digest of what it holds and, where that differs, the members
+// (EdgeHeartbeatAck.Owned), and the Edge sends what differs. Core keeps nothing
+// for this beyond what it holds: the claims report rows, the watch list in
+// memory, the edge_cells rows. An Edge that sends no Owned is answered none.
+// PIN: TestHeartbeatAck_TheOwnedMapPerFamily, TestScenario_TwoEdges_EveryOwnedFamilyConverges
 
 // coreOwnedFamily is how Core reads what it holds of one family from one
-// station: member name to the digest that arrived with the member.
-// TestCoreOwned_EveryFamilyHasARow fails when a key of protocol.AllOwned has
-// no row.
+// station: member name to the digest that arrived with the member. A key of
+// protocol.AllOwned with no row fails its pin.
+// PIN: TestCoreOwned_EveryFamilyHasARow
 type coreOwnedFamily struct {
 	key string
 	// stored: the family is read from the database, so it is left off an ack

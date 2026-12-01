@@ -586,19 +586,17 @@ func (r *heldSends) sends() []*protocol.NodeBinsSnapshot {
 	return append([]*protocol.NodeBinsSnapshot(nil), r.sent...)
 }
 
-// AN EDGE IS SENT ITS SNAPSHOTS IN THE ORDER THEY WERE READ, so the copy it
-// keeps is the newest Core read. A bins send builds, then enqueues, and a second
-// send to the same Edge used to build and enqueue while the first was between
-// the two: the first, read earlier, went last, and the Edge kept it until a
-// heartbeat's compare. In the integration scenario a push's own timer fired and
-// the rig's flush ran the push a claim armed beside it; the keep-staged spot's
-// row lost the refill the newer snapshot listed inbound, the refill's row ended
-// at the Edge, and the keeper, reading the spot bare with nothing coming,
-// ordered a second refill, which waited on the occupied spot
-// (TestScenario_KeepStagedRecovery_AfterCancelledChangeover, produce/two_robot/d
-// and consume/single_robot/d, 2026-11-28). The second send here is each one that
-// can come while a push is on its way: the push a change armed, the watch list,
-// and the heartbeat's compare.
+// TestBinsPush_AnEdgeIsSentItsSnapshotsInTheOrderTheyWereRead pins that an Edge
+// is sent its bins snapshots in the order Core read them, so the copy it keeps
+// is the newest (sendBins: one send per Edge at a time). The second send here
+// is each one that can come while a push is on its way: the push a change
+// armed, the watch list, and the heartbeat's compare.
+//
+// Scar: two sends to one Edge built and enqueued at once, and the older read
+// went last. In TestScenario_KeepStagedRecovery_AfterCancelledChangeover the
+// keep-staged spot's copy lost the refill the newer snapshot listed inbound,
+// and the keeper, reading the spot bare with nothing coming, ordered a second
+// refill, which waited on the occupied spot.
 func TestBinsPush_AnEdgeIsSentItsSnapshotsInTheOrderTheyWereRead(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

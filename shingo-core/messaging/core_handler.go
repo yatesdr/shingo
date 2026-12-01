@@ -9,17 +9,10 @@ import (
 	"shingocore/store"
 )
 
-// CoreHandler handles the order-channel inbound protocol messages and
-// owns the stale-edge detection loop. TypeData / Subject dispatch is
-// owned by CoreDataService, registered against a SubjectRouter at the
-// composition root; CoreHandler implements the coreDataResponder
-// interface (dbg, replyData, sendData) so CoreDataService methods can
-// publish reply envelopes through the outbox.
-//
-// dispatcher is the narrow consumer-side Dispatcher interface (see
-// dispatcher.go in this package). *dispatch.Dispatcher satisfies it
-// structurally, so engine wiring is unchanged; the indirection is
-// what lets core_handler_test.go stub a fake.
+// CoreHandler handles the order-channel inbound messages, handing each to the
+// dispatcher (the narrow Dispatcher interface), and owns the stale-edge loop.
+// TypeData subjects are CoreDataService's; CoreHandler is its
+// coreDataResponder (dbg, replyData, sendData), publishing through the outbox.
 type CoreHandler struct {
 	db            *store.DB
 	client        *Client
@@ -34,38 +27,25 @@ type CoreHandler struct {
 	// zero falls back to DefaultStaleEdgeThreshold.
 	StaleEdgeThreshold time.Duration
 
-	// Background goroutine for stale edge detection
+	// stopOnce and stopCh stop the stale-edge loop.
 	stopOnce sync.Once
 	stopCh   chan struct{}
 }
 
-// DefaultStaleEdgeThreshold is the fallback used when the caller leaves
-// StaleEdgeThreshold unset. 15 minutes matches the operations guidance
-// in docs/bin-loader-unloader-architecture.md — long enough to ride out
-// flaky links, short enough that a hard crash is reported while somebody
-// can still act on it.
-//
-// EXPORTED BECAUSE IT IS NOW ANSWERING TWO QUESTIONS, and they must not be
-// allowed to drift apart. The demand reconciler asks the same thing this loop
-// asks — "has this station been quiet long enough that we should stop believing
-// anything about it?" — and it asks it of the heartbeat timestamp directly
-// rather than of the flag this loop sets. Two numbers for one question would
-// mean a window in which this loop has already declared a station gone while
-// the sweep is still deciding what its silence licenses.
+// DefaultStaleEdgeThreshold is the stale-edge threshold when none is
+// configured: long enough to ride out a flaky link, short enough that a hard
+// crash is reported while somebody can still act on it. Exported because the
+// demand reconciler asks the same question of the heartbeat timestamp
+// (Engine.edgeSilenceHorizon), from the same config key and this default: two
+// numbers would let this loop declare a station gone while the reconciler
+// still read its silence as ordinary.
 const DefaultStaleEdgeThreshold = 15 * time.Minute
 
-// NewCoreHandler creates a handler for the order-channel inbound
-// messages and stale-edge management.
-//
-// dispatcher is accepted as the narrow Dispatcher interface. Callers
-// (engine) pass the concrete *dispatch.Dispatcher; structural typing
-// handles the rest.
-//
-// CoreDataService is constructed separately at the composition root —
-// build it with messaging.NewCoreDataService(db, coreHandler) and
-// register its HandleX methods on a router.SubjectRouter directly. This
-// keeps the dispatch table grep-able from cmd/shingocore/main.go rather
-// than buried in a constructor.
+// NewCoreHandler creates a handler for the order-channel inbound messages and
+// stale-edge management. The composition root passes the concrete
+// *dispatch.Dispatcher, builds the CoreDataService separately with this
+// handler as its responder (NewCoreDataService), and registers both on its
+// routers (buildProtocolRouter, buildSubjectRouter).
 func NewCoreHandler(db *store.DB, client *Client, stationID, dispatchTopic string, dispatcher Dispatcher) *CoreHandler {
 	return &CoreHandler{
 		db:            db,
@@ -134,14 +114,10 @@ func (h *CoreHandler) Stop() {
 	h.stopOnce.Do(func() { close(h.stopCh) })
 }
 
-// Order message handlers delegate to the dispatcher. Inbox
-// deduplication is performed by the inbox-dedup router middleware
-// (NewInboxDedup in messaging/middleware/dedup.go) scoped to the 7
-// order-channel envelope types via UseFor in the composition root —
-// these methods assume the envelope has already cleared the dedup
-// guard. The guard writes its row after the handler, so a run cut short
-// reaches the handler again: each should be safe to run twice
-// (dispatch/run_twice_docker_test.go).
+// The order message handlers hand each envelope to the dispatcher after it
+// has cleared the inbox dedup (middleware.NewInboxDedup), which writes its row
+// after the handler, so a run cut short reaches the handler again: each should
+// be safe to run twice (dispatch/run_twice_docker_test.go).
 
 func (h *CoreHandler) HandleOrderRequest(env *protocol.Envelope, p *protocol.OrderRequest) {
 	log.Printf("core_handler: order request from %s: uuid=%s type=%s", env.Src.Station, p.OrderUUID, p.OrderType)
@@ -198,44 +174,14 @@ func (h *CoreHandler) staleEdgeLoop() {
 	}
 }
 
-// SweepStaleEdges is ONE PASS of stale-edge detection: mark every active edge
-// that has missed its heartbeat window, and tell each one that it was marked.
-//
-// SPLIT FROM THE LOOP SO A TEST CAN DRIVE IT, rather than waiting out a
-// sixty-second ticker — the same shape Engine.reconcileDemandEpisodes already
-// has in this repo, and for the same reason.
-//
-// It is EXPORTED because the tests that matter most for this pass are not in
-// this package. What a stale station does to a demand episode is an engine
-// question — episodes, bindings and the reconciling sweep all live there — and
-// the only alternative is an engine test that reimplements this body, which is
-// a copy that by construction cannot notice this body changing. That copy
-// existed for a while — an engine helper documented as "the stale-edge reaper's
-// database half, verbatim" — and it is exactly how a registry wipe nobody
-// wanted sat under a green suite.
-//
-// ── DETECTING IS THE WHOLE JOB. CORE HOLDS WHAT IT HAD ──────────────────────
-//
-// This pass used to also empty the station's demand_registry, on the reasoning
-// that demand signals should stop being routed to a dead station. That
-// reasoning was true when it was written and stopped being true on 2026-08-19,
-// when the threshold demand-signal path it protected was deleted: the produce leg
-// was 100% discarded on arrival and the consume leg had no rows at either
-// plant, so nothing has read the registry to route anything since.
-//
-// What the wipe still did was destroy Core's own record. demand_registry is
-// DERIVED BY CORE FROM CORE'S OWN LOADER AGGREGATE — the Edge pushes no claim
-// config over the wire — so an Edge going quiet is not evidence that any of it
-// changed. Deleting it on the strength of that silence manufactures a config
-// withdrawal nobody performed: the monitor's next reconciling pass sees a
-// binding that no longer exists and closes the open demand `threshold_removed`,
-// while the orders that demand created are still driving robots at the loader.
-// A demand ends when a person retires the loader or the level recovers, and a
-// flapping link is neither.
-//
-// So Core keeps the rows and reconciles when the Edge comes back. If the
-// aggregate changed while the station was down, the re-derive on register is
-// what notices; if it did not, nothing happened and nothing is written.
+// SweepStaleEdges is one pass of stale-edge detection: it marks every active
+// edge that has missed its heartbeat window stale and tells each one
+// (edge.stale). Detecting is the whole job. Core keeps the station's
+// demand_registry, its own derivation from its own loader aggregate, so a quiet
+// Edge is no evidence it changed; the re-derive on register notices a change
+// made while the station was down. Split from the loop and exported so the
+// engine's tests drive this body rather than a copy of it.
+// PIN: TestStaleStation_KeepsRegistryEpisodeAndOrders
 func (h *CoreHandler) SweepStaleEdges() {
 	threshold := h.StaleEdgeThreshold
 	if threshold <= 0 {

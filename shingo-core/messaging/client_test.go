@@ -113,6 +113,10 @@ func TestClient_Subscribe_NotConnected(t *testing.T) {
 // the first backoff), does not report connected, and that Close returns with
 // the retry loop running. The reconnect and the subscriptions' restore need a
 // broker and are not exercised here.
+//
+// Scar: at Springfield a reboot brought Core up before its own broker. The
+// first Connect was refused, Subscribe made no reader, nothing retried, and
+// Core ran with no dispatch out and no ingest in until restarted by hand.
 func TestClient_EnsureConnected_RetriesWhileDown(t *testing.T) {
 	t.Parallel()
 	client := NewClient(&config.MessagingConfig{
@@ -356,18 +360,14 @@ func TestClient_DebugLog(t *testing.T) {
 	}
 }
 
-// TestKafkaWriterSetsRequiredAcks guards the defect fixed in this package:
-// the writer was built as a &kafka.Writer{} struct literal that never set
-// RequiredAcks, so it published at the zero value — RequireNone — under which
-// the broker returns no response and WriteMessages reports success for a
-// message the broker rejected. The outbox drainer reads that nil as "sent"
-// and deletes the row. kafka-go's 0-means-RequireAll fixup is inside
-// NewWriter, which a struct literal does not go through.
+// TestKafkaWriterSetsRequiredAcks pins that every kafka.Writer literal in the
+// package sets RequiredAcks (writerBatchTimeout says why). It reads the source,
+// not a built writer, because Connect needs a live broker to reach the
+// construction site, and a composite literal is the shape that lost the field.
 //
-// The assertion is on the source, not on a constructed writer, because
-// connect() needs a live broker to reach the construction site. A composite
-// literal is exactly the shape that lost the field, so the literal is what
-// gets checked.
+// Scar: the writer was a struct literal that never set RequiredAcks, so it
+// published at RequireNone: WriteMessages reported success for a message the
+// broker rejected, and the outbox drainer marked the row sent.
 func TestKafkaWriterSetsRequiredAcks(t *testing.T) {
 	t.Parallel()
 

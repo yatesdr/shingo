@@ -11,26 +11,19 @@ import (
 	"shingocore/store/nodes"
 )
 
-// bins_feed_groups.go — the bins snapshot's group lines: one per outbound
-// group, with levels, of a consume loader with a watched window. What the
-// group wants and what each cart at the loader's windows is asked to go back
-// as come from one function (engine.UnloaderGroupLines, wired with
-// SetGroupLinesFunc); this file finds the groups and hands it their windows.
-//
-// KEYED ON LEVELS. A group is read for its line only while it is known to
-// declare a level: when the list arrived (ConsumeWindowsAt says so in the same
-// statement that finds the windows), or since a level save on it
-// (BinsLevelChanged). A plant with no levels makes no statement here. A group
-// found to have no levels at a build is not read again until a level save.
-//
-// EVERY WINDOW OF THE LOADER, WATCHED OR NOT. The walk is the group's: it
-// runs over every cart at the loader's windows, so two Edges asking get the
-// same line. A watched window is named as the Edge watches it; one it does not
-// watch keeps the node's own name. The windows' bins are read in the build's
-// one bins read, so an unwatched window costs no statement.
+// The bins snapshot's group lines: one per levelled outbound group of a
+// consume loader with a watched window, answered by Engine.UnloaderGroupLines
+// (SetGroupLinesFunc); this file finds the groups and hands it their windows.
+// A group is read for its line only while it is known to declare a level (as
+// ConsumeWindowsAt found it when the list arrived, or since a level save,
+// BinsLevelChanged), so a plant with no levels makes no statement here. Every
+// window of the loader counts, watched or not, so two Edges get the same line:
+// a watched window keeps the Edge's name for it, another the node's own, and
+// the windows' bins come in the build's one bins read.
+// PIN: TestBuildNodeBins_ALevelledGroupsLine, TestBuildNodeBins_NoLevelsNoGroupNoStatement
 
 // groupLinesFunc answers the lines of a build's levelled groups, in the order
-// asked. engine.UnloaderGroupLines.
+// asked (Engine.UnloaderGroupLines).
 type groupLinesFunc func(asks []store.GroupLineAsk) ([]protocol.NodeBinsGroup, error)
 
 // watchGroup is one outbound group of a consume loader with a window on an
@@ -180,7 +173,8 @@ func (s *CoreDataService) BinsLevelChanged(groupID int64) {
 // what that process runs moved: its plant claims, or a changeover opening or
 // closing. A ring is latency, and the heartbeat's compare stays the floor: a read
 // that fails is logged and rings nothing. No Edge watching a group's line, no
-// statement. Pin: TestKanbanRings_WhatMovesAProcess.
+// statement.
+// PIN: TestKanbanRings_WhatMovesAProcess
 func (s *CoreDataService) ringProcessKanbans(process string) {
 	if process == "" || !s.bins.watchesAGroup() {
 		return

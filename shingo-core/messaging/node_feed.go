@@ -15,42 +15,28 @@ import (
 	"shingocore/store/scene"
 )
 
-// node_feed.go — the node list, the scene and the catalog: answered on request
-// (boot, register, NodeStructureChanged, a Kafka reconnect, an older Edge's
+// The node list, the scene and the catalog: answered on request (boot,
+// register, NodeStructureChanged, a Kafka reconnect, an older Edge's
 // two-minute re-ask) and sent as feeds when a heartbeat's digest differs. One
-// builder per value serves both paths, so the Digest on a reply is the digest
-// the feed compares.
-//
-// THE TWO PATHS DEGRADE DIFFERENTLY. A reply keeps today's posture: a failed
-// read of a slice the Edge holds only in memory (kanban marks, bin types,
-// the scene) still sends the rest. The feed path is strict: any failed read
-// fails the build, the key is left out of the ack, and nothing is sent — a
-// digest of a partial read would confirm a copy nobody read. A degraded reply
-// carries the digest of what it does carry, so the next heartbeat sees the
-// difference and heals it.
+// builder per value serves both paths, so a reply's Digest is the digest the
+// feed compares. A reply is lenient: a failed read of a slice the Edge holds
+// only in memory (kanban marks, bin types, the scene) still sends the rest,
+// with the digest of what it carries, so the next heartbeat heals it. The feed
+// path is strict: any failed read leaves the key out of the ack and sends
+// nothing, since a digest of a partial read would confirm a copy nobody read.
+// PIN: TestNodeFeed_FailedReadLeavesTheKeyOut
 
 // HandleNodeListRequest answers an Edge's node-list sync. req carries the
 // scene revision the Edge already holds (empty from an older binary); see
-// sceneSlices for what that decides.
-//
-// THE REPLY IS LENIENT AND IS NEVER MEMOISED; AFTER IT, THE STATION'S
-// NODE-LIST AND SCENE MEMOS ARE FORGOTTEN. The Edge holds this answer's
-// digests from now on, and the heartbeat compares against the memo: one built
-// before a write that drops no memo (a group deleted or reparented, which Core
-// announces with NodeStructureChanged, the very notice that makes the Edge
-// re-ask; a scene sync) would differ from it, and a converged Edge quoting a
-// new digest reads as one that lost its copy, so the old list or the old scene
-// went back at once and the Edge applied it until the memo aged out. With the
-// memos gone the next heartbeat builds afresh. The reply's degraded build (a
-// failed optional read still sends the rest) is not stored: only the strict
-// feed build is (feedCurrent). Pinned by TestNodeFeed_AReAskedListIsNotSentBack
-// and TestNodeFeed_ASceneChangeThenAReAskIsNotSentTheOldScene.
-//
-// The reply takes the station's one door-feed send (startNow), and an answer
-// is owed: when a push to the station is running, the reply still goes, and
-// the node list and scene are asked for after the push, so a push that read
-// before the reply and lands after it is followed by one read after both
-// (TestFeedsPush_AnEdgeIsGivenItsNodeListsInTheOrderTheyWereRead).
+// sceneSlices for what that decides. The reply is lenient and never memoised,
+// and after it the station's node-list and scene memos are forgotten: the Edge
+// holds this answer's digests now, and a memo built before a write that drops
+// none (a group deleted or reparented, a scene sync) would send the old copy
+// back. It takes the station's one door-feed send (startNow); when a push to
+// the station is running the reply still goes, and the node list and scene are
+// asked for after the push, so a read after both follows it.
+// PIN: TestNodeFeed_AReAskedListIsNotSentBack, TestNodeFeed_ASceneChangeThenAReAskIsNotSentTheOldScene,
+// TestFeedsPush_AnEdgeIsGivenItsNodeListsInTheOrderTheyWereRead
 func (s *CoreDataService) HandleNodeListRequest(env *protocol.Envelope, req *protocol.NodeListRequest) {
 	if s.feeds.startNow(env.Src.Station, doorFeedsOfNodeList) {
 		defer s.feeds.pushDone(env.Src.Station, s.pushFeeds)
@@ -125,23 +111,17 @@ func (s *CoreDataService) buildNodeList(stationID string, strict bool) (*protoco
 		log.Printf("core_handler: list nodes claimed elsewhere for %s: %v", stationID, cerr)
 	}
 
-	// Loader refactor cutover: include the Core-owned loader config as a sibling
-	// slice so Edge's persistent cache receives it atomically with the topology.
-	//
-	// Sending the node list WITHOUT loaders is not "degraded but safe" — the Edge
-	// cannot distinguish an absent Loaders field from "no loaders configured", and
-	// ReplaceCoreLoaders(nil) truncates every loader cache table. Send nothing; the
-	// Edge keeps its last-known-good cache and the next heartbeat asks again.
+	// The loader config rides with the topology into the Edge's durable cache.
+	// No reply goes without it: the Edge cannot tell an absent Loaders from
+	// none configured, and ReplaceCoreLoaders(nil) empties every loader cache
+	// table. PIN: TestNodeListResponse_LoaderBuildFailure_SendsNothing
 	loaderInfos, lerr := s.db.BuildLoaderInfos()
 	if lerr != nil {
 		return nil, fmt.Errorf("build loader infos: %w", lerr)
 	}
-	// The display name of the Edge each loader names and of each station
-	// claiming a node elsewhere, from ONE registry read, and none when nothing
-	// names an Edge. Filled here, before the digest, so the digest covers what
-	// is sent and a rename moves it. A name is display only (the Edge falls
-	// back to the uid, and a claimant reads as its uid), so a reply degrades as
-	// the kanbans read does: the uids go, without names.
+	// Edge display names for the loaders and the claimants, from one registry
+	// read (none when nothing names an Edge), before the digest so a rename
+	// moves it. Display only: a reply that cannot read them sends the uids.
 	var edges []domain.RegistryEdge
 	if loadersNameAnEdge(loaderInfos) || len(claimed) > 0 {
 		var eerr error
@@ -155,14 +135,9 @@ func (s *CoreDataService) buildNodeList(stationID string, strict bool) (*protoco
 		nameLoaderEdges(loaderInfos, edges)
 	}
 	infos := nodeInfos(nodeList, stationScoped, kanbans, partials, claimantNames(claimed, edges))
-	// Payload→dunnage mapping: one query replaces the N+1 per-node
-	// GetEffectiveBinTypes calls. Edge uses this to derive picker options
-	// from the node's allowed payloads (claim.AllowedPayloadCodes).
-	//
-	// Unlike the loader read above, a reply does NOT fail on this one: the
-	// slice is memory-only on the Edge (re-derived from the next node list),
-	// while the loader slice backs a durable cache that a wrong read destroys.
-	// Do not "unify" the two on the reply path.
+	// Payload to carrier pairs, one query, for the Edge's picker options. A
+	// reply does not fail on this read, unlike the loaders': the slice is
+	// memory-only on the Edge, while the loaders back a durable cache.
 	pbtPairs, pbtErr := s.db.ListPayloadBinTypeMappings()
 	if pbtErr != nil {
 		if strict {
@@ -332,17 +307,14 @@ func (s *CoreDataService) buildScene() (string, sceneRows, error) {
 	return scene.Revision(points, edges), sceneRows{points: points, edges: edges}, nil
 }
 
-// sendNodeFeed sends one station its node list when the nodes or the scene
-// digest differs: the memoised node list, the scene's names always (the Edge
-// replaces its name set on every reply), and the geometry only when the scene
-// revision the Edge holds is not the current one — the request path's rule,
-// with the held revision taken from the heartbeat.
-//
-// A node list that cannot be read is not sent at all, even when only the scene
-// differs: an empty list would wipe the Edge's.
-//
-// The send of both the FeedNodes and the FeedScene rows (coreFeeds), so it
-// reads both builds through current, whichever of the two is due.
+// sendNodeFeed is the send of both the FeedNodes and the FeedScene rows
+// (coreFeeds), reading both builds through current whichever is due: the
+// memoised node list, the scene's names always (the Edge replaces its name set
+// on every reply), and the geometry only when the revision the Edge holds is
+// not current (the request path's rule, with the held revision from the
+// heartbeat). A node list that cannot be read is not sent, even when only the
+// scene differs: an empty list would wipe the Edge's.
+// PIN: TestNodeFeed_NodesDifferSceneHeld
 func sendNodeFeed(s *CoreDataService, station string, _ coreFeed, _ feedMemoEntry, current feedReader, held map[string]string) {
 	ne, ok := current(protocol.FeedNodes)
 	if !ok {
@@ -367,9 +339,9 @@ func sendNodeFeed(s *CoreDataService, station string, _ coreFeed, _ feedMemoEntr
 // the node-list reply does, and then forgets the catalog memo, which is
 // plant-wide: the next heartbeat from any Edge compares against a build as new
 // as this answer, so one made before a write that called no hook is not sent
-// back over it. Pinned by TestNodeFeed_ACatalogReplyAfterAnEdit. It takes the
-// station's one door-feed send as the node-list reply does
-// (HandleNodeListRequest).
+// back over it. It takes the station's one door-feed send as the node-list
+// reply does (HandleNodeListRequest).
+// PIN: TestNodeFeed_ACatalogReplyAfterAnEdit
 func (s *CoreDataService) HandleCatalogPayloadsRequest(env *protocol.Envelope) {
 	if s.feeds.startNow(env.Src.Station, []string{protocol.FeedCatalog}) {
 		defer s.feeds.pushDone(env.Src.Station, s.pushFeeds)
@@ -428,7 +400,7 @@ func (s *CoreDataService) buildCatalog(strict bool) (*protocol.CatalogPayloadsRe
 // plant-wide sets the feeds read (the cat ids, the manifest lines, the carrier
 // pairs) and keeps this payload's: it runs once per part made at the floor
 // (wired to service.PayloadService.CatalogRow at the composition root).
-// Pinned by TestCatalogRow_IsTheFeedsRow.
+// PIN: TestCatalogRow_IsTheFeedsRow
 func (s *CoreDataService) CatalogRow(code string) (protocol.CatalogPayloadInfo, []protocol.PayloadBinTypeInfo, error) {
 	p, err := s.db.GetPayloadByCode(code)
 	if err != nil {
@@ -458,8 +430,8 @@ func (s *CoreDataService) CatalogRow(code string) (protocol.CatalogPayloadInfo, 
 // catalogRows is the catalog's rows: one per payload, in the order read, with
 // its CATID and its manifest template lines (part, ratio, description; the
 // line and part ids and the part's cat id stay on Core). A payload with no
-// lines carries none, nil, so its row encodes as it did before the lines rode
-// the catalog. Pinned by TestCatalogRows_CarryManifestLines.
+// lines carries none, nil, so its row encodes as an older Core's does.
+// PIN: TestCatalogRows_CarryManifestLines
 func catalogRows(ps []*payloads.Payload, catids map[int64]string, lines map[int64][]*payloads.ManifestItem) []protocol.CatalogPayloadInfo {
 	infos := make([]protocol.CatalogPayloadInfo, len(ps))
 	for i, p := range ps {

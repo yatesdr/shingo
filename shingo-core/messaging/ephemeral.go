@@ -1,16 +1,13 @@
 package messaging
 
-// ephemeral.go — Core's side of the ephemeral topic (protocol/ephemeral.go):
-// it creates the topic, reads its retention back and corrects it, and only then
-// names it to the Edges (EphemeralTopic) and opens its writer and its reader.
-//
-// THE ORDER IS THE GUARANTEE. The plant brokers auto-create a topic on first
-// touch with their 7-day default (study S2), so the topic must exist with its
-// own settings before anything reads it: Core creates it before it advertises
-// it, and an Edge touches it only once advertised. A topic that cannot be
-// verified is not advertised, not read and not written; Core tries it again
-// each minute, off its lock and off the robot poll, until one attempt
-// verifies (ensureEphemeral).
+// Core's side of the ephemeral topic (protocol/ephemeral.go): it creates the
+// topic, reads its retention back and corrects it, and only then names it to
+// the Edges (EphemeralTopic) and opens its writer and its reader. The order is
+// the guarantee: a broker that auto-creates a topic on first touch gives it the
+// broker's default retention, so the topic exists with its own settings before
+// it is advertised, and an Edge touches it only once advertised. A topic that
+// cannot be verified is not advertised, read or written; Core tries again each
+// minute, off its lock and off the robot poll (ensureEphemeral).
 
 import (
 	"context"
@@ -26,11 +23,10 @@ import (
 	"shingo/protocol/backoff"
 )
 
-// ephemeralRetentionMS is the ephemeral topic's retention.ms AND segment.ms
-// (LEAD-NOTES D1). Both, because Kafka deletes whole closed segments only:
-// with retention.ms alone the data stays until a 1 GiB segment rolls, which on
-// this topic is days (study S2). The broker's cleaner adds up to its check
-// interval (5 minutes at the plants) on top.
+// ephemeralRetentionMS is the ephemeral topic's retention.ms and segment.ms.
+// Both, because Kafka deletes whole closed segments only: with retention.ms
+// alone the data stays until a 1 GiB segment rolls, which on this topic is
+// days. The broker's cleaner adds up to its check interval on top.
 const ephemeralRetentionMS = "60000"
 
 // ephemeralTopicConfig is what Core creates the topic with and verifies.
@@ -70,8 +66,8 @@ func openEphemeralLink(topic string, w ephemeralWriter) *ephemeralLink {
 }
 
 // send writes each queued message once, giving it EphemeralTTL, and closes the
-// writer when the queue is closed. A failure is dropped: there is no retry
-// (owner ruling), and the message would be stale by the time one landed.
+// writer when the queue is closed. A failure is dropped, never retried: the
+// message would be stale by the time a retry landed.
 func (l *ephemeralLink) send(w ephemeralWriter) {
 	defer func() { _ = w.Close() }()
 	for m := range l.out {
@@ -134,15 +130,13 @@ func newEphemeralReader(brokers []string, topic string) *kafka.Reader {
 	return r
 }
 
-// newEphemeralWriter is the topic's writer: one attempt per message, so a
-// failed one is dropped, never retried (owner ruling: no outbox, no retry).
-// It is driven by the link's sender alone, never by a publisher: even an
-// asynchronous kafka-go writer looks up the topic's partitions inside
-// WriteMessages, which against a broker that does not answer holds its caller
-// for the transport's timeout (5 s, measured by
-// TestPublishEphemeral_NeverHoldsThePollAndNeverRetries before the queue).
-// RequiredAcks is set for the reason the durable writer's is (client.go): the
-// zero value is RequireNone.
+// newEphemeralWriter is the topic's writer: no outbox and one attempt per
+// message (MaxAttempts 1), so a failed one is dropped. Only the link's sender
+// drives it, never a publisher: even an asynchronous kafka-go writer looks up
+// the topic's partitions inside WriteMessages, which against a broker that
+// does not answer holds its caller for the transport's timeout. RequiredAcks is
+// set for the durable writer's reason (writerBatchTimeout).
+// PIN: TestPublishEphemeral_NeverHoldsThePollAndNeverRetries
 func newEphemeralWriter(brokers []string) *kafka.Writer {
 	return &kafka.Writer{
 		Addr:         kafka.TCP(brokers...),

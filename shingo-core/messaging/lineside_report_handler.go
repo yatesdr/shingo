@@ -7,39 +7,17 @@ import (
 	"shingocore/store"
 )
 
-// HandleLinesideLevelReport persists the Edge's periodic per-seat lineside
-// report and compares it against Core's replica. Edge → Core,
-// SubjectLinesideLevelReport.
-//
-// THE REPORT IS A CHECKSUM. It triggers no evaluation and moves no decision:
-// every replenishment decision reads Core's count (seat-count round 1 §5). The
-// comparison (service.LinesideDivergenceService) opens and closes
-// report_divergence episodes; nothing here writes bins.uop_remaining.
-//
-// It upserts one edge_lineside_reports row per entry keyed by
-// (station, node, payload), latest-wins on reported_at, and compares only when
-// at least one row MOVED. The inbox dedup gates order-channel envelopes, not
-// TypeData, so a redelivered report arrives here again (at Springfield on
-// 2026-08-20/21 envelope ids were redelivered 2-4x each), and a requeued dead
-// letter can deliver an hour-old report after a current one. Neither moves a
-// row, and neither may open or close an episode on stale values. A newer
-// report moves every row it carries (reported_at advances), so a current
-// report is always compared.
-//
-// An entry whose upsert failed is left out of the comparison as well.
-//
-// EVERY SEAT, EVERY INTERVAL (owner ruling, 2026-09-24). The Edge sends each
-// consume seat it runs, an empty one as a row with nothing bound and no part,
-// and sends a report with no rows when it runs none. A row with no part is
-// stored and compared like any other. A report with no rows moves no row, so
-// latest-wins cannot tell a current one from a late one; it is compared only
-// when it is newer than every row the station has stored, and it then closes
-// what the station's earlier reports found and no longer holds.
-//
-// Cost per message: one upsert per well-formed entry, then — for a report that
-// moved a row — two reads (Core's side, the station's open episodes) and a
-// write only when an episode opens or closes. A report with no rows costs one
-// read (the station's latest row) instead of the upserts.
+// HandleLinesideLevelReport stores the Edge's periodic per-seat lineside report
+// and compares it with Core's replica (service.LinesideDivergenceService opens
+// and closes report_divergence episodes). The report is a checksum: it triggers
+// no evaluation, and every replenishment decision reads Core's count. Each
+// entry upserts its edge_lineside_reports row, latest-wins on reported_at, and
+// the report is compared only when a row moved, so a redelivered or requeued
+// stale report (TypeData has no inbox dedup) opens and closes nothing; a failed
+// upsert leaves its entry out. A report with no rows (no consume seat runs) is
+// compared only when newer than every row the station has stored.
+// PIN: TestLinesideReport_StatementsPerEnvelope, TestLinesideReport_NewerIdenticalValuesStillMovesTheRow,
+// TestLinesideReport_UpsertErrorSkipsOnlyThatEntry
 func (s *CoreDataService) HandleLinesideLevelReport(env *protocol.Envelope, r *protocol.LinesideLevelReport) {
 	// The station is the envelope's, as it is for the register, the heartbeat
 	// and every Edge-sent count: the body names none. env is the router's and

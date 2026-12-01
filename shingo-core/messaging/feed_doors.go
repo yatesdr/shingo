@@ -8,37 +8,17 @@ import (
 	"shingo/protocol/clock"
 )
 
-// feed_doors.go — the change doors' one body: what Core does after a known
-// write to what the node list, the scene or the catalog is built from
-// (service.FeedDoors has the two doors and their callers).
-//
-// AT ONCE, THE MEMOS GO. The next heartbeat from any Edge compares against a
-// build made after the write, whatever else happens. Without the drop a
-// heartbeat inside the memo's life compared against the build from before the
-// write: an Edge whose digest differed from that build was sent the catalog
-// from before the write, and its sync deleted any row the write had added
-// there (a floor part its answer had landed). A heartbeat's build that began
-// before the write and finishes after the drop is not stored (feedState.store).
-//
-// A MOMENT LATER, ONE PUSH PER STATION. Each station Core holds a send record
-// for (a station Core has sent a feed to, by the heartbeat compare or a push)
-// gets one time.AfterFunc, feedPushDelay later, so the writes of one save are
-// one rebuild and at most one send per feed. The push builds each feed the
-// write changed that the station names on its heartbeats, and sends those
-// whose digest differs from the last one sent to that station, or from the one
-// it quoted since (it took a reply's copy, or converged with no send): what
-// its next heartbeat's compare would send, sooner. It records each send as a
-// push, as pushBins does: the compare's resend guard is left alone, so a lost
-// push is healed by the next heartbeat.
-// A station with no send record is not pushed; its next heartbeat carries the
-// change. The memo's lifetime is the backstop for a write that reaches no
-// door (feedMemoStation, feedMemoPlant).
-//
-// ONE DOOR-FEED SEND PER STATION AT A TIME: a push, the heartbeat compare's
-// send of these feeds and the node-list and catalog replies take the
-// station's turn (pushStarted, startNow), and what is asked for while one
-// runs is pushed after it (pushDone), so the copy a station keeps is the
-// newest Core read (startNow).
+// The change doors' one body: what Core does after a known write to what the
+// node list, the scene or the catalog is built from (service.FeedDoors has the
+// two doors and their callers). At once it drops the memos, so the next
+// heartbeat compares against a build made after the write (one begun before
+// it is not stored, feedState.store). A moment later it pushes each station
+// Core holds a send record for, once per burst (feedPushDelay): the feeds the
+// write changed that the station names, where they differ from what it is last
+// known to hold (lastKnown), recorded as pushes. A station with no send record
+// gets the change on its next heartbeat. One door-feed send per station runs
+// at a time (startNow).
+// PIN: TestFeedsChanged_PushesWhatTheWriteChanged
 
 // feedPushDelay coalesces the door calls one station sees in a burst (a node
 // save writes the node, its stations and its kanban) into one rebuild and at
@@ -70,8 +50,8 @@ type feedPush struct {
 // write commits: with no stations for a write that may change what any
 // station is sent, with the stations whose node lists it changed otherwise.
 // It forgets the builds the write made stale at once, then arms a push for
-// each of those stations Core holds a send record for. Pinned by
-// TestFeedsChanged_PushesWhatTheWriteChanged.
+// each of those stations Core holds a send record for.
+// PIN: TestFeedsChanged_PushesWhatTheWriteChanged
 func (s *CoreDataService) FeedsChanged(stations []string) {
 	keys := doorFeedsPlantWide
 	if len(stations) == 0 {
@@ -239,14 +219,10 @@ func (f *feedState) pushStarted(station string) []string {
 // running or its armed push's timer has fired: keys are then asked for after
 // it (pushDone). An armed push it starts in place of has its timer stopped and
 // its keys asked for after this send. A caller that got true calls pushDone.
-//
-// ONE DOOR-FEED SEND PER STATION AT A TIME, so a station is sent its node
-// lists and catalogs in the order Core read them and keeps the newest. A send
-// builds and then enqueues, and a second send to one station while the first
-// was between the two could enqueue in the other order: the first, read
-// earlier, went last, and the Edge kept a copy older than one it had been
-// sent until a heartbeat's compare. The bins feed's door is the same
-// (sendBins). Pinned by TestFeedsPush_AnEdgeIsGivenItsNodeListsInTheOrderTheyWereRead.
+// One door-feed send per station runs at a time, so a station is sent its node
+// lists and catalogs in the order Core read them, as the bins feed's are
+// (sendBins).
+// PIN: TestFeedsPush_AnEdgeIsGivenItsNodeListsInTheOrderTheyWereRead
 func (f *feedState) startNow(station string, keys []string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()

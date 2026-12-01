@@ -19,37 +19,41 @@ import (
 	"shingocore/store/registry"
 )
 
-// heartbeatRetentionDays is the cell_part_events retention window (plan §12).
+// heartbeatRetentionDays is the cell_part_events retention window.
 const heartbeatRetentionDays = 90
 
-// binUOPDeltaRetentionDays is the raw bin_uop_delta retention window (D6).
-// Same house number as the other two; the permanent records that outlive it
-// are bin_uop_exception (v93) and bin_uop_delta_daily (v94).
+// binUOPDeltaRetentionDays is the raw bin_uop_delta retention window. The
+// permanent records that outlive it are bin_uop_exception and
+// bin_uop_delta_daily.
 const binUOPDeltaRetentionDays = 90
 
+// coreDataResponder is how CoreDataService publishes: CoreHandler, through
+// the outbox.
 type coreDataResponder interface {
 	dbg(format string, args ...any)
 	replyData(env *protocol.Envelope, subject string, payload any)
 	sendData(subject, stationID string, payload any)
 }
 
-// ThresholdMonitor is the minimal surface CoreDataService needs from the
-// engine's threshold monitor. The monitor is notified directly by the
-// Kafka count handlers (OnBinUOPDelta, OnBucketApplied) with the payload
-// code; the monitor re-reads the authoritative total for it.
+// ThresholdMonitor is the surface CoreDataService needs from the engine's
+// threshold monitor. The count handlers notify it with the payload code
+// (OnBinUOPDelta, OnBucketApplied), and it re-reads the payload's total
+// itself. Nothing in this package calls OnThresholdChanges.
 type ThresholdMonitor interface {
 	OnThresholdChanges(changes []demands.RegistryChange)
 	OnBinUOPDelta(payloadCode string, delta int)
 	OnBucketApplied(payloadCode string)
-	// Resync makes the monitor's in-memory bindings for one station agree with
-	// demand_registry — engaging what was added, dropping what was deleted. It
-	// is called on (re)connect, right after the station's registry has been
-	// re-derived from the loader aggregate, so a threshold seeded or edited
-	// while the station was away engages without a Core restart and a binding
-	// retired while it was away stops minting against config that is gone.
+	// Resync makes the monitor's bindings for one station agree with
+	// demand_registry, engaging what was added and dropping what was deleted.
+	// It is called after the station's registry is re-derived: on a register
+	// (HandleEdgeRegister) and, for a station whose rows changed, after a
+	// report that names positions (rederiveLoaderOwners).
 	Resync(stationID string)
 }
 
+// CoreDataService handles the Edge → Core data subjects (registration,
+// heartbeat, counts, plant claims, the feeds) that the composition root
+// registers on its subject router (buildSubjectRouter).
 type CoreDataService struct {
 	db             *store.DB
 	inventoryDelta *service.InventoryDeltaService
@@ -61,30 +65,20 @@ type CoreDataService struct {
 	// sourcingReport builds one station's sourcing snapshot for the heartbeat
 	// compare (FeedSourcing); ok false before the monitor's first pass.
 	sourcingReport func(station string) (protocol.SourcingStateReport, bool)
-	// plantTimezone is the EXPLICITLY configured plant zone, echoed to every
-	// edge on its heartbeat ack so a site is configured in one place instead of
-	// once per box. Deliberately NOT Core's resolved zone: see
-	// protocol.EdgeHeartbeatAck.Timezone for why a default must not be
-	// broadcast as though it were an answer.
-	//
-	// Set once at the composition root. Leaving it unset propagates nothing,
-	// which is the same as an unconfigured Core — so forgetting the call fails
-	// safe rather than shipping a wrong clock to the fleet.
+	// plantTimezone is the plant zone as configured, never Core's resolved
+	// zone (protocol.EdgeHeartbeatAck.Timezone says why), echoed on every
+	// heartbeat ack. Unset propagates nothing, as an unconfigured Core does.
 	plantTimezone string
 	// askKinds is the ask kinds this Core answers, for the ack (SetAskKinds).
 	askKinds func() []string
 	// ephemeralTopic is the ephemeral topic this Core verified, "" for none
 	// (SetEphemeralTopic); nil names none.
 	ephemeralTopic func() string
-	// cellTickEmitter, if set, fires once per tick row actually inserted, so
-	// the composition root can fan it out — the SSE cell-heartbeat broadcast
-	// (Phase E). Optional; nil in tests and headless runs. Set once at the
-	// composition root before the Kafka subscription starts delivering.
+	// cellTickEmitter, if set, fires once per tick row inserted
+	// (SetCellTickEmitter); nil in tests and headless runs.
 	cellTickEmitter func(station string, processID, styleID int64, recordedAt time.Time)
-	// binCountEmitter, if set, fires once per count delta applied to a bin, so
-	// the composition root can tell the screens that bin's count moved (the
-	// SSE bin-row). Optional; nil in tests and headless runs. Set once at the
-	// composition root before the Kafka subscription starts delivering.
+	// binCountEmitter, if set, fires once per count delta applied to a bin
+	// (SetBinCountEmitter); nil in tests and headless runs.
 	binCountEmitter func(binID int64)
 	// faultGrace / faultNoticeAfter are config durations echoed onto faulted
 	// order snapshots so a reconciling Edge can render the fault line and its
@@ -103,10 +97,9 @@ type CoreDataService struct {
 	lines groupLinesFunc
 }
 
-// SetThresholdMonitor wires the engine's threshold-monitor for
-// SyncRegistry change notifications and bucket-applied events.
-// Optional; may be nil — tests that don't exercise the UOP-threshold
-// path can skip it.
+// SetThresholdMonitor wires the engine's threshold monitor: the count
+// handlers notify it, and a re-derived station is re-engaged in it (Resync).
+// Optional; nil notifies nothing.
 func (s *CoreDataService) SetThresholdMonitor(tm ThresholdMonitor) {
 	s.thresholdMonitor = tm
 }
@@ -118,22 +111,18 @@ func (s *CoreDataService) SetSourcingReport(fn func(station string) (protocol.So
 	s.sourcingReport = fn
 }
 
-// SetFaultWindow wires the two config durations the boot reconcile needs to
-// answer "how long has this been faulted, and when does Core give up".
-//
-// Optional, like SetThresholdMonitor: unset means the snapshot carries the
-// status and no clock, which is what an Edge gets from an older Core anyway.
-// The reconcile matters here precisely because a faulted order may be stuck —
-// an Edge that restarts beside one would otherwise show a badge with no
-// sentence until a push that may never come.
+// SetFaultWindow wires the two config durations the order reconcile puts on a
+// faulted order's snapshot (attachFaultWindow): how long it has been faulted,
+// and when Core gives up. Optional: unset, the snapshot carries the status and
+// no clock, as an older Core's does.
 func (s *CoreDataService) SetFaultWindow(grace, noticeAfter time.Duration) {
 	s.faultGrace, s.faultNoticeAfter = grace, noticeAfter
 }
 
 // SetCellTickEmitter wires a callback invoked for each tick row inserted into
-// cell_part_events (Phase E). The composition root points it at the engine
-// event bus, which SetupEngineListeners rebroadcasts as the SSE
-// cell-heartbeat. Optional; may be nil. Set before messages are consumed.
+// cell_part_events. The composition root points it at the engine event bus,
+// which SetupEngineListeners rebroadcasts as the SSE cell-heartbeat. Optional;
+// may be nil. Set before messages are consumed.
 func (s *CoreDataService) SetCellTickEmitter(fn func(station string, processID, styleID int64, recordedAt time.Time)) {
 	s.cellTickEmitter = fn
 }
@@ -146,13 +135,9 @@ func (s *CoreDataService) SetBinCountEmitter(fn func(binID int64)) {
 	s.binCountEmitter = fn
 }
 
-// NewCoreDataService constructs a CoreDataService. Subject-router
-// registration is the composition root's responsibility — it calls
-// RegisterSubject against this service's HandleX methods explicitly, matching
-// the EdgeHandler wiring pattern (cmd/shingoedge/main.go). Keeping the
-// dispatch table at the composition root rather than buried in this
-// constructor means a reader can see every Subject Core handles by grepping
-// cmd/shingocore.
+// NewCoreDataService constructs a CoreDataService. It registers no subject:
+// the composition root registers each HandleX method (buildSubjectRouter), so
+// every subject Core handles is listed in cmd/shingocore.
 func NewCoreDataService(db *store.DB, resp coreDataResponder, announce service.EpochAnnounce) *CoreDataService {
 	return &CoreDataService{
 		db:                 db,
@@ -177,10 +162,9 @@ func (s *CoreDataService) SetAskKinds(fn func() []string) { s.askKinds = fn }
 // SetEphemeralTopic injects the read of the ephemeral topic Core's messaging
 // client verified (Client.EphemeralTopic), which every registration and every
 // heartbeat ack names (protocol.EdgeHeartbeatAck.EphemeralTopic). Read at send
-// time, so the attempt that verifies (at a connect or a minute-by-minute retry)
-// is what the next registration or ack says.
-// Set once at the composition root; unset names none, and no Edge then
-// touches the topic.
+// time, so the attempt that verifies (at a connect or a retry each minute) is
+// what the next registration or ack says. Set once at the composition root;
+// unset names none, and no Edge then touches the topic.
 func (s *CoreDataService) SetEphemeralTopic(fn func() string) { s.ephemeralTopic = fn }
 
 // ephemeralTopicName is the topic to name on a registration or ack.
@@ -204,10 +188,9 @@ func (s *CoreDataService) asksFor() []string {
 
 // StartHeartbeatMaintenance creates the cell_part_events partitions for this
 // month and next, then launches the daily pass: partitions ahead, the 90-day
-// partition drop, and the bin_uop_delta roll-up and purge that ride the same
-// ticker (plan §12). Call once at the composition root. The projection itself
-// is synchronous in the tick handlers. The goroutine lives for the process
-// lifetime (daemon model).
+// partition drop, and the bin_uop_delta roll-up and purge on the same ticker.
+// Call once at the composition root; the goroutine lives as long as the
+// process.
 func (s *CoreDataService) StartHeartbeatMaintenance() {
 	if err := s.db.EnsureHeartbeatPartitions(clock.Now().UTC()); err != nil {
 		log.Printf("core_handler: ensure heartbeat partitions at boot: %v", err)
@@ -225,24 +208,18 @@ func (s *CoreDataService) StartHeartbeatMaintenance() {
 			} else if dropped > 0 {
 				log.Printf("core_handler: dropped %d expired heartbeat partition(s)", dropped)
 			}
-			// The bin_uop_delta_daily roll-up (v94) rides the same daily
-			// ticker as the purges — it must run while the raw delta rows
-			// are still inside the 90-day window, and the one-day-ago day
-			// boundary is the natural cadence: yesterday is complete, still
-			// raw-resident, and re-derivable if this attempt fails (the
-			// upsert is idempotent per day).
+			// Yesterday's roll-up: complete, still inside the raw window,
+			// and redone by the next pass if this one fails (the upsert is
+			// idempotent per day).
 			if rolled, err := s.db.RollupBinUOPDeltaDay(now.AddDate(0, 0, -1)); err != nil {
 				log.Printf("core_handler: rollup bin_uop_delta_daily: %v", err)
 			} else if rolled > 0 {
 				log.Printf("core_handler: rolled up %d bin_uop_delta_daily row(s) for %s",
 					rolled, now.AddDate(0, 0, -1).UTC().Format("2006-01-02"))
 			}
-			// The 90-day retention on the raw delta stream (D6), last of the
-			// family and ordered after the roll-up on purpose: the permanent
-			// records (v93 exceptions, v94 roll-up) exist by the time any
-			// binary carrying this purge runs, so this deletes nothing the
-			// owner named durable. Delta rows only — bump ops and the rare
-			// non-delta observations stay forever.
+			// The raw delta purge: delta rows only, the exceptions ledger and
+			// the daily roll-up being the permanent record
+			// (audit.PurgeOldBinUOPDelta).
 			if purged, err := s.db.PurgeOldBinUOPDelta(binUOPDeltaRetentionDays, now); err != nil {
 				log.Printf("core_handler: purge old bin_uop_ledger delta rows: %v", err)
 			} else if purged > 0 {
@@ -252,28 +229,18 @@ func (s *CoreDataService) StartHeartbeatMaintenance() {
 	}()
 }
 
-// HandleProductionTicks projects one Edge poll pass's ticks (production.ticks,
-// plan §12) into cell_part_events for the heartbeat dashboards: ONE multi-row
-// INSERT, synchronously, keyed on (cell_id, edge_snapshot_id, recorded_at), and
-// one cell-tick emit per row it actually inserted. A re-sent page is a no-op;
-// a restored Edge's reused ids carry new timestamps and are new rows.
-//
-// Synchronous on purpose. The projection used to be a non-blocking send to a
-// 4096-deep queue that dropped ticks when full, and a dropped tick is not a
-// missing dot: ComputeStops turns the gap into a stop, and MTBF and Lost are
-// computed from it. The cost is one statement per message on the read loop.
-//
-// A page the INSERT refuses is retried row by row (heartbeat.InsertPartEvents),
-// because the Edge has already moved past it: one tick with a bad clock must
-// not take the good ones with it. Each row still refused is logged with its
-// station, edge_snapshot_id and recorded_at, and counted on the station's
-// edge_registry.tick_rejected, which count history's tick feed panel shows.
-//
-// THE STATION COMES FROM THE ENVELOPE, FULL STOP. It used to come from the
-// payload with the envelope as a fallback, which is a rule with two possible
-// answers that only ever produced one because a plant had exactly one station.
-// Per-edge identity is the change that makes them able to disagree, so the
-// payload copy is gone and this reads the source the transport carried.
+// HandleProductionTicks projects one Edge poll pass's ticks (production.ticks)
+// into cell_part_events for the heartbeat dashboards: one multi-row INSERT,
+// synchronously, keyed on (station_uid, edge_snapshot_id, recorded_at), and one
+// cell-tick emit per row inserted. A re-sent page is a no-op; a restored Edge's
+// reused ids carry new timestamps and are new rows. Synchronous because a
+// dropped tick reads as a stop (ComputeStops), which MTBF and Lost count. A page
+// the INSERT refuses is retried row by row (heartbeat.InsertPartEvents), as the
+// Edge has moved past it: each row still refused is logged and counted on
+// edge_registry.tick_rejected (the count history page's tick feed panel). The
+// station is the envelope's; the body names none.
+// PIN: TestProductionTicks_BatchProjectsSynchronously, TestProductionTicks_BadRowDoesNotSinkThePage,
+// TestProductionTick_ReusedIDAfterRestore
 func (s *CoreDataService) HandleProductionTicks(env *protocol.Envelope, p *protocol.ProductionTicks) {
 	station := env.Src.Station
 	events := make([]heartbeat.PartEvent, len(p.Ticks))
@@ -318,26 +285,15 @@ func (s *CoreDataService) projectTicks(station string, events []heartbeat.PartEv
 	}
 }
 
-// HandleBinUOPDelta routes a count message to the InventoryDeltaService,
-// which applies it to bins.uop_remaining. Errors land in the log (the Edge
-// sends these from its outbox and gets no reply); a payload mismatch and a
-// stale generation are also recorded on the ledger by the applier.
-//
-// A skip is not one thing, and the log line says which it was: a message at
-// or below its scope's high-water mark (a duplicate, or a late, reordered or
-// requeued one, whose count the running net carried when the scope has one),
-// a station whose counter went backward, or a retired generation. The applier
-// words the reason; this only prints it.
-//
-// There is no reconciler. Core's count is the Edge's stream applied; the
-// Edge's own count is the durable one for a bin at its node. Core's number
-// reaches the Edge only through declarations: a generation change's
-// announcement, a count correction's UOPAdjustment (fenced on the counting
-// station), and the count an arrival binds.
+// HandleBinUOPDelta routes a count message from the envelope's station to the
+// InventoryDeltaService, which applies it to bins.uop_remaining. Errors go to
+// the log (the Edge sends these from its outbox and gets no reply), and the
+// applier records a payload mismatch and a stale generation as exceptions. A
+// skip (uop.ErrInventoryDeltaSkipped, which lists its kinds) is debug-logged
+// with the applier's reason. There is no reconciler: Core's count reaches the
+// Edge only through declarations (docs/uop-architecture.md, "Operational
+// characteristics").
 func (s *CoreDataService) HandleBinUOPDelta(env *protocol.Envelope, d *protocol.BinUOPDelta) {
-	// The station is the ENVELOPE's, which is the one the transport carried
-	// rather than the one the sender asserted in its own body. See
-	// HandleProductionTicks.
 	station := env.Src.Station
 	if err := s.inventoryDelta.ApplyBinUOPDelta(station, d); err != nil {
 		if errors.Is(err, service.ErrInventoryDeltaSkipped) {
@@ -362,18 +318,8 @@ func (s *CoreDataService) HandleBinUOPDelta(env *protocol.Envelope, d *protocol.
 		s.thresholdMonitor.OnBinUOPDelta(d.PayloadCode, d.Delta)
 	}
 
-	// §14's produced counter is retired with the table it wrote to (v106).
-	// This was the sole caller of IncrementProduced, and what it wrote was a
-	// column on `demands` — a table that held zero rows at Springfield and
-	// Hopkinsville for its entire life, whose only writer was this line, and
-	// which nothing read. The production HISTORY it was standing in for is in
-	// bin_uop_ledger and its daily roll-up, which this same delta already
-	// wrote before reaching here.
-	//
-	// The debug line stays: which deltas count as production is a real
-	// distinction (a produce tick makes a part; a consume tick draws a sub
-	// down as it is produced into a downstream assembly) and isProductionReason
-	// is where it is written down.
+	// A debug line for a delta that is production (isProductionReason). The
+	// production history is bin_uop_ledger and its daily roll-up.
 	if isProductionReason(d.Reason) && d.PayloadCode != "" && d.Delta != 0 {
 		qty := int64(d.Delta)
 		if qty < 0 {
@@ -393,13 +339,12 @@ func netString(net *int64) string {
 	return strconv.FormatInt(*net, 10)
 }
 
-// isProductionReason reports whether a bin_uop_delta reason represents a part
-// being produced for the demand counter (§14). Both directions count, keyed by
-// payload_code: produce_tick (a part is made), consume_tick and its A/B-cycling
-// variant ab_fallthrough (a sub is consumed as it's produced into a downstream
-// FG/WIP). Excludes capture_reduction (operator pull-to-lineside on release)
-// and operator_correction (manual count fix) — material moves / corrections,
-// not production throughput.
+// isProductionReason reports whether a bin_uop_delta reason is production, for
+// HandleBinUOPDelta's debug line: produce_tick (a part is made), and
+// consume_tick and its A/B-cycling variant ab_fallthrough (a sub drawn down as
+// it goes into a downstream assembly). capture_reduction (a pull to lineside
+// on release) and operator_correction (a count fix) move or correct material
+// and are not production.
 func isProductionReason(reason protocol.BinUOPDeltaReason) bool {
 	switch reason {
 	case protocol.ReasonProduceTick, protocol.ReasonConsumeTick, protocol.ReasonABFallthrough:
@@ -412,7 +357,6 @@ func isProductionReason(reason protocol.BinUOPDeltaReason) bool {
 // HandleLinesideBucketLevel routes a lineside pile level to the
 // InventoryDeltaService, which sets Core's mirror row to it. A skip (a
 // duplicate or a late level) is debug-logged; any other refusal is logged.
-// Manual-swap nodes never emit pile levels (no PLC).
 func (s *CoreDataService) HandleLinesideBucketLevel(env *protocol.Envelope, l *protocol.LinesideBucketLevel) {
 	station := env.Src.Station
 	if err := s.inventoryDelta.ApplyLinesideBucketLevel(station, l); err != nil {
@@ -437,23 +381,30 @@ func (s *CoreDataService) HandleLinesideBucketLevel(env *protocol.Envelope, l *p
 	}
 }
 
+// HandleEdgeRegister registers the envelope's station (the body names none),
+// introducing it first when Core has no row for its uid: an Edge may introduce
+// itself, never say which existing station it is (registry.IntroduceEdge leaves
+// it unclaimed and unnamed until a person claims it). It keeps a non-empty cell
+// catalog, answers edge.registered with any hostname or instance conflict, then
+// re-derives the station's demand registry from Core's loader aggregate and
+// re-engages the threshold monitor for it (the monitor reads the registry once
+// at boot, so a threshold seeded while the station was away engages now).
+// PIN: TestHandleEdgeRegister_ANewEdgeIsIntroducedAndThenKnown, TestIntroduce_CannotTakeOverAnotherStation,
+// TestHandleEdgeRegisterPin_DerivesRegistry, TestHandlers_TheStationIsTheEnvelopes
 func (s *CoreDataService) HandleEdgeRegister(env *protocol.Envelope, p *protocol.EdgeRegister) {
-	// The station is the envelope's (HandleEdgeHeartbeat): the body names none.
 	uid := env.Src.Station
 	log.Printf("core_handler: edge registered: uid=%s (hostname=%s, instance=%s, version=%s, schema_version=%d)",
 		uid, p.Hostname, p.Instance, p.Version, p.SchemaVersion)
 
-	// Three answers arrive on a field that is a plain int with omitempty:
-	//   - n >= 1: a new edge's applied version. Stored as vN.
-	//   - absent: an edge older than the field (or a new one at v0, which
-	//     omitempty makes byte-identical). It decodes to 0 and is stored as v0,
-	//     NOT NULL: absence cannot be told from 0 on this wire, and both mean
-	//     the pre-runner schema, which is the truthful value for an old edge.
-	//   - -1: the edge could not read its own version at boot. Stored as NULL,
+	// Three answers arrive on a plain int with omitempty:
+	//   - n >= 1: the edge's applied version, stored as vN.
+	//   - absent: an edge older than the field, or one at v0 (omitempty makes
+	//     them byte-identical). Stored as v0, not NULL: both mean the schema
+	//     before the versioned runner.
+	//   - -1: the edge could not read its version at boot. Stored as NULL,
 	//     which /edges shows as "unknown".
-	// Every register overwrites the column, including an older edge's v0 over
-	// a newer version: the column records what IS, not what was. NULL on a row
-	// otherwise means no register since v137 added the column.
+	// Every register overwrites the column, an older edge's v0 over a newer
+	// version included: it records what is, not what was.
 	var schemaVersion sql.NullInt64
 	if p.SchemaVersion >= 0 {
 		schemaVersion = sql.NullInt64{Int64: int64(p.SchemaVersion), Valid: true}
@@ -461,28 +412,8 @@ func (s *CoreDataService) HandleEdgeRegister(env *protocol.Envelope, p *protocol
 
 	conflict, err := s.db.RegisterEdge(uid, p.Hostname, p.Instance, p.Version, p.Timezone, schemaVersion)
 	if errors.Is(err, registry.ErrUnknownStation) {
-		// AN EDGE MAY INTRODUCE ITSELF. IT MAY NOT SAY WHICH STATION IT IS.
-		//
-		// This is the branch the enrollment deploy deleted, rebuilt on the
-		// distinction the first version missed: the defect was COLLISION, not
-		// CREATION. The old station id was composed from two struct defaults,
-		// so every unconfigured Pi in the fleet asserted the SAME string —
-		// they did not collide, they took turns owning one row. An edge that
-		// mints 64 random bits cannot reach another station's row at all. It
-		// can only make its own.
-		//
-		// So refusing creation bought nothing that randomness does not buy
-		// structurally, and it cost the thing that made an edge deployable:
-		// coming up at all without a human first fetching a value from another
-		// system. That put a distributed-identity concept on the shop floor.
-		//
-		// What is NOT restored is the deleted branch's actual sin. That one
-		// called Enroll and produced a row indistinguishable from a station
-		// somebody had deliberately created. This one leaves claimed_at NULL
-		// and display_name empty, so the station is visibly unacknowledged
-		// everywhere it is listed until a human says what it is. It runs
-		// meanwhile — its work is attributed to its own uid and to nothing
-		// else, which is the property that makes running-while-unclaimed safe.
+		// A minted uid reaches no other station's row, so introducing it is
+		// safe; it runs unclaimed, its work attributed to its own uid alone.
 		if _, ierr := s.db.IntroduceEdge(uid, p.Hostname, p.Version); ierr != nil &&
 			!errors.Is(ierr, registry.ErrAlreadyEnrolled) {
 			log.Printf("core_handler: introduce unknown station %s: %v", uid, ierr)
@@ -497,39 +428,23 @@ func (s *CoreDataService) HandleEdgeRegister(env *protocol.Envelope, p *protocol
 		return
 	}
 
-	// Q-034: persist the auto-derived cell catalog so heartbeats populate
-	// without manual setup; for an Edge older than edge.cells it is the only
-	// way its cells reach Core. Non-fatal: registration succeeds regardless.
-	// An Edge older than the catalog and an Edge with no cells send the same
-	// bytes (len 0), so the non-empty gate stays: a register leaves edge_cells
-	// untouched rather than empty a station's cells, and edge.cells
-	// (HandleEdgeCells) is the message that can.
+	// The cell catalog: for an Edge older than edge.cells, the only way its
+	// cells reach Core. Non-empty only: an Edge older than the catalog and one
+	// with no cells send the same bytes, so a register never empties a
+	// station's cells (edge.cells can, HandleEdgeCells). A failure is logged.
 	if len(p.Catalog) > 0 {
-		// NEVER HEALED THROUGH A REGISTER. The cells are kept with no digest
-		// (""), which matches no Edge's: an Edge that quotes the owned map is
-		// answered a cells member at "" (heldCells) and sends its catalog once,
-		// and only that message confirms the family. Core does not digest the
-		// register's catalog itself: a holder quotes the digest that arrived
-		// with the data (protocol CellCatalog.Digest), and a register, which
-		// cannot empty the cells, must not be what confirms them. The price is
-		// one edge.cells per register from a current Edge (pinned end to end by
-		// TestScenario_TwoEdges_EveryOwnedFamilyConverges).
+		// Kept at digest "", which no Edge holds, so the owned map asks a
+		// current Edge for its edge.cells and only that confirms the family.
+		// PIN: TestScenario_TwoEdges_EveryOwnedFamilyConverges
 		if err := s.db.UpsertEdgeCells(uid, edgeCellsOf(p.Catalog), ""); err != nil {
 			log.Printf("core_handler: upsert edge_cells for %s: %v", uid, err)
 		}
 	}
 
-	// THE ACK CARRIES THE CONFLICT, so the warning appears in the EDGE's journal
-	// as well as Core's. On the floor you are stood in front of a Pi, not in
-	// front of Core, and main.go's edge.registered handler already prints
-	// `msg=%s` — so this costs nothing on the Edge side and puts the sentence
-	// where the person diagnosing it is looking.
-	//
-	// It reaches whichever edge holds the topic partition, which with two
-	// duplicate edges is not necessarily the one that registered — that is
-	// exactly the single-partition consumer-group defect, and it is why Core's
-	// journal and the persisted conflict_* columns are the primary record and
-	// this is the extra one.
+	// The ack carries the conflict so it lands in the Edge's journal too (its
+	// edge.registered handler logs the message). With two Pis on one uid it
+	// reaches whichever holds the partition, so Core's journal and the
+	// conflict_* columns are the record and this is the extra copy.
 	msg := "registered"
 	if conflict != nil {
 		msg = "registered, BUT " + conflict.String() +
@@ -539,36 +454,23 @@ func (s *CoreDataService) HandleEdgeRegister(env *protocol.Envelope, p *protocol
 		&protocol.EdgeRegistered{StationID: uid, Message: msg, EphemeralTopic: s.ephemeralTopicName()})
 	s.resp.dbg("reply published: subject=edge.registered station=%s", uid)
 
-	// Derive demand_registry for this station from the Core-owned loader aggregate
-	// on (re)connect, so a plant configured entirely through the UI gets live
-	// demand routing without an out-of-band seeddev run. Idempotent: the sync
-	// replaces the station's rows with the same derivation. (The Edge pushes no
-	// claim config over the wire; the aggregate is the sole source.)
-	// DeriveDemandRegistry prints the station's derive line, a failure included.
-	// Its change list is discarded: Resync below re-engages the station whole.
+	// Idempotent, and it logs its own outcome, a failure included. Its change
+	// list is not read: Resync re-engages the station whole.
 	_, _, _ = s.db.DeriveDemandRegistry(uid)
-
-	// Re-engage the threshold monitor for this station's loader bindings: the
-	// monitor sweeps demand_registry once at Core startup, so a (re)connect after
-	// the seed above turns the freshly-derived registry into live monitor
-	// bindings. Without it a seeded UOP threshold never fires until Core restarts.
 	if s.thresholdMonitor != nil {
 		s.thresholdMonitor.Resync(uid)
 	}
 }
 
-// HandleEdgeCells applies an Edge's whole cell catalog (protocol.SubjectEdgeCells)
-// as authoritative: the cells it names are the station's and every other cell
-// of the station's goes stale (UpsertEdgeCells), so an empty catalog empties
-// the station's cells, which the register's non-empty gate never could. The
-// catalog's digest is kept with the rows (EdgeCellsDigest reads it back). The
-// station is the envelope's sender; the body names none.
-//
-// A message with no sender is dropped: there is no station to apply it to, and
-// cells kept under "" would be live cells every production dashboard lists
-// (HeartbeatService.derivedCatalogCells reads every station's). No registry
-// check beside it: it would refuse a new Edge's catalog until its register
-// introduced the row, which the register does anyway.
+// HandleEdgeCells applies the envelope's station's whole cell catalog
+// (protocol.SubjectEdgeCells): the cells it names are the station's and every
+// other cell of the station's goes stale (UpsertEdgeCells), so an empty catalog
+// empties them, which a register never does. The digest is kept with the rows
+// (EdgeCellsDigest). A message with no sender is dropped: cells kept under ""
+// would be live cells every production dashboard lists
+// (HeartbeatService.derivedCatalogCells). There is no registry check: it would
+// refuse a new Edge's catalog until its register introduced the row.
+// PIN: TestHandleEdgeCells_TheCatalogIsTheStationsWholeSet
 func (s *CoreDataService) HandleEdgeCells(env *protocol.Envelope, p *protocol.CellCatalog) {
 	station := env.Src.Station
 	if station == "" {
@@ -595,31 +497,19 @@ func edgeCellsOf(catalog []protocol.CellCatalogEntry) []store.EdgeCell {
 	return cells
 }
 
-// HandleEdgeHeartbeat marks an enrolled station alive.
+// HandleEdgeHeartbeat marks the envelope's station alive (the body names none)
+// and acks it with the feeds and the owned map. It creates no row: from a uid
+// Core holds no row for it sends edge.register_request instead.
+// PIN: TestCoverage_UpdateHeartbeat_UnknownStationIsRefusedAndWritesNothing,
+// TestHandleEdgeRegister_ANewEdgeIsIntroducedAndThenKnown
 //
-// THE HEARTBEAT NO LONGER CREATES ROWS, and that is half of guard 2 rather
-// than a tidy-up. Refusing at Register alone would have been theatre: the old
-// UpdateHeartbeat upserted and set status='active', so an unknown machine's
-// row appeared sixty seconds later anyway — with no hostname and no version on
-// it, which is strictly worse evidence than the register would have left.
-// found=false drives the same edge.register_request the old isNew flag did;
-// the difference is that the request is now the only outcome.
-//
-// THE EDGE'S CLOCK OFFSET rides the same UPDATE: the envelope's ts (the Edge's
-// clock when it built the heartbeat) minus Core's clock when this handler runs.
-// So every delay between the two is in it, reading as the Edge being behind by
-// that much: the Edge's outbox, the broker, and the wait to be read behind the
-// messages ahead on the one reader. A door or ask ahead waits for the scan
-// lock: the pass running and at most one more, and the doors and acquires
-// ahead of it (TestHeartbeatOffset_CarriesAtMostTwoPassesOfTheScanLock). A pass
-// is not itself bounded: a fleet create runs under that lock. The Edge's
-// /status shows the mirror reading from the ack, which Core stamps when it
-// answers, so that one carries no wait to be read. A heartbeat with no ts
-// leaves the last reading.
+// The same UPDATE stamps the Edge's clock offset: the envelope's ts minus Core's
+// clock now, so every delay between them reads as the Edge being behind (its
+// outbox, the broker, the wait behind the messages ahead on the one reader, the
+// scan lock a door ahead waits for). A heartbeat with no ts leaves the last.
+// The Edge's own reading, from the ack's ServerTS, carries no such wait.
+// PIN: TestHeartbeatOffset_CarriesAtMostTwoPassesOfTheScanLock
 func (s *CoreDataService) HandleEdgeHeartbeat(env *protocol.Envelope, p *protocol.EdgeHeartbeat) {
-	// The station is the envelope's, as it is for every Edge-sent count
-	// (HandleProductionTicks): the body names none. env is the
-	// router's and never nil.
 	station := env.Src.Station
 	var clockOffsetMS *int64
 	if !env.Timestamp.IsZero() {
@@ -629,12 +519,9 @@ func (s *CoreDataService) HandleEdgeHeartbeat(env *protocol.Envelope, p *protoco
 	displayName, found, err := s.db.UpdateHeartbeat(station, p.Timezone,
 		store.TickLag{Pending: p.TickPending, OldestUnsentAgeMS: p.TickOldestUnsentAgeMS}, clockOffsetMS)
 	if err != nil {
-		// Acked anyway. The ack is the Edge's evidence that Core is alive and
-		// the carrier of its feed answers; withholding it because one registry
-		// write failed would make every Edge read a database fault as an
-		// outage and run its gap reconcile. What was not read is not claimed:
-		// the feeds answer only what could be read, and no register request
-		// goes out on a row Core could not check.
+		// Acked anyway: withheld, every Edge would read a database fault as an
+		// outage and run its gap reconcile. The feeds answer only what could
+		// be read, and no register request goes out on a row not checked.
 		log.Printf("core_handler: update heartbeat for %s: %v — acking without the registry write", station, err)
 	}
 
@@ -676,19 +563,12 @@ func (s *CoreDataService) HandleEdgeHeartbeat(env *protocol.Envelope, p *protoco
 	}
 }
 
-// HandleOrderStatusRequest answers an Edge's reconcile.
-//
-// TWO HALVES, and the second is the one that matters for Core-authored orders.
-// The first is the original: a snapshot per UUID the Edge named, so it can
-// correct any status it has stale. The second is new — every non-terminal order
-// Core holds for that station which the Edge did NOT name — so an order the Edge
-// has no row for gets one.
-//
-// That half is load-bearing rather than a backstop. The Core → Edge outbox drops
-// a message permanently once it exhausts its retries, so an order projection
-// that never lands is an ordinary event, and this is the only thing that repairs
-// it. An Edge running against an older Core simply gets the first half, which is
-// where it is today.
+// HandleOrderStatusRequest answers an Edge's reconcile in two halves: a
+// snapshot per UUID the Edge named, so it corrects a stale status, and
+// (Unlisted) every non-terminal order Core holds for that station that the Edge
+// did not name, so an order it has no row for gets one. The second half is the
+// only repair of an order projection the outbox dead-lettered (order.projected
+// is not in protocol/must_arrive.go). An older Core sends the first half only.
 func (s *CoreDataService) HandleOrderStatusRequest(env *protocol.Envelope, req *protocol.OrderStatusRequest) {
 	resp := &protocol.OrderStatusResponse{Orders: make([]protocol.OrderStatusSnapshot, 0, len(req.OrderUUIDs))}
 	asked := make(map[string]bool, len(req.OrderUUIDs))
@@ -711,16 +591,11 @@ func (s *CoreDataService) HandleOrderStatusRequest(env *protocol.Envelope, req *
 	s.resp.replyData(env, protocol.SubjectOrderStatusResponse, resp)
 }
 
-// attachFaultWindow puts the fault clock on a snapshot for a faulted order.
-//
-// One extra read per FAULTED order in the reconcile, and none for any other
-// status — a reconcile names the Edge's open orders, of which the faulted ones
-// are a handful at worst. Served by idx_order_history_order.
-//
-// A read failure or a missing faulted row leaves the clock off. The Edge then
-// renders the status word without a sentence, which is what it does today; the
-// reconcile's job is the Edge's whole order list and one unreadable history row
-// must not cost it.
+// attachFaultWindow puts the fault clock on a faulted order's snapshot: one
+// read per faulted order (idx_order_history_order), none for any other status.
+// A read failure or no faulted row leaves the clock off, and the Edge shows the
+// status word without a sentence: one unreadable history row must not cost the
+// reconcile the Edge's whole order list.
 func (s *CoreDataService) attachFaultWindow(snap *protocol.OrderStatusSnapshot, orderID int64, status protocol.Status) {
 	if status != protocol.StatusFaulted || s.faultNoticeAfter <= 0 {
 		return
@@ -743,17 +618,10 @@ func (s *CoreDataService) attachFaultWindow(snap *protocol.OrderStatusSnapshot, 
 	}
 }
 
-// unlistedFor collects this station's active orders that the Edge did not name.
-//
-// Scoped to the ASKING station, from the envelope rather than from anything in
-// the request body: an Edge may only be healed with its own orders, and the
-// envelope is the one statement of who is asking that the sender cannot restate
-// incorrectly.
-//
-// A read failure returns nothing rather than failing the whole reply. The
-// snapshots the Edge asked for are worth delivering on their own, and the heal
-// retries on the next reconcile — dropping both halves because the second could
-// not be built would turn a partial answer into no answer.
+// unlistedFor collects the asking station's active orders that the Edge did not
+// name. The station is the envelope's, never the body's: an Edge is healed only
+// with its own orders. A read failure returns nothing rather than failing the
+// reply: the snapshots asked for still go, and the next reconcile retries.
 func (s *CoreDataService) unlistedFor(stationID string, asked map[string]bool) []protocol.OrderProjection {
 	if stationID == "" {
 		return nil
@@ -776,25 +644,15 @@ func (s *CoreDataService) unlistedFor(stationID string, asked map[string]bool) [
 	return out
 }
 
-// HandlePlantClaims mirrors a plant-claims report (Edge → Core) for one
-// process into process_styles/style_claims. The message is authoritative for
-// its process: the handler replaces the process's rows wholesale on every
-// message, so a periodic full snapshot rebuilds late joiners (no Kafka
-// compaction). Loaders/unloaders are already excluded by the publisher
-// (manual_swap claims never appear); nothing here filters by swap_mode.
-//
-// IT REBUILDS NO INDEX. The sourceability monitor keeps its payload → style
-// index itself, rebuilt from these rows on its full recompute, so replacing the
-// rows is the whole of the update here. This note once named a dirty-index
-// reader in plantclaims; it had no production caller and was removed.
-//
-// ConfigGen is a stale-snapshot guard: if the mirror already holds a NEWER
-// config_gen for this process (an out-of-order older snapshot landing after a
-// newer one), the replace is a no-op. Zero ConfigGen means "not tracked" and
-// is always applied — and no Edge sets it, so every report applies. A lost or
-// out-of-order report is healed instead by the report row written after the
-// replace: its digest goes back on the station's heartbeat ack, and the Edge
-// re-sends a process whose digest differs (plant_claims_reports.go).
+// HandlePlantClaims mirrors a plant-claims report for one process into
+// process_styles and style_claims, replacing the process's rows whole on every
+// message; the publisher leaves loaders and unloaders out (manual_swap claims),
+// and nothing here filters by swap_mode. It rebuilds no index: the
+// sourceability monitor rebuilds its own from these rows. A newer config_gen
+// already held makes the replace a no-op, and zero, which every Edge sends, is
+// always applied. A lost or reordered report is healed by the report row
+// written after the replace (recordClaimsReport): its digest goes back on the
+// station's heartbeat ack, and the Edge re-sends a process that differs.
 func (s *CoreDataService) HandlePlantClaims(env *protocol.Envelope, report *protocol.PlantClaimsReport) {
 	if report.ProcessID == "" {
 		log.Printf("core_handler: plant.claims from %s: empty process_id — ignored", env.Src.Station)
@@ -824,11 +682,8 @@ func (s *CoreDataService) HandlePlantClaims(env *protocol.Envelope, report *prot
 				UOPCapacity:            c.UOPCapacity,
 				ReorderPoint:           c.ReorderPoint,
 				Seq:                    i,
-				// The legs, mirrored as sent. An Edge too old to publish them
-				// sends no such keys, the decoder leaves these at "", and the
-				// mirror's empty-string-defaulted columns take that — which is
-				// the correct record of what Core was told, not a gap to
-				// paper over. There is nothing to default to here: a guessed
+				// The legs, mirrored as sent: an Edge too old to publish them
+				// leaves them "", the record of what Core was told. A guessed
 				// leg would be Core inventing an arc in the material loop.
 				InboundSource:       c.InboundSource,
 				OutboundDestination: c.OutboundDestination,
@@ -838,11 +693,10 @@ func (s *CoreDataService) HandlePlantClaims(env *protocol.Envelope, report *prot
 	}
 
 	// The publishing station is recorded with the process (process_styles.
-	// station_uid): it is where the sourceability feed sends this process's
-	// verdicts. A process is a plant name and belongs to one station; two
-	// stations publishing one is a configuration mistake, named here, and the
-	// last writer is what the mirror keeps — the same thing it did with the
-	// claims before station was recorded.
+	// station_uid), where the sourceability feed sends its verdicts. Two
+	// stations publishing one process is a configuration mistake, logged
+	// below; the mirror keeps the last writer.
+	// PIN: TestHandlePlantClaims_RecordsThePublishingStation
 	station := ""
 	if env != nil {
 		station = env.Src.Station

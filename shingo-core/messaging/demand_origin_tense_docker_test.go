@@ -15,15 +15,14 @@ import (
 	"shingocore/store"
 )
 
-// demand_origin_tense_docker_test.go — the Edge's open message at a key a
-// forecast holds.
-//
-// A forecast is a demand_origins row with opened_at NULL and closed_at NULL,
-// Core's alone; the Edge never sees one. When the Edge opens an episode at that
-// key, the forecast is the same record changing tense: Core re-keys it to the
-// Edge's origin id and the Edge's message lands on it. It is not closed as
-// superseded and no second row is made. Nothing writes a forecast in this
-// phase, so the row is planted with raw SQL.
+// The Edge's open message at a key a forecast holds. A forecast is a
+// demand_origins row with opened_at NULL and closed_at NULL, Core's alone (the
+// forecaster births it, store.DB.BirthForecast); the Edge never sees one. When
+// the Edge opens an episode at that key, the forecast is the same record
+// changing tense: Core re-keys it to the Edge's origin id and the Edge's
+// message lands on it. It is not closed as superseded and no second row is
+// made. The tests plant the forecast with raw SQL rather than run the
+// forecaster.
 
 func plantForecast(t *testing.T, db *store.DB, key string, revision, signalCount int) string {
 	t.Helper()

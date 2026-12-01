@@ -6,8 +6,9 @@ import (
 	"strings"
 )
 
-// node_claims.go — what Core says of a node two stations claim (owner ruling
-// 2026-11-22: no refusal, no arbitration).
+// What Core says of a node two stations claim: it refuses and arbitrates
+// nothing, and marks the node on the other stations' node lists and flags it
+// on the Edges page.
 
 // claimedNodesMoved is the change door of a report that moved who claims which
 // node (plantclaims.Replaced): every other station's node list marks those

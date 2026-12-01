@@ -14,18 +14,13 @@ import (
 	"shingocore/internal/lockorder"
 )
 
-// feeds.go — Core's half of the feed digests (protocol/feeds.go has the rule).
-//
-// The compare runs no goroutine of its own: it happens inside
-// HandleEdgeHeartbeat. For each key the Edge named, Core takes its current
-// digest (from a short memo), answers it on the ack, and sends the feed to that
-// station when the two differ. One row per feed (coreFeeds) says how it is
-// memoised, built and sent.
-//
-// One feed keeps state per Edge beyond the memo: bins, whose scope is a watch
-// list each Edge publishes. bins_feed.go holds those lists in memory and, after
-// a known change, pushes on one timer per dirty Edge; the compare here treats
-// bins like any per-station feed.
+// Core's half of the feed digests (protocol/feeds.go has the rule). The compare
+// runs inside HandleEdgeHeartbeat, on no goroutine of its own: for each key the
+// Edge named, Core takes its current digest (from a short memo), answers it on
+// the ack, and sends the feed to that station when the two differ. One row per
+// feed (coreFeeds) says how it is memoised, built and sent. The bins feed's
+// per-Edge watch lists and pushes are bins_feed.go's; the compare treats bins
+// as any per-station feed.
 
 const (
 	// feedMemoPlant bounds how stale a plant-wide digest may be. A writer that
@@ -37,14 +32,13 @@ const (
 	// a bin moved by a writer that calls no hook is in a snapshot ten seconds
 	// later, and the Edge's next heartbeat carries it there.
 	feedMemoBins = 10 * time.Second
-	// feedMemoStation bounds the per-station feeds (nodes, scene). Two minutes is
-	// the cadence the node list was re-asked at before feeds. Every known write
-	// to what they are built from goes through a change door (FeedsChanged),
-	// which forgets the memos and pushes the stations their new copies, and a
-	// reply forgets its station's (HandleNodeListRequest). So this is the
-	// backstop for a write that reaches no door: it reaches the Edge up to two
-	// minutes and a heartbeat later (those writers are named in
-	// TestFeedWrites_EveryWriterReachesADoorOrIsNamed).
+	// feedMemoStation bounds the per-station feeds (nodes, scene). Every known
+	// write to what they are built from goes through a change door
+	// (FeedsChanged), which forgets the memos and pushes the stations their new
+	// copies, and a reply forgets its station's (HandleNodeListRequest). So this
+	// is the backstop for a write that reaches no door: it reaches the Edge up
+	// to two minutes and a heartbeat later.
+	// PIN: TestFeedWrites_EveryWriterReachesADoorOrIsNamed
 	feedMemoStation = 2 * time.Minute
 )
 
@@ -58,10 +52,9 @@ type feedMemoEntry struct {
 
 // feedSendRecord is what Core sent of one key to one station, under the shared
 // rule (protocol/resend): the heartbeat compare's sends, which the resend
-// guard reads (two minutes, which was the old re-ask's cost for a key that
-// never converges), and the sends made outside it (recordPush), which a quote
-// may prove too and the guard ignores, so a lost push does not hold back the
-// heartbeat send that heals it.
+// guard reads (resend.Guard), and the sends made outside it (recordPush),
+// which a quote may prove too and the guard ignores, so a lost push does not
+// hold back the heartbeat send that heals it.
 type feedSendRecord struct {
 	resend.Record
 	flagged bool
@@ -125,11 +118,9 @@ func newFeedState() *feedState {
 
 // coreFeed is everything Core says about one feed it serves, in one place: how
 // its build is memoised, how it is built, the subject it is sent on, and the
-// send. The facts were a scope table and two switches on the key, one to build
-// and one to send; a feed missing from the build switch was silent and one
-// missing from the send switch was a log line. TestCoreFeeds_EveryFeedHasARow
-// fails on a key of protocol.AllFeeds with no row and on a row with no build,
-// carrier or send.
+// send. A key of protocol.AllFeeds with no row, or a row with no build, carrier
+// or send, fails its pin.
+// PIN: TestCoreFeeds_EveryFeedHasARow
 type coreFeed struct {
 	key string
 	// perStation: built for each station apart, else once for the plant. A
@@ -158,11 +149,10 @@ type coreFeed struct {
 // instant (feedCurrent).
 type feedReader func(key string) (feedMemoEntry, bool)
 
-// coreFeeds has one row per feed Core serves and NO DEFAULT: a key without a
+// coreFeeds has one row per feed Core serves and no default: a key without a
 // row is neither memoised nor served (feedCurrent leaves it out of the ack, as
-// a key this Core does not know). A default once memoised any key plant-wide,
-// so a per-station feed left out would have answered station B with station
-// A's build. The order is protocol.AllFeeds'.
+// a key this Core does not know), so a feed left out is never answered with
+// another station's build. The order is protocol.AllFeeds'.
 var coreFeeds []coreFeed
 
 // The table is set at init, not by the variable's initializer: the bins row's
@@ -316,8 +306,8 @@ func (f *feedState) dropCount() uint64 {
 // never memoised. A build that read before a known write and finished after
 // the write's drop holds the old digest: kept, the next heartbeats would send
 // the old value to Edges that have the new one (one that a reply answered, or
-// a push sent), until the memo aged out. Pinned by
-// TestFeedState_ABuildStartedBeforeADropIsNotKept.
+// a push sent), until the memo aged out.
+// PIN: TestFeedState_ABuildStartedBeforeADropIsNotKept
 func (f *feedState) store(station, key string, e feedMemoEntry, drops uint64) {
 	slot, row := slotOf(station, key)
 	if row.ttl <= 0 {
@@ -334,21 +324,16 @@ func (f *feedState) store(station, key string, e feedMemoEntry, drops uint64) {
 }
 
 // compare records one heartbeat's answer for one key and reports whether the
-// feed should be sent: the digests differ and the guard does not hold it back.
-// The guard does not hold back a key the Edge held and now quotes otherwise:
-// a restarted Edge gets it on its first heartbeat. A matching digest ends any
-// streak and clears the key's flag.
-//
-// SO DOES THE EDGE QUOTING A COPY SENT SINCE THE LAST ONE IT PROVED, by the
-// compare or by a push (resend.Record.Quoted). Converging means the Edge took
-// what it was sent, not that Core's value stood still: a value that moves on
-// three heartbeats in a row (a destination added, a bin in, the bin out) is
-// sent three times to an Edge that applied every one. And the quote is as old
-// as the heartbeat: the copies pushed since it left are newer than it, and
-// counting either as a streak flagged a healthy station "not converging". An
-// Edge frozen at one digest is believed once and flags on its third send.
-// Pinned by TestFeedState_AQuoteOfACopySentSinceTheLastProvedConverges and
-// TestFeedState_AFrozenQuoteStillFlags.
+// feed should be sent: the digests differ and the guard does not hold it back
+// (it never holds back a key the Edge held and now quotes otherwise, so a
+// restarted Edge gets it on its first heartbeat). A matching digest ends any
+// streak and clears the key's flag, and so does a quote of a copy sent since
+// the last one the Edge proved (resend.Record.Quoted): converging means the
+// Edge took what it was sent, not that Core's value stood still, and a quote
+// is as old as its heartbeat. An Edge frozen at one digest flags on its third
+// send.
+// PIN: TestFeedState_AQuoteOfACopySentSinceTheLastProvedConverges,
+// TestFeedState_AFrozenQuoteStillFlags
 func (f *feedState) compare(station, key, current, held string, now time.Time) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -454,7 +439,7 @@ func (s *CoreDataService) answerFeeds(station string, held map[string]string) ma
 // station (startNow): when the station's push is running, they are left to the
 // push after it, from its own read, which sends what differs from the copy the
 // heartbeat quoted (lastKnown); the rest are sent now. Otherwise every due feed
-// is sent now, in key order, as before.
+// is sent now, in key order.
 func (s *CoreDataService) sendDue(station string, due map[string]feedMemoEntry, current feedReader, held map[string]string) {
 	var doors []string
 	for _, key := range doorFeedsPlantWide {
@@ -587,16 +572,13 @@ func buildSourcingFeed(s *CoreDataService, station string) (string, any, bool, e
 // SourcingSent records what the sourcing monitor is sending to station, or to
 // protocol.StationBroadcast (each station that quotes the feed): the digest of
 // the station's report as the monitor holds it now, which is what that
-// station's cache digests to once it applies the send. No read, one digest a
-// station. Pinned by engine TestSourcingFeed_AnEdgeApplyingEveryPushIsNotFlagged.
-//
-// NOT ALWAYS WHAT THE EDGE WILL QUOTE, and accepted: a verdict whose reason
-// moved with no delta (a count in it: wireChanged ignores that), or a second
-// recompute landed before this build, is in the report and not in the Edge's
-// cache. That quote is one miss, and the heal is the miss itself: the compare
-// sends the station its snapshot (pinned by
-// TestSourcingFeed_TheHeartbeatSendsTheStationItsSnapshot) and records that
-// digest, which the next heartbeat quotes. Three misses in a row would flag.
+// station's cache digests to once it applies the send; no read. It is not
+// always what the Edge will quote: a verdict whose reason moved with no delta
+// (wireChanged ignores a count), or a second recompute before this build, is
+// in the report and not the cache. That is one miss, healed by the compare's
+// send of the station's snapshot; three in a row would flag.
+// PIN: TestSourcingFeed_AnEdgeApplyingEveryPushIsNotFlagged,
+// TestSourcingFeed_TheHeartbeatSendsTheStationItsSnapshot
 func (s *CoreDataService) SourcingSent(station string) {
 	stations := []string{station}
 	if station == protocol.StationBroadcast {
