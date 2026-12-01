@@ -515,3 +515,24 @@ index snapped every curved lane as its chord, and at Springfield one sample in
 five went to a different segment. Every per-lane figure rested on that
 attribution. LoadSegments selects the four handle columns beside the names.
 Owes a test: a RollUp docker test whose one lane is a curved scene_edges row attributes a sample on its bow, off the chord, to that lane.
+
+### service-buildview-orphan-builds
+BuildView took no context, so a browser abort freed only the browser: each
+timed-out poll added an orphan build holding the Edge's one connection, and
+Springfield's bin-loader board wound from 3.1 s to 116 s over a day. A build
+checks ctx before it starts and per tile (StationService.BuildView).
+Owes a test: a BuildView whose ctx is cancelled after its first tile returns ctx.Err and builds no second tile.
+
+### service-loader-tile-shows-sourced-orders
+A loader's orders are made at the line node and only source from the loader,
+so at a plant test the loader's tile went silent on line-initiated swaps once
+the orders tracked at the loader's own node stopped. A tile lists the live
+orders sourcing from its core node too (StationService.buildNodeTile).
+Owes a test: BuildView on a loader window lists a line's live order whose source_node is the window.
+
+### service-supplier-not-its-own-customer
+The customer's refusal chip once matched wherever the payload did, so at
+Springfield the loader window that had just refused a part matched its own
+refusal and its operator was asked to wait or change over. A tile skips a
+refusal whose loader node is its own (StationService.buildNodeTile).
+Owes a test: a window that refused a part, with a live order for it, carries no SupplyRefusedForMe.
