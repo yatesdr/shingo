@@ -249,12 +249,11 @@ func TestToteLift_NoNumberNoStatement(t *testing.T) {
 	numbered := lifted("TLM", true)
 	t.Logf("a lift with no numbers: %d statements; a numbered cart off the outside position: %d",
 		len(plain), len(numbered))
-	// The hook's statements, by their own text: its one read carries the fed
-	// cell's outside test (bins.FedOutsideSQL, toteLiftSQL's cell) and its one
-	// write sets both carts' totes (bins.WriteToteDrawTx). Not "style_claims":
-	// the lift's own UPDATE reads the claims mirror for the seat of a group's
-	// child (helpers.NodeNotASeatSQL). Not the op tag: the ledger insert passes
-	// it as an argument, so it is in no statement's text.
+	// The hook's statements, by their own text: its read carries the fed cell's
+	// outside test (bins.FedOutsideSQL) and its write sets both carts' totes
+	// (bins.WriteToteDrawTx). Not "style_claims": the lift's own UPDATE reads the
+	// claims mirror (helpers.NodeNotASeatSQL). Not the op tag: the ledger insert
+	// passes it as an argument, so it is in no statement's text.
 	hook := []string{bins.FedOutsideSQL("$1"), "totes_on_cart = CASE id"}
 	ran := func(stmts []string) int {
 		n := 0

@@ -25,12 +25,13 @@ func episodeBinding(t *testing.T, eng *Engine, payload string, capacity int) thr
 	}
 }
 
-// A LEVEL IS NOT AN EDGE, and this is the whole reason the grain exists.
-//
+// TestThresholdEpisode_OneEpisodeAcrossManyEvaluations: a level is not an edge.
 // checkBindings runs on every incoming delta, and "total < threshold" stays
-// true for as long as it is true. Minting per evaluation would produce an id
-// per ORDER — which is exactly how 2026-07-21 rendered as hundreds of
-// unrelated firings instead of one demand that cost 484 orders.
+// true for as long as it is true; minting per evaluation would give each ORDER
+// its own id, and one demand would read as many unrelated firings.
+//
+// Scar: one such demand cost 484 orders and rendered as hundreds of unrelated
+// firings.
 func TestThresholdEpisode_OneEpisodeAcrossManyEvaluations(t *testing.T) {
 	t.Parallel()
 
@@ -42,11 +43,10 @@ func TestThresholdEpisode_OneEpisodeAcrossManyEvaluations(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		m.checkBindings([]thresholdEntry{b}, 40, "below_threshold")
 	}
-	// NO MINT WAS EVEN ATTEMPTED after the first. The row count below cannot see
-	// this: the partial unique index rejects a second INSERT, and the monitor
-	// keeps the first id either way. What only this line sees is whether the
-	// "already below" check still answers before the write, rather than the
-	// index answering after it on every delta.
+	// No mint is even attempted after the first. The row count below cannot see
+	// this (the partial unique index rejects a second INSERT either way); only
+	// this line sees whether the "already below" check answers before the write,
+	// rather than the index after it on every delta.
 	if n := sink.countContaining("open demand episode key="); n != 0 {
 		t.Errorf("%d failed mint(s) across five evaluations of one open demand, want 0 — the open-episode check must answer before the INSERT", n)
 	}
@@ -56,13 +56,10 @@ func TestThresholdEpisode_OneEpisodeAcrossManyEvaluations(t *testing.T) {
 	if len(open) != 1 {
 		t.Fatalf("five evaluations of one continuous demand produced %d episodes, want 1", len(open))
 	}
-	// WHAT ENFORCES WHAT, because these are two different guarantees. The
-	// partial unique index is what makes a duplicate IMPOSSIBLE; the monitor's
-	// read of the open row before it writes is what keeps the invariant from
-	// being enforced by a failed INSERT on every delta — the failed-mint count
-	// above is that half.
-	// expected_orders is the system's stated intent, stamped ONCE:
-	// ceil((100-40)/18) = 4.
+	// The partial unique index makes a duplicate impossible; the monitor's read
+	// of the open row before it writes keeps a failed INSERT off every delta
+	// (the failed-mint count above). expected_orders is the stated intent,
+	// stamped once: ceil((100-40)/18) = 4.
 	got, err := db.GetDemandOrigin(open[0].OriginID)
 	testutil.MustNoErr(t, err, "read episode")
 	if got.ExpectedOrders == nil || *got.ExpectedOrders != 4 {
@@ -306,10 +303,9 @@ func TestThresholdEpisode_NegativeTotalClampsTheDenominator(t *testing.T) {
 // The demand record's time is the wall clock, as every other writer of the
 // table stamps it (the Edge's opens, the keeper, the forecaster's projections,
 // the TTE samples). The monitor's own intervals (the debounce, the log windows)
-// run on the process clock, which a sim runs ahead; its episode stamps must not.
-// The D2 run at 1f623a65 scored threshold places +7,577 s late against
-// projections made in wall time (TIME-COLUMNS in the D2 records). RED at
-// 1f623a65: the open is stamped with the monitor's clock.
+// run on the process clock, which a sim runs ahead; its episode stamps must
+// not, or a sim run scores threshold places hours late against projections made
+// in wall time.
 func TestThresholdEpisode_StampedInWallTime(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

@@ -13,20 +13,13 @@ import (
 	"shingocore/store"
 )
 
-// F1b — multi-tote adoption repro.
-//
-// A two-robot consume swap delivers with TWO order_bins: a SUPPLY bin dropped
-// AT the consuming (process) node, and an EVAC bin picked up FROM it and driven
-// out to the supermarket. order.BinID names the bin CLAIMED at the process node
-// — for a swap that is the EVAC bin (picked up there), NOT the supply bin that
-// stays and is consumed. The supply bin is identified only by its per-bin
-// dest_node in order_bins (== order.ProcessNode).
-//
-// Pre-F1b, handleOrderDelivered ships BinID=nil for any multi-bin order, so the
-// supply bin's id never rides the delivered envelope and Edge can never bind it:
-// consume ticks pile in pending_uop_delta and the tile drains while Core holds
-// the delivered value. This is the SNF3/CARRIER-0024 stranding.
-//
+// The multi-cart delivered notice. A two-robot consume swap delivers with TWO
+// carts: a SUPPLY bin dropped AT the consuming (process) node, and an EVAC bin
+// picked up FROM it and driven out. order.delivered must carry the supply bin,
+// the cart the plan sets down at the process node (deliveredCart), or the Edge
+// never binds it: consume ticks pile in pending_uop_delta and the tile drains
+// while Core holds the delivered value.
+
 // findDeliveredEnvelope drains the outbox and returns the single OrderDelivered
 // message Core enqueued for the order under test.
 func findDeliveredEnvelope(t *testing.T, db *store.DB) *protocol.OrderDelivered {

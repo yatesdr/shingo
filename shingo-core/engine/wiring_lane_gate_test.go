@@ -33,29 +33,16 @@ func laneWithSlots(t *testing.T, db *store.DB, name string, slotCount int) (int6
 	return lane.ID, slots
 }
 
-// TestLaneGateWiring_HeldCompoundLegResumesOnLaneClearingEvent is the test the
-// dispatch-level coverage cannot be a substitute for.
+// TestLaneGateWiring_HeldCompoundLegResumesOnLaneClearingEvent holds the
+// subscription: RedriveHeldCompoundLegs works when called (dispatch's tests call
+// it), but a plant is unwedged only if the lane-clearing events are wired to
+// it. It drives the real engine (newTestEngine runs wireEventHandlers) and
+// publishes a real event on the real bus, which dispatches synchronously, so
+// when Emit returns the handlers have run. The leg is asserted still held just
+// before the event, so the event is the only thing that can release it.
 //
-// WHY IT HAS TO LIVE HERE. RedriveHeldCompoundLegs works when it is called; the
-// dispatch tests prove that by calling it. What makes the fix real at a plant is
-// the SUBSCRIPTION — that the lane-clearing events are actually wired to it. Wire
-// it to the wrong event set, or delete the call, and every dispatch-level test
-// still passes, the package still compiles, and the plant stays wedged. That is
-// DESIGN §16 rule 9 one level up: green while wedged.
-//
-// So this drives the REAL engine — newTestEngine runs wireEventHandlers, which
-// registers the real trigger set — and publishes a real event on the real bus.
-// The bus dispatches synchronously on the emitting goroutine, so no polling and
-// no sleep: when Emit returns, the handlers have run.
-//
-// The pre-assertion is load-bearing. Asserting only "dispatched after the event"
-// would pass if a background ticker had dispatched the leg on its own, proving
-// nothing about the wiring. Asserting it is STILL HELD immediately before the
-// event makes the event the only thing that can have released it.
-//
-// MUTATION: remove the RedriveHeldCompoundLegs line from wireLaneGateHandlers, or
-// change its event set, and this fails at the final assertion while every other
-// test in the repo stays green.
+// MUTATION: remove the RedriveHeldCompoundLegs line from wireLaneGateHandlers,
+// or change its event set, and this fails at the final assertion.
 func TestLaneGateWiring_HeldCompoundLegResumesOnLaneClearingEvent(t *testing.T) {
 	t.Parallel()
 

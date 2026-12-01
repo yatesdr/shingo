@@ -92,13 +92,12 @@ func TestResolveNodeStaging_NonLaneParent(t *testing.T) {
 	}
 }
 
-// NGRP root itself → staged=false (storage container).
-// Regression for the dead-string bug: the v6 SMKT→NGRP rename (commit
-// 3e3fb4a) left isStorageSlot's `NodeTypeCode == "NODE_GROUP"` check
-// matching nothing. Concrete symptom: a loader's L2 to an NGRP outbound
-// destination delivered the bin as `staged`, which the group resolver's
-// availability gate rejects — downstream retrieves from the same NGRP
-// then couldn't see the just-stored bin.
+// NGRP root itself → staged=false (storage container): a bin delivered to an
+// NGRP as `staged` is one the group resolver's availability gate rejects, so
+// retrieves from the same NGRP could not see the just-stored bin.
+//
+// Scar: a node-type rename left isStorageSlot checking a code that matched
+// nothing, and a loader's delivery to an NGRP outbound landed `staged`.
 func TestResolveNodeStaging_NGRPRoot(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

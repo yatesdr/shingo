@@ -10,18 +10,13 @@ import (
 	"shingocore/store/demands"
 )
 
-// threshold_engage_doors_test.go — WHAT EACH DOOR INTO THE MONITOR DOES.
-//
-// The two notification doors — a loader config edit (OnThresholdChanges) and an
-// Edge (re)connect (Resync) — are somebody telling Core its config is out of
-// date, and both evaluate on the spot: a binding already below threshold has
-// no delta coming to wake it. The startup sweep is the third door and evaluates
-// every binding at boot.
-//
-// What each does when the authoritative total CANNOT be read is pinned for all
-// of them together in threshold_readthrough_test.go
-// (TestReadThrough_ReadErrorOpensNothingOrdersNothing): nothing. The two
-// notification doors used to fall through to a total of 0 and order off it.
+// What each door into the monitor does. The two notification doors, a loader
+// config edit (OnThresholdChanges) and an Edge (re)connect (Resync), are
+// somebody telling Core its config is out of date, and both evaluate on the
+// spot: a binding already below threshold has no delta coming to wake it. The
+// startup sweep is the third door and evaluates every binding at boot. When the
+// authoritative total cannot be read, each does nothing (all three:
+// TestReadThrough_ReadErrorOpensNothingOrdersNothing).
 
 // engageDoorFixture is the common setup: a logging engine, its own monitor, a
 // recorder on the fire decision, and one registered binding below threshold.

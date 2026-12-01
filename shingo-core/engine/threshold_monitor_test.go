@@ -153,20 +153,14 @@ func TestThresholdMonitor_NegativeLogThrottle(t *testing.T) {
 	}
 }
 
-// THE SIM DEFECT. Every interval this monitor measures used to call bare
-// time.Now() while everything it gates moves in SIM time: sim startup installs
-// a fast-forward clock globally (clock.BuildSimClock → clock.SetDefault,
-// newSimBackend in cmd/shingocore/sim_enabled.go) and the rest of the engine reads
-// clock.Now().
-//
-// So at 15× the 15-second debounce covered fifteen times more SIMULATED
-// activity than the same debounce covers at a plant — and the hysteresis
-// margins for the demand-episode work get tuned on that sim. Same for the
-// 60-second negative-log window and the 15-minute contradiction window.
-//
-// This drives a clock forward the way the sim does and asserts each window
-// closes on ITS clock. Against the pre-fix code every case fails, because
-// nothing the test does to the clock is visible to the monitor.
+// TestThresholdMonitor_WindowsRunOnTheInjectedClock: every interval the monitor
+// measures (the 15-second debounce, the 60-second negative-log window, the
+// 15-minute contradiction window) runs on the clock everything it gates moves
+// in, which sim startup fast-forwards globally (clock.SetDefault, newSimBackend
+// in cmd/shingocore/sim_enabled.go). On bare time.Now(), a debounce at 15×
+// covers fifteen times the simulated activity a plant's does, and margins tuned
+// on the sim are wrong. The test drives a clock forward as the sim does and
+// asserts each window closes on it.
 func TestThresholdMonitor_WindowsRunOnTheInjectedClock(t *testing.T) {
 	t.Parallel()
 

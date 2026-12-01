@@ -1,17 +1,18 @@
-// engine.go: the Core engine struct and its construction (New, dbg, and the
-// robot status cache getters). Siblings, by concern:
+// Package engine is Core's orchestrator: the Engine (engine.go: New, dbg and
+// the robot status cache getters) holds the dispatcher, the fleet, the
+// messaging client and the event bus, and runs their loops. By concern:
 //
-//   engine_lifecycle.go   Start, Stop, loadActiveOrders
-//   engine_accessors.go   one-liner subsystem getters
-//   engine_messaging.go   SendDataToEdge, RunFulfillmentScan
-//   engine_connection.go  checkConnectionStatus, connectionHealthLoop
-//   engine_reconfigure.go ReconfigureFleet/Messaging/Notifications
-//   engine_scene_sync.go  SyncScenePoints, SyncFleetNodes, UpdateNodeZones, SceneSync
-//   engine_background.go  robotRefreshLoop, laneLivenessFloorLoop, claimSweepLoop
+//	engine_lifecycle.go   Start, Stop, loadActiveOrders
+//	engine_accessors.go   one-liner subsystem getters
+//	engine_messaging.go   SendDataToEdge, RunFulfillmentScan
+//	engine_connection.go  checkConnectionStatus, connectionHealthLoop
+//	engine_reconfigure.go ReconfigureFleet/Messaging/Notifications
+//	engine_scene_sync.go  SyncScenePoints, SyncFleetNodes, UpdateNodeZones, SceneSync
+//	engine_background.go  robotRefreshLoop, laneLivenessFloorLoop, claimSweepLoop
 //
 // The fulfillment scanner is shingocore/fulfillment's *fulfillment.Scanner;
-// wiring.go calls its Trigger and RunOnce directly.
-
+// the engine calls its Trigger (wiring.go, bin_move.go) and RunOnce
+// (RunFulfillmentScan).
 package engine
 
 import (

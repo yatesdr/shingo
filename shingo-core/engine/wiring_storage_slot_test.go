@@ -12,11 +12,8 @@ import (
 	"shingocore/store/nodes"
 )
 
-// wiring_storage_slot_test.go — isStorageSlot coverage.
-//
-// The threshold demand-signal tests were deleted with the signal path itself — see the 2026-08 removal. What remains is the predicate
-// those tests happened to sit beside: isStorageSlot, now living in
-// wiring_staging.go and load-bearing for arrival staging.
+// isStorageSlot coverage: the predicate (wiring_staging.go) arrival staging
+// reads.
 
 // ── isStorageSlot — direct unit tests ───────────────────────────────
 

@@ -9,17 +9,11 @@ import (
 	"shingo/protocol"
 )
 
-// threshold_sweep_no_orders_test.go — A RECONCILING SWEEP KEEPS THE RECORD
-// STRAIGHT. IT NEVER CREATES AN ORDER AND IT NEVER EVALUATES A LEVEL.
-//
-// reconcileThresholdBindings' own doc says the level is not its business: "THE
-// PRECONDITION IS THE BINDING, NOT THE LEVEL", because the rising edge in
-// checkBindings owns the level, runs on every delta and says `recovered`. A
-// sweep that also read the total would be a second opinion on a question that
-// already has an answer; ordering off that total is the same mistake with
-// material attached. It was briefly possible — the sweep once rebuilt the
-// monitor's binding memory through the same function the notification doors
-// use to evaluate — and the property is pinned so it cannot come back.
+// A reconciling sweep keeps the record straight: it never creates an order and
+// never evaluates a level. The rising edge in checkBindings owns the level,
+// runs on every delta and says `recovered` (reconcileThresholdBindings' doc); a
+// sweep that read the total would be a second opinion, and ordering off it the
+// same mistake with material attached.
 
 // One payload, two places. The withdrawn one has an open episode and no
 // registry row; the live one is registered, below threshold and never
