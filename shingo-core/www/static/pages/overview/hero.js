@@ -1,15 +1,11 @@
-// Overview Section A — Hero KPIs and a conditional alerts banner.
-//
-// Five tiles: success rate, completed, avg duration, cancelled, active orders.
-// Success/completed/avg/cancelled come from /api/missions/stats/v2 (the
-// success-rate math); the delta is the same endpoint over
-// the previous equal-length window. Active orders is a live count
-// (/api/missions/active) refreshed on SSE order-update — the same number the
-// Dashboard calls "Active orders", so it carries the same name here. The
-// alerts banner (/api/missions/alerts) renders only when there are active
-// issues; its stuck count links to exactly those orders. The window figures
-// refresh with the page (filter change, the refresh button), which says when
-// it last did (overview.js, "as of").
+// Overview Section A — Hero KPIs and a conditional alerts banner. Five tiles:
+// success rate, completed, avg duration and cancelled from
+// /api/missions/stats/v2 (the delta is the same endpoint over the previous
+// equal-length window), and active orders, a live count (/api/missions/active)
+// refreshed on order-update, named as the Dashboard names it. The alerts
+// banner (/api/missions/alerts) renders when there are active issues; its
+// stuck count links to those orders. The window figures refresh with the page
+// (a filter change, the refresh button), which says when (overview.js).
 
 import { apiGet } from '/static/app.js';
 import { debounce, h } from '/static/shared/dom.js';

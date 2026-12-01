@@ -4,19 +4,15 @@ import { onSSE } from '/static/shared/bus.js';
 import { formatClockSeconds } from '/static/components/plantclock.js';
 import { relevantNotices } from '/static/pages/fleet-notices.js';
 
-// Mission detail: the order's life as STAGES, one row per status span.
-//
-// The source of truth is order_history (served as `history`): every status the
-// order held, with the instant it entered it. One row per span — stage, where,
-// started, took, share — and one bar on a true time scale in four classes.
-// The spans tile the order's life by construction: each ends where the next
-// begins, the last ends at the terminal row (or now, in flight). There is no
-// "unaccounted" remainder because nothing is reconciled against a second clock.
-//
-// Robot actions (the fleet's per-block legs and vendor transitions, from
-// mission_events) are still recorded — engine/stranded_transit.go reads the
-// BLOCK_FINISHED rows — and render once, inside a closed disclosure, grouped by
-// the stage they happened in.
+// Mission detail: the order's life as STAGES, from order_history (served as
+// `history`), every status the order held with the instant it entered it. One
+// row per span (stage, where, started, took, share) and one bar on a true time
+// scale in four classes. The spans tile the life by construction: each ends
+// where the next begins, the last at the terminal row (or now, in flight), so
+// nothing is "unaccounted". Robot actions (the fleet's per-block legs and
+// vendor transitions, from mission_events; engine/stranded_transit.go reads the
+// BLOCK_FINISHED rows) render once, in a closed disclosure, grouped by stage.
+// PIN: TestJSUnits/mission-detail.stages.test.js
 (function() {
   var orderID = document.getElementById('mission-order-id').textContent;
 
@@ -77,15 +73,11 @@ import { relevantNotices } from '/static/pages/fleet-notices.js';
     return !Object.prototype.hasOwnProperty.call(STAGE_CLASS, status);
   }
 
-  // buildStages folds order_history into status spans.
-  //
-  // Consecutive rows with the same status are one span (a re-queue with a new
-  // reason is still the same wait). A faulted row folds into the span it
-  // interrupted — its time counts there, and is counted as `faults` / `lostMs` —
-  // and when the fleet recovers back into that same status the continuation
-  // folds in too, so nine replans are one row saying so, not eighteen. A fault
-  // with nothing before it stands as its own held span.
-  //
+  // buildStages folds order_history into status spans. Consecutive rows with
+  // the same status are one span (a re-queue is still the same wait). A
+  // faulted row folds into the span it interrupted (its time counted there as
+  // `faults` / `lostMs`), and so does the recovery into that status, so nine
+  // replans are one row; a fault with nothing before it is its own held span.
   // Returns { spans, end, lifeMs }: `end` is the terminal row, or null while in
   // flight, when the last span is open (ongoing) and runs to nowMs.
   function buildStages(history, nowMs) {
@@ -354,13 +346,11 @@ import { relevantNotices } from '/static/pages/fleet-notices.js';
     html += field('Created', 'When Shingo created this order', formatTime(startedAt));
     html += field('Ended', 'When the order reached a terminal status',
       st.end ? formatTime(st.end.at) : '<span class="text-muted">in flight</span>');
-    // Duration is the Missions list's figure under the Missions list's name:
-    // created to the fleet's terminal report (telemetry.duration_ms). Order life
-    // runs on to the terminal history row, so the two differ by the wait for
-    // confirmation; each is named for what it measures. No telemetry row until
-    // a terminal state, so in flight it is the list's in-flight figure too:
-    // ticking from the order's created_at, "so far" (missions.js refreshList).
-    // A finished order the fleet never summarised is a titled absence.
+    // Duration is the Missions list's figure and name (telemetry.duration_ms,
+    // created to the fleet's terminal report); Order life runs on to the
+    // terminal history row. In flight it ticks from created_at, "so far", as
+    // missions.js refreshList does; a finished order the fleet never
+    // summarised is a titled absence.
     var duration;
     if (t && t.duration_ms > 0) {
       duration = '<span class="tnum">' + formatDuration(t.duration_ms) + '</span>';

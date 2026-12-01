@@ -5,15 +5,12 @@ import { linePieces, splitUOP, uopRatio } from '/static/shared/count.js';
 import { UOP_WORD, countSaid } from '/static/shared/count-words.js';
 
 /* --- Manifest builder ---
- *
- * A LINE IS THREE TYPED FIELDS: part number, that part's CATID, and how many of
- * it one assembly cycle uses. All three are typed, and none of them is a
- * dropdown — this page is where a NEW PART ENTERS SHINGO, so most of what is
- * typed here has never been seen before and a list to choose from would offer
- * the wrong neighbour of the right code, one keystroke away. The part number
- * and the cat id have a box each. The editable count is PER ASSEMBLY CYCLE, asked for directly, as the schema
- * means it: an assembly consume setting, which a press never reads. The figure
- * beside it is a read-only readout, not a second field (renderFullBin).
+ * A LINE IS THREE TYPED FIELDS, each its own box: part number, that part's
+ * CATID, and how many of it one assembly cycle uses. None is a dropdown: this
+ * page is where a NEW PART ENTERS SHINGO, and a list would offer the wrong
+ * neighbour of the right code, one keystroke away. The count is PER ASSEMBLY
+ * CYCLE, as the schema means it (an assembly consume setting a press never
+ * reads); the figure beside it is a readout, not a field (renderFullBin).
  */
 function uopCapacityFor(containerId) {
   var input = document.getElementById(

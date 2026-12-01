@@ -347,11 +347,10 @@ function buildManifest(data, opts) {
   var out = '<div class="manifest">';
 
   // ── HERO ──
-  // The route is what an order IS, so it leads — the strip the boards draw,
-  // with the status and the elapsed time beside it; under it every stop as a
-  // timeline, then the full chain with its waits. Everything else is a
-  // footnote to that. An end not chosen yet reads "not assigned yet" in the
-  // timeline, not a bare dash.
+  // The route is what an order IS, so it leads: the boards' strip, with the
+  // status and elapsed time beside it; under it every stop as a timeline,
+  // then the full chain with its waits. An end not chosen yet reads "not
+  // assigned yet", not a bare dash.
   out += '<div class="manifest-head">';
   out += '<div class="manifest-hero">';
   out += routeHeroHTML(data);

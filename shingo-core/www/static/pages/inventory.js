@@ -2,16 +2,13 @@
 // InventoryService.Loop). Supermarket positions: a row per (loader position,
 // part) the threshold monitor watches. Lines: a row per claim of a running
 // style at a line (an Edge process), consume and produce. Each table opens on
-// the rows that need a look (the row's look, decided on Core), worst first, the
-// healthy rest folded behind one control at its foot. Cells hold values; each
-// column's meaning is in its header and its ⓘ. The count ledger is on
-// /inventory/count-history.
-//
-// The UoP threshold is edited in the row and saved on Enter through the loader
-// config's own doors (set-home / set-payload), which re-derive demand and
-// write the one audit row the hover reads. The threshold calculator is
-// uncalibrated: it is reached from the UoP threshold column's ⓘ alone, and a
-// value it suggests saves on Confirm there. PIN: TestInventoryLoopJS
+// the rows that need a look (Core decides the look), worst first, the healthy
+// rest folded behind one control at its foot; each column's meaning is in its
+// header and its ⓘ. The UoP threshold is edited in the row and saved on Enter
+// through the loader config's doors (set-home / set-payload), which re-derive
+// demand and write the audit row the hover reads; the uncalibrated calculator
+// is reached from that column's ⓘ alone, and saves on Confirm there.
+// PIN: TestInventoryLoopJS
 
 import { debounce, delegateActions, escapeHtml } from '/static/shared/dom.js';
 import { hideModal, layerDepth, showModal } from '/static/shared/layer.js';
