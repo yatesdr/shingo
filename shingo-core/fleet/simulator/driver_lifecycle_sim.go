@@ -24,8 +24,8 @@ func (s *SimulatorBackend) typedDriver() *Driver {
 }
 
 // NewDriverFromConfig creates the sim order-lifecycle driver and stores it on
-// the backend. The goroutine does NOT start yet — call StartDriver after the
-// engine's event handlers are wired (Item 3, sim startup race).
+// the backend. Its goroutine does not start: StartDriver does, after the
+// engine's event handlers are wired, or the first FINISHED reaches no handler.
 func (s *SimulatorBackend) NewDriverFromConfig(cfg config.SimConfig, clk clock.Clock, rng *rand.Rand) {
 	s.driver = NewDriver(s, cfg, clk, rng)
 }

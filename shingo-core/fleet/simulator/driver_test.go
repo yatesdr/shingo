@@ -47,9 +47,9 @@ func newTestDriver(t *testing.T, cfg config.SimConfig, seed int64) (*Driver, *Si
 	return d, s, m, em
 }
 
-// T2.3 / Gate 2: an order advances CREATED → RUNNING → (blocks) → FINISHED,
-// and each block fires EmitBlockCompleted, the final delivery's just ahead of
-// FINISHED (TestDriverReportsTheLastBlockBeforeTheOrderFinishes).
+// TestDriverAdvancesToFinished: an order advances CREATED → RUNNING → (blocks)
+// → FINISHED, and each block fires EmitBlockCompleted, the final delivery's
+// just ahead of FINISHED (TestDriverReportsTheLastBlockBeforeTheOrderFinishes).
 func TestDriverAdvancesToFinished(t *testing.T) {
 	cfg := config.SimConfig{TransitTime: 5 * time.Second, JitterPct: 0, FailRate: 0}
 	d, s, m, em := newTestDriver(t, cfg, 1)
@@ -75,7 +75,8 @@ func TestDriverAdvancesToFinished(t *testing.T) {
 	}
 }
 
-// T2.3 / Gate 2: fail_rate=1.0 always faults — the order never finishes.
+// TestDriverFailRateOneAlwaysFails: fail_rate=1.0 faults every roll, so the
+// order ends FAILED, never FINISHED.
 func TestDriverFailRateOneAlwaysFails(t *testing.T) {
 	cfg := config.SimConfig{TransitTime: 5 * time.Second, JitterPct: 0, FailRate: 1.0}
 	d, s, m, _ := newTestDriver(t, cfg, 7)
@@ -88,8 +89,8 @@ func TestDriverFailRateOneAlwaysFails(t *testing.T) {
 	}
 }
 
-// T2.3 / Gate 2: a staged order does not advance past its released blocks until
-// ReleaseOrder marks it complete.
+// TestDriverStagedOrderWaitsForRelease: a staged order does not advance past
+// its released blocks until ReleaseOrder marks it complete.
 func TestDriverStagedOrderWaitsForRelease(t *testing.T) {
 	cfg := config.SimConfig{TransitTime: 5 * time.Second, JitterPct: 0, FailRate: 0}
 	d, s, m, em := newTestDriver(t, cfg, 3)
@@ -118,20 +119,11 @@ func TestDriverStagedOrderWaitsForRelease(t *testing.T) {
 	}
 }
 
-// A release for an order that already reached a terminal state is idempotent —
-// ReleaseOrder returns nil, not a hard error. This stops a late/duplicate release
-// (e.g. Core's complex auto-release racing a fault's FAILED) from cascading a
-// spurious fleet_failed that fails the order twice on the Edge — the
-// "simulator: order ... not found for release" noise.
-//
-// SCOPED TO SETTLED ORDERS, which is what the name says. A release for an ID this
-// backend NEVER issued is the opposite case and is deliberately an ERROR — the
-// tombstone set exists precisely so a map miss can tell "settled and reaped (moot)"
-// from "never issued (a lie somewhere upstream)"; see SimulatorBackend.settled and
-// ReleaseOrder. That case is owned by TestReleaseOrderNeverIssuedIsAnError in
-// release_honesty_test.go, and this test asserted the reverse of it until 2026-08-24:
-// both live in this package, so the pair contradicted each other and only the
-// sim-tagged one ran — in neither gate.
+// TestReleaseOrderIdempotentForSettledOrder: a release for an order that has
+// reached a terminal state (cancelled, still held) returns nil, so a late
+// release (Core's complex release racing a fault's FAILED) does not fail the
+// order a second time on the Edge. Settled orders only: a release for an ID the
+// backend never issued is an error (TestReleaseOrderNeverIssuedIsAnError).
 func TestReleaseOrderIdempotentForSettledOrder(t *testing.T) {
 	cfg := config.SimConfig{TransitTime: 5 * time.Second, JitterPct: 0, FailRate: 0}
 	_, s, _, _ := newTestDriver(t, cfg, 7)
@@ -149,8 +141,8 @@ func TestReleaseOrderIdempotentForSettledOrder(t *testing.T) {
 	}
 }
 
-// T2.3 / Gate 2: two runs with the same seed and config produce an identical
-// transition sequence — the determinism the future DST suite relies on.
+// TestDriverDeterministicWithSeed: two runs with one seed and config produce
+// the same transition sequence, faults and jitter included.
 func TestDriverDeterministicWithSeed(t *testing.T) {
 	cfg := config.SimConfig{TransitTime: 5 * time.Second, JitterPct: 0.2, FailRate: 0.15}
 	run := func() []string {
@@ -168,14 +160,15 @@ func TestDriverDeterministicWithSeed(t *testing.T) {
 	if !reflect.DeepEqual(a, b) {
 		t.Fatalf("non-deterministic transition sequence:\n a=%v\n b=%v", a, b)
 	}
-	// And with fail_rate>0 over six orders, expect a mix (at least one of each).
+	// With fail_rate>0 six orders normally mix FINISHED and FAILED; logged
+	// only, not asserted.
 	if !contains(a, "sim-1:FINISHED") && !contains(a, "sim-2:FINISHED") {
 		t.Logf("no FINISHED in %v (unusual but not necessarily wrong)", a)
 	}
 }
 
-// T2.3: eviction runs on the tick — a finished order is reaped after the
-// retention window without leaking progress bookkeeping.
+// TestDriverEvictsFinishedOrders: eviction runs on the tick; a finished order
+// is reaped after the retention window, its progress bookkeeping with it.
 func TestDriverEvictsFinishedOrders(t *testing.T) {
 	cfg := config.SimConfig{TransitTime: 5 * time.Second, JitterPct: 0, FailRate: 0}
 	d, s, m, _ := newTestDriver(t, cfg, 5)
@@ -204,12 +197,8 @@ func contains(xs []string, want string) bool {
 	return false
 }
 
-// ── Fix A (2026-09-07): a deferred transition is held, not dropped ──────────
-//
-// The simulator used to commit order.state before the resolver ran and drop
-// the emission on a miss — the one drop path that left no trace. Now the
-// state does not advance and the driver retries, mirroring the real RDS
-// poller's retry-on-resolver-miss. These tests pin the driver side.
+// The tests below pin the driver's side of a deferred transition: held, not
+// dropped, and retried as the RDS poller retries a resolver miss.
 
 // flakyResolver misses until flipped, then maps "sim-N" → N like seqResolver.
 type flakyResolver struct {
@@ -224,13 +213,14 @@ func (r *flakyResolver) ResolveVendorOrderID(vid string) (int64, error) {
 	return r.seq.ResolveVendorOrderID(vid)
 }
 
-// The headline scenario: the first RUNNING defers once (the CreateOrder→
-// UpdateOrderVendor race), the driver must not advance its phase or latch
-// anything, and on a later tick — once the resolver resolves — the order must
-// still reach in_transit and finish normally. Before Fix A this deferral
-// didn't exist: the state committed anyway and the emission was dropped,
-// which stranded the order at acknowledged on Edge for the life of the run
-// (§R.98 / the acceptance Families post-mortem).
+// TestDriverDeferredRunningRetriesToInTransit: the first RUNNING defers (the
+// window between CreateOrder and the vendor ID landing on Core's order), the
+// driver stays in phaseCreated with nothing emitted, and once the resolver
+// resolves the retry drives RUNNING with the robot on it (in_transit on Core).
+//
+// Scar: the simulator once committed the state before resolving and dropped
+// the emission on a miss. The order then sat at acknowledged on the Edge for
+// the rest of the run, and nothing logged the loss.
 func TestDriverDeferredRunningRetriesToInTransit(t *testing.T) {
 	cfg := config.SimConfig{TransitTime: 5 * time.Second, JitterPct: 0, FailRate: 0}
 	m := clock.NewManual(driverStart)
@@ -272,9 +262,10 @@ func TestDriverDeferredRunningRetriesToInTransit(t *testing.T) {
 	}
 }
 
-// The WAITING arm must not latch p.staged on a deferral (the latch was what
-// made the old drop permanent), and the retry must drive WAITING cleanly —
-// status reaches "staged" exactly once the report lands.
+// TestDriverDeferredWaitingDoesNotLatchStaged: a deferred WAITING leaves
+// p.staged unlatched, and the retry drives WAITING and latches it once the
+// report lands. A latched staged with no WAITING committed is an order frozen
+// at in_transit.
 func TestDriverDeferredWaitingDoesNotLatchStaged(t *testing.T) {
 	cfg := config.SimConfig{TransitTime: 5 * time.Second, JitterPct: 0, FailRate: 0}
 	m := clock.NewManual(driverStart)
@@ -294,18 +285,10 @@ func TestDriverDeferredWaitingDoesNotLatchStaged(t *testing.T) {
 	testutil.MustNoErr(t, err, "CreateOrder")
 	vid := created.VendorOrderID
 
-	// Setup with resist=true: the first RUNNING defers. Once resolved, the
-	// block completes (~5 s) — and the dwell deadline is one tick after the
-	// block completes, so the WAITING attempt can fire inside a coarse
-	// runTicks window. Walk forward one tick at a time and stop the moment
-	// the order dwells RUNNING with nothing to drive, BEFORE the WAITING
-	// deadline fires.
+	// The resolver resolves from the start.
 	res.resist = false
-	// The block completes on some tick inside the long window; WAITING could
-	// be driven the very next tick (dwell deadline = completion tick + 1 s),
-	// so stop the instant the block has completed and leave zero slack for a
-	// WAITING attempt — which would have landed (resist was off) and ruined
-	// the scenario. The completion is visible as an EmitBlockCompleted.
+	// Step to the tick the pickup block completes (its EmitBlockCompleted).
+	// The WAITING attempt is due a transit (5 s) later.
 	for i := 0; i < 20; i++ {
 		runTicks(d, m, 1)
 		if len(em.blocks) == 1 {
@@ -319,12 +302,8 @@ func TestDriverDeferredWaitingDoesNotLatchStaged(t *testing.T) {
 		t.Fatalf("setup: order should dwell RUNNING after its released block, got %q", got)
 	}
 
-	// The resist window must COVER the dwell deadline: completing a block
-	// re-arms the deadline at now+transit (5 s), so the WAITING attempt fires
-	// 5 ticks after the completion, not 1. Resist stays on through it. The
-	// WAITING attempt defers; p.staged must NOT latch — a latched staged with
-	// no WAITING committed is the frozen-in_transit shape this test exists to
-	// kill.
+	// Resist across the WAITING attempt, due 5 ticks after the completion:
+	// it defers, and p.staged must not latch.
 	res.resist = true
 	runTicks(d, m, 5)
 	if got := s.GetOrder(vid).State; got != "RUNNING" {

@@ -84,8 +84,9 @@ func pinnedUnload(t *testing.T, s *SimulatorBackend, ext, vehicle, at string) st
 }
 
 // The plain lifecycle: the JackLoad block loads the deck and puts the robot at
-// the pickup; the final JackUnload — reported as FINISHED, not CompleteBlock —
-// empties it and puts the robot at the drop. Status follows: JackState 1 then 3.
+// the pickup; the final JackUnload, reported just ahead of the order's
+// FINISHED, empties it and puts the robot at the drop. Status follows:
+// JackState 1 then 3.
 func TestDeck_LoadsOnPickupAndEmptiesOnFinalUnload(t *testing.T) {
 	d, s, m, em := newTestDriver(t, deckCfg(2), 1)
 	s.driver = d

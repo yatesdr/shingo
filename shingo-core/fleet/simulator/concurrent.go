@@ -4,8 +4,8 @@ import (
 	"sync"
 )
 
-// ParallelGroup runs n functions concurrently with a channel barrier.
-// All goroutines block until every one is ready, then all start simultaneously.
+// ParallelGroup runs fn(0) to fn(n-1) on n goroutines, none before all n are
+// spawned (one closed channel releases them), and returns when all have.
 func ParallelGroup(n int, fn func(i int)) {
 	start := make(chan struct{})
 	var wg sync.WaitGroup

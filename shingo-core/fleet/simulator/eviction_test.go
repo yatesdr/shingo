@@ -25,9 +25,9 @@ func mkTransport(t *testing.T, s *SimulatorBackend, ext string) string {
 	return res.VendorOrderID
 }
 
-// T2.1 (F1): IDs come from a monotonic counter, so an evicted ID is never
-// re-minted. The old len(s.orders)+1 scheme reused IDs the moment the map
-// shrank — which eviction now makes happen.
+// TestOrderIDsAreMonotonicAndNeverReused: minted IDs come from a monotonic
+// counter, so an evicted ID is not minted again. An ID built from the map's
+// size would repeat as soon as eviction shrank the map.
 func TestOrderIDsAreMonotonicAndNeverReused(t *testing.T) {
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	m := clock.NewManual(start)
@@ -57,8 +57,9 @@ func TestOrderIDsAreMonotonicAndNeverReused(t *testing.T) {
 	}
 }
 
-// T2.1: terminal orders (FINISHED/FAILED/STOPPED) older than the cutoff are
-// reaped; active orders and orders without a terminal timestamp are kept.
+// TestEvictTerminalBefore: terminal orders (FINISHED/FAILED/STOPPED) older
+// than the cutoff are reaped; active orders and orders without a terminal
+// timestamp are kept.
 func TestEvictTerminalBefore(t *testing.T) {
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	m := clock.NewManual(start)
@@ -96,8 +97,9 @@ func TestEvictTerminalBefore(t *testing.T) {
 	}
 }
 
-// T2.1: a terminal order whose timestamp equals the cutoff is kept (strict
-// Before), so the retention window is inclusive of its own boundary.
+// TestEvictKeepsRecentTerminal: a terminal order whose timestamp equals the
+// cutoff is kept (strict Before), so the retention window includes its own
+// boundary.
 func TestEvictKeepsRecentTerminal(t *testing.T) {
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	m := clock.NewManual(start)

@@ -12,38 +12,24 @@ import (
 	"sync/atomic"
 )
 
-// ── THE DECK, AND WHY THE SIM NEEDS ONE ──────────────────────────────────────
-//
-// Core's cancel-return path (engine/stranded_transit.go branch B, then
-// engine/cancel_return.go) decides what to do with a cancelled order's bin by
-// READING THE ROBOT'S JACK: loaded-at-rest means the bin is still on the deck,
-// empty-at-rest means it was put down somewhere. Until this file the simulator
-// reported no jack at all (JackState 0, LiftHeight 0), which
-// service.RobotCarryingBin reads as "uncertain" — so every cancel in sim fell to
-// the anomaly branch and the return path could not be exercised without a plant.
-//
-// So each named robot now carries a deck bit, driven by the blocks it actually
-// completes: a load-shaped block lifts a bin onto it, an unload-shaped block
-// puts the bin down. A cancel releases the robot and touches neither its deck
-// nor its position — which is exactly the incident: the order is gone, the bin
-// is still riding the robot, and the robot is standing where it lifted it.
-//
-// Alongside the deck sit the injection toggles a scenario needs: a per-robot
-// fault (IsError, and no new work while it is on) and a fleet-wide "cancel does
-// not take" switch. They are set from the dev HTTP routes (www/sim_routes.go),
-// so unlike the rest of the driver's state they are written from a goroutine
-// that is not the driver's — hence the lock.
+// Each named robot carries a deck bit and a position, driven by the blocks it
+// completes: a pickup lifts a bin onto the deck, a dropoff puts it down. Core's
+// cancel-return (engine/stranded_transit.go, then engine/cancel_return.go)
+// reads the robot's jack (service.RobotCarryingBin) to find a cancelled order's
+// bin, so a cancel releases the robot and leaves its deck and position as they
+// were. Beside the deck sit the injections a scenario needs: a per-robot fault,
+// and fleet-wide refusals of cancel and create. The dev HTTP routes
+// (www/sim_routes.go) set them from outside the driver goroutine, hence a lock.
 
-// simLiftHeightLoaded is the mast height reported for a loaded deck. Springfield
-// measured 0.0601 m on a loaded deck; anything above the resolver's 0.005 m
-// threshold reads as a bin, so the sim reports the plant's number rather than
-// an invented one.
+// simLiftHeightLoaded is the mast height reported for a loaded deck, a plant's
+// measured 0.06 m; anything above service.RobotCarryingBin's 0.005 m threshold
+// reads as a bin.
 const simLiftHeightLoaded = 0.06
 
 // robotState is the per-robot physical state the driver keeps beside its pool
-// bookkeeping. Every field is behind mu: the driver goroutine writes deck and
+// bookkeeping. The maps are behind mu: the driver goroutine writes deck and
 // position, the HTTP routes write fault and (by hand) deck, and status readers
-// read all of it.
+// read all of it. The two refusal toggles are atomics.
 type robotState struct {
 	mu     lockcheck.Mutex[lockorder.SimDeck]
 	known  map[string]bool   // every robot name ever minted — the set the toggles may name
@@ -56,7 +42,7 @@ type robotState struct {
 	// rule to keep.
 	cancelFails atomic.Bool
 	// createFails makes SimulatorBackend.CreateOrder refuse (see createRefused):
-	// the robot system saying no to a job, for the C1 fleet-refusal scenario.
+	// the robot system saying no to a job, for a fleet-refusal scenario.
 	// Atomic for the same reason as cancelFails.
 	createFails atomic.Bool
 }

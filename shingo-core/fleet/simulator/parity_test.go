@@ -10,21 +10,15 @@ import (
 	"shingocore/config"
 )
 
-// ── THE SIM FLEET IS THE DRIVER'S POOL ────────────────────────────────────
+// TestRobotListerReportsTheDriverPool: GetRobotsStatus lists the driver's whole
+// pool, busy and free, by the names orders.robot_id carries (AMR-nn), with free
+// robots Available. The simulator is a RobotLister in sim builds only
+// (parity.go).
 //
-// This test used to assert one synthetic robot per ACTIVE ORDER, named
-// SIM-ROBOT-N. That contract was wrong three ways and this is the replacement.
-//
-//   - the names did not match orders.robot_id, which carries the driver's
-//     AMR-nn, so anything joining a board row to a database row found nothing;
-//   - a robot existed only while its order did, so the fleet emptied whenever
-//     the plant went quiet and a bin left on a deck belonged to a robot the
-//     board said did not exist;
-//   - every row was Available:false, which fails the recovery dispatchability
-//     gate unconditionally.
-//
-// (RobotLister is sim-build only — see parity.go for why; in non-sim builds the
-// simulator is not a RobotLister.)
+// Scar: the simulator once listed one SIM-ROBOT-N per active order, each
+// Available:false. No board row joined an order's robot, a robot vanished with
+// its order while a bin still rode its deck, and the recovery dispatchability
+// gate refused every robot.
 func TestRobotListerReportsTheDriverPool(t *testing.T) {
 	cfg := config.SimConfig{TransitTime: 5 * time.Second, FleetSize: 3}
 	d, s, m, _ := newTestDriver(t, cfg, 1)
@@ -85,10 +79,9 @@ func TestRobotListerReportsTheDriverPool(t *testing.T) {
 	}
 }
 
-// A ROBOT OUTLIVES ITS ORDER. The old shape minted robots from active orders,
-// so a robot vanished the moment its order went terminal — and a bin left
-// riding that robot's deck belonged to a robot nothing could look up. Recovery
-// reads that lookup.
+// TestRobotListerKeepsRobotsAfterTheirOrdersFinish: a robot stays in the
+// fleet after its order ends, so a bin left on its deck belongs to a robot the
+// carried-bin recovery can look up.
 func TestRobotListerKeepsRobotsAfterTheirOrdersFinish(t *testing.T) {
 	cfg := config.SimConfig{TransitTime: 2 * time.Second, FleetSize: 2}
 	d, s, m, _ := newTestDriver(t, cfg, 1)
@@ -110,7 +103,8 @@ func TestRobotListerKeepsRobotsAfterTheirOrdersFinish(t *testing.T) {
 	}
 }
 
-// T2.4: the control ops satisfy RobotLister without erroring (no real robot).
+// TestRobotControlOpsAreNoOps: the control ops RobotLister asks for return nil
+// (there is no real robot to act on).
 func TestRobotControlOpsAreNoOps(t *testing.T) {
 	s := New()
 	testutil.MustNoErr(t, s.SetAvailability("SIM-ROBOT-1", true), "SetAvailability")

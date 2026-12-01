@@ -28,14 +28,14 @@ func (g stubGate) CanEnterPosition(vendorOrderID, location, action string) fleet
 	}
 }
 
-// THE CLOCK THE DIAGNOSTIC FIRES ON SPLITS ON WHO OWNS THE BLOCKER.
+// TestNotAQueueFiresImmediatelyWhenNobodyOwnsTheBlocker: behind a blocker
+// claimed by nobody the hold can never clear, since nothing is scheduled to
+// move that bin, so the driver says it is not a queue on the hold's first tick.
 //
-// A blocker claimed by NOBODY means the hold can never clear — nothing is
-// scheduled to move that bin — so the driver says so on the FIRST tick of the
-// hold. Waiting the five-minute bound to state a settled fact only delayed the
-// loudest signal a wedged run produces: in the demo-plant incident the line
-// fired (would have fired) at minute five of a hold that had already cost two
-// robots and two lineside positions by minute three.
+// Scar: in seeded runs of the demo plant two robots and two lineside positions
+// were lost about two and a half minutes in, behind bins nobody claimed, and the
+// one log line read like an ordinary wait. The five-minute bound would have
+// named it only at minute five.
 func TestNotAQueueFiresImmediatelyWhenNobodyOwnsTheBlocker(t *testing.T) {
 	d, s, m, em := newTestDriver(t, testCfgNoFail(), 1)
 	_ = em // the emitter is not asserted here; the hold is the behaviour under test
@@ -55,9 +55,10 @@ func TestNotAQueueFiresImmediatelyWhenNobodyOwnsTheBlocker(t *testing.T) {
 	}
 }
 
-// A blocker another order owns might still be a genuine queue: that order
-// finishes, its bin leaves, the hold clears. The five-minute bound exists to
-// out-wait exactly that, so the diagnostic must stay silent inside it.
+// TestNotAQueueKeepsTheBoundWhenAnOrderOwnsTheBlocker: a blocker another order
+// owns may be a genuine queue (that order finishes and its bin leaves), so the
+// diagnostic stays silent inside unresolvableHoldAfter and fires past it. The
+// manual clock makes the bound simulated time.
 func TestNotAQueueKeepsTheBoundWhenAnOrderOwnsTheBlocker(t *testing.T) {
 	d, s, m, em := newTestDriver(t, testCfgNoFail(), 1)
 	_ = em

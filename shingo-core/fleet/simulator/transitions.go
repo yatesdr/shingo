@@ -10,33 +10,22 @@ type StateTransition struct {
 	OldState      string
 	NewState      string
 	MappedStatus  string // the dispatch status this maps to
-	// Deferred is true when the transition did NOT happen: the resolver could
+	// Deferred is true when the transition did not happen: the resolver could
 	// not map the vendor id yet, so the state has not advanced and nothing was
-	// emitted (Fix A). The driver (or the test) is expected to retry.
+	// emitted. The driver (or the test) retries.
 	Deferred bool
 }
 
-// DriveState transitions a simulated order to a new vendor state and returns
-// the old state, the mapped dispatch status, and whether the transition was
-// DEFERRED. A deferral (Fix A, sim↔RDS-poller parity, 2026-09-07) means the
-// resolver could not map the vendor id to a Core order yet: the state has NOT
-// advanced and nothing was emitted — the caller is expected to retry the same
-// transition on a later tick, which is exactly what the real RDS poller does
-// on the same miss (it keeps the old tracked state and retries next cycle,
-// rds/poller.go). The old state is still returned, so the caller can see where
-// the order remains; mappedStatus is empty because no status was produced for
-// a transition that did not happen.
-//
-// If the simulator has been wired into an Engine via InitTracker, DriveState
-// automatically resolves the vendor order ID and emits an OrderStatusChanged
-// event through the engine's event pipeline. Resolution runs BEFORE the state
-// commits — committing first made a resolver miss a permanently lost
-// transition, the one drop path that left no trace — and the event is emitted
-// OUTSIDE the write lock to prevent deadlocks: the EventBus calls subscribers
-// synchronously, and any subscriber that reads simulator state (RLock) would
-// deadlock if we emitted while holding the WLock.
-//
-// Returns empty strings if the order is not found.
+// DriveState moves a simulated order to newState and returns the old state,
+// the mapped dispatch status, and whether the transition deferred. Wired into
+// an Engine (InitTracker), it resolves the vendor ID before it commits and
+// emits OrderStatusChanged after, outside the lock: the EventBus calls
+// subscribers synchronously, and one that reads the simulator would deadlock.
+// A resolver miss defers: the state does not advance, nothing emits,
+// mappedStatus is "" and the caller retries, as rds.Poller keeps its tracked
+// state and retries on the same miss. A miss committed anyway would be a lost
+// transition that leaves no trace. An unknown order returns empty strings.
+// PIN: TestDriveState_UnresolvableTransitionIsHeld
 func (s *SimulatorBackend) DriveState(vendorOrderID, newState string) (oldState, mappedStatus string, deferred bool) {
 	s.mu.Lock()
 	order, ok := s.orders[vendorOrderID]
@@ -53,10 +42,8 @@ func (s *SimulatorBackend) DriveState(vendorOrderID, newState string) (oldState,
 	emitter := s.emitter
 	resolver := s.resolver
 	if emitter == nil || resolver == nil {
-		// Unwired backend (tests drive transitions manually and emit on the
-		// bus themselves). Legacy behavior:
-		// commit in place. There is no resolver that could miss, so nothing
-		// can defer on this path.
+		// Unwired backend (a test drives transitions and emits on the bus
+		// itself): commit in place. No resolver can miss, so nothing defers.
 		s.commitStateLocked(order, newState)
 		s.mu.Unlock()
 		return oldState, mapStateInternal(newState), false
@@ -65,11 +52,8 @@ func (s *SimulatorBackend) DriveState(vendorOrderID, newState string) (oldState,
 
 	orderID, err := resolver.ResolveVendorOrderID(vendorOrderID)
 	if err != nil {
-		// HOLD THE TRANSITION, DON'T DROP IT (Fix A). A state change the fleet
-		// made and Core never heard about used to be committed here anyway —
-		// indistinguishable downstream from a state change that never
-		// happened. Now the state does not advance and the caller retries,
-		// like the RDS poller does.
+		// Hold the transition, don't drop it: the state does not advance and
+		// the caller retries, as the RDS poller does.
 		log.Printf("simulator: deferred %s → %s for %s: no Core order resolves to it yet, will retry (%v)",
 			oldState, newState, vendorOrderID, err)
 		return oldState, "", true
@@ -102,19 +86,13 @@ func (s *SimulatorBackend) DriveState(vendorOrderID, newState string) (oldState,
 	return
 }
 
-// DriveStateWithRobot transitions a simulated order to a new vendor state with a
-// robot ID, simulating the real fleet backend's behavior where every status event
-// carries the vehicle identifier. The robot ID flows through effectiveRobotID in
-// handleVendorStatusChange, exercising the robot persistence, preservation, and
-// clobber-prevention paths that DriveState (which passes robotID=") cannot test.
-//
-// Deferral semantics are DriveState's (see there): on a resolver miss the
-// state does not advance and the caller retries. The sim does not stash the
-// robot ID across the retry — the caller keeps it in its own per-order
-// progress and re-supplies it, exactly as the driver holds p.robotID across a
-// fleet-full wait (G16).
-//
-// Returns empty strings if the order is not found.
+// DriveStateWithRobot is DriveState with the robot ID a real fleet puts on
+// every status event, recorded on the order (OrderVehicle). It reaches the
+// engine's handleVendorStatusChange (effectiveRobotID), the robot persistence
+// and clobber-prevention paths DriveState's empty robot cannot. A deferral is
+// DriveState's; the simulator does not keep the robot ID across the retry, so
+// the caller re-supplies it, as the driver holds orderProgress.robotID.
+// PIN: TestDriveStateWithRobot_UnresolvableTransitionIsHeld
 func (s *SimulatorBackend) DriveStateWithRobot(vendorOrderID, newState, robotID string) (oldState, mappedStatus string, deferred bool) {
 	s.mu.Lock()
 	order, ok := s.orders[vendorOrderID]
@@ -131,7 +109,7 @@ func (s *SimulatorBackend) DriveStateWithRobot(vendorOrderID, newState, robotID 
 	emitter := s.emitter
 	resolver := s.resolver
 	if emitter == nil || resolver == nil {
-		// Unwired backend: commit in place, same as DriveState's legacy arm.
+		// Unwired backend: commit in place, as DriveState's unwired arm does.
 		s.commitStateLocked(order, newState)
 		order.assignRobot(robotID)
 		s.mu.Unlock()
@@ -173,16 +151,11 @@ func (s *SimulatorBackend) DriveStateWithRobot(vendorOrderID, newState, robotID 
 	return
 }
 
-// DriveSimpleLifecycle advances a simulated order through a simple
-// CREATED → RUNNING → FINISHED lifecycle (no WAITING step). This matches
-// the behavior of simple retrieve orders that go directly to completion.
-//
-// A deferred step is recorded with Deferred=true and OldState/MappedStatus
-// describing what did NOT happen, and the lifecycle moves on: this helper is
-// a synchronous driver with no clock, so it cannot wait out a deferral; the
-// caller reads Deferred and retries if its scenario needs to.
-//
-// Returns nil if the order is not found.
+// DriveSimpleLifecycle drives an order RUNNING then FINISHED, with no WAITING,
+// the shape of a simple retrieve, and returns each step. A deferred step is
+// recorded with Deferred=true and an empty MappedStatus, and the next step is
+// still tried: with no clock it cannot wait out a deferral, so the caller reads
+// Deferred and retries if its scenario needs to. An unknown order returns nil.
 func (s *SimulatorBackend) DriveSimpleLifecycle(vendorOrderID string) []StateTransition {
 	s.mu.RLock()
 	_, ok := s.orders[vendorOrderID]
@@ -207,10 +180,10 @@ func (s *SimulatorBackend) DriveSimpleLifecycle(vendorOrderID string) []StateTra
 }
 
 // isTransitionLocked reports whether driving order to newState is a transition
-// the fleet would report. A changed state always is. WAITING -> WAITING is one
-// only after a release sent the robot on to its next wait (awaitingNextWait):
-// the robot left and parked again, and the RUNNING between was never seen.
-// The RDS poller applies the same rule (rds.Poller.ExpectNextWait).
+// the fleet would report. A changed state is. WAITING -> WAITING is one only
+// after a release sent the robot on to its next wait (awaitingNextWait): the
+// robot left and parked again, and the RUNNING between was never seen. The
+// RDS poller applies the same rule (rds.Poller.ExpectNextWait).
 func isTransitionLocked(order *simulatedOrder, newState string) bool {
 	if order.state != newState {
 		return true
@@ -218,8 +191,6 @@ func isTransitionLocked(order *simulatedOrder, newState string) bool {
 	return newState == "WAITING" && order.awaitingNextWait
 }
 
-// commitStateLocked records a transition. Any committed transition answers
-// the release that armed awaitingNextWait.
 // assignRobot records the robot an order was driven with. Caller holds s.mu.
 func (o *simulatedOrder) assignRobot(robotID string) {
 	if robotID != "" {
@@ -227,6 +198,8 @@ func (o *simulatedOrder) assignRobot(robotID string) {
 	}
 }
 
+// commitStateLocked records a transition. Any committed transition answers
+// the release that armed awaitingNextWait. Caller holds s.mu.
 func (s *SimulatorBackend) commitStateLocked(order *simulatedOrder, newState string) {
 	order.state = newState
 	order.awaitingNextWait = false

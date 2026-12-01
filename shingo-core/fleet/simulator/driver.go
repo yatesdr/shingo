@@ -23,8 +23,8 @@ import (
 const defaultRetention = 10 * time.Minute
 
 // createdFraction is the share of a transit time an order spends in CREATED
-// before going RUNNING (brief T2.3: "CREATED →(0.3×transit)→ RUNNING"). Flat,
-// not jittered, so it draws no PRNG value and keeps the draw sequence simple.
+// before going RUNNING. Flat, not jittered, so it draws no PRNG value and
+// keeps the draw sequence simple.
 const createdFraction = 0.3
 
 // driverPhase tracks where the driver has taken an order.
@@ -43,60 +43,52 @@ type orderProgress struct {
 	phase       driverPhase
 	blockIndex  int       // next block to complete
 	deadline    time.Time // when the next transition is due
-	robotID     string    // non-empty while holding a robot from the pool (G16)
-	blockStart  time.Time // when the in-flight block began — the sim's startTime (8c)
-	queuedSince time.Time // non-zero while waiting for a free robot (G16)
+	robotID     string    // non-empty while holding a robot from the pool
+	blockStart  time.Time // when the in-flight block began: the startTime CompleteBlock reports
+	queuedSince time.Time // non-zero while waiting for a free robot
 	staged      bool      // driven to WAITING (status "staged") at a wait dwell
 	heldAt      string    // non-empty while stalled at an occupied position (log-once)
 	heldSince   time.Time // when the current hold began — bounds an unresolvable hold
 	heldWarned  bool      // the unresolvable-hold diagnostic is printed once per hold
 	lastSent    bool      // a complete order's last block was reported FINISHED (once, ahead of the order)
-	// pendingFault: the fault die said FAILED and the report deferred (Fix
-	// A) — the retry re-reports exactly that FAILED, roll-free. A retry is
-	// not a re-decision, and not re-rolling also keeps a deferral free of
-	// extra PRNG draws (the fleet-full arm's "no PRNG while queued" rule,
-	// generalized to every deferred transition).
+	// pendingFault: the fault die said FAILED and its report deferred; the
+	// retry re-reports exactly that FAILED without a new roll. A retry is not
+	// a re-decision, and not rolling keeps a deferral free of PRNG draws, as a
+	// queued wait is.
 	pendingFault bool
 }
 
 // Driver advances simulated orders through their lifecycle on a clock tick,
-// emitting per-block completions (T2.2) and finishing or failing orders with
-// jittered, seeded timing. It is the sim-mode replacement for the SEER RDS
-// poller that would otherwise drive these transitions from real robot motion.
+// reporting each block as it completes and finishing or failing orders with
+// jittered, seeded timing. It is the sim-mode stand-in for the SEER RDS poller,
+// which reports these transitions from real robot motion.
 type Driver struct {
 	sim        *SimulatorBackend
 	clk        clock.Clock
 	rng        *rand.Rand
 	transit    time.Duration
-	transitMin time.Duration // finite-fleet uniform-transit lower bound (G16); 0 = use transit±jitter
-	transitMax time.Duration // finite-fleet uniform-transit upper bound (G16)
+	transitMin time.Duration // uniform-transit lower bound; 0 = use transit±jitter
+	transitMax time.Duration // uniform-transit upper bound
 	jitter     float64       // fractional jitter, e.g. 0.2 → ±20%
 	failRate   float64       // 0..1 probability a transition faults instead
 	retention  time.Duration
 	progress   map[string]*orderProgress
 
-	// Finite-fleet state (G16). Touched only by the driver goroutine (or the
-	// test thread), like progress — no locking. fleetSize 0 is the legacy
-	// infinite fleet: robotsInUse/queuedCount stay 0 and Metrics() is empty.
+	// Finite-fleet state. Touched only by the driver goroutine (or the test
+	// thread), like progress: no locking. fleetSize 0 is the infinite fleet:
+	// robotsInUse and queuedCount stay 0 and Metrics() is empty.
 	fleetSize   int
 	robotsInUse int
 	queuedCount int
 
-	// Robot identity. Until 2026-07-25 the driver stamped "sim-bot-"+vendorID
-	// on every RUNNING transition, so every order had its own one-mission
-	// "robot" — which silently disabled the per-robot breakdown, the robot
-	// filter, utilization and hourly concurrency. Every fleet-shaped metric in
-	// store/telemetry was untestable.
-	//
-	// freeRobots is a FIFO of available names. FIFO, not LIFO, so a lightly
-	// loaded sim rotates through the pool instead of pinning AMR-01 — which
-	// also happens to be what a real dispatcher does (longest-idle first).
-	//
-	// Finite fleet: pre-minted at construction, exactly fleetSize names, never
-	// grows (advance only acquires after confirming a robot is free).
-	// Infinite fleet: starts empty and mints on demand, so the pool settles at
-	// the run's peak concurrency. Identity is exclusive either way — two live
-	// orders never share a name.
+	// freeRobots is the FIFO of free robot names, the pool every order's
+	// robot comes from, so a fleet-shaped metric sees robots, not orders
+	// (PIN: TestDriverPool_FleetSizeBoundsDistinctRobots). FIFO, so a lightly
+	// loaded sim rotates through the pool (longest-idle first, as a real
+	// dispatcher does) rather than pinning AMR-01. A finite fleet mints exactly
+	// fleetSize names at construction; the infinite fleet mints on demand and
+	// settles at the run's peak concurrency. Two live orders should never share
+	// a name (PIN: TestDriverPool_NoConcurrentDuplicates).
 	freeRobots []string
 	mintedBots int
 	maxInUse   int
@@ -106,17 +98,11 @@ type Driver struct {
 	queueWait  time.Duration // ∫ queuedCount dt
 	elapsed    time.Duration // ∫ dt since the first step
 
-	// ── THE FLEET, PUBLISHED FOR READERS ON OTHER GOROUTINES ─────────────
-	//
-	// Everything above is touched only by step(), which runs on one
-	// goroutine — that is why none of it is locked, and the metric readout
-	// says so explicitly. GetRobotsStatus is called from HTTP handlers and
-	// from the confidence collector, so it cannot read freeRobots or
-	// progress directly without a race.
-	//
-	// So step() PUBLISHES a snapshot at the end of each tick and readers take
-	// a copy under this lock. One writer, many readers, and the driver stays
-	// single-threaded.
+	// fleetMu guards fleetSnap, the fleet as step() last published it.
+	// Everything above is touched only by step(), on one goroutine, so none
+	// of it is locked; GetRobotsStatus is called from HTTP handlers and the
+	// confidence collector, so it reads this copy instead. One writer, many
+	// readers, and the driver stays single-threaded.
 	fleetMu   lockcheck.RWMutex[lockorder.SimFleet]
 	fleetSnap []FleetRobot
 
@@ -130,41 +116,39 @@ type Driver struct {
 	pinWaitLogged map[string]bool
 }
 
-// FleetRobot is one member of the simulated fleet as the driver knows it:
-// a durable name from the pool, whether it is currently holding an order, and
-// a rough idea of where that order started.
+// FleetRobot is one member of the simulated fleet as the driver knows it: a
+// durable name from the pool, whether it holds an order, where it last worked,
+// its deck and its injected fault.
 type FleetRobot struct {
 	ID   string
 	Busy bool
-	// At is the location of the last block this robot COMPLETED, kept after its
-	// order ends — "" until it has completed one. A coarse position model: the
-	// robot is reported standing where it last did something, including while it
-	// drives to its next block. It used to be the busy order's FIRST block
-	// location and "" for a free robot, which put a robot whose order was
-	// cancelled after the pickup nowhere at all; the cancel-return scenario needs
-	// it standing where it lifted the bin.
+	// At is the location of the last block this robot completed, kept after
+	// its order ends; "" until it has completed one. A coarse position: the
+	// robot reads as standing there while it drives to its next block, and a
+	// robot whose order was cancelled after the pickup stands where it lifted
+	// the bin, which the cancel-return reads.
 	At string
-	// Loaded is the deck: true when a load-shaped block was the last bin task
-	// this robot completed (or a scenario forced it). Reported as the jack state.
+	// Loaded is the deck: true when the last pickup or dropoff this robot
+	// completed was a pickup (robotState.blockCompleted), or a scenario forced
+	// it. Reported as the jack state.
 	Loaded bool
 	// Fault is the injected fault toggle: reported as IsError, and the driver
 	// assigns the robot no new order while it is on.
 	Fault bool
 }
 
-// NewDriver builds a Driver from sim config. Exported so callers can construct
-// one, store it, and defer the goroutine launch until engine wiring completes
-// (see Item 3, sim startup race). Tests can call step() directly with a manual
-// clock — fully synchronous and deterministic, no goroutine.
+// NewDriver builds a Driver from sim config. Exported so a caller can build
+// one and start its goroutine only once the engine's handlers are wired
+// (StartDriver). A test calls step() directly with a manual clock:
+// synchronous and deterministic, no goroutine.
 func NewDriver(sim *SimulatorBackend, cfg config.SimConfig, clk clock.Clock, rng *rand.Rand) *Driver {
 	transit := cfg.TransitTime
 	if transit <= 0 {
 		transit = 5 * time.Second
 	}
 	transitMin, transitMax := cfg.TransitMin, cfg.TransitMax
-	// Scale transit by speed when using a real clock (G4). When using SimClock
-	// (fast-forward), the clock already scales time so transit stays at its
-	// base value — double-scaling would be wrong.
+	// Scale transit by speed on a real clock. A SimClock (fast-forward)
+	// already scales time, so transit stays at its base value there.
 	if _, ok := clk.(*clock.SimClock); !ok {
 		transit = cfg.Scaled(transit)
 		transitMin = cfg.Scaled(transitMin)
@@ -186,9 +170,8 @@ func NewDriver(sim *SimulatorBackend, cfg config.SimConfig, clk clock.Clock, rng
 		pinWaitLogged: make(map[string]bool),
 	}
 	d.robots.init()
-	// Mint the named fleet up front for a finite pool (sim.fleet_size in the
-	// YAML — 20 on the dev plant, 7 at Springfield). The infinite fleet mints
-	// on demand instead; see the freeRobots comment.
+	// Mint the named fleet up front for a finite pool (sim.fleet_size; the
+	// infinite fleet mints on demand, see freeRobots).
 	for i := 0; i < cfg.FleetSize; i++ {
 		d.freeRobots = append(d.freeRobots, d.mintRobot())
 	}
@@ -225,10 +208,9 @@ func (d *Driver) run(ctx context.Context) {
 			return
 		case now := <-ticker.C():
 			d.step(now)
-			// Periodic finite-fleet readout for the robot-sizing loop (G16):
-			// every ~10 simulated minutes when a finite fleet is configured,
-			// silent for the infinite fleet. Same goroutine as step(), so the
-			// metric read is race-free.
+			// The finite-fleet readout for robot sizing, every ~10 simulated
+			// minutes, silent for the infinite fleet. Same goroutine as
+			// step(), so the metric read is race-free.
 			ticks++
 			if d.fleetSize > 0 && ticks%600 == 0 {
 				m := d.Metrics()
@@ -242,9 +224,9 @@ func (d *Driver) run(ctx context.Context) {
 
 // step advances every active order whose deadline has passed, then runs the
 // eviction sweep and forgets bookkeeping for orders the sim no longer holds.
-// Orders are visited in creation order (VendorOrderIDs) so the PRNG draw
-// sequence is identical across runs with the same seed — the determinism the
-// future DST suite depends on.
+// Orders are visited in creation order (VendorOrderIDs), so the PRNG draw
+// sequence is the same across runs with one seed.
+// PIN: TestDriverDeterministicWithSeed
 func (d *Driver) step(now time.Time) {
 	d.accrue(now)
 	defer d.publishFleet()
@@ -289,18 +271,17 @@ func (d *Driver) step(now time.Time) {
 func (d *Driver) advance(now time.Time, vid string, ov *OrderView, p *orderProgress) {
 	switch p.phase {
 	case phaseCreated:
-		// A fault die already cast whose FAILED report deferred (Fix A) is
-		// re-reported FIRST, before any other arm — the verdict is cast, and
-		// holding its report behind a robot wait would invert the order.
+		// A fault already rolled whose FAILED report deferred is re-reported
+		// first: the verdict is cast, and holding its report behind a robot
+		// wait would invert the order.
 		if d.retryPendingFault(vid, p, now) {
 			return
 		}
-		// Finite fleet (G16): a move needs a free robot. If the pool is full
-		// the order queues — it stays CREATED, retries next tick, and accrues
-		// queue-wait. No PRNG is drawn while queued, so the seeded draw
-		// sequence is identical for any order that never has to wait.
-		// An order retrying a deferred RUNNING already holds its robot (Fix
-		// A), so the full pool it counts toward is not full FOR IT.
+		// A move needs a robot this order may take. With none free the order
+		// queues: it stays CREATED, retries next tick and accrues queue-wait,
+		// with no PRNG draw, so an order that never waits draws the same
+		// sequence. An order retrying a deferred RUNNING holds its robot
+		// already, so a full pool is not full for it.
 		if p.robotID == "" && d.waitForRobot(now, vid, ov.Vehicle, p) {
 			return
 		}
@@ -315,22 +296,11 @@ func (d *Driver) advance(now time.Time, vid string, ov *OrderView, p *orderProgr
 		if p.robotID == "" {
 			d.acquireRobot(p, ov.Vehicle) // a retried attempt re-supplies the robot it holds
 		}
-		// Carry a robot ID on the first RUNNING transition. Core gates the
-		// waybill — and thus the acknowledged→in_transit transition — on first
-		// robot assignment (wiring_vendor_status.go). Real RDS reports a vehicle
-		// ID here; the plain DriveState passes "" and the order stalls at
-		// acknowledged (staged then can't apply).
-		//
-		// The ID comes from the pool, not from the order. It used to be
-		// "sim-bot-"+vid — one robot per order, so the fleet had as many
-		// members as the run had orders and every fleet-shaped metric read as
-		// a population of one.
-		//
-		// If the RUNNING report defers (Fix A) the order keeps the robot it
-		// acquired: releasing it would hand the slot to a co-queued order only
-		// to have the next retry immediately re-take it, and re-acquiring on
-		// the retry would corrupt the in-use count. Phase stays CREATED and
-		// the transition retries on the re-armed deadline.
+		// The first RUNNING carries the pool robot's ID, as a real fleet's
+		// does: Core records it and names it in the station's waybill
+		// (engine's handleVendorStatusChange). A deferred report keeps the
+		// robot and stays CREATED; re-acquiring on the retry would
+		// double-count it in use.
 		if _, _, dfr := d.sim.DriveStateWithRobot(vid, "RUNNING", p.robotID); dfr {
 			d.holdDeferred(p, now)
 			return
@@ -342,8 +312,7 @@ func (d *Driver) advance(now time.Time, vid string, ov *OrderView, p *orderProgr
 
 	case phaseRunning:
 		blocks := ov.Blocks
-		// A fault verdict already cast whose FAILED report deferred (Fix A)
-		// is re-reported FIRST — see phaseCreated.
+		// A deferred FAILED is re-reported first, as in phaseCreated.
 		if d.retryPendingFault(vid, p, now) {
 			return
 		}
@@ -358,30 +327,26 @@ func (d *Driver) advance(now time.Time, vid string, ov *OrderView, p *orderProgr
 					return
 				}
 				if _, _, dfr := d.sim.DriveState(vid, "FINISHED"); dfr {
-					// HOLD THE TRANSITION (Fix A): no phase advance, no
-					// markDone — markDone releases the robot and forgets the
-					// slot, and a robot released behind a FINISHED that never
-					// landed is the double-assign shape this fix exists to
-					// kill. Retry on the re-armed deadline.
+					// Hold the transition: no markDone, which frees the
+					// robot, because a robot freed behind a FINISHED that
+					// never landed can be assigned twice. Retry on the
+					// re-armed deadline.
 					d.holdDeferred(p, now)
 					return
 				}
 				d.markDone(p)
 				return
 			}
-			// Staged order dwelling at a wait point — more blocks arrive via
-			// ReleaseOrder. Drive WAITING (→ status "staged") once: real RDS
-			// reports WAITING here (material_orders.go), and Edge's swap-ready
-			// auto-release keys on the "staged" transition. Without it the order
-			// reads as a frozen in_transit and the swap never releases.
+			// A staged order dwells at its wait until ReleaseOrder brings
+			// more blocks. Drive WAITING (status staged) once, as a real
+			// fleet reports it there: the Edge's release keys on staged, and
+			// without it the order reads as a frozen in_transit.
 			if !p.staged {
 				if _, _, dfr := d.sim.DriveState(vid, "WAITING"); dfr {
-					// HOLD THE TRANSITION (Fix A): p.staged must NOT latch
-					// here — the latch was exactly what made the old
-					// dropped-emission loss permanent (the order then dwelled
-					// as frozen in_transit with the WAITING never retried).
-					// The retry re-enters this arm with p.staged still false
-					// and drives WAITING again.
+					// Hold the transition: p.staged must not latch, or the
+					// WAITING is never retried and the order dwells as a
+					// frozen in_transit. The retry re-enters this arm.
+					// PIN: TestDriverDeferredWaitingDoesNotLatchStaged
 					d.holdDeferred(p, now)
 					return
 				}
@@ -394,10 +359,9 @@ func (d *Driver) advance(now time.Time, vid string, ov *OrderView, p *orderProgr
 		// Blocks were released after the wait — resume movement from staged.
 		if p.staged {
 			if _, _, dfr := d.sim.DriveState(vid, "RUNNING"); dfr {
-				// HOLD THE TRANSITION (Fix A): keep p.staged latched so the
-				// retry re-takes the resume arm; clearing it before the
-				// transition commits would strand the order in "staged"
-				// status with no live transition to leave it.
+				// Hold the transition with p.staged still latched, so the
+				// retry re-takes this arm; cleared first, the order would sit
+				// in staged with no transition left to leave it.
 				d.holdDeferred(p, now)
 				return
 			}
@@ -415,14 +379,11 @@ func (d *Driver) advance(now time.Time, vid string, ov *OrderView, p *orderProgr
 			return
 		}
 
-		// The final block of a complete order is reported FINISHED, then the
-		// order, as a plant's fleet reports them in one poll
-		// (rds.Poller.diffBlockStates): the block subscriber counts the plan's
-		// last step, and the engine records the delivery from the order's
-		// FINISHED via handleOrderDelivered (handleStoreBlockCompleted moves no
-		// bin for a drop at the delivery node). The block is reported once;
-		// a deferred FINISHED retries the order alone. It is still a physical
-		// placement, so it takes the same occupancy hold.
+		// A complete order's final block is reported, then the order's
+		// FINISHED, as rds.Poller.diffBlockStates reports both in one poll;
+		// the engine records the delivery from the FINISHED. The block is
+		// reported once (a deferred FINISHED retries alone), and it takes the
+		// occupancy hold. PIN: TestDriverReportsTheLastBlockBeforeTheOrderFinishes
 		if ov.Complete && p.blockIndex == len(blocks)-1 {
 			b := blocks[p.blockIndex]
 			if d.holdForPosition(now, vid, b.Location, b.Action, p) {
@@ -433,12 +394,10 @@ func (d *Driver) advance(now time.Time, vid string, ov *OrderView, p *orderProgr
 				p.lastSent = true
 			}
 			if _, _, dfr := d.sim.DriveState(vid, "FINISHED"); dfr {
-				// HOLD THE TRANSITION (Fix A): the position hold was released
-				// by holdForPosition returning false, so a retry re-takes the
-				// hold check first — fine, it re-validates and a gate-passing
-				// retry passes again. Do not markDone: the order's robot must
-				// stay assigned until the FINISHED report lands, exactly as in
-				// the drain arm above.
+				// Hold the transition: the retry re-takes the position check
+				// first, which a gate-passing retry passes again. No markDone:
+				// the robot stays assigned until FINISHED lands, as in the
+				// drain arm above.
 				d.holdDeferred(p, now)
 				return
 			}
@@ -463,22 +422,18 @@ func (d *Driver) advance(now time.Time, vid string, ov *OrderView, p *orderProgr
 	}
 }
 
-// --- Finite-fleet helpers (G16) ---------------------------------------------
+// --- Finite-fleet helpers ---------------------------------------------------
 //
 // A robot is held from the moment an order departs CREATED (goes RUNNING) until
-// it reaches a terminal driver phase. With fleetSize 0 these are all no-ops and
-// the simulator behaves as the legacy infinite fleet.
+// it reaches a terminal driver phase. With fleetSize 0 the counts are no-ops:
+// the infinite fleet.
 
 // waitForRobot holds an order in CREATED when no robot it may take is free,
-// and reports whether it did. "Full" means "no robot THIS order may take": a
-// pinned order waits for its own robot, and an unpinned one skips robots that
-// are faulted or already carrying a bin (see eligibleFree). With no pins,
-// faults or loaded decks that is exactly the old robotsInUse >= fleetSize test.
-//
-// The infinite fleet never holds an unpinned order here (robotFor mints), so
-// only a pinned wait reaches the hold for it; that wait stays out of the
-// finite-fleet queue metrics, which are zero for the infinite fleet by
-// contract.
+// and reports whether it did: a pinned order waits for its own robot, and an
+// unpinned one skips robots that are faulted or carrying a bin (eligibleFree).
+// The infinite fleet holds only a pinned order here (robotFor mints for the
+// rest), and that wait stays out of the queue metrics, which are zero for the
+// infinite fleet.
 func (d *Driver) waitForRobot(now time.Time, vid, vehicle string, p *orderProgress) bool {
 	if d.robotFor(vehicle) {
 		return false
@@ -654,8 +609,8 @@ func (d *Driver) accrue(now time.Time) {
 	d.lastMetric = now
 }
 
-// FleetMetrics is a snapshot of finite-fleet utilization for the robot-sizing
-// loop (§3.1). Zero-valued for the infinite fleet (fleet_size unset).
+// FleetMetrics is a snapshot of finite-fleet utilization for robot sizing.
+// Zero-valued for the infinite fleet (fleet_size unset).
 type FleetMetrics struct {
 	FleetSize       int
 	Elapsed         time.Duration // simulated time integrated since the first step
@@ -686,8 +641,8 @@ func (d *Driver) Metrics() FleetMetrics {
 	return m
 }
 
-// faultResult is what a fault roll means for the attempt in flight (Fix A:
-// the FAILED report is a DriveState like any other, so it can defer too).
+// faultResult is what a fault roll means for the attempt in flight. The
+// FAILED report is a DriveState like any other, so it can defer too.
 type faultResult int
 
 const (
@@ -724,7 +679,7 @@ func (d *Driver) faultOrDefer(vid string, p *orderProgress, now time.Time) fault
 	return faultDone
 }
 
-// retryPendingFault re-reports a FAILED whose report deferred (Fix A); true
+// retryPendingFault re-reports a FAILED whose report deferred; true
 // when the order is (still) in this routine's care and the caller must hold.
 // When the report lands the order is done; the caller never learns which.
 func (d *Driver) retryPendingFault(vid string, p *orderProgress, now time.Time) bool {
@@ -740,7 +695,7 @@ func (d *Driver) retryPendingFault(vid string, p *orderProgress, now time.Time) 
 	return true
 }
 
-// holdDeferred parks an order whose in-flight transition deferred (Fix A):
+// holdDeferred parks an order whose in-flight transition deferred:
 // no phase advance, no commit, and a retry when the re-armed deadline fires.
 // The fleet-full arm in phaseCreated is the same shape. The re-arm
 // deliberately does NOT draw from the PRNG — a retry is not a new move, and
@@ -750,9 +705,8 @@ func (d *Driver) holdDeferred(p *orderProgress, now time.Time) {
 }
 
 // nextDeadline returns now + the time for one move. With transit_min/_max set
-// (finite-fleet realism, G16) it draws a uniform time in [min,max) — one PRNG
-// draw. Otherwise it falls back to base transit × (1 ± jitter): one draw when
-// jitter>0, none when jitter==0 (preserving the legacy seeded draw sequence).
+// it draws a uniform time in [min,max), one PRNG draw. Otherwise it is base
+// transit × (1 ± jitter): one draw when jitter>0, none when jitter==0.
 func (d *Driver) nextDeadline(now time.Time) time.Time {
 	if d.transitMin > 0 && d.transitMax > d.transitMin {
 		span := d.transitMax - d.transitMin
@@ -780,36 +734,23 @@ func (d *Driver) gcProgress() {
 	}
 }
 
-// holdForPosition enforces the plant's one-bin-per-node invariant: a robot cannot
-// complete a block at a position already holding a bin its order does not own — it
-// STALLS there until the position clears. Returns true if the order is held this
-// tick (caller must not advance it).
-//
-// Without this the driver completes every block on a timer, so a two-robot swap
-// "delivers" the empty onto the press before the other robot has lifted the full
-// bin out. That is physically impossible in a plant (the robot cannot lower a bin
-// onto an occupied position, so the block never FINISHes), but Core has no way to
-// know the fleet lied: a completed delivery is proof the slot was empty, so the bin
-// still recorded there must be a stale ghost — and Core evicts a perfectly good bin.
-// Chased at length on 2026-07-13; the bug was here, not in Core.
-//
-// The stall is the POINT, not a side effect: a robot parked at an occupied position
-// is exactly the real failure class (the Hopkinsville swap deadlock), which the
-// timer-only driver could never reproduce. If an order holds forever, the sim has
-// found a genuine deadlock — surface it, don't paper over it.
-//
-// No gate installed (unit tests, non-engine callers) = old timer-only behaviour.
-// unresolvableHoldAfter is how long a position hold may run before the driver
-// says out loud that it is not a queue. In SIMULATED time, like every other
-// duration the driver reasons in, so it means the same thing at every speed.
-//
-// Five minutes is chosen against the thing it has to out-wait: a real queue
-// behind a bin another order owns, which is bounded by that order's remaining
-// transit. Transit is 15-20 simulated seconds and the longest observed genuine
-// hold cleared well inside a minute, so five minutes cannot fire on a queue and
-// still names a deadlock long before a human would think to look.
+// unresolvableHoldAfter is how long a position hold behind a blocker an order
+// owns may run before the driver says it is not a queue. Simulated time, like
+// every driver duration, so it means the same at every speed. A genuine queue
+// is bounded by the owning order's remaining transit (15-20 simulated seconds
+// in shingocore.dev.yaml), and the longest seen cleared inside a minute.
+// PIN: TestUnresolvableHoldAfter_CannotFireOnAGenuineQueue
 const unresolvableHoldAfter = 5 * time.Minute
 
+// holdForPosition reports whether the order is held this tick at location, so
+// the caller must not advance it: the plant's one-bin-per-node invariant, asked
+// of the installed PositionGate. A robot cannot lower a bin onto an occupied
+// position, so it stalls until the position clears; a timer alone "delivers"
+// onto it, and Core evicts a good bin as a ghost (engine/position_gate_test.go).
+// A hold that never clears is a deadlock the sim has found, surfaced and not
+// released: a release would invent a recovery the plant does not have. With no
+// gate, blocks complete on the timer. A held order re-checks each tick with no
+// PRNG draw. PIN: TestNotAQueueKeepsTheBoundWhenAnOrderOwnsTheBlocker
 func (d *Driver) holdForPosition(now time.Time, vid, location, action string, p *orderProgress) bool {
 	g := d.sim.PositionGate()
 	if g == nil || location == "" {
@@ -830,48 +771,11 @@ func (d *Driver) holdForPosition(now time.Time, vid, location, action string, p 
 		p.heldSince = now
 		p.heldWarned = false
 	}
-	// ── A HOLD THAT CANNOT RESOLVE IS NOT A QUEUE, AND IT USED TO LOOK LIKE ONE ──
-	//
-	// Every hold this gate was written for is a queue: the position is occupied by
-	// a bin some OTHER order owns, that order finishes, the bin leaves, and the
-	// wait ends. Those clear in seconds and log "resumed".
-	//
-	// A hold behind a bin claimed by NOBODY has no such end. Nothing is scheduled
-	// to move it, so the robot waits for the life of the process — and because
-	// this function silently re-arms a one-second deadline, it did so with no
-	// further output after the single line above. Two robots and two lineside
-	// positions were lost about two and a half minutes into every seeded run of
-	// the demo plant, and the only evidence was one log line from twenty minutes
-	// earlier that read like an ordinary wait.
-	//
-	// THIS DOES NOT UNWEDGE ANYTHING and must not be mistaken for the fix. The
-	// cause is upstream — a bare move dispatched into a single_robot cell whose
-	// incumbent only that same leg was ever going to lift — and it is being
-	// chased separately (ISSUE-sim-position-hold-deadlock-2026-09-06.md). What it
-	// does is stop the sim lying about the shape of the failure: past the bound,
-	// the hold says once, loudly, that it is not a queue and names what it is
-	// waiting on. Behaviour is unchanged deliberately — releasing the robot here
-	// would invent a recovery the plant does not have, and this gate exists to
-	// stop the sim inventing things.
-	//
-	// THE ROBOT IS THE SMALLEST PART OF THE COST, and naming only the robot is
-	// what made this failure look survivable. The order never reaches a terminal
-	// phase, so: the CELL it was serving never swaps again (its runtime slot keeps
-	// pointing at a live order and every admission surface refuses), its LINESIDE
-	// POSITION is gone for the run, and every downstream order that waits on this
-	// one cascades. The robot is held too — releaseRobot is reached only from
-	// markDone and from gcProgress once the simulator has evicted the order, and a
-	// permanently-held order reaches neither — but a fleet is elastic and a cell
-	// is not.
-	//
-	// WHEN the diagnostic fires now splits on who owns the blocker, which the
-	// gate reports as data (hold.BlockerClaimedBy) instead of prose. A blocker
-	// claimed by NOBODY fires IMMEDIATELY: the case above is not a "could this
-	// still be a queue?" question but a settled one, and waiting five minutes to
-	// say so only delays the loudest signal the run produces. The five-minute
-	// bound is kept for blockers an order owns or whose ownership is unknown
-	// (the fail-closed arm cannot name an owner) — there the hold still might be
-	// a genuine queue, and the bound exists to out-wait one.
+	// Say once that the hold is not a queue: at once behind a blocker nobody
+	// claims (nothing will move it, so the order never ends and its cell,
+	// lineside position and robot are lost for the run), after
+	// unresolvableHoldAfter behind an owned one, which may still be a queue.
+	// PIN: TestNotAQueueFiresImmediatelyWhenNobodyOwnsTheBlocker
 	if !p.heldWarned && (hold.BlockerClaimedBy == nil || now.Sub(p.heldSince) >= unresolvableHoldAfter) {
 		p.heldWarned = true
 		log.Printf("[sim] order %s HAS BEEN HOLDING AT %s FOR %s AND IS NOT A QUEUE — %s. "+

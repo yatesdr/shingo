@@ -37,12 +37,11 @@ func (r *missNTimes) ResolveVendorOrderID(string) (int64, error) {
 	return 42, nil
 }
 
-// §R.98 stage A4 → Fix A (2026-09-07). A state change the fleet made and Core
-// never heard about used to be committed silently and indistinguishable,
-// downstream, from a state change that never happened. The contract flips
-// here: an unresolvable vendor id no longer drops the transition — it HOLDS
-// it. The state does not advance, nothing emits, and the caller retries, the
-// same way the real RDS poller keeps the old tracked state and re-polls.
+// TestDriveState_UnresolvableTransitionIsHeld: a vendor ID the resolver cannot
+// map holds the transition. The state does not advance, nothing emits, the
+// deferral is logged with the transition and the mission, and the retry lands
+// once the resolver resolves, as the RDS poller keeps its tracked state and
+// re-polls.
 func TestDriveState_UnresolvableTransitionIsHeld(t *testing.T) {
 	var buf bytes.Buffer
 	log.SetOutput(&buf)
@@ -122,10 +121,9 @@ func TestDriveStateWithRobot_UnresolvableTransitionIsHeld(t *testing.T) {
 	}
 }
 
-// Fix A's core contract, exercised over N misses: a transition that the
-// resolver cannot see yet neither commits (the retrying caller must still see
-// the old state) nor emits (Core hears each transition exactly once, and only
-// when it happened), and lands exactly once once the resolver can see it.
+// TestDriveState_MissThenResolveCommitsAndEmitsExactlyOnce: over five misses
+// the transition neither commits (the retrying caller still sees the old
+// state) nor emits, and it lands and emits once when the resolver resolves.
 func TestDriveState_MissThenResolveCommitsAndEmitsExactlyOnce(t *testing.T) {
 	s := New()
 	em := &silentEmitter{}

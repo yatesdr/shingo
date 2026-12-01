@@ -11,11 +11,9 @@ import (
 	"shingocore/config"
 )
 
-// The driver used to stamp "sim-bot-"+vendorOrderID on every RUNNING
-// transition, so the sim's "fleet" had exactly as many members as the run had
-// orders and every fleet-shaped query in store/telemetry — per-robot
-// breakdown, robot filter, utilization, hourly concurrency — read a population
-// of one. These pin the named pool that replaced it.
+// These pin the driver's named robot pool: every order's robot comes from it,
+// so a fleet-shaped query in store/telemetry (per-robot breakdown, robot
+// filter, utilization, hourly concurrency) sees robots, not orders.
 
 // robotsAssigned returns the distinct robot IDs the emitter saw, in first-seen
 // order.
@@ -34,8 +32,12 @@ func robotsAssigned(em *captureEmitter) []string {
 	return out
 }
 
-// The brief's acceptance test: a run of many orders over a small fleet
-// produces a handful of robots, not one per order.
+// TestDriverPool_FleetSizeBoundsDistinctRobots: many orders over a small fleet
+// use at most fleet-size robots, far fewer than one per order.
+//
+// Scar: the driver once stamped "sim-bot-"+vendorOrderID on every RUNNING, so
+// the sim fleet had as many members as the run had orders, and every
+// fleet-shaped telemetry query read a population of one.
 func TestDriverPool_FleetSizeBoundsDistinctRobots(t *testing.T) {
 	const fleet = 7
 	cfg := config.SimConfig{TransitTime: 2 * time.Second, JitterPct: 0, FailRate: 0, FleetSize: fleet}

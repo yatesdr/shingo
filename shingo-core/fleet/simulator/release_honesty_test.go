@@ -11,15 +11,9 @@ import (
 	"shingocore/fleet"
 )
 
-// §R.98 stage A1. A map miss in ReleaseOrder carries two different facts and
-// they must not share an answer:
-//
-//   - the order settled and the eviction sweep reaped it — moot, idempotent nil;
-//   - this backend never issued the mission at all — an error, because there is
-//     no mission to append to and Core's durable witness must not advance.
-//
-// The second case is what a Core restart produces against an in-process fleet,
-// and returning nil for it is what made a whole measured window unreadable.
+// TestReleaseOrderNeverIssuedIsAnError: a release for an ID this backend never
+// issued is an error naming it, unlike a settled order's (moot, nil): there is
+// no mission to append to, and Core must not record the append.
 func TestReleaseOrderNeverIssuedIsAnError(t *testing.T) {
 	s := New()
 
@@ -71,9 +65,15 @@ func TestReleaseOrderTerminalButUnevictedStaysIdempotent(t *testing.T) {
 	}, true), "release of a terminal order must stay idempotent")
 }
 
-// The restart shape, end to end: a live staged mission is released fine; the
-// same mission after the backend has forgotten it (a fresh process, which is
-// exactly what a Core restart hands the in-process fleet) refuses.
+// TestReleaseOrderRefusesAfterTheBackendForgets: a live staged mission takes
+// its release; a fresh backend, which is what a Core restart hands the
+// in-process fleet, refuses the same release.
+//
+// Scar: when the simulator answered nil to every miss, Core restarted
+// mid-run, the fleet forgot its three in-flight missions, and every later
+// append to them was acknowledged. Core's error arm for a failed append
+// (dispatch's dig dwell keeps the source-lane hold) never fired, and a whole
+// measured window was unreadable.
 func TestReleaseOrderRefusesAfterTheBackendForgets(t *testing.T) {
 	s := New()
 	res, err := s.CreateOrder(fleet.CreateOrderRequest{
