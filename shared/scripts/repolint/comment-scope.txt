@@ -115,3 +115,4 @@ shingo-core/fleet/simulator
 shingo-core/fleet/simulator/scenesim
 integration/harness
 integration/scenarios
+shingo-edge/engine
