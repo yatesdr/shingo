@@ -1,22 +1,13 @@
 // Package testdb is shingo-edge's shared test harness: a migrated SQLite
 // database per test, and the seeders more than one package builds the same
-// way. Mirrors shingo-core/internal/testdb.
-//
-// Each Open is a COPY of a template migrated once per test binary, not a run
-// of the migration chain. A store.Open of an empty file runs the start's
-// checks, the baseline and the migrations above it on a one-connection SQLite;
-// copying the migrated file is one sequential write.
-// The template is built by the real store.Open — so the migrations and the
-// post-migration schema check run for real, once — and every copy is opened
-// with store.OpenMigrated, which runs the schema check again. Tests that are
-// ABOUT the migration chain call store.Open themselves.
-//
-// The template is kept as bytes, not as a file: there is no end-of-binary hook
-// for a library package, so a template file would outlive every run.
-//
-// shingo-edge/store's own in-package tests cannot import this package (it
-// imports store), so store keeps an in-package copy of the pool
-// (store/store_test.go, coverageDB).
+// way. Each Open is a copy of a template the real store.Open migrated once per
+// test binary (the start's checks, the baseline and the migrations above it),
+// opened with store.OpenMigrated, which runs the schema check again; a test
+// about the migration chain calls store.Open itself. The template is kept as
+// bytes, not a file: a library package has no end-of-binary hook, so a file
+// would outlive every run. store's in-package tests cannot import this package
+// (it imports store), so store keeps its own pool (coverageDB in
+// store/store_test.go).
 package testdb
 
 import (

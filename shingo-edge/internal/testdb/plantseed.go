@@ -25,18 +25,13 @@ type SeededPlant struct {
 }
 
 // SeedPlant writes one process of a real plant pull into an Edge database
-// through the store's own write paths — the process, its stations, its
-// process nodes (station binding preserved, stationless rows stay
-// stationless), its styles and their claims, and the active style — so a
-// test can build a station view over the plant's real configuration.
-//
-// Through UpsertClaim, not raw INSERTs, on purpose: the pull's claims are
-// live rows and every one of them passes the validator today. A fixture row
-// that stopped passing would be a finding about the validator, and this
-// helper fails loudly on it rather than smuggling the row past.
-//
-// Orphaned claims (style rows gone at the plant — A has four) are skipped:
-// they belong to no style the seeded process can run.
+// through the store's own write paths (the process, its stations, its process
+// nodes with their station binding or none, its styles and their claims, and
+// the active style) so a test can build a station view over the plant's real
+// configuration. Claims go through processes.UpsertClaim, not raw INSERTs: a
+// fixture claim the validator refuses fails the seed, a finding about the
+// validator, rather than slipping past it. A claim whose style row is gone at
+// the plant is skipped: no style the seeded process can run owns it.
 func SeedPlant(t *testing.T, db *store.DB, fx scenefixtures.Plant, processName string) SeededPlant {
 	t.Helper()
 	var proc *scenefixtures.Process
@@ -172,15 +167,11 @@ func BinTypeOf(fx scenefixtures.Plant) func(string) string {
 
 // SeedRoutingSet writes a process's routing set the way an engineer would:
 // every name the process's live claims route through, in its role, through
-// the one write the desktop uses (store.DB.PutRoutingNodes — origin engineer,
-// enabled, sequence in first-seen order). A process's own positions are left
-// out, as the write refuses them. `by` is the author's name, as the rows
-// record it.
-//
-// IT USED TO RUN THE BOOT-TIME BACKFILL and adopt what it derived. The
-// backfill was deleted (pick-a-part brief, unit A); a test that forgets this
-// helper does not fail loudly, it asks its question of a flow with no
-// destinations to name.
+// the desktop's write (store.DB.PutRoutingNodes: origin engineer, enabled,
+// sequence in first-seen order), leaving out the process's own positions,
+// which the write refuses. by is the author's name, as the rows record it.
+// Nothing at boot derives the set, so a test that skips this helper does not
+// fail loudly: it asks its question of a flow with no destinations to name.
 func SeedRoutingSet(t *testing.T, db *store.DB, processID int64, by string) {
 	t.Helper()
 	claims, err := processes.ListLiveClaimsByProcess(db.DB, processID)

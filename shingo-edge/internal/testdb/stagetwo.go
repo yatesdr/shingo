@@ -4,15 +4,14 @@ import "shingo/protocol"
 
 // StageTwoPair is a two-stage unloader as Core sends it on the node list:
 // stage 1, whose CLEAR leaves the cart bare and whose outbound is the pair
-// group, and stage 2, whose windows are the pair group's members. It is the
-// one construction every stage-2 window pin builds its stage 2 from (engine,
-// and through the engine the station view), so the role those pins run under
-// is set here and nowhere else.
+// group, and stage 2, whose windows are the pair group's members. The
+// stage-2 window pins (engine, and through the engine the station view) should
+// build their stage 2 from it, so the role they run under is set in one place.
 //
 // Stage 2 is shared_window, operator-replenished, with no payloads unless the
-// test names some (SPR's has none). Its keys sort ahead of stage 1's, as a
+// test names some (SPR's has none). Its key sorts ahead of stage 1's, as a
 // stage 2 Core created first does ("loader:14" before "loader:15"): the Edge
-// walks its loaders in loader_key order.
+// walks its loaders in loader_key order (store.DB.ListCoreLoaders).
 type StageTwoPair struct {
 	// Group is the pair group: stage 2's name and stage 1's outbound.
 	Group string
@@ -39,9 +38,7 @@ func (p StageTwoPair) Infos() []protocol.LoaderInfo {
 	return []protocol.LoaderInfo{p.Stage2(), p.Stage1()}
 }
 
-// Stage2 is the stage-2 loader as Core makes it since 2026-10-29: produce,
-// and TakesBare. Until then it was consume with no TakesBare; the pins that
-// build from here ran green on that shape before the Edge keyed on TakesBare.
+// Stage2 is the stage-2 loader as Core makes it: produce, and TakesBare.
 func (p StageTwoPair) Stage2() protocol.LoaderInfo {
 	info := protocol.LoaderInfo{
 		Name: p.Group, LoaderKey: p.Stage2Key(), Role: string(protocol.ClaimRoleProduce), TakesBare: true,
