@@ -126,15 +126,6 @@ shingo-edge/engine/robot_watch_test.go comment-dates 1
 shingo-edge/internal/schemadump/release_runs_test.go comment-outside-refs 1
 shingo-edge/messaging/heartbeat.go comment-outside-refs 3
 shingo-edge/messaging/heartbeat_test.go comment-outside-refs 3
-shingo-edge/orders/cancel_wait.go comment-length 1
-shingo-edge/orders/cancel_wait.go pin-claims 1
-shingo-edge/orders/manager.go comment-dates 2
-shingo-edge/orders/manager.go comment-outside-refs 2
-shingo-edge/orders/manager_db_test.go comment-dates 4
-shingo-edge/orders/manager_db_test.go comment-outside-refs 3
-shingo-edge/orders/manager_lifecycle.go comment-dates 4
-shingo-edge/orders/manager_lifecycle.go comment-outside-refs 1
-shingo-edge/service/flow_preset_service_test.go comment-outside-refs 3
 shingo-edge/www/static/js/pages/orders.js comment-dates 2
 shingo-edge/www/static/js/pages/orders.js comment-outside-refs 1
 shingo-edge/www/static/js/pages/processes-desktop.js comment-outside-refs 77
