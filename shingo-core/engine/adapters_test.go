@@ -13,21 +13,14 @@ import (
 	"shingocore/store/orders"
 )
 
-// adapters_test.go — coverage tests for adapters.go.
-//
-// adapters.go holds two EventBus-bridging emitter structs
+// Coverage tests for adapters.go: its two EventBus-bridging emitters
 // (dispatchEmitter, pollerEmitter), the two Engine methods main hands the
-// messaging layer as its emitters (EmitBinRowChanged, EmitCellTick), and one
-// fleet.OrderIDResolver adapter (orderResolver). Each emitter has no
-// state of its own — it just repackages its arguments into an Event
-// and forwards to the bus. These tests assert every emitter method:
-//
-//   - fires an Event with the expected EventType,
-//   - wraps a payload of the expected struct type,
-//   - copies every input argument through to the payload unchanged.
-//
-// The orderResolver test exercises both the happy path (found) and
-// the error path (unknown vendor ID) using a real store.DB.
+// messaging layer as emitters (EmitBinRowChanged, EmitCellTick) and the
+// fleet.OrderIDResolver adapter (orderResolver). An emitter has no state of its
+// own: it repackages its arguments into an Event for the bus. Each emitter test
+// asserts the EventType, the payload's struct type, and every argument copied
+// through unchanged; the resolver tests take the found and the unknown vendor
+// ID paths over a real store.DB.
 
 // captureBus returns a fresh EventBus wired to a subscriber that
 // records every event keyed by EventType. The last emit for a given
@@ -148,9 +141,9 @@ func TestDispatchEmitter_EmitOrderCompleted(t *testing.T) {
 	}
 }
 
-// TestDispatchEmitter_AllMethodsCovered is a belt-and-suspenders check
-// that emitting every method of the dispatchEmitter fires exactly one
-// matching event type and doesn't leak crosstalk.
+// TestDispatchEmitter_AllMethodsCovered checks that the five order emitters
+// the tests above cover (received, dispatched, failed, cancelled, completed)
+// each fire their own event type and no other.
 func TestDispatchEmitter_AllMethodsCovered(t *testing.T) {
 	t.Parallel()
 	bus, mu, got := captureBus()

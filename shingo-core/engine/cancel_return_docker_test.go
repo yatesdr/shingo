@@ -259,8 +259,8 @@ func TestCancelReturn_AnEvacuatedPayloadGoesToItsClaimSource(t *testing.T) {
 	}
 }
 
-// An EMPTY goes where the claims DECLARE empties go, and nowhere else (owner,
-// 2026-10-03). Each case on its own database: the walk is plant-wide by design
+// An EMPTY goes where the claims DECLARE empties go, and nowhere else. Each
+// case on its own database: the walk is plant-wide by design
 // ("another area where they are used"), so cases sharing one would find each
 // other's declarations.
 func TestCancelReturn_AnEmptyGoesWhereClaimsDeclareEmptiesGo(t *testing.T) {
@@ -435,10 +435,8 @@ func TestCancelReturn_LoaderPositionSourceTakesHomeThenBuffer(t *testing.T) {
 
 // ── 7. a busy lane holds the return at the mark, and its releasers ──────────
 //
-// These were pre-dispatch parks: an inbound mouth hold refused the return before
-// it left, and the scanner re-drove it. Every lane is marked now, so the return
-// is sent to the group's mark and the gate holds it there; the properties are
-// pinned on that path.
+// Every lane is marked, so the return is sent to the group's mark and the gate
+// holds it there; the properties below are held on that path.
 
 // occupy puts a dispatched order inside lane, ending at endsAt in it: a robot
 // in the corridor. Its route ends in the lane, as an occupant's does, so its
@@ -921,12 +919,12 @@ func TestCancelReturn_AKeptDigLegsBinIsLeftToItsLeg(t *testing.T) {
 	}
 }
 
-// Two hosts, two bins, one payload, a source with exactly two free slots: the
-// sim-rig shape of evidence S2 (2026-10-02), where the poll host and the
-// reconciliation host each took one bin of a cancelled swap in the same instant,
-// both chose SMN_001, and the loser's one attempt was spent on a lost
-// reservation. Every round must end with two live returns to two different
-// slots. Several rounds because the interleaving is the scheduler's to pick.
+// Two hosts, two bins, one payload, a source with exactly two free slots: a
+// sim rig's shape, where the poll host and the reconciliation host each took
+// one bin of a cancelled swap in the same instant, both chose one slot, and the
+// loser's one attempt was spent on a lost reservation. Every round must end
+// with two live returns to two different slots. Several rounds because the
+// interleaving is the scheduler's to pick.
 func TestCancelReturn_TwoHostsOnTwoBinsNeverChooseOneSlot(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -959,7 +957,7 @@ func TestCancelReturn_TwoHostsOnTwoBinsNeverChooseOneSlot(t *testing.T) {
 	}
 }
 
-// ── the overflow hop (owner's rule, SHAPE §3.3) ──────────────────────────────
+// ── the overflow hop ─────────────────────────────────────────────────────────
 
 // kanbanAtLevel is a kanban of one carrier type at its declared level
 // (one slot holds the level's one empty, one slot stands free), DECLARED by the

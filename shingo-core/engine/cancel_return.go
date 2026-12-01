@@ -187,16 +187,16 @@ func (e *Engine) tryReturnCarriedBin(bin *bins.Bin, robotID string, robot fleet.
 	e.notifyBinReturn(carrier, bin, protocol.BinReturnReturning, order.DeliveryNode, "")
 }
 
-// notifyBinReturn tells the cancelled order's station what became of its bin
-// (P2). Notice-only: the Edge records it against the cancelled order and shows
+// notifyBinReturn tells the cancelled order's station what became of its bin.
+// Notice-only: the Edge records it against the cancelled order and shows
 // it; no order status and no lineside count moves. A station-less carrier has
 // nobody to tell. Best-effort: a send that fails is logged, and the bin's
 // fate is still on the order page and in recovery_actions.
 func (e *Engine) notifyBinReturn(cancelled *orders.Order, bin *bins.Bin, state, destination, reason string) {
 	// A dig leg that only moves a blocker projects to nobody (dispatch
-	// legProjects) and tells the station nothing (the owner's seventh answers,
-	// A4): its cart's return is Core's own. Every other order is addressed as
-	// before. Pinned by TestCancelReturnNotice_ABlockerLegTellsTheStationNothing.
+	// legProjects) and tells the station nothing: its cart's return is Core's
+	// own. Every other order is addressed to its requester.
+	// PIN: TestCancelReturnNotice_ABlockerLegTellsTheStationNothing
 	if cancelled != nil && cancelled.SpeaksAsParent() && cancelled.ProjectsToStationUID == "" {
 		return
 	}
@@ -224,8 +224,8 @@ func (e *Engine) notifyBinReturn(cancelled *orders.Order, bin *bins.Bin, state, 
 // it, so a notice keyed on it would match no row there and be shown on no
 // order: it names its parent, the order the station placed. Every other order
 // names itself, a home clear's leg included (its station has its row). One
-// read, only for a dig leg; a read that fails keeps what it has. Pinned by
-// TestSpeaksAs_OneAnswerForEveryAsker.
+// read, only for a dig leg; a read that fails keeps what it has.
+// PIN: TestSpeaksAs_OneAnswerForEveryAsker
 func (e *Engine) orderTheEdgeHolds(o *orders.Order) *orders.Order {
 	if o == nil || !o.SpeaksAsParent() {
 		return o

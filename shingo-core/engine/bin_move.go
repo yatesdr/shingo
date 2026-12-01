@@ -280,7 +280,7 @@ func (e *Engine) acquireOne(order *orders.Order) {
 // it waits for. A move already confirmed by the re-read (a fast robot, a slow
 // reply under load) was carried out and is answered as dispatched. Only a move
 // that ended any other way (failed, cancelled, skipped) is refused, as a fault.
-// Pinned by TestBinMoveAsItStands_ConfirmedIsCarriedOut.
+// PIN: TestBinMoveAsItStands_ConfirmedIsCarriedOut
 func (e *Engine) binMoveAsItStands(order *orders.Order, p plan.Plan) (*BinMoveResult, error) {
 	res := &BinMoveResult{
 		OrderID:  order.ID,

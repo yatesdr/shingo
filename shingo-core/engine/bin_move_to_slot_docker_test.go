@@ -9,22 +9,16 @@ import (
 	"shingocore/internal/testdb"
 )
 
-// TestBinMove_ToAConcreteStorageSlotDispatches — red at the base, green with
-// the one-step acquire.
+// TestBinMove_ToAConcreteStorageSlotDispatches pins that a bin move to a
+// concrete storage slot dispatches: acquiring reserves the slot
+// (dispatch.HandHeld's ReserveStorageDropoff) before the slot leg's claim
+// (ConfirmSlotClaim), which lands only for an order holding a live slot
+// reservation. The fixture is the smallest that reaches it: an empty STOR node
+// outside any lane, so no lane admission or occupancy can be the refusal.
 //
-// At the base, CreateBinMove soft-reserved the BIN and took the lanes, then
-// called ConfirmForDispatch — and never soft-reserved the destination SLOT.
-// ConfirmForDispatch treated a STOR destination as a storage dropoff and ran
-// ConfirmSlotClaim, whose seatbelt requires a pending slot reservation held by
-// the order. So the slot leg refused every time, and a bin move to a concrete
-// storage slot NEVER dispatched. Every existing bin-move test moved to a line
-// node, which has no slot leg, so nothing pinned this. The door now reserves the
-// slot (ReserveStorageDropoff) and takes it in the hand with the bin.
-//
-// The fixture is the smallest one that reaches it: an empty STOR node outside
-// any lane, so no lane admission or occupancy can be the refusal.
-//
-// Flat bug: a door whose destination kind could never succeed.
+// Scar: the door once never reserved the slot, so every move to a storage slot
+// refused at the slot leg; every bin-move test went to a line node, which has
+// no slot leg, so nothing caught it.
 func TestBinMove_ToAConcreteStorageSlotDispatches(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

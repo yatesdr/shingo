@@ -17,18 +17,16 @@ import (
 	"shingocore/store/orders"
 )
 
-// clear_cancel_return_pin_docker_test.go — while a home's clear is live, the
-// empty it lifted off the home never returns to the home (brief P2, the
-// cancel-return clause). The two places a cancel-return chooses a node for a
-// carried empty are the store-group arm (storeInto → the group's slot chooser)
-// and the loader arm (storeIntoLoader). The clear's partial move is a compound
-// child delivering to the home. The group arm refuses the home because its
-// resolver counts every live order delivering to a slot (binresolver,
-// CountActiveOrdersByDeliveryNodeExcluding), which is broader than the
-// in-flight arm: with the dig-leg arm removed from orders.InFlightForDropoffSQL
-// this still holds (checked by mutation). The loader arm never offers a pinned
-// home to an empty at all (storeIntoLoader's first loop matches the payload).
-// Pinned on both arms, with the control: the same home with no child is chosen.
+// While a home's clear is live, the empty it lifted off the home never returns
+// to the home. A cancel-return chooses a node for a carried empty in two arms.
+// The store-group arm (storeInto, the group's slot chooser) refuses the home
+// because its resolver counts every live order delivering to a slot
+// (binresolver, CountActiveOrdersByDeliveryNodeExcluding), and the clear's
+// partial move is a compound child delivering there. The loader arm
+// (storeIntoLoader) never offers a pinned home to an empty: its first loop
+// matches the payload. Each arm is held with its control, the same home with no
+// child, which is chosen.
+// PIN: TestClearCancelReturn_TheEmptyNeverReturnsToTheHomeWhileTheClearIsLive
 
 // clearReturnFixture is a home H that is a slot of an NGRP group and a pinned
 // home of a dedicated loader with one buffer, and an empty carried off it.

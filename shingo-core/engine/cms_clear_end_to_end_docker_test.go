@@ -43,17 +43,14 @@ func clearBoundaryBin(t *testing.T, db *store.DB, code string, ppc int64, uopLef
 	return bin, slot.ID
 }
 
-// TestCMSClearEndToEnd_TheDepartureReachesTheMiddleware is the pin the feature
-// exists for, and it holds no seam still: a real engine, a real database, the
-// event bus, the builder, the subscriber's Postable gate, the queue, the
-// translator and the client, asserted on the bytes a middleware receives and on
-// the cms_postings row behind them.
-//
-// WITHOUT THIS ASSERTION THE FEATURE SHIPS LOOKING COMPLETE. cms_transactions
-// rows would accumulate with source_type 'clear', every unit test would be green,
-// and the subscriber would drop every one of them on the floor for not being a
-// movement — a plant whose storeroom still climbs forever, with a health page
-// reporting nothing wrong.
+// TestCMSClearEndToEnd_TheDepartureReachesTheMiddleware holds a clear's
+// departure through every seam: a real engine, a real database, the event bus,
+// the builder, the subscriber's Postable gate, the queue, the translator and
+// the client, asserted on the bytes a middleware receives and on the
+// cms_postings row behind them. Short of that, cms_transactions rows with
+// source_type 'clear' can accumulate under green unit tests while the
+// subscriber drops each for not being a movement, and a plant's storeroom
+// climbs with a health page reporting nothing wrong.
 func TestCMSClearEndToEnd_TheDepartureReachesTheMiddleware(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -146,20 +143,16 @@ func TestCMSClearEndToEnd_TheDepartureReachesTheMiddleware(t *testing.T) {
 	}
 }
 
-// TestCMSClearEndToEnd_AFailedBookingRefusesTheClear is the ordering rule, pinned
-// at the door rather than at the store primitive underneath it.
-//
-// THE FAILURE IT REFUSES CANNOT BE REPAIRED AFTERWARDS. The quantity is derived
-// from uop_remaining and the manifest, and the clear destroys both — so a bin
-// cleared with no row recording what left it leaves nothing to reconstruct the
-// departure from. A clear the unloader presses again is recoverable; that is not.
-//
+// TestCMSClearEndToEnd_AFailedBookingRefusesTheClear holds the ordering rule at
+// the door, not at the store primitive under it: a clear whose booking fails is
+// refused. The quantity comes from uop_remaining and the manifest, which the
+// clear destroys, so a bin cleared with no row recording what left it leaves
+// nothing to rebuild the departure from; a refused clear can be pressed again.
 // The row write is made to fail with a CHECK constraint on this test's own
-// database, which is the only way to reach that branch from the door: every other
-// input that could break the write is caught in the build. Verified red against a
-// two-transaction implementation (db.CreateCMSTransactions followed by
-// binManifest.ClearForReuse) — the bin comes back empty with the ledger silent,
-// which is the exact loss.
+// database, the one way to reach that branch from the door: every other input
+// that could break the write is caught in the build. Booking and clearing in
+// two transactions (db.CreateCMSTransactions, then binManifest.ClearForReuse)
+// fails it: the bin comes back empty with the ledger silent.
 func TestCMSClearEndToEnd_AFailedBookingRefusesTheClear(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

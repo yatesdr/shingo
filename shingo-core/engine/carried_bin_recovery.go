@@ -279,7 +279,7 @@ func (e *Engine) orderCarriedBinDown(binID int64, robotID string, req onDeckRequ
 }
 
 // issueAndDispatchRecovery is the recovery door's unit: the issue, whole at its
-// INSERT (the cart held softly, the robot pinned in the row: need.Robot), then
+// INSERT (the cart held softly, the robot named in the row: need.Robot), then
 // the dispatch in its own call.
 func (e *Engine) issueAndDispatchRecovery(need dispatch.Need, bin *bins.Bin, carrierNode, dest *nodes.Node) (*orders.Order, error) {
 	binID := bin.ID

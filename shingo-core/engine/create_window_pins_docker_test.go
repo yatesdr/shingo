@@ -90,23 +90,13 @@ func cwAnomaliesFor(t *testing.T, eng *Engine, orderID int64) []*reconciliation.
 	return out
 }
 
-// TestCrashInsideACreate_IsNamedAtBootAndAgedByTheStuckFlag: Core dies inside an
-// order's create, once before the fleet answers and once after the fleet took
-// the job. Either way the row is what the hand committed: its waiting status
-// (`pending` here), the ask naming the job it asked for, no vendor id, the bin
-// claimed. A restarted Core does not track it (no vendor id), does not scan it
-// (an ask is open, so it is not acquiring), and does not ask the fleet again.
-// Its boot names it: one anomaly, ask_open_at_boot, naming the asked id, from
-// the first moment, and the 30-minute stuck flag beside it later. After the
-// fleet took the job, the fleet holds a job Core names only by the ask. No
-// history row names the asked id: `dispatched` is the fleet's yes, which never
-// came.
-//
-// It also asks the one reader the reviews missed, isParkedOnDeckOrder, inside
-// the create: it reads the order as in flight.
-//
-// D3's flip: the restarted Core named the order in no anomaly until the stuck
-// flag found it 30 minutes on (it was TestCrashInsideACreate_IsFoundOnlyByTheStuckFlag).
+// TestCrashInsideACreate_IsNamedAtBootAndAgedByTheStuckFlag: Core dies inside
+// an order's create, before the fleet answers and after it took the job. Either
+// way the row is what the hand committed: its waiting status, the ask naming
+// the job, no vendor id, the bin claimed. A restarted Core does not track it,
+// scan it (an open ask is not acquiring) or ask the fleet again; its boot names
+// it at once (TakeBootAsks: one ask_open_at_boot anomaly naming the asked id),
+// and the 30-minute stuck flag later. isParkedOnDeckOrder reads it in flight.
 //
 // MUTATION (fires): drop the TakeBootAsks call from Engine.Start → no anomaly
 // names the order straight after the restart.
@@ -208,9 +198,9 @@ func TestCrashInsideACreate_IsNamedAtBootAndAgedByTheStuckFlag(t *testing.T) {
 // order on every pass for more than half an hour. The first refusal parks it
 // `queued`; a refusal after that, under the same wait, writes no history row,
 // and the stuck flag ages an order by its newest history row, so it finds the
-// order 30 minutes after its first park. A FLEET pin: as built before, each pass
-// wrote the hand's `dispatched` row and the park's `queued` row, and the flag
-// never found an order the robot system had refused all along.
+// order 30 minutes after its first park. A pass that wrote a `dispatched` and a
+// `queued` row each time would keep the order young, and the flag would never
+// find an order the fleet refused all along.
 func TestRefusingFleet_TheStuckFlagAgesItFromTheFirstPark(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

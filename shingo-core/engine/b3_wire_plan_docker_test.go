@@ -128,11 +128,10 @@ func TestB3D1_ScannerRepicksWhenThePlannedBinMoved(t *testing.T) {
 	}
 }
 
-// B3 · D3: a carried-bin recovery is born through Build, and a door whose
-// station has no row writes a station-unaware row (v145, the orc's B2 Stop 1
-// and 2 rulings). Recovery names no station, so it takes pending -> dispatched
-// with no `queued` rung, and sends no station anything: before the fold its
-// notices went to station "", which reaches every Edge.
+// TestB3D3_RecoveryIsStationUnaware pins that a carried-bin recovery, born
+// through Build by a door whose station has no row, writes a station-unaware
+// row: it names no station, so it takes pending -> dispatched with no `queued`
+// rung, and sends nothing to station "", which reaches every Edge.
 func TestB3D3_RecoveryIsStationUnaware(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

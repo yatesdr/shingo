@@ -13,21 +13,15 @@ import (
 	"shingocore/store"
 )
 
-// carrier_keys_pin_docker_test.go — brief B's Unit 0, against brief A's pin.
-//
-// Brief A's characterisation (block_record_pin_docker_test.go) is the pin: at a
-// plant with no key on any family its 27 transcripts do not change, which
-// TestBlockRecordPin_TheWireAndTheFinish holds. This file runs the same 27
-// cases (blockRecordPins), through the pin's own run functions, once: with
-// every carrier family keyed and every node's scene location listing every key.
-// The plain side of the comparison is the pinned transcript, not a second plain
-// run. The two transcripts must agree line for line except for the binTask a
-// block carries (and the finish line's echo of it), and the change must be the
-// brief's rule exactly:
+// The keyed side of the block-record characterisation: blockRecordPins's 27
+// cases, through their own run functions, once with every carrier family keyed
+// and every node's scene location listing every key. The plain side is the
+// recorded transcript (TestBlockRecordPin_TheWireAndTheFinish holds it), not a
+// second plain run. The two must agree line for line except for the binTask a
+// block carries (and the finish line's echo of it), changed by this rule:
 //
 //   - every JackLoad becomes its cart's family lift key: a lift that stays
-//     JackLoad is a block whose cart was not on record when it was built (the
-//     brief's STOP);
+//     JackLoad is a block whose cart was not on record when it was built;
 //   - a Wait becomes a family wait key only where the order's next block is a
 //     lift at the same location, and then the key of that lift's family;
 //     every other Wait (a lane gate point, a dig dwell, a turn in front of a
@@ -204,9 +198,8 @@ func keyedDiff(plain, keyed string) (changes, faults []string) {
 func TestCarrierKeysPin_EveryPinShapeKeyed(t *testing.T) {
 	t.Parallel()
 	engineBootHooks.Store(keyedPinPrefix, keyEveryFamilyAndLocation)
-	// want is the prediction, written before the builder existed
-	// (work/carrier-bintask-keys-2026-11-17/build-b/PREDICTIONS-unit0.md): the
-	// wire lines the keyed run changes, as "<order> <block> lift|wait".
+	// want is the prediction, written before the builder existed: the wire
+	// lines the keyed run changes, as "<order> <block> lift|wait".
 	cases := []struct {
 		name string
 		want []string

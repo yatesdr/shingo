@@ -66,10 +66,9 @@ func TestRefuseArrival(t *testing.T) {
 	}
 }
 
-// TestArrivalRefusalTally_CountsPerSite pins the number the deferred fail-vs-park
-// ruling waits on. A refusal that is not counted is a refusal nobody can weigh,
-// and weighing it is the whole reason the disposition was deferred rather than
-// guessed.
+// TestArrivalRefusalTally_CountsPerSite pins the per-site refusal count
+// (arrivalRefusalTally), which should read zero: a refusal nobody counts is one
+// nobody can weigh.
 // serial: it resets and counts arrivalRefusalTally, the process-wide tally any engine's arrival guard writes
 func TestArrivalRefusalTally_CountsPerSite(t *testing.T) {
 	resetArrivalRefusalTally()
@@ -162,21 +161,15 @@ func TestBinAlreadyAt(t *testing.T) {
 	}
 }
 
-// TestReapplyRefused_ArrivedCheckComesFirst pins the ordering that made this
-// instrument readable, and it took two corrections to get right.
+// TestReapplyRefused_ArrivedCheckComesFirst pins reapplyRefused's order of
+// questions for a live order: has the bin landed (skip, whoever holds the claim
+// by now), and only for a bin that did not land is a foreign or absent claim a
+// refusal. A compound child is exempt from the ownership question alone.
 //
-// First attempt: one predicate for all four sites. Every ordinary completion
-// counted as a refusal (121 in a nine-minute soak) because a released claim at
-// completion time means ApplyArrival already succeeded.
-//
-// Second attempt: silence the nil arm. That left `other` counting a second
-// benign shape — bin delivered, claim released, the NEXT order claims it, and a
-// repeat completion firing sees the new owner.
-//
-// The actual question is whether the bin LANDED. Asked first, everything past it
-// is a bin that did not arrive, and only there is a foreign or absent claim a
-// finding. The ordering lives inside reapplyRefused so no call site has to
-// remember it.
+// Scar: one predicate for every site counted each ordinary completion as a
+// refusal (121 in a nine-minute soak), as a released claim at completion means
+// the arrival worked; silencing the nil arm still counted a landed bin the next
+// order had claimed. Asking whether the bin landed, first, ends both.
 func TestReapplyRefused_ArrivedCheckComesFirst(t *testing.T) {
 	const dest = int64(42)
 	other := int64(77)
@@ -245,21 +238,15 @@ func TestReapplyRefused_ArrivedCheckComesFirst(t *testing.T) {
 	}
 }
 
-// TestReapplyRefused_TerminalOrderHasNoSafetyNetWork is the FOURTH and last cut
-// to this predicate, and the shape it closes is the one the arrived check
-// structurally cannot catch.
+// TestReapplyRefused_TerminalOrderHasNoSafetyNetWork pins that a terminal
+// order's safety net has no work. The completion handler fires on (X →
+// delivered), the firing the net exists for, and again on (delivered →
+// confirmed), by when the bin has often moved on to a successor that claimed
+// it: the expected state, which the arrived check cannot filter since the bin
+// did leave. The same shape on a live order must still be a refusal.
 //
-// The completion handler fires twice: on (X → delivered) and again on
-// (delivered → confirmed). The first firing is the one the net exists for, and
-// `delivered` is NOT terminal, so it still runs and still recovers.
-//
-// The later firings are a finished order looking at a bin that has, correctly,
-// moved on to a successor that claimed it. "Not at my destination, owned by
-// someone else" is the EXPECTED state of a completed order — and the arrived
-// check cannot filter it, because a completed order's bin has genuinely left.
-//
-// Specimen, from the full-window soak (PLAN §R.12): order 7 confirmed with
-// destination LSD_023, against bin 62 already held by live order 67 at LSD_022.
+// Scar: a full-window soak's last survivor was this fixture: order 7 confirmed
+// for one node while live order 67 already held its bin 62 at the next.
 func TestReapplyRefused_TerminalOrderHasNoSafetyNetWork(t *testing.T) {
 	const dest = int64(30) // LSD_023
 	successor := int64(67)

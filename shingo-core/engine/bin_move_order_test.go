@@ -6,20 +6,16 @@ import (
 	"testing"
 )
 
-// TestBinMove_IssuesTheRowAndTheHoldTogether pins where a bin move's creation
-// and its soft hold on the bin happen.
+// TestBinMove_IssuesTheRowAndTheHoldTogether pins that a bin move's creation and
+// its soft hold on the bin are one transaction. CreateBinMove issues the move
+// for its bin (dispatch.Need.Cart), and dispatch's issue writes the row (whose
+// INSERT writes the creation history row), the take and the move's own
+// reservation, INSERT before hold, and commits them together, so a move that
+// loses the bin writes nothing. A source read, because the fact is structural.
 //
-// The two doors used to stamp creation and reserve the bin at opposite points,
-// and the order mattered for the moves that lost the bin in the moment between:
-// reserve-then-stamp gave them a failure with no beginning. The stamp is the
-// INSERT (orders.Create writes the creation history row in the order row's own
-// transaction), and the reserve is in that transaction too: the move is issued
-// for its bin (dispatch.Need.Cart), and the issue writes the row, the take and
-// the move's own reservation and commits them together. A move that loses the
-// bin now writes nothing at all, so there is no history to read wrong.
-//
-// A SOURCE READ, because the fact is structural: the door must issue for its
-// cart, and inside the issue the INSERT must come before the hold.
+// Scar: the two doors once stamped creation and reserved the bin at opposite
+// points, and reserve-then-stamp gave a move that lost the bin in between a
+// failure with no beginning.
 func TestBinMove_IssuesTheRowAndTheHoldTogether(t *testing.T) {
 	t.Parallel()
 	door := sourceFunc(t, "bin_move.go", "func (e *Engine) CreateBinMove(")

@@ -56,15 +56,11 @@ func makeCMSBoundary(t *testing.T, db *store.DB, name string) (*nodes.Node, *nod
 
 // putManifest gives a bin a single-line manifest AND the payload template line
 // that says how to count it, so movement transactions have something to count.
-//
-// Both halves are needed and neither is optional. The bin manifest names the
-// part; the template line is what lets a movement count it, and a bin whose
-// payload has no template line for its part contributes no CMS rows at all.
-// Seeding one without the other produced a fixture that silently emitted
-// nothing.
-//
-// The template has one line, so the count the movement will carry is uop, the
-// bin's pieces, whatever perCycle is.
+// Both halves are needed: the bin manifest names the part, and a bin whose
+// payload has no template line for its part contributes no CMS rows at all, so
+// a fixture seeding one without the other emits nothing, silently. The template
+// has one line, so the count the movement carries is uop, the bin's pieces,
+// whatever perCycle is.
 func putManifest(t *testing.T, db *store.DB, binID int64, payloadCode, catID string, uop int, perCycle int64) {
 	t.Helper()
 	m := bins.Manifest{Items: []bins.ManifestEntry{{PartNumber: catID}}}
@@ -275,14 +271,14 @@ func TestRecordMovementTransactions_NoOpWhenSameBoundary(t *testing.T) {
 
 // ── the mover: robot_id and order_id ────────────────────────────────────
 
-// TestOrdinaryDelivery_StampsRobotAndOrder is the round-1 finding as an
-// end-to-end regression pin, and it has to be end-to-end: the defect was not in
-// the builder but in WHERE the builder got its answer. It read bin.ClaimedBy,
-// and ApplyArrival releases that claim before the event fires — so order_id was
-// NULL on every ordinary AMR delivery, a write-only column that looked
-// populated in every unit test that set the claim by hand.
+// TestOrdinaryDelivery_StampsRobotAndOrder: an ordinary delivery's movement
+// rows carry its robot_id and order_id. It drives a real handleOrderDelivered,
+// so ApplyArrival releases the bin's claim before the event fires, as it does
+// in production.
 //
-// This drives a real handleOrderDelivered so the release happens for real.
+// Scar: the builder once read the order from bin.ClaimedBy, already released,
+// so order_id was NULL on every ordinary AMR delivery: a write-only column that
+// looked populated in every unit test that set the claim by hand.
 func TestOrdinaryDelivery_StampsRobotAndOrder(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -345,17 +341,12 @@ func TestOrdinaryDelivery_StampsRobotAndOrder(t *testing.T) {
 
 // ── the posting queue's filter ──────────────────────────────────────────
 
-// TestCMSPostingSubscriber_QueuesMovementsAndFiltersCorrections.
-//
-// The correction path that also emitted EventCMSTransaction is gone, so today
-// this filter removes nothing — which is exactly why it needs a test. A guard
-// with no live input is a guard nobody can tell is working, and the reason it
-// exists is the day someone reintroduces corrections: they should have to
-// decide, explicitly, whether an intra-bin manifest edit belongs on a
-// storeroom-TRANSFER feed, rather than arriving on it by inheritance.
-//
-// The movement half is not scenery either: without it a filter that dropped
-// everything would pass.
+// TestCMSPostingSubscriber_QueuesMovementsAndFiltersCorrections: the posting
+// queue takes movements and drops corrections. No live path emits a correction
+// as EventCMSTransaction, so the filter removes nothing today; a change that
+// brings corrections back should decide, explicitly, whether an intra-bin
+// manifest edit belongs on a storeroom-TRANSFER feed. The movement half keeps a
+// filter that drops everything from passing.
 func TestCMSPostingSubscriber_QueuesMovementsAndFiltersCorrections(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

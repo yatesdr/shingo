@@ -23,12 +23,10 @@ import (
 	"shingocore/store/payloads"
 )
 
-// block_record_pin_docker_test.go — WHAT EVERY BLOCK SENDS, AND WHAT ITS FINISH
-// DOES, PINNED ONE SHAPE AT A TIME.
-//
-// Each case builds one order shape, sends it through the dispatcher to the
-// fleet simulator, and finishes its blocks one at a time as a fleet reports
-// them. The transcript records both sides:
+// What every block sends, and what its finish does, one order shape at a time:
+// each case sends its shape through the dispatcher to the fleet simulator and
+// finishes its blocks one at a time as a fleet reports them. The transcript
+// records both sides:
 //
 //   - the wire: each block as it reaches the fleet, on the create or on an
 //     append, by its id under the vendor order, its location and its binTask;
@@ -369,8 +367,8 @@ func TestBlockRecordPin_TheWireAndTheFinish(t *testing.T) {
 	runPinCases(t, blockRecordPins())
 }
 
-// blockRecordPins is the pin: each shape and its transcript with no key on any
-// family. TestCarrierKeysPin_EveryPinShapeKeyed reads it as the plain side of
+// blockRecordPins is the table TestBlockRecordPin_TheWireAndTheFinish runs:
+// each shape and its transcript with no key on any family. TestCarrierKeysPin_EveryPinShapeKeyed reads it as the plain side of
 // its comparison, and fails on a shape here that it has no prediction for.
 func blockRecordPins() []pinCase {
 	return []pinCase{

@@ -18,8 +18,8 @@ import (
 	"shingocore/store/orders"
 )
 
-// c1_ladder_pins_docker_test.go — C1's ladder, pinned on a started engine
-// (RULINGS-C1-P0-2026-10-02 F1, F2; PLAN row C1, the walk-path pin).
+// The order ladder on a started engine: a birth no pass sees half applied, the
+// walk an order's history takes, and a resumed parent's one acquire.
 
 // historyOf is an order's status walk: one entry per order_history row, status
 // and code, oldest first.
@@ -49,19 +49,13 @@ func envelopeWithUOP(t *testing.T, uop int) *protocol.Envelope {
 	return env
 }
 
-// TestScanner_NeverAcquiresAHalfAppliedBirth (F1). Every order is born
-// `pending`, and `pending` is in the scan set, so a pass can reach a wire order
-// between its INSERT and its apply: a move with no remaining_uop (the manifest
-// sync skipped), a destination still naming its group, a dig pivot raced. The
-// door holds the scanner's lock across its birth, its apply and its one acquire,
-// so no pass runs inside it.
-//
-// The seam pauses the door after its INSERT and starts a pass. The pass must not
-// finish while the door is paused.
-//
-// RED at 647b65af: the door holds no lock, the pass runs to its end inside the
-// pause. (The half-applied order is not acquired there only because `pending`
-// is outside the base's scan set.)
+// TestScanner_NeverAcquiresAHalfAppliedBirth: every order is born `pending`,
+// which is in the scan set, so a pass could reach a wire order between its
+// INSERT and its apply: a move with no remaining_uop (the manifest sync
+// skipped), a destination still naming its group, a dig pivot raced. The door
+// holds the scanner's lock across its birth, its apply and its one acquire, so
+// no pass runs inside it. The seam pauses the door after its INSERT and starts
+// a pass, which must not finish while the door is paused.
 func TestScanner_NeverAcquiresAHalfAppliedBirth(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -116,17 +110,12 @@ func TestScanner_NeverAcquiresAHalfAppliedBirth(t *testing.T) {
 	}
 }
 
-// TestLadder_WalkPath (PLAN row C1): an order whose first hand fails walks
-// pending → queued(cause) → dispatched, one history row per edge, none for
-// `sourcing`.
-//
+// TestLadder_WalkPath: an order whose first hand fails walks pending →
+// queued(cause) → dispatched, one history row per edge, none for `sourcing`.
 // The first hand is refused at its bin leg: the pre-hand seam hard-claims the
 // order's bin for another order, so the hand's claim of it fails and the order
 // parks under its leg's cause, keeping its soft hold. The claim is then taken
 // back and a pass re-asks.
-//
-// RED at 647b65af: the walk is pending, queued with no cause (the queue tail's
-// "awaiting inventory"), sourcing, queued(cause), sourcing, dispatched.
 func TestLadder_WalkPath(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -180,17 +169,13 @@ func TestLadder_WalkPath(t *testing.T) {
 	}
 }
 
-// TestResume_TheParentGoesBackToPendingAndAcquiresOnce (F2): a resumed compound
+// TestResume_TheParentGoesBackToPendingAndAcquiresOnce: a resumed compound
 // parent is not waiting on anything, so it does not say `queued`. It returns to
 // the ladder's start and gets its one acquire at once, landing on `dispatched` or
 // on `queued` with the cause its park wrote; the station is told each write,
-// `pending` from the restart's and then where it landed.
-//
-// The fixture parent (main's TestResumeCompound_KeepsTheWaitTheScanWrites) parks
-// again on its acquire, under ngrp-resolve.
-//
-// RED at 647b65af: reshuffling → queued with no cause on the row, then the scan
-// writes one.
+// `pending` from the restart's and then where it landed. The fixture parent
+// (TestResumeCompound_KeepsTheWaitTheScanWrites's) parks again on its acquire,
+// under ngrp-resolve.
 func TestResume_TheParentGoesBackToPendingAndAcquiresOnce(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -233,19 +218,14 @@ func TestResume_TheParentGoesBackToPendingAndAcquiresOnce(t *testing.T) {
 	}
 }
 
-// TestResume_AnAcquireDroppedAtStopIsAskedAndToldByTheNextEngine (docket B7,
-// closed as not a bug): a resumed parent's acquire runs on the after-queue
-// (wiring.go's resume handler), which drops work still queued when the engine
-// stops (afterQueue.run). That costs the station nothing. The restart's own
-// write has already told it `pending`, the next engine's boot scan asks every
-// acquiring order (startBootScan), and where the acquire lands tells the
-// station from that write. The B7 row read after.go's comment, which described
-// resumeAcquire's own "dispatched" notice from before the tell rode the write
-// (7b048958).
-//
-// Engine A's after-queue is held by one piece of work, so the acquire is still
-// queued at its Stop; engine B then starts on the same database. The fixture is
-// the sibling's above, whose acquire parks the parent under ngrp-resolve.
+// TestResume_AnAcquireDroppedAtStopIsAskedAndToldByTheNextEngine: a resumed
+// parent's acquire runs on the after-queue (resumeAcquire), which drops work
+// still queued when the engine stops (afterQueue.run). That costs the station
+// nothing: the restart's own write has told it `pending`, the next engine's
+// boot scan asks every acquiring order (startBootScan), and where the acquire
+// lands tells the station from that write. Engine A's after-queue is held by one
+// piece of work, so the acquire is still queued at its Stop; engine B then
+// starts on the same database. The fixture is the sibling's above.
 func TestResume_AnAcquireDroppedAtStopIsAskedAndToldByTheNextEngine(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -332,7 +312,7 @@ func statusUpdates(t *testing.T, db *store.DB, orderUUID string) []string {
 	return out
 }
 
-// TestRecovery_APendingOnDeckOrderIsNotParked (census delta §2): a recovery
+// TestRecovery_APendingOnDeckOrderIsNotParked: a recovery
 // order superseded by a second press is one that WAITS — queued, never handed to
 // the fleet. A `pending` one is mid-door, about to acquire, and refuses the
 // press as in flight. Characterization: the base answers the same.

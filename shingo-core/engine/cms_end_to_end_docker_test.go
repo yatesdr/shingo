@@ -89,24 +89,13 @@ func (m *middlewareStub) received() [][]byte {
 }
 
 // awaitPostingSettled blocks until the newest posting reaches a terminal status,
-// and returns it.
-//
-// THE TEST IS NOT THE ONLY DRAINER. eng.Start() runs the poster's own loop, and
-// Enqueue rings its doorbell — so the moment the subscriber queues a posting,
-// that loop begins draining it concurrently with the explicit DrainOnce below.
-// MarkInflight is guarded on status='pending', so exactly one of them sends and
-// nothing is double-posted; but whichever one loses returns immediately, and a
-// test that asserts right afterwards is reading a row the winner is still
-// working on.
-//
-// That race predates this file's current shape and could not manifest while
-// ClassPosted was a single UPDATE: the row went pending → inflight → posted with
-// no observable middle. Writing the transaction id BEFORE the status (so a
-// failed settle leaves something the reconciler can resolve) opened a window
-// where `inflight` with a real id is a state a reader can catch, and this test
-// caught it — intermittently, which is the worst way to find out.
-//
-// Waiting on the end state is the honest fix. A poster that genuinely never
+// and returns it. The test is not the only drainer: eng.Start() runs the
+// poster's own loop, and Enqueue rings its doorbell, so that loop drains a
+// queued posting concurrently with the explicit DrainOnce. MarkInflight is
+// guarded on status='pending', so exactly one sends; the loser returns at once,
+// and `inflight` with a real transaction id (written before the status, so a
+// failed settle leaves the reconciler something to resolve) is a state a
+// reader can catch. Waiting on the end state is the fix; a poster that never
 // settles still fails here, by timeout, with the last status it had.
 func awaitPostingSettled(t *testing.T, db *store.DB) (status, txID, lastErr string) {
 	t.Helper()
@@ -194,12 +183,9 @@ func TestCMSEndToEnd_APartialBinShipsItsACTUALCount(t *testing.T) {
 	eng := cmsEngine(t, db, stub.srv.URL)
 
 	// A payload whose full bin holds 24 pieces, consumed 2 per assembly cycle.
-	//
-	// THE LINE NAMES THE PAYLOAD CODE, which is what a single-part payload looks
-	// like after the identity correction: a bin of one part is a bin of that
-	// part, and the code is the name CMS and shingo share for it (owner ruling,
-	// 2026-09-06). The kit case — where the code names the container and matches
-	// no line — is pinned in cms/wire's TestBuild_MultiLinePayloadIsNotPostedPerLine.
+	// Its line names the payload code: a bin of one part is a bin of that part,
+	// and the code is the name CMS and shingo share for it. The kit case is
+	// cms/wire's TestBuild_MultiLinePayloadIsNotPostedPerLine.
 	pay := &payloads.Payload{Code: "E2E-PAYLOAD", UOPCapacity: 24}
 	testutil.MustNoErr(t, db.CreatePayload(pay), "create payload")
 	testutil.MustNoErr(t, db.CreatePayloadManifestItem(&payloads.ManifestItem{
@@ -423,25 +409,16 @@ func TestCMSEndToEnd_UntaggedBoundariesPostNothing(t *testing.T) {
 	}
 }
 
-// TestCMSEndToEnd_AnIntermediateDropoffBooksItsArrival is the pin on the guard
-// that silenced the ledger for a whole order.
+// TestCMSEndToEnd_AnIntermediateDropoffBooksItsArrival: an arrival whose
+// FromNodeID is 0 (the unknown-source degradation in
+// applyMultiBinArrivalForOrder) books on its To side alone. The CMS
+// subscription's guard is an OR of the two ends; a symmetric `&&` fails only
+// here, since the arrival, the slot and replenishment all go on as before.
 //
-// Historically an intermediate dropoff emitted FromNodeID 0 (the bin arrives
-// from _TRANSIT, not a real slot — a zero once kept the deleted threshold demand path
-// quiet). The CMS subscription required BOTH ends to be non-zero, so it
-// dropped the event entirely: material physically landed in a tagged
-// storeroom and CMS was told nothing until the whole order finished, which at
-// Hopkinsville on 2026-09-08 was 49 minutes later. An order cancelled while
-// wedged would never have booked it at all.
-//
-// Since 2026-09-09 the dropoff emits the real _TRANSIT node id
-// (wiring_block_completed.go), but a FromNodeID of 0 is still a legitimate
-// shape — the unknown-source degradation in applyMultiBinArrivalForOrder —
-// so this pin still guards the OR for it: the To side alone must book.
-//
-// The regression to catch is someone restoring the symmetric `&&` because it
-// reads tidier. Nothing else fails if they do — the arrival still happens, the
-// slot still updates, replenishment still fires — the ledger just goes quiet.
+// Scar: at Hopkinsville an intermediate dropoff emitted FromNodeID 0 and the
+// `&&` guard dropped it, so material landed in a tagged storeroom and CMS heard
+// nothing until the order finished 49 minutes later; an order cancelled while
+// wedged would never have booked it.
 func TestCMSEndToEnd_AnIntermediateDropoffBooksItsArrival(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

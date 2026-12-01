@@ -19,17 +19,14 @@ import (
 	"shingocore/store/telemetry"
 )
 
-// actor_station_readers_pins_docker_test.go — characterisation pins taken on
-// the unchanged base (v0.16.0, e06b29b0) before Core's order station column is
-// split into a station and an actor (requested_by). Each pin is what one reader
-// gives a person for the same five orders; the split must leave every answer
-// here as it is, or the commit that changes one names it as a ruling.
-//
-// THE FIVE ORDERS (bornThroughTheirDoors) are each born through the door their
-// sender really uses, never by writing a station into a row:
+// Characterisation pins: what each reader gives a person for the same five
+// orders, whose requester is an Edge station (station_uid) or a Core actor
+// (requested_by). A change that moves an answer here should say so in its
+// commit. The five (bornThroughTheirDoors) are each born through the door their
+// sender uses, never by writing a station into a row:
 //
 //	edge      an Edge's retrieve: the Kafka intake (Dispatcher.HandleOrderRequest)
-//	          from the Edge station stn-aaaa1111;
+//	          from the Edge station pinEdgeStation;
 //	operator  the orders page's Manual Order (www apiManualOrderSubmit's transport
 //	          arm): the same intake, from the Core-role envelope it builds with
 //	          station core-operator, stamped no_demand;
@@ -41,13 +38,9 @@ import (
 //	core      a Core-born order with no actor: the bins page's Return button
 //	          (RecoverCarriedBin) on a bin left on a robot's deck.
 //
-// The recovery's carrier is a cancelled Edge order of station edge.test
-// (seedCancelledCarry); it is terminal, so it is on no live reader here, but it
-// is an order, so ListOrderStations names its station.
-//
-// Every order is dispatched to the simulator and given a robot (RUNNING), so it
-// is on the board; finish then drives each to FINISHED, which writes its
-// mission summary and sends its order.delivered.
+// Each is given a robot (RUNNING), so it is on the board; finish drives each to
+// FINISHED. The recovery's carrier (seedCancelledCarry, station edge.test) is
+// terminal, so on no live reader, but ListOrderStations names its station.
 
 // pinEdgeStation is the fixture's Edge station: a synthetic uid.
 const pinEdgeStation = "stn-aaaa1111"
@@ -195,14 +188,13 @@ func mustOrder(t *testing.T, db *store.DB, id int64) *orders.Order {
 // TestPinActorReaders_BoardScope pins the dashboard board's area scope
 // (GetActiveOrdersWithRobotLocationFiltered over store
 // orders.ListActiveBoardFiltered): which of the five orders a board scoped to a
-// station shows. Today the scope is an exact match on the order's station, so
-// an actor reads as a station: a board scoped to core-operator shows the
+// requester shows. Each entry matches the column its kind lives in
+// (orders.RequesterColumn), so a board scoped to core-operator shows the
 // operator's order, and the Core-born order is on no scoped board, only the
 // plant-wide one.
 //
-// Red when a scope stops matching an actor's orders (the filter reading a
-// station column the actor has left), when a uid scope picks up an actor's
-// order, or when the Core-born order lands on a scoped board.
+// Red when a scope stops matching an actor's orders, when a uid scope picks up
+// an actor's order, or when the Core-born order lands on a scoped board.
 func TestPinActorReaders_BoardScope(t *testing.T) {
 	t.Parallel()
 	a := bornThroughTheirDoors(t)
@@ -261,15 +253,13 @@ func TestPinActorReaders_ListOrderStations(t *testing.T) {
 // TestPinActorReaders_TelemetryByStation pins the /missions list's station
 // filter (MissionService.List over store telemetry.ListMissions) in both of
 // its halves: an order in flight, read from orders, and a finished mission,
-// read from its mission_telemetry summary. Filtered by a station, the list
-// shows exactly the orders that station is today: an actor's filter shows its
-// own order, and the Core-born order is under no station, only in the
-// unfiltered list.
+// read from its mission_telemetry summary. Each half filters the column the
+// requester's kind lives in (helpers.RequesterColumn): an actor's filter shows
+// its own order, and the Core-born order only the unfiltered list.
 //
-// Red when either half stops matching an actor (the summary writer or the
-// filter moving the actor out of the column the other reads), when a uid
-// filter picks up an actor's order, or when the Core-born order lands under a
-// station.
+// Red when either half stops matching an actor (the summary writer and the
+// filter disagreeing on its column), when a uid filter picks up an actor's
+// order, or when the Core-born order lands under a station.
 func TestPinActorReaders_TelemetryByStation(t *testing.T) {
 	t.Parallel()
 	a := bornThroughTheirDoors(t)
@@ -318,20 +308,15 @@ func TestPinActorReaders_TelemetryByStation(t *testing.T) {
 }
 
 // TestPinActorReaders_MaterialStation pins where an order's order.delivered
-// goes (materialStation and handleOrderDelivered's broadcast): the station
-// named on the outbox envelope, per order, once the fleet says FINISHED.
+// goes (materialStation and handleOrderDelivered's broadcast): the envelope's
+// station, per order, once the fleet says FINISHED. A station-known order sends
+// to its requester (Order.Requester): the Edge's to its uid, the intake actors'
+// to core-operator and core-test, stations no Edge answers to. The bin move and
+// a recovery into a storage slot are station-unaware and send none. The sixth
+// order, an Edge envelope with no station, has no requester and broadcasts.
 //
-// Today a station-known order sends to its own station whatever it is, so the
-// Edge's order goes to its uid and the two intake actors' orders go to
-// core-operator and core-test, stations no Edge answers to. The bin move is
-// station-unaware and projects nowhere, and so is a recovery into a storage
-// slot: neither sends one. The broadcast "*" is a station-known order with a
-// blank station, which today only an Edge envelope with no station on it
-// makes; the sixth order here is that one.
-//
-// Red when an actor's notice is broadcast or dropped (materialStation reading a
-// station the actor has left), when the bin move or the recovery starts
-// sending, or when the blank-station order stops broadcasting.
+// Red when an actor's notice is broadcast or dropped, when the bin move or the
+// recovery starts sending, or when the blank-station order stops broadcasting.
 func TestPinActorReaders_MaterialStation(t *testing.T) {
 	t.Parallel()
 	a := bornThroughTheirDoors(t)

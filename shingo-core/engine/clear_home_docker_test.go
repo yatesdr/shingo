@@ -299,8 +299,10 @@ func TestClearHome_SpotArm(t *testing.T) {
 // TestClearHome_AFullOnTheBufferIsNotBroughtHome: a bin on a buffer spot at
 // or over its part's capacity is a full, not a partial. The home's clear finds
 // no partial to bring home and refuses before anything is written: no parent,
-// and the carrier on the home keeps its count. SPR 2026-11-18: 480 of a
-// 300-capacity part on SMN_0013 was offered as the partial to bring home.
+// and the carrier on the home keeps its count.
+//
+// Scar: at Springfield, 480 of a 300-capacity part on a buffer spot was offered
+// as the partial to bring home.
 func TestClearHome_AFullOnTheBufferIsNotBroughtHome(t *testing.T) {
 	for _, uop := range []int{10, 12} {
 		t.Run(fmt.Sprintf("uop %d of 10", uop), func(t *testing.T) {
@@ -421,16 +423,13 @@ func TestClearHome_DemandArm_TheLoadersOwnPull(t *testing.T) {
 }
 
 // TestClearHome_FullBufferNoPull_BirthsTheTrade: no open spot and nothing
-// waiting — the two-robot trade (was: the zero recorded and nothing born).
-// The zero is recorded and named in the answer, the arm is "trade", and the
-// confirm's own advance sends both legs: the empty's move E H→S and the
-// partial's move P S→H, sibling-linked, each create its lift alone and
-// unsealed, each plan [pickup, wait(vacate), drop] stamped on the bin the other
-// lifts. Each drop is appended only once the other bin has left; both land,
-// the parent is confirmed, E stands on S and P on H, and nothing is held.
-//
-// The confirm's statements are counted here (a measurement for the report,
-// not a budget pin).
+// waiting is the two-robot trade. The zero is recorded and named in the answer,
+// the arm is "trade", and the confirm's own advance sends both legs: the
+// empty's move E H→S and the partial's move P S→H, sibling-linked, each create
+// its lift alone and unsealed, each plan [pickup, wait(vacate), drop] stamped on
+// the bin the other lifts. Each drop is appended only once the other bin has
+// left; both land, the parent is confirmed, E stands on S and P on H, and
+// nothing is held. The confirm's statement count is logged, not asserted.
 func TestClearHome_FullBufferNoPull_BirthsTheTrade(t *testing.T) {
 	t.Parallel()
 	r := newClearRigWith(t, "CHF", false, clearRigOpts{counting: true})

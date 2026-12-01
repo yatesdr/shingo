@@ -178,28 +178,16 @@ func (f *attachCountingFleet) InitTracker(emitter fleet.TrackerEmitter, resolver
 	f.SimulatorBackend.InitTracker(emitter, resolver)
 }
 
-// A CORE RESTART WITH A FAULT STILL INSIDE ITS ALERT BUFFER (docket B17).
-//
-// A fault is mailed once it has lasted three minutes, and its "cleared" is
-// mailed as a reply to that alert. Both rest on memory: the pending alert is a
-// timer and the sent alert is a map entry, each a local of wireEventHandlers.
-// A Core that boots with the order already `faulted` never hears the fault
-// event again (the fleet's FAILED maps to the status the order already has),
-// so it arms nothing.
-//
-// One simulator outlives the first engine, as above. The fault is seconds old
-// when the first Core stops, so no alert has gone, which is right. The fault's
-// start is durable (its order_history row, the instant the board's fault clock
-// reads): the test moves that row back four minutes, so the fault is past its
-// buffer when the second Core boots. That Core owes the alert, and the fault's
-// end then owes a "cleared" answering it. A failure alert sent through each
-// Core first shows its mail reaches the catcher.
-//
-// RED today at both: the second Core mails no fault alert, and the cleared has
-// no alert to answer (the second half is the hole engine/wiring.go records as
-// accepted on 2026-09-24). Skipped unless SHINGO_KNOWN_RED=1: no fix in this
-// brief; a fix that survives the restart needs a durable record of the alert
-// sent, which is a column.
+// TestCoreRestart_AFaultInsideItsAlertBufferIsStillMailed: a fault is mailed
+// once it has lasted three minutes, and its "cleared" as a reply to that alert.
+// Both rest on memory (a timer and a map entry in wireEventHandlers), and a
+// Core that boots with the order already `faulted` never hears the fault event
+// again. One simulator outlives the first engine; the fault's start (its
+// order_history row) is moved back four minutes, so the second Core owes the
+// alert and the fault's end a "cleared" answering it. A failure alert through
+// each Core first shows its mail reaches the catcher. Red at both, so skipped
+// unless SHINGO_KNOWN_RED=1: a fix that survives the restart needs a durable
+// record of the alert sent, which is a column.
 func TestCoreRestart_AFaultInsideItsAlertBufferIsStillMailed(t *testing.T) {
 	if os.Getenv("SHINGO_KNOWN_RED") == "" {
 		t.Skip("docket B17 red pin, red until a restarted Core arms the fault alert from the faulted row; run with SHINGO_KNOWN_RED=1")

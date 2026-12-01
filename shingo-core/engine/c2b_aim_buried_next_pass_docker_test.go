@@ -16,18 +16,15 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestC2bPin_AnAimBuriedByACommittedRobotIsReMadeOnTheNextPass is the condition
-// the orc set on "a plan never blocks a committed robot" (2026-10-09): a
-// never-sent plain order's aim does not stop a committed robot from storing in
-// front of the aimed bin, so the plain order's next pass must find out. Its
-// birth pick no longer stands (PlannedPickStands), and it re-picks or digs. It
-// never waits without a cause.
-//
-// The plant: a marked group, a two-slot lane with the aimed bin at the back,
-// and the front slot filled after the plan was written: the committed robot's
-// bin. "another bin" adds a reachable bin of the same payload outside the
-// lane, so a re-pick has somewhere to go; "only the buried bin" has none, so the
-// order must dig.
+// TestC2bPin_AnAimBuriedByACommittedRobotIsReMadeOnTheNextPass: a plan never
+// blocks a committed robot, so a never-sent plain order's aim does not stop one
+// storing in front of the aimed bin, and the order's next pass must find out:
+// its birth pick no longer stands (PlannedPickStands), and it re-picks or digs,
+// never waiting without a cause. The plant: a marked group, a two-slot lane
+// with the aimed bin at the back and the committed robot's bin in front, filled
+// after the plan was written. "another bin" adds a reachable bin of the payload
+// outside the lane, so a re-pick has somewhere to go; "only the buried bin" has
+// none, so the order must dig.
 func TestC2bPin_AnAimBuriedByACommittedRobotIsReMadeOnTheNextPass(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

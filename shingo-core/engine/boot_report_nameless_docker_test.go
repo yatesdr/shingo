@@ -13,7 +13,7 @@ import (
 	"shingocore/store/nodes"
 )
 
-// TestBootReport_NamesANodeWithNoName (docket B2): Core names every node with
+// TestBootReport_NamesANodeWithNoName: Core names every node with
 // no name at start-up, beside the other setups it reports (reportSetups): its
 // id, its parent and the bins standing on it, and changes nothing. The store
 // refuses to write such a row now (nodes.ErrNameBlank), so the test leaves a

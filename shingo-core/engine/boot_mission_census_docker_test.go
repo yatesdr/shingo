@@ -18,14 +18,11 @@ import (
 	"shingocore/store/orders"
 )
 
-// boot_mission_census_docker_test.go — §R.98 stage A4.
-//
-// Re-registering an order into the tracker is Core saying "I am still commanding
-// this mission". Nothing ever checked the other half of that sentence. Against
-// the in-process simulator a Core restart empties the fleet, and every mission
-// reloaded at boot is one Core will drive, append to and wait on forever against
-// nobody — which is what a whole measured window turned out to be. The tracker's
-// own line said "loaded 3 active vendor orders into tracker" and was true.
+// The boot mission census (loadActiveOrders): re-registering an order into the
+// tracker is Core saying it still commands the mission, so boot asks the fleet
+// (fleet.MissionRegistry) whether it holds each one. Against the in-process
+// simulator a Core restart empties the fleet, and a reloaded mission it lost is
+// one Core drives, appends to and waits on against nobody.
 
 type capturingLog struct {
 	mu    sync.Mutex
@@ -93,8 +90,8 @@ func TestBoot_MissionTheFleetHoldsLoadsQuietly(t *testing.T) {
 
 // And the restart shape: Core's row says the mission is live, the fleet has never
 // heard of it. That has to be said out loud at boot, and it has to say so without
-// touching the order — nothing terminates on a mission Core cannot see (§R.98,
-// refused 4/4).
+// touching the order: not knowing where a robot is is no grounds for ending
+// an order.
 func TestBoot_MissionTheFleetLostScreams(t *testing.T) {
 	t.Parallel()
 

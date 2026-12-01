@@ -10,23 +10,15 @@ import (
 	"shingocore/store/bins"
 )
 
-// TestB2Pin_RecoveryBirth is the carried-bin recovery door's row in B2's birth
-// differential (cmd/seeddev planner_births_docker_test.go holds the other six
-// doors, on the demo plant).
-//
-// WHY IT IS HERE AND NOT IN THE GOLDEN. The door reaches its INSERT only with a
-// dispatchable robot in the engine's robot cache (RecoverCarriedBin →
-// robotCanTakeARecoveryOrder), and the cache is filled only by robotRefreshLoop,
-// which the golden stops before any case runs. The golden therefore records the
-// door's refusal and nothing it writes. A same-package test can write the cache
-// (cacheRobot), so the birth is pinned here, on a hand-built plant, with the same
-// AFTER INSERT trigger: the row exactly as the one INSERT wrote it.
-//
-// What recovery writes at birth, today: a `move` born `pending`, station-less,
-// from the robot's carrier node to the slot main's chooser picks in a claim's
-// declared source group (chooseDeclared, rebase 4), carrying the bin and
-// its payload, source intent on_deck, origin no_demand, and no projection (it
-// does not route through admission).
+// TestB2Pin_RecoveryBirth is the carried-bin recovery door's row in the birth
+// golden (cmd/seeddev planner_births_docker_test.go holds the other doors). The
+// golden records only this door's refusal: its INSERT needs a dispatchable
+// robot in the engine's robot cache (robotCanTakeARecoveryOrder), which only
+// robotRefreshLoop fills, and the golden stops that loop. Here cacheRobot fills
+// it, and the same AFTER INSERT trigger catches the row as the INSERT wrote it:
+// a `move` born `pending`, station-less, from the robot's carrier node to the
+// slot chooseDeclared picks in a claim's declared source group, carrying the bin
+// and its payload, source intent on_deck, origin no_demand, and no projection.
 func TestB2Pin_RecoveryBirth(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
