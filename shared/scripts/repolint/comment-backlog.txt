@@ -11,18 +11,3 @@
 # the files hold now, from shared/: go run ./scripts/repolint -root .. -backlog
 #
 #   <file> <rule> <count>
-shingo-core/engine/boot_report_nameless_docker_test.go comment-outside-refs 1
-shingo-core/engine/c1_ladder_pins_docker_test.go comment-outside-refs 7
-shingo-core/engine/core_restart_fleet_outlives_docker_test.go comment-dates 1
-shingo-core/engine/core_restart_fleet_outlives_docker_test.go comment-outside-refs 1
-shingo-core/engine/delivered_leg_clear_docker_test.go comment-length 10
-shingo-core/engine/delivered_leg_clear_docker_test.go comment-outside-refs 5
-shingo-core/engine/engine_lifecycle_docker_test.go comment-dates 1
-shingo-core/engine/engine_lifecycle_docker_test.go comment-outside-refs 2
-shingo-core/engine/kanban_pins_cost_docker_test.go comment-dates 1
-shingo-core/engine/line_rebind_shapes_docker_test.go comment-dates 1
-shingo-core/engine/orders_test.go comment-outside-refs 4
-shingo-core/engine/stage2_pull_docker_test.go comment-outside-refs 1
-shingo-core/engine/subscriber_census_test.go comment-dates 1
-shingo-core/engine/subscriber_census_test.go comment-length 16
-shingo-core/engine/subscriber_census_test.go comment-outside-refs 2
