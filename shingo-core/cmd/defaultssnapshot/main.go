@@ -1,9 +1,10 @@
 // Command defaultssnapshot writes the committed rendering of shingo-core's
 // shipped defaults (config/defaults.snapshot.txt).
 //
-// Committing the rendering makes retuning a default a DIFF a reviewer can
+// Committing the rendering makes retuning a default a diff a reviewer can
 // question rather than a one-character edit nobody sees, and it is what the
-// configuration key table in docs/configuration.md is generated from.
+// configuration key table in shingo-core/docs/configuration.md is generated
+// from.
 //
 // Run via `make defaults-snapshot`. No Docker, no database — it renders
 // config.Defaults().
