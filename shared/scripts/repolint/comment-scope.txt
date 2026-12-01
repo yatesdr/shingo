@@ -72,3 +72,4 @@ shared/saverules
 shared/planttime
 shared/windoworder
 shared/swapwords
+shared/fedshape
