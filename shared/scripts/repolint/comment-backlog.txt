@@ -11,26 +11,6 @@
 # the files hold now, from shared/: go run ./scripts/repolint -root .. -backlog
 #
 #   <file> <rule> <count>
-integration/scenarios/bare_line_fill_test.go comment-dates 1
-integration/scenarios/catid_4x2_cell_test.go comment-dates 1
-integration/scenarios/catid_4x2_cell_test.go comment-outside-refs 3
-integration/scenarios/delivered_order_test.go comment-dates 3
-integration/scenarios/delivered_order_test.go comment-length 55
-integration/scenarios/delivered_order_test.go comment-outside-refs 8
-integration/scenarios/keep_staged_changeover_dig_cancel_test.go comment-dates 6
-integration/scenarios/keep_staged_recovery_test.go comment-dates 10
-integration/scenarios/keep_staged_recovery_test.go comment-outside-refs 2
-integration/scenarios/keep_staged_wrong_spare_test.go comment-dates 1
-integration/scenarios/legacy_claim_seed_test.go comment-outside-refs 1
-integration/scenarios/press_matrix_test.go comment-outside-refs 2
-integration/scenarios/sequential_line_test.go comment-dates 3
-integration/scenarios/sequential_line_test.go comment-outside-refs 13
-integration/scenarios/staged_tooling_changeover_test.go comment-dates 1
-integration/scenarios/staged_tooling_changeover_test.go comment-outside-refs 1
-integration/scenarios/status_pair_pin_test.go comment-dates 2
-integration/scenarios/two_robot_home_test.go comment-dates 2
-integration/scenarios/two_robot_home_test.go comment-length 42
-integration/scenarios/two_robot_home_test.go comment-outside-refs 9
 shared/testdata/js/utils.settings.test.js comment-dates 1
 shingo-core/engine/boot_report_nameless_docker_test.go comment-outside-refs 1
 shingo-core/engine/c1_ladder_pins_docker_test.go comment-outside-refs 7
