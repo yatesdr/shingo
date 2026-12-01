@@ -50,7 +50,6 @@ shared/scripts/testcost/main.go comment-length 34
 shared/scripts/testcost/main.go comment-outside-refs 1
 shared/scripts/testcost/main.go pin-claims 1
 shared/scripts/testcost/main_test.go comment-outside-refs 1
-shared/swapwords/swapwords.go comment-length 13
 shared/testdata/js/utils.settings.test.js comment-dates 1
 shingo-core/cmd/seeddev/master_template_docker_test.go comment-length 4
 shingo-core/cmd/seeddev/master_template_docker_test.go comment-outside-refs 1

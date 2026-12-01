@@ -71,3 +71,4 @@ shared/claimrules
 shared/saverules
 shared/planttime
 shared/windoworder
+shared/swapwords
