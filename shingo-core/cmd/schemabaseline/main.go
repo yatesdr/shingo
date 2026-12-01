@@ -1,11 +1,9 @@
 // Command schemabaseline writes the committed baseline,
 // store/schema/baseline.sql: Core's whole schema and seed rows, which
-// store.migrate applies to a database with no tables.
-//
-// It boots an empty Postgres, builds the boot path of store.RetiredChainRelease
-// from git and runs it (the retired chain, by the code the plants ran), runs
-// this tree's migrations above it (which apply store/schema/comments.sql) and dumps
-// the result (schemadump.GenerateBaseline). The file is never edited by hand;
+// store.migrate applies to a database with no tables. It boots an empty
+// Postgres, runs store.RetiredChainRelease's boot path built from git, then
+// this tree's migrations above it, and dumps the result
+// (schemadump.Instance.GenerateBaseline). The file is not edited by hand:
 // TestBaselineIsCurrent regenerates it and compares.
 //
 // Run via `make schema-baseline` from the shingo-core module root. Requires
