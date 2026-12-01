@@ -341,24 +341,10 @@ func (d *Dispatcher) settleDropoff(order *orders.Order, resolve func(*orders.Ord
 		// next pass resolves afresh instead of waiting on one slot a winner's bin may
 		// fill for good. Two reads, only on a contended slot.
 		if errors.Is(err, ErrSlotContended) {
-			back := ""
 			if resolved {
-				back = asked
+				d.aimBackAtGroup(order, nil, asked)
 			} else if slot, group := groupOfPlainDrop(order, at); group != "" {
-				// Its own paper on a slot it cannot have goes with it (a bin landed
-				// there), or the row would hold a slot nobody is coming to.
-				if rErr := d.db.ReleaseSlotReservation(slot.ID, order.ID); rErr != nil {
-					log.Printf("dispatch: order %d could not let go of %s: %v", order.ID, slot.Name, rErr)
-				}
-				back = group
-			}
-			if back != "" {
-				if uErr := d.db.UpdateOrderDeliveryNode(order.ID, back); uErr != nil {
-					log.Printf("dispatch: order %d lost slot %s and could not be aimed back at %s: %v",
-						order.ID, order.DeliveryNode, back, uErr)
-				} else {
-					order.DeliveryNode = back
-				}
+				d.aimBackAtGroup(order, slot, group)
 			}
 		}
 		return refuse(err)
@@ -376,6 +362,26 @@ func (d *Dispatcher) settleDropoff(order *orders.Order, resolve func(*orders.Ord
 			order.DeliveryNode, order.ID, ErrSlotUnreadable))
 	}
 	return StorageDropoff{Node: node}
+}
+
+// aimBackAtGroup sends a plain order back to group, so its next look chooses
+// afresh instead of waiting on a slot it cannot have: its own paper on slot
+// goes first (a bin landed there, and the row would hold a slot nobody is
+// coming to), then its delivery_node. slot is nil when it holds no paper
+// there. Reports whether the row now names group.
+func (d *Dispatcher) aimBackAtGroup(order *orders.Order, slot *nodes.Node, group string) bool {
+	if slot != nil {
+		if rErr := d.db.ReleaseSlotReservation(slot.ID, order.ID); rErr != nil {
+			log.Printf("dispatch: order %d could not let go of %s: %v", order.ID, slot.Name, rErr)
+		}
+	}
+	if uErr := d.db.UpdateOrderDeliveryNode(order.ID, group); uErr != nil {
+		log.Printf("dispatch: order %d lost slot %s and could not be aimed back at %s: %v",
+			order.ID, order.DeliveryNode, group, uErr)
+		return false
+	}
+	order.DeliveryNode = group
+	return true
 }
 
 // groupOfPlainDrop is the group a plain order's slot was chosen from, when its
