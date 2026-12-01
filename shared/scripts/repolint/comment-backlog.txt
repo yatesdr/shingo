@@ -38,8 +38,6 @@ shingo-core/www/loader_carrier_shots_test.go comment-dates 2
 shingo-core/www/loader_carrier_shots_test.go comment-length 3
 shingo-core/www/loader_carrier_shots_test.go comment-outside-refs 2
 shingo-core/www/nodes_page_data_test.go comment-outside-refs 1
-shingo-core/www/static/pages/loaders.js comment-outside-refs 2
-shingo-core/www/static/pages/orders.js comment-dates 3
 shingo-edge/engine/claim_leg_writers_test.go comment-outside-refs 1
 shingo-edge/engine/consume_plan_test.go comment-dates 1
 shingo-edge/engine/consume_plan_test.go comment-outside-refs 1
