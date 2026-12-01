@@ -8,14 +8,10 @@ import { toast } from '/static/shared/notice.js';
 
 export const stationID = parseInt(document.body.dataset.stationId, 10);
 
-// el(tag, props, children) — DOM builder aligned with the shared
-// signature in /static/shared/dom.js. Two-arg callers
-// (`el('div', { className, textContent })`) keep working because
-// Object.assign covers className/textContent/title/type/value directly;
-// className, dataset, style, and on* handler keys get the shared-form
-// special handling so future call sites can use the richer prop set
-// (`el('button', { className: 'x', onclick: fn }, ['text'])`) without
-// a second signature reshuffle.
+// el(tag, props, children) is a DOM builder with /static/shared/dom.js's
+// signature: a null, undefined or false prop is skipped, dataset and style
+// objects are copied key by key, an on* function is added as a listener, and
+// any other key is assigned; children are nodes or strings (null/false skipped).
 export function el(tag, props, children) {
     const e = document.createElement(tag);
     if (props) {
@@ -80,23 +76,22 @@ export function friendlyOrderError(detail) {
 }
 
 // STATION_TOASTS are the notice's options (shared/notice.js) every toast on
-// the station passes, so they stack as they did before the notice drew them:
+// the station passes:
 //   - three up at most: the oldest plain toast goes to make room, and a
-//     sticky one never does (a bug fixed: about 9 s of failed polls cleared an
-//     order-failed alert), with a fourth shown when three sticky ones are up.
-//     Pinned by operator-refresh.test.js.
+//     sticky one does not (failed polls do not clear an order-failed alert),
+//     with a fourth shown when three sticky ones are up.
+//     PIN: TestJSUnits/operator-refresh.test.js
 //   - the same words twice are two toasts (a tap held while its ask is out
-//     says it was sent, beside the first). Pinned by operator-safe-taps.test.js.
+//     says it was sent, beside the first). PIN: TestJSUnits/operator-safe-taps.test.js
 // A toast that stays until its × adds {sticky: true} to these.
 export const STATION_TOASTS = Object.freeze({ max: 3, fold: false });
 
-// fetchWithTimeout wraps fetch with an AbortController deadline so a silently
-// severed connection (edge restart mid-request, a Wi-Fi blip, a half-open TCP,
-// Core unreachable during a reboot) can't leave the promise pending forever.
-// That is the class of bug behind the loader "Loading manifest…" / "Loading…"
-// hangs AND the stalled live-refresh loop (scheduleRefresh awaits loadView, so a
-// hung view fetch freezes every board update until a hard refresh). On timeout it
-// rejects with an AbortError; callers handle it like any fetch failure. Default 8s.
+// fetchWithTimeout wraps fetch with an AbortController deadline (ms, default
+// 8 s), so a severed connection (an Edge restart mid-request, a Wi-Fi blip, a
+// half-open TCP) cannot leave the promise pending: a hung view fetch would
+// freeze every board update (scheduleRefresh awaits loadView), and a hung
+// manifest fetch would leave the loader on "Loading…". On timeout it rejects
+// with an AbortError, which callers handle like any fetch failure.
 export async function fetchWithTimeout(url, opts, ms) {
     const ctrl = new AbortController();
     const timer = setTimeout(function() { ctrl.abort(); }, ms || 8000);
@@ -108,8 +103,8 @@ export async function fetchWithTimeout(url, opts, ms) {
 }
 
 // POST_TIMEOUT_MS bounds a station action as the view fetch is bounded
-// (operator.js, 30 s): set well above the slowest legitimate request, so it
-// only ends one with no answer at all. Pinned by operator-safe-taps.test.js.
+// (operator.js, 30 s): well above the slowest legitimate request, so it ends
+// only one with no answer at all. PIN: TestJSUnits/operator-safe-taps.test.js
 const POST_TIMEOUT_MS = 30000;
 
 // ASK_HOLD_MS is how long a station holds an action whose ask is still out
@@ -122,31 +117,20 @@ const ASK_HOLD_MS = 35000;
 // and not yet answered.
 const pendingAsks = new Map();
 
-// postAction is the single POST→refresh path: it posts an operator action
-// and refreshes the view. Returns true on 2xx. Caller passes its own loadView
-// callback so this module stays free of state/view dependencies.
-//
-// A request with no answer by POST_TIMEOUT_MS is given up (false): the modal
+// postAction is the single POST→refresh path: it posts an operator action,
+// says the answer in a toast, and refreshes the view with the caller's
+// loadView, so this module holds no view state. It returns true on a 2xx. A
+// request with no answer by POST_TIMEOUT_MS is given up (false): the modal
 // that sent it comes back live, and the toast says to look at the board,
 // because the action may have landed.
-//
-// opts is ADDITIVE and every existing 3-argument caller is unchanged:
-//   opts.onResult(parsedBody)  — called with the decoded success body.
-//   opts.onRefused(msg)        — called with a refusal's words in place of
-//                                the error toast, for a caller that shows
-//                                them where the operator tapped.
-//
-// WHY THE RESPONSE AND NOT AN EVENT. The station is event-driven: an action
-// returns, the client re-renders from the orders list, and the structured
-// response body has gone unread for so long that reaching for it needs a
-// reason. A caller reads it for the OUTCOME OF ITS OWN CLICK (the loader home's
-// CLEAR message, operator-render.js), which is not a fact about the node: broadcast as
-// an SSE event it would reach every station watching that cell. A per-click
-// answer belongs on the reply to that click.
-//
-// It is also symmetric with what this function already does: it parses the
-// body on failure, for `error` and for the inline `exit` action. It only ever
-// threw the body away on success.
+//   opts.onResult(parsedBody)  called with the decoded success body, for a
+//                              caller that reads the outcome of its own click
+//                              (the loader home's CLEAR message); a per-click
+//                              answer is the reply's, not an event's, which
+//                              would reach every station watching the cell.
+//   opts.onRefused(msg)        called with a refusal's words in place of the
+//                              error toast, for a caller that shows them
+//                              where the operator tapped.
 export async function postAction(url, body, loadView, opts) {
     // A tap whose ask is still out with Core is held: the same action on the
     // same node is not sent again until Core can no longer act on the first
@@ -178,13 +162,11 @@ export async function postAction(url, body, loadView, opts) {
             if (res.status === 404) {
                 msg = 'Order not found — refresh and try again';
             }
-            // A refusal may carry an inline exit (e.g. an armed changeover
-            // blocking a material request). Offer it as a sticky toast's
-            // button: taking it runs the exit action and then re-issues THIS
-            // same request, so the operator recovers without a page refresh or
-            // restart. The button is dead while both are out and the toast goes
-            // when they are answered (notice.js awaits the promise); its ×
-            // leaves the refusal unanswered.
+            // A refusal may carry an inline exit (an armed changeover blocking a
+            // material request): a sticky toast's button runs the exit and then
+            // re-issues this request. The button is dead while both are out, the
+            // toast goes when they are answered (notice.js awaits the promise),
+            // and its × leaves the refusal unanswered.
             const exit = parsed && parsed.exit;
             if (exit && exit.url && exit.label) {
                 const takeExit = async () => {
@@ -242,25 +224,15 @@ export async function postAction(url, body, loadView, opts) {
     }
 }
 
-// withQueueCause appends Core's typed queue-cause sentence to a status label.
-//
-// THE STATUS WORD STAYS. The cause is rendered BESIDE whatever the surface
-// already said, never instead of it, and never renames the status.
-//
-// The sentence is built once, at set-time, by Core's queue-reason formatter
-// from the structured cause (queue_code + queue_cause carry the analytic
-// signal; this carries the human one) and pushed to the Edge order row via
-// OrderUpdate. Nothing here rebuilds or interprets it — this only puts what is
-// already on the row in front of the operator.
-//
-// It is preferred over the status word wherever both exist because it is a
-// whole sentence ("Waiting for material: SYN-PART07A.06") and because it
-// survives the status-write path independently: SetOrderQueueReason bypasses
-// the transition validator, so the reason lands even in the window where the
-// status push itself was refused.
-//
-// No cause returns the label untouched — an order parked with nothing said
-// about it must not grow a dangling dash.
+// withQueueCause appends Core's queue-cause sentence to a status label, beside
+// whatever the surface already said: the status word stays and is not renamed,
+// and no cause returns the label untouched (no dangling dash).
+// PIN: TestJSUnits/operator-queue-cause.test.js
+// Core's queue-reason formatter builds the sentence once, from the structured
+// cause (queue_code and queue_cause carry the analytic signal; this the human
+// one), and OrderUpdate pushes it to the Edge order row, which nothing here
+// rebuilds. The Edge writes it apart from the status (SetOrderQueueReason), so
+// it lands even when the status push itself was refused.
 export function withQueueCause(label, order) {
     const cause = order && order.queue_reason;
     return cause ? label + ' — ' + cause : label;
@@ -282,22 +254,16 @@ export function distinctQueueCauses(orders) {
     return out;
 }
 
-// formatETA renders an order's ETA as an operator-facing phrase.
-//
-// Bucket boundaries match the user-approved display rules:
+// formatETA renders an order's ETA (a server instant, read against serverNow)
+// as an operator-facing phrase:
 //   < 45s   → "Arriving"
 //   45–90s  → "ETA: ~1 min"
-//   ≥ 90s   → "ETA: ~N min" rounded to nearest whole minute
-//   overdue by > 60s → "Running late" + amber pill
-// No sub-minute precision past the first bucket — fake precision was the
-// thing Uber's UX research dropped. If the order has no ETA yet (Core
-// hasn't stamped one, e.g. mid-transition or backfill pending) we return
-// empty:true and the caller shows nothing rather than a placeholder.
-//
-// Lives here rather than in operator-render.js because the node grid's pill
-// and the modal's waiting label both need it, and a pure formatter is exactly
-// what this module is for — the alternative was the modal importing the
-// tile renderer for one function.
+//   ≥ 90s   → "ETA: ~N min" rounded to the nearest whole minute
+//   overdue by > 60s → "Running late" (overdue: true, the amber pill)
+// No sub-minute precision past the first bucket. An order with no ETA yet
+// (Core has not stamped one) returns empty: true, and the caller shows
+// nothing rather than a placeholder. It lives here because the node grid's
+// pill and the modal's waiting label both use it.
 export function formatETA(etaStr) {
     if (!etaStr) return { text: '', overdue: false, empty: true };
     const etaMs = Date.parse(etaStr);

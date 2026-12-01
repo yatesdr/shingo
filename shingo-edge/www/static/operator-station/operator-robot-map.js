@@ -1,87 +1,42 @@
-// operator-robot-map.js — the robot panel's drawing: this screen's robots on
-// the plant map, bottom right over the board, the way Core's robot map draws
-// them. Loaded the first time the panel shows (operator-robot-panel.js, which
-// decides when it shows and when it goes) and held for the page's life.
-//
-// THE SAME MAP AND COMETS AS CORE, on the shared machinery only (lead
-// decisions D6, D7, D10, D11, D12): the scene's lanes and point glyphs drawn
-// by shared/scene-view.js, each robot's route RDS's path drawn along the
-// stored rows by shared/scene-path.js pathWorld, the comets shared/
-// comet-layer.js's dots. Nothing comes from Core's dashboard-map.js, and the
-// panel works out no route: an empty path, or one with a hop the scene has
-// no row for, is no route and no comet. The look is shared/scene-view.css,
-// the busy-floor calm and the pickup radius are shared/robot-motion.js, and
-// whether a robot is moving is Core's word on each position (`moving`: Core's
-// robot poll sees every sample, so a robot is drawn driving from its first
-// position, not its second), all as Core's map has them. What the page
-// decides it decides as Core's map does: a robot's colour is its order's
-// status hue, a comet runs only while it is moving (motion means motion), a
-// faulted order's robot draws its path as a static grey lane and the fault
-// flare. The leg
-// (fetch hollow, carry solid) is the panel's own orderLeg, since Core's reads
-// the board's `carrying`, which the panel does not have.
-//
-// LIMITED TO THIS SCREEN'S ORDERS. The page hands over the orders that have
-// a robot (robotOrders); the stream carries a position for each of them that
-// Core has a fresh sample for, joined to the Edge's own order id. The robot
-// drawn is the one the stream names, never the one the order stored (D14).
-//
-// DRIVING IS THE POSITIONS' WORD, NOT THE EDGE STATUS'S (owner's F4). After a
-// Core-side release (lane gate, table turn, vacate, hard release) Core moves
-// the order on and tells the Edge nothing, so the Edge order stays staged
-// while its robot drives. So a robot is driving when its position says it is
-// moving and its order is not faulted, whatever the status: it gets
-// its route and comet when RDS's path for it draws, counts for the calm, and
-// its row gives the tile's in-transit words, not Arrived. A faulted robot
-// keeps its static grey lane. Core's map reads Core's status and is not
-// changed; nothing is told to the Edge.
-//
-// THE DATA, ONCE PER PAGE LIFE WHERE IT CAN BE:
-//   - the scene, D11's shape, from GET /api/operator-stations/<id>/scene on
-//     the first show (D7). The door answers no-cache with an ETag on the
-//     geometry's revision, so a later page life revalidates it to a 304 in
-//     the browser's cache. An empty answer (no map yet) or a failed one is
-//     asked again on the next show, never per frame;
-//   - the positions, on the panel's own EventSource,
-//     /events?topics=robot-pos.<id> (D12), opened when it shows and closed
-//     when it hides. Its first frame is {available, interval_ms} (D17); then
-//     frames {t, interval_ms, orders: [{order_id, robot_id, x, y, heading,
-//     path?}]} and {available, interval_ms} again on a change;
-//   - the ETA and the order's status, from the view the page already holds.
-//
-// THE NODES DRAWN are the cell's (this screen's tile nodes on the map) and
-// each drawn robot's destination, its order's delivery node where the scene
-// places it (owner's F5, LEAD-NOTES D16). A destination takes Core's hot-node
-// accent, the way Core's map marks an active order's node; a cell node no
-// shown robot is going to is the quieter cell mark: the same glyph in
-// --map-node (the substrate ramp's step 4, "structural dots: marks that carry
-// meaning"), no accent. A destination the scene does not place marks nothing.
-//
-// THE CROP is the nodes drawn (the cell's and the destinations, so an
-// outbound robot's destination is in view) and every robot drawn, both of a
-// swap included, padded and fitted to the panel. RDS's path is not fitted: it
-// is drawn as far as the crop shows it. The crop is worked out again only
-// when that set changes (a robot comes or goes, a destination or the cell
-// changes), when a robot drawn has left it, or when a name chip would be cut
-// at its edge, never per position. A robot that leaves
-// grows the crop by a quarter of its extent on every side, so a robot
-// driving away refits a few times, not on every position. A cut chip widens
-// the crop on its side, never past the whole plant: zooming out packs the
-// chips tighter, so past that point it would only make them worse.
-//
-// POSITION LOST: an order with no position for 3 x interval_ms (D3, D13)
-// draws its robot faded where it was last seen, no route and no comet, and
-// its row says so. An order with a robot that has had no position at all
-// since the panel opened (or since it was handed over, the later) goes lost
-// the same way, on the interval the stream's last frame said (its first,
-// {available}, already says Core's: D17): its row says Position lost and
-// names no robot (D14; lead ruling on U10, 6).
-// One timer, armed only while the panel shows, wakes the panel at the first
-// such deadline.
-//
-// HIDDEN IS ZERO WORK (hide): the stream closed, the comet loop stopped, the
-// timer cleared, the positions forgotten, and nothing written to the panel
-// until it shows again.
+// operator-robot-map.js: the robot panel's drawing, this screen's robots on
+// the plant map, bottom right over the board, as Core's robot map draws them.
+// Loaded on the panel's first show (operator-robot-panel.js decides when it
+// shows) and held for the page's life. It draws on the shared machinery only
+// (scene-view.js and .css, scene-path.js pathWorld, comet-layer.js,
+// robot-motion.js), nothing from Core's dashboard-map.js, and works out no
+// route: an empty path, or a hop the scene has no row for, is no route and no
+// comet. PIN: TestJSUnits/operator-robot-panel.test.js, for the rules below.
+//   - WHAT IS DRAWN: the robots of this screen's orders (robotOrders), each the
+//     robot the stream names, not the one the order stored; the cell's tile
+//     nodes, and each robot's destination where the scene places it, in Core's
+//     hot-node accent (a cell node no robot is going to takes the quieter
+//     --map-node mark). A robot's colour is its order's status hue; its leg
+//     (fetch hollow, carry solid) is the panel's own orderLeg.
+//   - DRIVING IS THE POSITIONS' WORD, from Core's `moving` on each position:
+//     a robot moving on an order not faulted drives whatever the Edge status
+//     (after a Core-side release the Edge order stays staged while its robot
+//     drives), so its route and comet draw, it counts for the calm, and its
+//     row gives in-transit words. A faulted order's robot draws its path as a
+//     static grey lane and the fault flare.
+//   - THE DATA: the scene from GET /api/operator-stations/<id>/scene on the
+//     first show (no-cache with an ETag, so a later page life gets a 304; an
+//     empty or failed answer is asked again on the next show, not per frame);
+//     the positions on the panel's own EventSource, /events?topics=robot-pos.<id>,
+//     open while it shows: first {available, interval_ms}, then frames {t,
+//     interval_ms, orders: [{order_id, robot_id, x, y, heading, path?}]}, and
+//     {available, interval_ms} again on a change; the ETA and the order's
+//     status from the view the page holds.
+//   - THE CROP is the nodes and robots drawn, padded and fitted to the panel
+//     (RDS's path is not fitted), worked out again only when that set changes,
+//     when a robot drawn has left it (grown by LEAVE_SLACK), or when a name
+//     chip would be cut (widened on that side, not past the whole plant); not
+//     per position.
+//   - POSITION LOST: an order with no position for LOST_AFTER × interval_ms
+//     draws its robot faded where last seen, no route and no comet; one with
+//     none since the panel opened or it was handed over draws nothing. Either
+//     row says Position lost. One timer, armed while the panel shows, wakes it.
+//   - HIDDEN IS ZERO WORK (hide): the stream closed, the comet loop stopped,
+//     the timer cleared, the positions forgotten, nothing written to the panel.
 
 import { makeProjector, headingDeg, isCoord, dist2 } from '/static/shared/scene-geom.js';
 import { sceneNet } from '/static/shared/scene-net.js';
@@ -100,7 +55,7 @@ const MAP_H = 216;
 const ROBOT_PX = 9;
 const NODE_PX = 5;
 const FONT_PX = 12;
-// Position lost after this many intervals with no position (D13).
+// Position lost after this many intervals with no position.
 const LOST_AFTER = 3;
 // The calm's COMET_LIMIT and the PICKUP_RADIUS are shared/robot-motion.js's,
 // Core's robot map's too.
@@ -116,9 +71,9 @@ const NO_SCENE_MIN = 20;
 const CHIP_FITS = 4;
 // The statuses an order drives in by the Edge's word: a stopped robot on one
 // still draws its route as a static lane under reduced motion. On any other
-// status the route draws only while the positions say the robot drives (F4:
-// a staged order after a Core-side release); a faulted robot has stopped
-// (its path is a static lane).
+// status the route draws only while the positions say the robot drives (a
+// staged order after a Core-side release); a faulted robot has stopped (its
+// path is a static lane).
 const MOVING = { dispatched: true, in_transit: true };
 
 function cssVar(name, fallback) {
@@ -172,13 +127,11 @@ export function createRobotMap(opts) {
     root.className = 'os-robot-panel';
     root.setAttribute('aria-label', 'Robots on this screen. Tap to hide.');
     root.hidden = true;
-    // THE CLOSE HINT (owner H2): the panel's top edge says a tap hides it, in
-    // the screen's own words for a one-tap target (a tile's TAP TO LOAD). It
-    // is the panel, not a control of its own: a tap on it is a tap on the
-    // panel (the click listener below), and the label above already says it
-    // to a screen reader. Built once with the panel and never written again,
-    // so it costs nothing shown or hidden. A strip above the map, so the map
-    // keeps its box and the crop is unchanged (operator.css .os-rp-hint).
+    // The close hint: the panel's top edge says a tap hides it, in the
+    // screen's words for a one-tap target (a tile's TAP TO LOAD). It is the
+    // panel, not a control: a tap on it is a tap on the panel, and the label
+    // above says it to a screen reader. A strip above the map, built once, so
+    // the map keeps its box and the crop is unchanged (.os-rp-hint).
     const hint = document.createElement('div');
     hint.className = 'os-rp-hint';
     hint.setAttribute('aria-hidden', 'true');
@@ -349,12 +302,10 @@ export function createRobotMap(opts) {
     }
 
     // neverSeen is the orders with a robot that have had no position since the
-    // panel opened, each with when it goes lost: 3 x the interval after the
-    // panel opened or the order was handed over, the later. The interval is
-    // the stream's last interval_ms; its first frame, {available}, carries
-    // Core's (D17). A stream that has said none gives nothing to count with:
-    // no deadline, never lost (the panel holds no copy of Core's cadence).
-    // Its row names no robot: the robot is the stream's to name (D14).
+    // panel opened, each going lost LOST_AFTER × the stream's last interval_ms
+    // after the panel opened or the order was handed over, the later. A stream
+    // that has said no interval gives no deadline (the panel holds no copy of
+    // Core's cadence). The row names no robot: that is the stream's to name.
     function neverSeen(now) {
         return orders.filter(function (o) { return !recs[o.id]; }).map(function (o) {
             const due = lastInterval > 0 ? Math.max(openedAt, listedAt[o.id] || openedAt) + LOST_AFTER * lastInterval : Infinity;
@@ -363,10 +314,10 @@ export function createRobotMap(opts) {
     }
 
     // shown is the robots drawn: each order with a position, once per robot,
-    // by robot id. driving is the positions' word (F4): the robot moving as
-    // its last position says, on an order that is not faulted, whatever the
-    // Edge status; path or not, as the calm counts it (robot-motion.js
-    // COMET_LIMIT). A lost robot is not moving, whatever its last word was.
+    // by robot id. driving is the positions' word: moving by its last position
+    // on an order that is not faulted, whatever the Edge status, path or not,
+    // as the calm counts it (robot-motion.js COMET_LIMIT). A lost robot is not
+    // moving, whatever its last word was.
     function shown(now) {
         const seen = {}, out = [];
         orders.forEach(function (o) {
@@ -406,10 +357,10 @@ export function createRobotMap(opts) {
         return out.sort(function (a, b) { return a.name < b.name ? -1 : a.name > b.name ? 1 : 0; });
     }
 
-    // nodeMarks is the nodes drawn (D16): the cell's nodes and each shown
-    // robot's destination (its order's delivery node), each once, sorted by
-    // name; hot on a destination, so it takes Core's accent and a cell node
-    // no shown robot is going to is the quiet mark.
+    // nodeMarks is the nodes drawn: the cell's nodes and each shown robot's
+    // destination (its order's delivery node), each once, sorted by name; hot
+    // on a destination, so it takes Core's accent and a cell node no shown
+    // robot is going to is the quiet mark.
     function nodeMarks(net, names, list) {
         const dests = list.map(function (r) { return r.o.delivery_node; });
         const hot = {};
@@ -424,7 +375,7 @@ export function createRobotMap(opts) {
         const net = scene ? sceneNet(scene) : null;
         const list = shown(now);
         // along: the robot is drawn driving its route, RDS's path for it
-        // drawing (F4); its row then says no Arrived.
+        // drawing; its row then says no Arrived.
         list.forEach(function (r) { r.along = r.driving && !!robotRoute(net, r.rec); });
         const names = cellNames();
         const marks = nodeMarks(net, names, list);
@@ -440,8 +391,8 @@ export function createRobotMap(opts) {
             if (!fit || fit.key !== key) refit(net, key, pts, FIT_SLACK, roomFor(list));
             else if (list.some(function (r) { return !inside(proj(r.rec.x, r.rec.y)); })) refit(net, key, pts, LEAVE_SLACK, fit.margins);
             let routes = drawFrame(net, marks, list, names);
-            // A chip cut at an edge widens the crop on that side, but never past
-            // the whole plant: robots knotted tighter than the chips can stack
+            // A chip cut at an edge widens the crop on that side, not past the
+            // whole plant: robots knotted tighter than the chips can stack
             // keep their crop, and the chips that cannot fit are cut.
             for (let i = 0; i < CHIP_FITS; i++) {
                 const over = chipOverflow();
@@ -582,9 +533,9 @@ export function createRobotMap(opts) {
             baseKey: baseKey,
             lanes: fit.lanes,
             nodesKey: baseKey + '|' + marks.map(function (c) { return c.name + (c.hot ? '*' : ''); }).join(','),
-            // The nodes drawn (D16): a destination marked as Core marks an
-            // active order's node, the glyph taking the accent; a cell node no
-            // shown robot is going to, the same glyph without it.
+            // The nodes drawn: a destination marked as Core marks an active
+            // order's node, the glyph taking the accent; a cell node no shown
+            // robot is going to, the same glyph without it.
             nodes: function () {
                 return marks.map(function (c) { return { x: c.x, y: c.y, kind: 'class', fill: look.node, hot: c.hot }; });
             },
@@ -605,13 +556,11 @@ export function createRobotMap(opts) {
     }
 
     // orderLeg is the panel's own, beside Core's (dashboard-map.js orderLeg):
-    // the inputs differ. Core trusts the board's `carrying` (the robot's lift)
-    // first, which neither the view nor the stream carries. The panel reads,
-    // in order:
-    //   - RDS's remaining path, which ends where the robot is going: for an
-    //     order coming to one of this screen's nodes, a path whose last point
-    //     lies within the pickup radius of that node is the carry leg (lead
-    //     ruling on U10, item 1: a robot first seen mid-carry drew hollow);
+    // Core trusts the board's `carrying` (the robot's lift) first, which
+    // neither the view nor the stream carries. The panel reads, in order:
+    //   - RDS's remaining path: for an order coming to one of this screen's
+    //     nodes, a path ending within the pickup radius of that node is the
+    //     carry leg (so a robot first seen mid-carry draws solid);
     //   - departed, the station's word for a leg carrying a bin away from the
     //     cell (docs/terminology.md, Departed);
     //   - then Core's inference: carrying once the robot has been at its
@@ -690,15 +639,11 @@ export function createRobotMap(opts) {
         return over;
     }
 
-    // etaWords is a row's words for shown robot r, as the tile's pill words
-    // its order (operator-render.js appendETAPills): the fault's first word
-    // when faulted; Arrived when staged and not drawn driving its route; else
-    // the in-transit words of the order's ETA (formatETA: ETA: ~N min,
-    // Arriving, Running late; none with no ETA) when it is coming to one of
-    // this screen's nodes. A staged order the robot is driving after a
-    // Core-side release (F4) still holds the ETA Core stamped when it went in
-    // transit (Core sends no fresh one), so its words are measured against
-    // that: the only estimate this screen has.
+    // etaWords is a row's words for shown robot r, as the tile's pill words its
+    // order (operator-render.js appendETAPills): the fault's first word when
+    // faulted; Arrived when staged and not drawn driving; else the order's ETA
+    // words (formatETA) when it comes to this screen's nodes, an ETA Core
+    // stamped at in-transit even on a staged order its robot drives.
     function etaWords(r, names) {
         const o = r.o;
         if (o.status === 'faulted') return (o.fault_line || 'Replanning').split(' · ')[0];
@@ -762,7 +707,7 @@ export function createRobotMap(opts) {
         show: show,
         update: update,
         hide: hide,
-        // inspect is for the pins: what the panel holds, never written to.
+        // inspect is for the pins: what the panel holds, not written to.
         inspect: function () {
             return { root: root, fits: fits, fit: fit, misses: tally.misses, comets: comets, open: !!es, revealed: revealed,
                 openedAt: openedAt, listedAt: Object.assign({}, listedAt) };

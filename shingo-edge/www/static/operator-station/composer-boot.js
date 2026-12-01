@@ -1,32 +1,14 @@
-// composer-boot.js — the changeover modal's own assets (composer-render.js,
-// composer.css, flowspec-data.js), loaded when it is first opened rather than
-// at every board's boot.
-//
-// WHAT THIS SAVES AND WHY IT MATTERS. The station is a Pi on plant WiFi, and
-// the board is the screen an operator looks at all shift; the composer is two
-// taps away and most shifts never reach it. Boot was parsing about 98 kB of
-// composer JS and CSS regardless — composer-render.js, the flowspec block and
-// composer.css — before the board drew its first tile.
-//
-// WHAT STAYS AT BOOT, and it is not an oversight:
-//
-//   - composer-glyphs.js and composer-glyphs.css, because the board's own
-//     changeover card draws the swap-mode glyph.
-//   - flow-picture.css, for the style chip's flow panel.
-//
-// THE MODEL IS DEFERRED TOO, behind its own loader (ensureComposerModel).
-// composer-model.js is the largest file the station has, about 45 kB on the
-// wire and 137 kB to parse, and the board reads it in two places only: the
-// style chip's flow panel (operator-flow.js syncFlowPanel) and the composer.
-// Both wait on the one loader below. The picture functions stay synchronous,
-// because the Processes page calls them with the model already on window
-// (its own classic tag, processes.html); a page whose tag has run the model
-// fetches nothing here.
-//
-// ONE LOAD, HELD. Every entry point calls ensureComposer() or
-// ensureComposerModel(); the promise is kept, so a second tap while the first
-// is still fetching joins it rather than starting a second fetch, and every
-// tap after that is synchronous.
+// composer-boot.js: the changeover modal's own assets (composer-render.js,
+// composer.css, flowspec-data.js) and the composer model, loaded when first
+// needed rather than at every board's boot: the station is a Pi on plant WiFi,
+// the board is the screen an operator reads all shift, and the composer is two
+// taps away. Boot keeps composer-glyphs.js and .css (the board's changeover
+// card draws the swap-mode glyph) and flow-picture.css (the style chip's flow
+// panel). composer-model.js, the station's largest file, loads behind one
+// loader, ensureComposerModel, which the flow panel (operator-flow.js
+// syncFlowPanel) and the composer both wait on; the Processes page loads it
+// with its own tag (processes.html) and fetches nothing here.
+// PIN: TestStationTemplate_NoComposerModelTag, TestStationBoot_ComposerModelBehindOneLoader
 
 // HASHED FROM THE PAGE'S IMPORT MAP. The station's import map
 // (operator-display.html) lists the three files loaded by tag here as well as
@@ -54,6 +36,9 @@ function hashed(url) {
     return hashedURLs[url] || url;
 }
 
+// loading is ensureComposer's one load, held (modelLoading is the model's): a
+// second tap during the fetch joins it rather than starting another, and a tap
+// after it has loaded resolves at once. PIN: TestJSUnits/composer-boot.test.js
 let loading = null;
 
 function loadStyle(href) {
@@ -72,10 +57,9 @@ function loadStyle(href) {
     });
 }
 
-// A TAG THAT FAILED IS TAKEN OUT. The check below skips a src whose tag is
-// already in <head>, which is right for one that loaded and wrong for one
-// that did not: left in, it made every "tap again" skip the file the first tap
-// lost (a lost flowspec-data.js opened the composer without the flowspec).
+// loadScript skips a src whose tag is already in <head>, and takes out a tag
+// whose load failed, so the next "tap again" appends it anew rather than
+// skipping the file the first tap lost. PIN: TestJSUnits/composer-boot.test.js
 function loadScript(src) {
     return new Promise((resolve, reject) => {
         if (document.querySelector('script[data-composer-asset="' + src + '"]')) { resolve(); return; }
@@ -96,12 +80,11 @@ let modelLoading = null;
 // ensureComposerModel resolves window.ComposerModel, or null when
 // composer-model.js could not be loaded. It is the model's one loader: the
 // flow panel waits on it before it draws, and ensureComposer before the
-// render module runs.
-//
-// A FAILED LOAD RESOLVES null AND THE CALLER SAYS SO, in the station's words
-// (the flow panel's toast, the changeover's). Clearing the held promise is
-// what lets the next tap try again. Nothing retries on its own: a lost request
-// waits for a tap, and never becomes one request per view refresh.
+// render module runs. A failed load resolves null and the caller says so in
+// the station's words (the flow panel's toast, the changeover's); clearing the
+// held promise lets the next tap try again. Nothing retries on its own, so a
+// lost request waits for a tap rather than becoming one per view refresh.
+// PIN: TestJSUnits/composer-boot.test.js
 export function ensureComposerModel() {
     if (window.ComposerModel) return Promise.resolve(window.ComposerModel);
     if (modelLoading) return modelLoading;
@@ -137,12 +120,10 @@ export function ensureComposer() {
         .then(() => import('/static/operator-station/composer-render.js'))
         .then(() => window.ComposerUI)
         .catch(err => {
-            // A failed load leaves ComposerUI undefined and the caller says
-            // "tap again" (operator-render's openComposerPicker) — there is no
-            // second picker to fall back to any more (pick-a-part U4).
-            // Clearing `loading` is what makes the next tap try again: a Pi
-            // that lost one request is not left without a changeover until it
-            // is rebooted.
+            // A failed load resolves null and the caller says "tap again"
+            // (operator-render.js openComposerPicker). Clearing `loading` lets
+            // the next tap try again, so a Pi that lost one request is not
+            // left without a changeover until it is rebooted.
             loading = null;
             console.error('composer assets', err);
             return null;

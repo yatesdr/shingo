@@ -1,34 +1,22 @@
-// operator-supply-refusal.js — the loader operator's "I cannot supply this",
-// and the withdrawal of it.
+// operator-supply-refusal.js: the loader operator's "I cannot supply this",
+// and the withdrawal of it. One person telling another the parts are not
+// coming: not an inventory reading, because Shingo sees only part of the
+// plant, and someone on a reach truck can see material (and its absence) that
+// no query here knows about.
 //
-// One person telling another person the parts are not coming. Not an inventory
-// reading and not a verdict: Shingo's own count cannot make this statement,
-// because Shingo sees only part of the greater Martinrea system and somebody on
-// a reach truck can see material — and the absence of it — that no query here
-// will ever know about.
-//
-// WHY THIS IS ITS OWN MODULE. The control appears in two modals that are built
-// in completely different ways: the Load Bin modal wires a button in a static
-// template, and the node modal emits an HTML string dispatched by data-action.
-// Neither can borrow the other's plumbing, and a copy in each is two confirm
-// wordings and two failure paths that drift the first time one is edited. What
-// they actually share is the DECISION, so that is what lives here; each modal
-// keeps only the four lines of its own idiom.
+// Its own module because the control is in two modals built different ways
+// (operator-load-bin.js wires a button in a static template; operator-modal.js
+// emits an HTML string dispatched by data-action). What they share is the
+// decision, the confirm wording and the failure path, so those live here.
 
 import { toast } from '/static/shared/notice.js';
 import { postAction, STATION_TOASTS } from './operator-util.js';
 
-// askConfirm is the HMI's own confirmation, not the browser's.
-//
-// This was window.confirm and that was wrong twice over. It does not look like
-// anything else in this HMI — different type, different buttons, a URL in the
-// title bar — on a screen an operator reads at a glance from a distance. And on
-// a kiosk it is a modal owned by the browser rather than the page: it blocks the
-// event loop, so the board's poll stops behind it, and "prevent this page from
-// creating more dialogs" can suppress it outright with nothing to fall back to.
-//
-// Same overlay furniture as the changeover picker and the cell's own refusal
-// prompt (os-co-picker-*), so it reads as part of the application.
+// askConfirm is the HMI's own confirmation, in the changeover picker's overlay
+// furniture (os-co-picker-*), not the browser's window.confirm: that looks
+// like nothing else in the HMI, and on a kiosk it blocks the event loop (the
+// board's poll stops behind it) and can be suppressed outright.
+// PIN: TestPageDialogsAreTheLayers
 function askConfirm(title, detail, confirmLabel, onConfirm) {
     if (document.querySelector('.os-refusal-confirm-overlay')) return;
 
@@ -73,9 +61,9 @@ function askConfirm(title, detail, confirmLabel, onConfirm) {
     document.body.appendChild(overlay);
 }
 
-// The card key. A refusal is always (loader window, part) — never a bare part —
-// because that pair is exactly what the operator is standing in front of, and
-// there is no wider thing they can see well enough to make a claim about.
+// refusalURL is the refusal door of a loader window; the card key is (loader
+// window, part), not a bare part, because that pair is what the operator
+// stands in front of and nothing wider is seen well enough to claim about.
 function refusalURL(nodeID) {
     return '/api/process-nodes/' + nodeID + '/supply-refusal';
 }

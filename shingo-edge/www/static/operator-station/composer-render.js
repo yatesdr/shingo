@@ -1,68 +1,32 @@
-// composer-render.js — the station's changeover modal.
-//
-// TWO WAYS IN, BY THE PROCESS'S "HMI SETUP" SWITCH (flow_composer_enabled).
-//
-// Off: CHANGEOVER lists the styles an engineer made — tap one, "Change over
-// to <style>?", Start. No card: the floor sets nothing up here, so there is
-// nothing for it to check, and the server refuses a flow write from it
-// (engine.gateRefusal). The confirm is the guard against a mis-tap on a touch
-// screen. Nothing is read for it: the list is the station view's.
-//
-// On: the styles first, then every part the process runs. A part leads
-// to how the press runs it — One Part, One Spot / Two Parts, Two Spots / One
-// Part, Two Spots — then, when the parts already run in a style, Use
-// style or Set up new; setting up picks the engineer's recipe (asked
-// only when several fit), then the spots screen, then the same check. A
-// part the list does not have is asked of Core from the New part row, where
-// the composer read draws it (new_part); Core's yes opens the picker again on
-// that part, as a tap on its row would.
-//
-// THE WORDS ARE THE DESKTOP'S: a Recipe is spots and robot moves with no part,
-// a style is a recipe with its parts on it.
-//
-// THE SCREENS, each shown only when it has a question to ask:
-//
+// composer-render.js: the station's changeover modal, entered two ways by the
+// process's HMI setup switch (flow_composer_enabled). Off: CHANGEOVER lists the
+// styles an engineer made, and a tap asks "Change over to <style>?" then Start;
+// the floor sets nothing up, and the server refuses a flow write from it
+// (engine.gateRefusal). On: the styles, then every part the process runs; a
+// part leads to how the press runs it, Use style or Set up new, the engineer's
+// recipe (asked only when several fit), the spots, and the same check. The
+// words are the desktop's: a Recipe is spots and robot moves with no part, a
+// style is a recipe with its parts on it. A screen shows when it has a question:
 //   saved     setup off: the styles, searchable by name, part or CATID
 //   confirm   setup off, a style tapped: its name, Back and Start
 //   part      setup on: the styles, then the part list
 //   newpart   setup on, a part Core does not have: its number, standard pack,
 //             carrier, CATID and tote numbers, sent to Core (POST
 //             /api/processes/{id}/parts); done goes on to count with it
-//   count     One Part, One Spot / Two Parts, Two Spots / One Part, Two Spots —
-//             only the ones a recipe here can run, skipped when that is one
+//   count     One Part, One Spot / Two Parts, Two Spots / One Part, Two Spots,
+//             the ones a recipe here can run, skipped when that is one
 //   second    the second part, the codes one character off the first leading;
 //             asked by the groups' name ("The Right Hand part?") when every
 //             recipe that runs two parts has groups
 //   reuse     the styles these parts already run in: use one, or set up
 //   which     the recipes that fit, by name, each with its picture
 //   positions the recipe's places on the cell picture; tap one, then a place
-//             marked "move here" — only where the engineer's recipes allow,
-//             or, on a recipe with groups, its groups
+//             marked "move here", where the engineer's recipes allow (or, on a
+//             recipe with groups, its groups)
 //   go        what the changeover does, the press it makes, the trips, Start
-//   none      no recipe here takes these parts — an engineer sets it up
+//   none      no recipe here takes these parts: an engineer sets it up
 //   started   the tick, back to the board by itself
-//
-// THE RECIPE SCREENS DRAW THE CELL BY RELATION (recipe groups, 2026-10-24):
-// Which recipe, Spots and Go ask renderFlowPicture for the relation picture,
-// with what is in play full and the rest faded, a group's L/R tag on its
-// spots, and the deck pairing held still while the operator moves things —
-// all of it composer-model's spotsPicture, looked up on the card.
-//
-// NOTHING IS WRITTEN UNTIL START, BUT A NEW PART. Every screen before Start is
-// local state; Go's words come from flow/preview's mint form (read-only), and
-// Start is flow/mint (open, resolve or mint) then changeover/start on the
-// fingerprint it returns. The one write before it is the New part form's
-// Add part, which asks Core to make the part and is its own act: backing out
-// of the changeover afterwards leaves the part made.
-// The confirm's Start is changeover/start alone, with no fingerprint: no card
-// was read, so there is nothing for one to hold the start to.
-//
-// THE HASH ENTRY. #compose=<screen>[;parts=A,B][;recipe=ID][;moves=X:Y,…]
-// [;sel=NODE][;style=ID][;split=1][;hold=1] sets LOCAL UI STATE ONLY and never
-// writes — how scripts/composer-shots.sh reaches each screen without driving
-// the DOM. sel selects a recipe place on the Spots step. #compose=newpart
-// opens the New part form (its part number from parts=) where the read draws
-// the door; only its Add part writes.
+// Which recipe, Spots and Go draw the cell by relation (relationOpts).
 
 import { renderFlowPicture } from './operator-flow.js';
 import { esc } from '/static/shared/esc.js';
@@ -227,8 +191,8 @@ function listing() { return screen === 'part' || screen === 'second' || screen =
 // The sheet's frame: a title, the search field and the rows' box. The field
 // filters the rows as a part number is typed, and a tap on it raises the touch
 // screen's keyboard: it takes the device's own text input, and it is not
-// focused on open, so the keyboard comes up when the operator asks for it and
-// never over the rows of someone who only taps one.
+// focused on open, so the keyboard comes up when the operator asks for it, not
+// over the rows of someone who only taps one.
 function drawPartSheet(title) {
     show().innerHTML =
         '<div class="os-comp-scrim on"></div>' +
@@ -267,7 +231,7 @@ function spotsWord(n) { return n === 1 ? '1 spot' : (n || 0) + ' spots'; }
 // One style row: its name, its parts and spots, Core's word on it. The
 // running one says so. A CATID is still searched (drawRows) and not printed:
 // the floor knows a part by its number. Core's note on the word rides the meta
-// line (here and in partRow), never a hover: the station is a touch panel.
+// line (here and in partRow), not a hover: the station is a touch panel.
 function savedRow(s) {
     const running = s.id === runningID();
     const v = running ? { cls: 'ok', text: 'Running' } : verdict(s.name);
@@ -361,7 +325,7 @@ function drawRows(q) {
 // Core makes it (its checks and the desktop's), and its yes is applied here
 // before the answer reaches the page: the part is in the catalog and on this
 // process's part list. The form sends what was typed; every refusal's
-// sentence is the server's, the Edge's or Core's, never a second copy here.
+// sentence is the server's, the Edge's or Core's, with no second copy here.
 
 // newPartDoor: the composer read says the door is drawn.
 function newPartDoor() { return !!flow().new_part; }
@@ -580,14 +544,13 @@ function drawReuse(matches) {
         '</div></div></div>';
 }
 
-// THE PARTS ARE ASKED BY HAND when the recipes have groups (SYNTH round 2 row
-// 11): the second part is "the Right Hand part", and Two Parts, Two Spots
-// names each pick by its slot's group — "SYN44 (Left Hand) + SYN45 (Right
-// Hand)". Words only: the first pick goes on the first slot, so tap order is
+// picksLabel names the picks. The parts are asked by hand when the recipes
+// have groups: the second part is "the Right Hand part", and Two Parts, Two
+// Spots names each pick by its slot's group ("SYN44 (Left Hand) + SYN45 (Right
+// Hand)"). Words only: the first pick goes on the first slot, so tap order is
 // the hand, except where a part's own history puts it elsewhere (the server
-// places it, R-M; Go draws where it lands). A saved style places its parts by
-// its own claims, so the styles these parts already run in (reuse) and a
-// style tapped name no hand.
+// places it; Go draws where it lands). A saved style places its parts by its
+// own claims, so reuse and a style tapped name no hand.
 function picksLabel() {
     const hands = picks.length === 2 && !split && !chosen && screen !== 'reuse' ? handNames() : null;
     const parts = picks.map((p, i) => M().shortPart(p) + (hands ? ' (' + hands[i] + ')' : '')).join(' + ');
@@ -620,11 +583,11 @@ function secondTitle() {
 }
 
 // ── which recipe ─────────────────────────────────────────────────────────────
-// A STALE RECIPE IS SHOWN, NOT OFFERED (owner, 2026-10-22: refuse and flag).
-// One that names a node the cell no longer has carries the server's sentence
-// (card.stale) and the mint would refuse it, so its card says why and is not a
-// tap target; the screen is never skipped past it, so the operator sees the
-// sentence rather than a recipe that went missing.
+// A stale recipe is shown, not offered: one that names a node the cell no
+// longer has carries the server's sentence (card.stale) and the mint would
+// refuse it, so its card says why and is not a tap target, and the screen is
+// not skipped past it (toRecipe), so the operator sees the sentence rather
+// than a recipe that went missing.
 function stale(p) { return (p.stale || []).length > 0; }
 
 function toRecipe() {
@@ -635,15 +598,15 @@ function toRecipe() {
     drawWhich(f);
 }
 
-// Setting up always passes the Positions screen: the operator sees where the
+// Setting up passes the Positions screen: the operator sees where the
 // recipe puts the parts and may move a spot before anything is saved.
 function toPositions() { screen = 'positions'; selected = ''; drawPositions(); }
 
 // chooseRecipe takes a recipe to the Spots step, its places pre-filled where
 // the last style that used it on this cell has them: the card's last_moves as
 // shipped, which the server has already kept to what the Spots step allows
-// (domain.LegalSpotMoves). A suggestion the operator sees and may change;
-// never skipped.
+// (domain.LegalSpotMoves): a suggestion the operator sees and may change, not
+// a step skipped.
 function chooseRecipe(r) {
     recipe = r;
     moves = Object.assign({}, r.last_moves || {});
@@ -798,26 +761,15 @@ function drawWhich(list) {
 }
 
 // ── spots ────────────────────────────────────────────────────────────────────
-// The recipe's places on the cell picture: tap one, then a place marked "move
-// here". Same robot moves, different node — mode, pairing and role stay the
-// recipe's. Where each place may go is the card's (`spots`, domain.RecipeSpots,
-// from the engineer's recipes, or a grouped recipe's groups); the screen
-// lights it and restates nothing, and the server refuses anything else
-// (engine.applyMoves). Nothing swaps. On a grouped recipe a spot's on-deck
-// spot follows it where the card says (carry), and one chip says so —
-// "PLN_010 → PLN_013 (on deck PLN_014) ✕" — its ✕ putting both back.
-//
-// A CHIP IS A MOVE THE OPERATOR MADE (spotsChips against `opened`, the
-// pre-fill the step opened on): none until a part moves, it reads from where
-// the part was to where it is, and its ✕ is the undo (spotsUnmove).
-//
-// AN ON-DECK SPOT WITH NOWHERE TO GO IS LEFT ALONE (spotsInert): not drawn
-// full, not selected by a tap, not named in the hint. Where one can move, it
-// is a place like any other.
-//
-// THE TAPPED CARD IS THE SELECTION, and only on this step: an on-deck card or a
-// lane is a place of its own here, so the picture outlines it alone rather than
-// its press's whole module (renderFlowPicture's selectCard).
+// drawPositions draws the recipe's places on the cell picture: tap one, then a
+// place marked "move here". Same robot moves, a different node; mode, pairing
+// and role stay the recipe's. Where each place may go is the card's (`spots`,
+// domain.RecipeSpots), which the screen lights and the server holds
+// (engine.applyMoves); nothing swaps. On a grouped recipe a spot's on-deck
+// spot follows it (carry), and one chip says so ("PLN_010 → PLN_013 (on deck
+// PLN_014) ✕"). A chip is a move the operator made (spotsChips against
+// `opened`), its ✕ the undo (spotsUnmove). An on-deck spot with nowhere to go
+// is left alone (spotsInert). The tapped card alone is the selection (selectCard).
 function drawPositions() {
     const keep = scrollOfSpots();
     const opts = relationOpts(recipe, selected, { editable: true, selectCard: true,
@@ -866,10 +818,10 @@ function drawPositions() {
 }
 
 // THE PICTURE FITS THE SCREEN. fitSpots scales the Spots svg to its box, both
-// ways, so every spot is on screen without a scroll: never up (a scale of 1 at
-// most) and never below MIN_FIT, where a 114 px card would be smaller than the
-// 56 px a finger needs (--os-touch-min). Only past that floor does the picture
-// scroll, and then a redraw (every tap is one) puts the scroll back where it
+// ways, so every spot is on screen without a scroll: not up (a scale of 1 at
+// most) and not below MIN_FIT, where a 114 px card would be smaller than the
+// 56 px a finger needs (--os-touch-min). Past that floor the picture
+// scrolls, and a redraw (every tap is one) puts the scroll back where it
 // was: keep is the old box's scroll, read before the redraw replaced it.
 const MIN_FIT = 0.5;
 function fitSpots(pic, keep) {
@@ -894,11 +846,11 @@ function scrollOfSpots() {
 // placeOf is the card's place for a recipe node, or null.
 function placeOf(node) { return ((recipe && recipe.spots) || []).find(s => s.node === node) || null; }
 
-// jobWords names a place's job in the card's own words (cardLines, R-C): an
-// on-deck card is "on deck for PLN_010", a lane "Inbound staging for PLN_010",
-// where it now serves. A spot is "where this part runs". A place the picture
-// draws no card for — a lane chip — says its field's word (flowspec's label,
-// F3) in the same shape.
+// jobWords names a place's job in the card's own words (cardLines): an on-deck
+// card is "on deck for PLN_010", a lane "Inbound staging for PLN_010", where it
+// now serves. A spot is "where this part runs". A place the picture draws no
+// card for (a lane chip) says its field's word (flowspec's label, fieldLabel)
+// in the same shape.
 function jobWords(s) {
     const at = n => moves[n] || n;
     if (s.job === 'spot') return 'where this part runs';
@@ -971,13 +923,12 @@ function andList(xs) {
 
 function uniq(xs) { return [...new Set(xs.filter(Boolean))]; }
 
-// WHAT THE CHANGEOVER DOES, in the order it happens: the bins that come off
-// and where they go, the parts that come on and from where, where a tool
-// change holds each new bin until Tooling done, the wait for Release, and
-// Core's word on the parts. Built from the planned orders, so it says what the
-// robots will do rather than how many trips that is. The line is "the line",
-// whatever it is (owner, sixth answers, 2026-11-28, item 7: a weld cell is not
-// a press).
+// goSentences is what the changeover does, in the order it happens: the bins
+// that come off and where they go, the parts that come on and from where, where
+// a tool change holds each new bin until Tooling done, the wait for Release,
+// and Core's word on the parts. Built from the planned orders, so it says what
+// the robots will do rather than how many trips that is. The line is "the
+// line", whatever it is (a weld cell is not a press).
 function goSentences(pv) {
     const orders = M().orderSentences({ preview: pv });
     const out = [];
@@ -1098,7 +1049,13 @@ function drawGo() {
 }
 
 // ── start ────────────────────────────────────────────────────────────────────
-// Open, resolve or mint at Go, then start on the fingerprint it returns.
+// start opens, resolves or mints at Go (flow/mint), then starts the changeover
+// on the fingerprint it returns. Nothing is written before it but a new part:
+// every screen before Start is local state, and Go's words come from
+// flow/preview's mint form (read-only). The New part form's Add part asks Core
+// to make the part, its own act, so backing out afterwards leaves it made. The
+// confirm's Start (startSaved) is changeover/start alone, with no fingerprint:
+// no card was read, so there is nothing for one to hold the start to.
 async function start() {
     const btn = root().querySelector('[data-act="start"]');
     if (btn) btn.disabled = true;
@@ -1210,6 +1167,12 @@ function onClick(e) {
 }
 
 // ── hash entry (shots) ───────────────────────────────────────────────────────
+// openFromHash reads #compose=<screen>[;parts=A,B][;recipe=ID][;moves=X:Y,…]
+// [;sel=NODE][;style=ID][;split=1][;hold=1]: it sets local UI state and writes
+// nothing, which is how scripts/composer-shots.sh reaches each screen without
+// driving the DOM. sel selects a recipe place on the Spots step;
+// #compose=newpart opens the New part form (its part number from parts=)
+// where the read draws the door, and only its Add part writes.
 export function openFromHash() {
     const h = (window.location && window.location.hash) || '';
     const m = /#compose=([a-z]+)/.exec(h);
@@ -1228,7 +1191,7 @@ export function openFromHash() {
     }
     selected = opt('sel');
     // ;hold=1 stops the started screen's countdown so a screenshot can catch
-    // it. Local UI state, never a write.
+    // it. Local UI state, not a write.
     const hold = /;hold=1/.test(h);
     switch (m[1]) {
         case 'part': case 'saved': openPicker(); break;

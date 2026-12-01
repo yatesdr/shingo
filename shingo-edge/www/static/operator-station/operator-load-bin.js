@@ -19,15 +19,15 @@ export function setLoadView(fn) { loadViewRef = fn; }
 // before the tap.
 export const REPLACE_NOTE = 'Partial off, full on, then CONFIRM LOAD';
 
-// opts.typedCount: the count starts at 0, not the part's capacity, so the
-// person must type it (a stage 2's PARTIAL ON: a partial is less than a pack,
-// and CONFIRM LOAD refuses 0).
-//
-// opts.replace: REPLACE PARTIAL on a home holding a partial of its part. The
-// same screen and the same LOAD, titled "Replace partial · <spot>" with one
-// line of what to do; the count starts at the full pack, and a short tote's
-// count is typed first. The Edge sends the LOAD to Core as a replace: the
-// partial leaves the spot and the full is new stock (engine LoadBin).
+// openLoadBin opens the Load Bin screen on nodeID for allowedCodes (a single
+// code is selected at once). opts.typedCount: the count starts at 0, not the
+// part's capacity, so the person must type it (a stage 2's PARTIAL ON: a
+// partial is less than a pack, and CONFIRM LOAD refuses 0). opts.replace:
+// REPLACE PARTIAL on a home holding a partial of its part, the same screen and
+// LOAD titled "Replace partial · <spot>" with one line of what to do
+// (REPLACE_NOTE); the count starts at the full pack unless typedCount. The
+// Edge sends the LOAD to Core as a replace: the partial leaves the spot and
+// the full is new stock (engine LoadBin).
 export function openLoadBin(nodeID, allowedCodes, defaultCapacity, opts) {
     const replace = !!(opts && opts.replace);
     loadBinState = {
@@ -85,13 +85,10 @@ function drawReplaceTitle(nodeID, replace) {
     }
 }
 
-// syncRefusalControl draws the supply-refusal button for the part now selected.
-//
-// It reads the standing refusal from the board data already in memory rather
-// than asking the server: the board is the thing the operator is looking at, so
-// answering from anything else risks the modal disagreeing with the tile behind
-// it. A part with no refusal offers to make one; a part already refused offers
-// only to take it back.
+// syncRefusalControl draws the supply-refusal button for the part now selected,
+// from the standing refusal in the board data already in memory (not a server
+// read), so the modal agrees with the tile behind it. A part with no refusal
+// offers to make one; a part already refused offers to take it back.
 function syncRefusalControl() {
     const wrap = document.getElementById('load-bin-refusal-wrap');
     const btn = document.getElementById('load-bin-refuse');
@@ -125,18 +122,11 @@ function applyTemplate(data) {
     const items = data.items || [];
     loadBinState.pack = data.uop_capacity || 0;
     loadBinState.uopCount = loadBinState.typedCount ? 0 : loadBinState.pack;
-    // The template the catalog holds, shown so the operator can check the bin
-    // matches it; the ratios are the catalog's and are not editable here.
-    //
-    // What is held is the TEMPLATE (its lines), and each line shows its
-    // pieces in the count the operator sets, by the count rule (count.js
-    // linePieces): the count itself for a template of one line, whose bin
-    // counts pieces, so a press's screen never shows a count scaled by an
-    // assembly's pieces per cycle; the count times the line's ratio for a kit.
-    // Derived at render, because the operator can change the count after the
-    // template opens. LOAD sends the part and the count, and the Edge builds
-    // the bin's manifest from the same catalog copy by the same rule (engine
-    // loadManifest, protocol.LinePieces).
+    // The catalog's template, shown so the operator can check the bin against
+    // it, not editable here. Each line's pieces follow the count the operator
+    // sets by the count rule (count.js linePieces), derived at render; LOAD
+    // sends the part and the count, and the Edge builds the bin's manifest from
+    // the same catalog copy by the same rule (engine loadManifest).
     loadBinState.lines = items;
     loadBinState.manifest = items.map(function(item, i) {
         return {
@@ -145,7 +135,7 @@ function applyTemplate(data) {
             description: item.description || '',
         };
     });
-    // No lines only when the Edge's catalog copy has no row for the payload
+    // No lines: the Edge's catalog copy has no row for the payload
     // (apiPayloadManifest; the view then carries no template for it).
     if (items.length === 0) {
         rows.innerHTML = '<div style="color:#f66;padding:8px">No manifest template for this payload</div>';
@@ -161,11 +151,10 @@ async function selectLoadPayload(code) {
         btn.className = 'os-action-btn' + (btn.dataset.code === code ? ' request' : '');
     });
     syncRefusalControl();
-    // FROM THE VIEW, WITH NO REQUEST: the board's view carries each part's
-    // template (view.load_templates), so the tap opens at once. A loader screen
-    // on a 1-2 s Wi-Fi link with loss (Hopkinsville, 2026-11) timed out the
-    // per-tap read below before LOAD could be pressed. Pinned by
-    // operator-loader-station.test.js section 14.
+    // From the view, with no request: the board's view carries each part's
+    // template (view.load_templates), so the tap opens at once, where a per-tap
+    // read can time out on a lossy Wi-Fi link before LOAD is pressed.
+    // PIN: TestJSUnits/operator-loader-station.test.js (section 14, its story)
     const held = viewTemplate(code);
     if (held) {
         applyTemplate(held);
@@ -174,11 +163,9 @@ async function selectLoadPayload(code) {
     // The fallback, for a part the view did not carry: the manifest read.
     const rows = document.getElementById('load-bin-rows');
     rows.innerHTML = '<div style="color:#999;text-align:center;padding:12px">Loading manifest...</div>';
-    // Bound the fetch (fetchWithTimeout): a browser fetch has no default timeout,
-    // so a silently severed connection (edge restart mid-request, Wi-Fi blip,
-    // half-open TCP) would leave the modal stuck on "Loading manifest…" until a
-    // hard refresh. On timeout it fails to a retryable message — tapping the
-    // payload re-fires selectLoadPayload.
+    // Bounded (fetchWithTimeout), so a severed connection fails to a retryable
+    // message rather than "Loading manifest…" until a hard refresh: tapping the
+    // payload fires selectLoadPayload again.
     try {
         const res = await fetchWithTimeout('/api/payload/' + encodeURIComponent(code) + '/manifest');
         const data = res.ok ? await res.json() : null;
@@ -187,7 +174,7 @@ async function selectLoadPayload(code) {
         // response (a newer selectLoadPayload owns the modal now).
         if (!loadBinState || loadBinState.payloadCode !== code) return;
         // The Edge answers from its catalog copy; a failed read is not "no
-        // template". Pinned by operator-loader-station.test.js section 14.
+        // template". PIN: TestJSUnits/operator-loader-station.test.js (section 14)
         if (!data) {
             rows.innerHTML = '<div style="color:#f66;padding:8px">Failed to load manifest — tap the payload again to retry</div>';
             return;
@@ -209,8 +196,8 @@ function renderRows() {
     const rows = document.getElementById('load-bin-rows');
     rows.innerHTML = '';
 
-    // UoP Count — tappable display that opens the numeric keypad. Replaces
-    // the up/down number-input arrows that were too small for the touchscreen.
+    // UoP Count: a tappable display that opens the numeric keypad, sized for
+    // the touchscreen.
     const uopRow = document.createElement('div');
     uopRow.style.cssText = 'display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center;margin-bottom:12px;padding:10px;background:#1a2a1a;border-radius:6px;border:1px solid #2a4a2a';
     uopRow.innerHTML =
@@ -299,11 +286,11 @@ async function submitLoadBin() {
         toast('No manifest loaded', 'warning', STATION_TOASTS);
         return;
     }
-    // This station always declares a count, so uop_count is always present on
-    // its requests and Core's standard-pack arm is never reached from here.
-    // The absence case comes from the production page, whose field is optional.
+    // This station declares a count on every LOAD (0 is refused below), so
+    // Core's standard-pack arm is not reached from it; the absence case comes
+    // from the Production page, whose field is optional.
     if (state.uopCount <= 0) {
-        // A LOAD of 0 stays refused.
+        // A LOAD of 0 is refused.
         toast('Type the count first: a LOAD needs 1 or more', 'warning', STATION_TOASTS);
         return;
     }
@@ -348,11 +335,8 @@ document.getElementById('load-bin-refuse').addEventListener('click', function() 
     }
 });
 
-// CLEAR BIN handler removed — the button is hidden in the template and
-// its destructive semantics overlap the release prompt's RELEASE EMPTY
-// path. If a deliberate "wipe bin" surface is needed, reintroduce it
-// alongside an unambiguous button label so it doesn't share visual space
-// with CONFIRM LOAD.
+// The Load Bin screen has no CLEAR BIN: a wipe would overlap the release
+// prompt's RELEASE EMPTY, and would need a label apart from CONFIRM LOAD.
 
 document.getElementById('load-bin-modal').addEventListener('click', function(evt) {
     if (loadBinState && loadBinState.submitting) return;

@@ -5,11 +5,9 @@
 // The board is drawn in bands: the top line, the board bar, the status row and
 // one section per zone. A band is rebuilt only when what it draws changed (its
 // model output and its share of the fit); every other band keeps its nodes
-// and listeners. Pinned by operator-loader-station.test.js ("A band is
-// replaced only when what it draws changed").
+// and listeners. PIN: TestJSUnits/operator-loader-station.test.js (section 12)
 //
-// Every tap goes through the acts its caller hands in (operator-render.js),
-// the same panels the old boards opened, so a tap posts what it posted.
+// Every tap goes through the acts its caller hands in (operator-render.js).
 
 import { el } from './operator-util.js';
 import { boardModel, boardViewport, fitBoard, statusRowLayout, GEOM } from './operator-board-model.js';
@@ -18,9 +16,8 @@ import { boardModel, boardViewport, fitBoard, statusRowLayout, GEOM } from './op
 let showAll = false;
 let partialsOpen = false;
 // opened: the zones (by key) opened past the fit by their "+N more": every card
-// drawn in place and the board scrolls (SPR 2026-11-18: "+4 more" under Bring
-// partials home jumped to Show all, which drew the four as plain cards among
-// every spot).
+// drawn in place and the board scrolls, not Show all, which draws them as plain
+// cards among every spot. PIN: TestJSUnits/operator-loader-station.test.js
 let opened = {};
 // statusOpen: the board's status row (a loader's cells, an unloader's presses)
 // opened from its folded line.
@@ -274,8 +271,7 @@ function buildCells(cells, layout, rowsPerTile, open, acts) {
 }
 
 // buildPresses is an unloader board's status band: the lines it serves, under
-// the owner's word for them, "Lines" (eighth answers). The loader board's band
-// (buildCells) keeps "Cells".
+// the word "Lines". The loader board's band (buildCells) keeps "Cells".
 function buildPresses(p, layout, open, acts) {
     const wrap = el('div', { className: 'os-pc-status' });
     wrap.appendChild(buildStatusBar('Lines', pressItems(p), open, acts));
@@ -375,9 +371,8 @@ export function renderBoard(grid, view, viewport, acts, when, sign) {
     const status = m.cells || m.presses;
     // The status row (a loader's cells, an unloader's presses) is one folded
     // line (GEOM.statusFold) to the fit: the board is the work. Opened, its
-    // tiles draw under the line and the board scrolls to the work below them,
-    // laid out as it was (SPR 2026-10-28: on a 10-inch tablet the cells took a
-    // third of the screen; the presses row stayed open until it was folded too).
+    // tiles draw under the line and the board scrolls to the work below them.
+    // PIN: TestJSUnits/operator-loader-station.test.js (section 16)
     const statusAt = function () { return status ? GEOM.statusFold : 0; };
     // The board grows with the screen (boardViewport): operator.css draws
     // every size at --os-pc-scale, and the fit and the status row lay out in
