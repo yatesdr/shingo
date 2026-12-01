@@ -1,5 +1,4 @@
-// S2, the late cutover (the pattern the plant's record shows): the program
-// changes before anyone cuts over.
+// S2, the late cutover: the program changes before anyone cuts over.
 //
 //go:build docker
 
@@ -50,14 +49,11 @@ var (
 // carts land as the station stops loading, the line runs out and the program
 // changes to ALT's part, and nobody presses CUTOVER. With every leg done the
 // declaration completes the changeover once the part has stood the window;
-// with a position's legs held back (the gate red: its new cart has not
-// landed) the first counted ALT part forces it, and the held legs land after
-// as ordinary orders. Either way the counts after the change are ALT's on
-// both sides of the cutover, the mirror carts are right, and every order
-// lands confirmed. With the legs held, the held-back position's MIRROR-L cart
-// stays bound past the force and no ALT stroke draws it: its count stands
-// from the program change while the seat holds every ALT stroke there, and
-// the MIRROR-R cart takes them all when it lands.
+// with a position's legs held back (the gate red) the first counted ALT part
+// forces it, and the held legs land after as ordinary orders. Either way the
+// counts after the change are ALT's, the mirror carts are right and every
+// order lands confirmed; the held-back position's MIRROR-L cart draws no ALT
+// stroke (loggedBeside), and the MIRROR-R cart draws its own (landedFresh).
 func s2LateCutover(t *testing.T, v s2Gate, window time.Duration) {
 	c := newW6Cell(t, w6Opts{window: window})
 	c.cycle(14)
@@ -115,7 +111,7 @@ func s2LateCutover(t *testing.T, v s2Gate, window time.Duration) {
 // loggedBeside fails unless the cart of RUN's part standing at position i
 // reads at, its count at the program change, and the ledger has logged n of
 // ALT's part there: every ALT stroke since, none drawn from that cart and none
-// held at the seat (decision 55). It logs the read and returns n.
+// held at the seat. It logs the read and returns n.
 func (c *w6Cell) loggedBeside(label string, i int, at, n int64) int64 {
 	c.t.Helper()
 	c.flush()
@@ -139,7 +135,7 @@ func (c *w6Cell) loggedBeside(label string, i int, at, n int64) int64 {
 
 // landedFresh fails unless position i's RUN-part cart left at at (no ALT
 // stroke drawn from it) and the ALT-part cart standing there now drew its own
-// strokes alone, the n logged still in the ledger (decision 55).
+// strokes alone, the n logged still in the ledger.
 func (c *w6Cell) landedFresh(label string, i int, at, n int64) {
 	c.t.Helper()
 	c.flush()
@@ -198,8 +194,8 @@ func (c *w6Cell) open() *processes.Changeover {
 	return co
 }
 
-// changeovers is the process's changeover rows, newest first, as
-// "id:state:triggered_by" for a log line.
+// changeovers is the process's recent changeover rows, newest first
+// (describeChangeovers words them for a message).
 func (c *w6Cell) changeovers() []processes.Changeover {
 	c.t.Helper()
 	list, err := c.edge.DB.ListRecentProcessChangeovers(c.processID, 20)

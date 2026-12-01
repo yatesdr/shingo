@@ -51,20 +51,16 @@ func failedTells(c *ksrCell, v0180 bool) *[]string {
 	return &codes
 }
 
-// The line leaves the style at the changeover: style B claims nothing there,
-// and A's claim marks it for a tool change, so the cutover waits for the line
-// to be clear. Core fails the line's removal with the code and sentence its
-// dispatcher writes when a removal has no bin to take (no_bin, "complex order
-// N has no source pickup"), through the lifecycle call that dispatcher makes.
-// The failure is written by hand because no plan the Edge sends a drop's
-// removal reaches it: a removal whose line Core finds empty is skipped, and
-// the skip clears the task by its own message (order.skipped).
-//
-// From this Core the failed order.update carries the code and the station
-// ends the task line_cleared with its note, which opens the cutover. From a
-// v0.18.0 Core the same failure's update carries none (its order.error does)
-// and the task ends at error, as it does at the plants today; the cutover
-// stays shut.
+// TestScenario_ChangeoverDrop_CoresNoBinFailureClearsTheLine: the line leaves
+// the style at the changeover (B claims nothing there, A's claim marks a tool
+// change), so the cutover waits for the line to be clear. Core fails the line's
+// removal with the code and sentence its dispatcher writes for a removal with
+// no bin to take (no_bin), by hand through the same lifecycle call: no plan the
+// Edge sends reaches that arm, since Core skips a removal whose line it finds
+// empty (order.skipped). From this Core the failed order.update carries the
+// code and the station ends the task line_cleared, which opens the cutover;
+// from a v0.18.0 Core the update carries none (its order.error does), the task
+// ends at error and the cutover stays shut.
 func TestScenario_ChangeoverDrop_CoresNoBinFailureClearsTheLine(t *testing.T) {
 	t.Parallel()
 	for _, m := range []struct {

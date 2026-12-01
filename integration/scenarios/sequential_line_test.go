@@ -25,15 +25,11 @@ import (
 
 // seqDoors are the request buttons this test and
 // TestScenario_LineInbound_FromASiblingStation carry end to end: the material
-// request on a consume line and the produce request on a produce line.
-//
-// THE EMPTY-BIN REQUEST IS NOT AMONG THEM. On a swap-mode line it asks what the
-// produce request asks (RequestEmptyBin goes through produceRequest, the same
-// line guards and plan), and in both tests its cell's delivered-order
-// transcript was the produce cell's in each of the recorder's 11 runs
-// (REMOVAL-CANDIDATES B3, B4, 2026-11-23). Which door was pressed is Edge-local;
-// that all three doors give one answer in every line state these two tests
-// reach is pinned by TestRequestButtons_OneAnswerPerLineState.
+// request on a consume line and the produce request on a produce line. The
+// empty-bin request is not among them: on a swap-mode line it goes through
+// produceRequest, the same guards and plan, and that all three doors give one
+// answer in every line state these tests reach is
+// TestRequestButtons_OneAnswerPerLineState's.
 var seqDoors = []struct {
 	name  string
 	role  protocol.ClaimRole
@@ -181,13 +177,14 @@ func (c *ksrCell) seqRefused(label string, press func(c *ksrCell) error) {
 	c.t.Logf("%s: refused: %v", label, err)
 }
 
-// One line, one live swap, as in the other swap modes: a second request while
-// the removal waits at the line, or while the backfill is delivered and not yet
-// confirmed, is refused and makes nothing. The backfill is called by the
-// removal's release at the line, not before. Once the operator confirms the
-// backfill, the next request starts the next cycle: two cycles back to back on
-// each of seqDoors' buttons, each release making one backfill and each cycle
-// ending with one bin on the line.
+// TestScenario_SequentialLine_SecondRequestWaitsForTheSwap: one line, one live
+// swap, as in the other swap modes. A second request while the removal waits
+// at the line, or while the backfill is delivered and not yet confirmed, is
+// refused and makes nothing. The backfill is called by the removal's release
+// at the line, not before. Once the operator confirms the backfill, the next
+// request starts the next cycle: two cycles back to back on each of seqDoors'
+// buttons, each release making one backfill and each cycle ending with one bin
+// on the line.
 func TestScenario_SequentialLine_SecondRequestWaitsForTheSwap(t *testing.T) {
 	t.Parallel()
 	for _, d := range seqDoors {
@@ -215,19 +212,17 @@ func TestScenario_SequentialLine_SecondRequestWaitsForTheSwap(t *testing.T) {
 	}
 }
 
-// TestScenario_SequentialLine_OneNodeHoldsOneBinAtEveryStep: a Sequential A/B
-// position with no partner, a one-node line (final brief 2a, point 1), consume
-// as HOP runs it. At every step of a swap the line holds at most one bin, and
-// the new one is set down on an empty line: in steady state (Order A lifts the
-// old bin, Order B made at A's release brings the next) and at a changeover
+// TestScenario_SequentialLine_OneNodeHoldsOneBinAtEveryStep: a sequential A/B
+// position with no partner, a one-node consume line. At every step of a swap
+// the line holds at most one bin, and the new one is set down on an empty
+// line: in steady state (Order A lifts the old bin, Order B made at A's release
+// brings the next, both riding one robot back to back) and at a changeover
 // that changes the part (its one leg lifts, drops at the outbound destination,
-// fetches the new part and sets it down). After each, the line holds exactly
-// one bin, the new one, and the old one stands in the outbound destination.
-// The steady state's two orders ride one robot, back to back, as a plant with
-// one robot runs them (point 5).
+// fetches the new part and sets it down). After each the line holds one bin,
+// the new one, and the old one stands in the outbound destination.
 //
-// The changeover half was refused until final brief 2b: the planner asked for
-// the partner and left the line's task in error.
+// Scar: the planner asked a one-node line's changeover for the partner it does
+// not have, and left the line's task in error.
 func TestScenario_SequentialLine_OneNodeHoldsOneBinAtEveryStep(t *testing.T) {
 	t.Parallel()
 	t.Run("steady state", func(t *testing.T) {
@@ -251,7 +246,7 @@ func TestScenario_SequentialLine_OneNodeHoldsOneBinAtEveryStep(t *testing.T) {
 		c.eventually("the removal set the old bin down", func() bool {
 			return c.binAtDest("KSR-LINE-BIN")
 		})
-		// ONE ROBOT: the backfill rides the removal's robot (point 5).
+		// ONE ROBOT: the backfill rides the removal's robot.
 		var b *coreorders.Order
 		c.eventually("the backfill with the fleet", func() bool {
 			b = c.coreOf(backfill)
@@ -430,26 +425,16 @@ func (c *ksrCell) pickupAt(o *coreorders.Order, node string) bool {
 	return false
 }
 
-// The owner's case (final brief 2e; one-node study 7.3): "that full bin would
-// be going to same place b is picking from to deliver to the line". The line's
-// outbound destination is its inbound source, A's market, so the removal
-// (Order A) takes the line's bin back where the backfill (Order B) fetches the
-// next one. On a paired A/B side and on a one-node line, a consume line's
-// steady-state swap runs to the end, confirmed at both ends with one bin on the
-// line, with a slot of the market free.
-//
-// WITH NO SLOT FREE IT WAITS, and that is the ruled behaviour (B22, closed by
-// the owner 2026-11-25: "this isnt a code problem"; brief G D, DOCKET R159). B
-// is made only at A's release at the line (ensureSequentialBackfill), and Core
-// never pairs the two: B goes out with no sibling uuid
-// (Manager.CreateComplexOrder), so A is a solo order and the vacated-slot rule
-// has no partner's lift to credit; A's own earlier pickup is at the line, not in
-// the market. So A waits queued at Core on the market's capacity, with its
-// sentence on Core's row and the station's ("Waiting for a slot at" the
-// market), and no robot comes. It goes when a slot frees by another door: here
-// a person's move of one bin out of the market on Core's bins page (lane
-// f-abrun's notes, 2e, have the trace). Before 2026-11-25 this arm was a
-// skipped red pin of a wedge.
+// TestScenario_SequentialLine_SwapsThroughItsOwnMarket: the line's outbound
+// destination is its inbound source, A's market, so the removal (Order A)
+// takes the line's bin back where the backfill (Order B) fetches the next. On
+// a paired A/B side and on a one-node line the steady-state swap runs to the
+// end with a slot of the market free. With no slot free it waits, by the
+// mode's rule: B is made only at A's release (ensureSequentialBackfill) and
+// goes out with no sibling uuid (Manager.CreateComplexOrder), so A has no
+// partner's lift to credit and waits queued at Core on the market's capacity,
+// its sentence ("Waiting for a slot at" the market) on Core's row and the
+// station's, until a slot frees by another door (here a person's move).
 func TestScenario_SequentialLine_SwapsThroughItsOwnMarket(t *testing.T) {
 	t.Parallel()
 	for _, shape := range []struct {
@@ -537,51 +522,20 @@ func (c *ksrCell) coreRoute(label string, ords ...domain.Order) {
 	}
 }
 
-// The owner's case with a dedicated home (final brief 2e, lane f-home): "what
-// if the market is also a dedicated home like hop will be doing". The line's
-// part has a pinned home on a dedicated-positions loader, named as the line's
-// inbound source and outbound destination, and the home holds the full the
-// backfill fetches: the removal (Order A) takes the line's emptied cart back to
-// be loaded, and the backfill (Order B) brings the home's full. On a paired A/B
-// side and on a one-node line, with one home and a free buffer, its buffer
-// holding an empty, no buffer, and a second home for the part standing bare,
-// the steady-state swap should run to the end wherever the loader has a spot
-// for the line's cart: confirmed at both ends, the home's full on the line and
-// the old cart on a spot of the loader.
+// TestScenario_SequentialLine_SwapsThroughItsOwnHome: the line's part has a
+// pinned home on a dedicated-positions loader, holding the full the backfill
+// fetches. With a buffer free or a second home bare the swap runs to the end
+// (A's drop moves off the occupied home); with one home and no buffer free A
+// waits queued (loader-park-no-slot), which the style's preview notes at setup
+// (engine.noSpotFindings), until a person moves the buffer's empty out.
+// cost: 10 leaves, two shapes by five loader layouts, each its own Core, Edge and databases driven
+// through a whole Sequential cycle or held five passes on its wait: choreography across Core and
+// Edge that neither module's tests can drive (the park's own answers: dispatch TestLoaderPark_TheBriefsRows).
 //
-// With a buffer free, or a second home of the part bare, it runs to the end, on
-// both shapes: A's drop moves off the occupied home to the bare second home, else
-// the buffer, and A goes; B, made at A's release, lifts the home's full and sets
-// it on the line. Red at 7a7d9a25 until brief H: the loader park's Pattern A
-// moved B's drop from the line onto the home it lifts from (a no-wait leg off a
-// loader spot read as a return there), B ran circular and the line was left
-// bare (TestPlaceForDedicatedLoader_SequentialBackfillFromHome_Untouched); and
-// with no buffer the bare second home was never offered, though Core's wait
-// sentence named it.
-//
-// WITH ONE HOME AND NO BUFFER FREE IT WAITS, on both shapes, and that is the
-// mode's rule, as a full market's wait is (B22 and the owner's "this isnt a code
-// problem", R159; brief H): A is made first and carries the line's cart to the
-// home, which holds the full B comes for; B is made only at A's release, so A
-// has no partner whose lift empties the home, and A waits queued at Core,
-// loader-park-no-slot, with its sentence on Core's row and the station's, and
-// no robot comes. With an empty standing in the buffer, a person moving it out
-// lets A go to the buffer and the swap runs to its end. With no buffer at all
-// the sentence names only the home, which holds the full B comes for. Before
-// brief H these four cells were skipped reds.
-//
-// THE EDGE SAYS SO AT SETUP (brief J, J4). The cell's Edge holds Core's node
-// list, as a plant's does, and the style's preview carries the setup check's
-// note (engine.noSpotFindings) on each position of the "one home, no buffer"
-// leaves, where Core waits for the layout, and on no other leaf.
-//
-// cost: 10 leaves, two shapes by five loader layouts, each its own Core, Edge
-// and databases with the loader's homes and buffers, driven through a whole
-// Sequential cycle (removal, release, backfill, both confirms) or held five
-// passes on its wait. Where the line's cart lands and what Core and the station
-// both say while it waits is choreography across Core and Edge, which neither
-// module's own tests can drive; the park's own answers are pinned cheaper in
-// dispatch (TestLoaderPark_TheBriefsRows).
+// Scar: the loader park moved B's drop from the line onto the home it lifts
+// from (a no-wait leg off a loader spot read as a return there), so B ran
+// circular and the line was left bare; and with no buffer the bare second home
+// was never offered, though Core's wait sentence named it.
 func TestScenario_SequentialLine_SwapsThroughItsOwnHome(t *testing.T) {
 	t.Parallel()
 	for _, shape := range []struct {
@@ -609,10 +563,10 @@ func TestScenario_SequentialLine_SwapsThroughItsOwnHome(t *testing.T) {
 				c.disp = &edgeengine.ReleaseDisposition{Mode: edgeengine.DispositionCaptureLineside, CalledBy: "ksr-operator"}
 				mustNil(t, c.edge.DB.SetProcessNodeRuntime(c.nodeID, &c.claimA, 30), "count")
 				c.settle()
-				// THE SETUP CHECK SAYS IT WHERE THE LAYOUT MAKES CORE WAIT (brief J,
-				// J4): the style's preview notes each position on the "one home, no
-				// buffer" leaves and says nothing on the others. A buffer holding an
-				// empty is stock, which Core's wait sentence names at run time.
+				// THE SETUP CHECK SAYS IT WHERE THE LAYOUT MAKES CORE WAIT: the
+				// style's preview notes each position on the "one home, no buffer"
+				// leaves and says nothing on the others. A buffer holding an empty
+				// is stock, which Core's wait sentence names at run time.
 				loaders, err := c.edge.DB.ListCoreLoaders()
 				mustNil(t, err, "the Edge's loader cache")
 				if len(loaders) == 0 {
@@ -698,22 +652,18 @@ func TestScenario_SequentialLine_SwapsThroughItsOwnHome(t *testing.T) {
 	}
 }
 
-// The part change on a one-node line fed off its homes (final brief 2e, lane
-// f-home): the old part's home and the new part's home stand on one
-// dedicated-positions loader with a free buffer, and the changeover's one leg
-// lifts the line's old cart, sets it down at the old part's home, fetches the
-// new part's full from its home and sets it on the line. With the old part's
-// home bare, the old cart lands there. With it holding the old part's spare
-// full, the old cart should go to the free buffer and the spare stay put.
+// TestScenario_SequentialLine_PartChangeThroughItsHomes: the old and new
+// part's homes stand on one dedicated-positions loader with a free buffer, and
+// the changeover's one leg lifts the line's old cart, sets it down at the old
+// part's home, fetches the new part's full from its home and sets it on the
+// line. With the old part's home bare the old cart lands there; with it
+// holding the old part's spare full, the old cart goes to the free buffer and
+// the spare stays put. Core reads the leg's delivery as the line, so the
+// loader park asks every set-down at a loader member (placeForDedicatedLoader).
 //
-// The spare case was red from 7a7d9a25 until brief H (lane f-home's notes):
-// nothing asked about the leg's drop at the old part's home. Core reads the
-// leg's delivery as the line (its last stop), so the loader park asked only
-// the line; the home is neither storage nor a drop the Edge declares
-// exclusive. The leg was sent to set the old cart down on the occupied home,
-// and the landing evicted the spare's record to _TRANSIT. The park now asks
-// every set-down at a loader member (placeEarlierDrops, brief H; one walk,
-// placeForDedicatedLoader, since brief J J3).
+// Scar: the park asked only the leg's last stop, the line, so the leg set the
+// old cart down on the occupied home and the landing evicted the spare's
+// record to _TRANSIT.
 func TestScenario_SequentialLine_PartChangeThroughItsHomes(t *testing.T) {
 	t.Parallel()
 	for _, hc := range []struct {

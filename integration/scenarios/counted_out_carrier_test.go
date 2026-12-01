@@ -79,27 +79,19 @@ func (c *ksrCell) countOut(node string) *corebins.Bin {
 	return out
 }
 
-// LINE-2 of the 2026-10-23 sim, end to end (DECISIONS S.12): a cart the line
-// counted down to 0 of its part was taken off by a changeover whose release
-// carried no count, and stood in its market still marked with the part. The
-// changeover back fetched it as a full of the part, and the release onto that
-// position was refused for good: the position held no material to feed the
-// line.
+// TestScenario_ACarrierCountedToNothingIsNoFull: a sequential consume pair
+// whose outbound is A's market has its line's cart counted out. The changeover
+// to B takes it off and back into the market: sequential's one changeover order
+// is the leg that lifts the line's cart, so its release carries the count,
+// Core clears the cart at the line, and it arrives in the market cleared. The
+// changeover back to A fetches each position an A carrier from that market; a
+// cart at 0 is no full of the part, so the fetch takes a counted one, the
+// release onto each position goes, and the cleared cart stays where it was.
 //
-// The cell is a sequential consume pair whose outbound is A's market. The
-// line's cart is counted out; the changeover to B takes it off and back into
-// the market. Sequential's one changeover order is the leg that lifts the
-// line's cart, so its release carries the count (G, whichever task pointer
-// the order is under): Core clears the cart at the line, and it arrives in the
-// market cleared. The changeover back to A fetches each position an A carrier
-// from that market; the cart at 0 is no full of the part either way (U.1's
-// finder rule), so the fetch takes a counted one, the release onto that
-// position goes, and the cleared cart stands where the first changeover left
-// it, taken by nothing. Before U.1 the standby position was brought the cart
-// at 0, and the pulling side's release was refused until the changeover timed
-// out: "the line's parts would land on the carrier still on KSR-LINE: KSR-LINE
-// holds no material to feed the line". Before G it arrived marked with its
-// part at 0.
+// Scar: in one sim run a cart counted to 0 was taken off by a changeover whose
+// release carried no count, and stood in its market marked with the part. The
+// changeover back fetched it as a full, and the release onto that position was
+// refused until the changeover timed out: it held no material to feed the line.
 func TestScenario_ACarrierCountedToNothingIsNoFull(t *testing.T) {
 	t.Parallel()
 	c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeSequential, plain: true, pair: true})

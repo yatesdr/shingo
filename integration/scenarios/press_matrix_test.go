@@ -1,22 +1,11 @@
-// The press tranche's scenario matrix, carried end to end across the two
-// modules: every swap mode × every case of the swap chain × both roles ×
-// flipped and unflipped, each cell that does not exist listed with why.
-//
-// The tranche's prompt puts the matrix here and not in the sim
-// (PROMPT-lead-press-tranche2-swap-chain-2026-10-21.md, "The sim"): this module
-// builds the Edge's steps and runs Core, so each cell is FORCED into its state
-// (Core's rows, the Edge's orders) rather than waited for, and its outcome is
+// The press scenario matrix, carried end to end across the two modules: every
+// swap mode × every case of the swap chain × both roles × flipped and
+// unflipped, each cell that does not exist listed with why. Each cell is forced
+// into its state (Core's rows, the Edge's orders) rather than waited for, and
 // read at both ends: the Edge's rows, Core's rows and queue codes, and where
-// the bins end up.
-//
-// Every cell is the plain keep-staged recovery cell (ksrCell): the line holds
-// A's bin, A's market holds A's stock, no spare is kept and none is parked on
-// the spot. Its claims reach Core's mirror (mirror): W5's hold and fallback
-// read the fed shape there (DECISIONS D6.11). The Edge's inventory sink is
-// wired, so a landing binds as it does in the plant, and a delivery that does
-// not bind fails the cell.
-//
-// The cases, from the prompt's matrix paragraph and the lead's brief:
+// the bins end up. Every cell is the plain keep-staged recovery cell with its
+// claims on Core's mirror and the Edge's inventory sink wired, so a delivery
+// that does not bind fails it. The cases:
 //
 //	vacant            a vacant dependent position: the prime first, the swap
 //	                  held behind it (waiting_for_outside), then the swap runs
@@ -24,7 +13,7 @@
 //	                  held behind it
 //	wrong             a wrong carrier on the on-deck: cleared, primed, swapped,
 //	                  the swap held behind the clear (waiting_for_outside)
-//	wrong-at-nothing  consume: the part's carrier counted at nothing (D4.3)
+//	wrong-at-nothing  consume: the part's carrier counted at nothing
 //	marker            a bare marker on the on-deck: wrong, so the same
 //	dry               the role's market dry: the swap queues
 //	                  (waiting_for_material) and goes when stock lands
@@ -86,8 +75,8 @@ type pmCase struct {
 	run  func(p *pmCell)
 }
 
-// The reasons a cell does not exist. Each is a fact of the code, and the
-// structural ones are pinned by TestScenario_PressMatrix_TheCellsThatDoNotExist.
+// The reasons a cell does not exist. Each is a fact of the code.
+// PIN: TestScenario_PressMatrix_TheCellsThatDoNotExist holds the structural ones.
 const (
 	pmNoDependent = "a dependent position exists only on a press: NodeClaim.DependentPositions is nil " +
 		"off two_robot_press_index, so chainReadiness reads nothing and no prime or clear is made"
@@ -300,7 +289,7 @@ func pmPressFlipShapesNothing(t *testing.T, node *processes.Node, role protocol.
 
 	// Vacant by every reader: the seat, and the one answer to "is this node
 	// empty" (Empty: Core's record and no landing just now), which the empty
-	// rule reads since brief M's M6.2.
+	// rule reads.
 	vacant := func(string) edgeengine.NodeState {
 		return edgeengine.NodeState{Seat: edgeengine.SeatEmpty, Empty: true}
 	}
@@ -776,8 +765,8 @@ func pmWrong(p *pmCell) {
 }
 
 // pmWrongAtNothing: consume, A's carrier stamped with A and counted at
-// nothing on the paired position. It does not hold the part (D4.3), so it is
-// cleared like any wrong carrier.
+// nothing on the paired position. It does not hold the part, so it is cleared
+// like any wrong carrier.
 func pmWrongAtNothing(p *pmCell) {
 	wrong := p.put(ksrDeck, "KSR-WRONG", p.typeA.ID, ksrPartA, 0)
 	p.wrongDeckSwap("one tap, the part's carrier at nothing on the paired position", wrong)

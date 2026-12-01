@@ -44,19 +44,17 @@ type twinEdge struct {
 	db  *store.DB
 }
 
-// Each station heartbeats every minute, the second 30 s after the first. Core
-// keeps one report row per station and process (plant_claims_reports, keyed by
-// both since v186) and quotes each station its own: so each station's first
-// report is quoted back to it on every ack after, and neither re-sends, while
-// the mirror holds the last writer's. Core's "reported by both" flag goes up on
-// both stations at the second station's first report and stays up; neither
-// Edge flags anything of its own. All four are asserted below.
+// TestScenario_TwoStationsOneProcess_EachSendsOnce: each station heartbeats
+// every minute, the second 30 s after the first. Core keeps one report row per
+// station and process (plant_claims_reports) and quotes each station its own,
+// so each station's first report is quoted back to it on every ack after and
+// neither re-sends, while the mirror holds the last writer's. Core's "reported
+// by both" flag goes up on both stations at the second station's first report
+// and stays up; neither Edge flags anything of its own.
 //
-// Until v186 a process had one report row, the last writer's: each report took
-// the process off the other station's ack, and each station re-sent every 2
-// minutes, forever (the first on the guard, protocol/resend Guard; the second
-// on the "Core lost what it held" rule, resend.Record.Send), and the first
-// station's Edge flagged the process not converging.
+// Scar: with one report row per process, each report took the process off the
+// other station's ack, so each station re-sent every 2 minutes forever and the
+// first station's Edge flagged the process not converging.
 func TestScenario_TwoStationsOneProcess_EachSendsOnce(t *testing.T) {
 	t.Parallel()
 	const process = "TWIN-PROC"
@@ -158,12 +156,11 @@ func TestScenario_TwoStationsOneProcess_EachSendsOnce(t *testing.T) {
 				harness.EdgeSide{EdgeStore: x.db, EdgeIngestor: edgeIngestor},
 				harness.CoreSide{CoreStore: coreDB, CoreIngestor: core.Ingestor})
 		}
-		// beat is one heartbeat from x and everything it sets moving: Core's
-		// ack, the Edge's reconcile, the report it sends, until both sides are
-		// quiet. Feeds and Owned are the engine's own (FeedDigests, OwnedDigests,
-		// as cmd/shingoedge wires the heartbeater); the feeds Core sends back are
-		// not applied here, which leaves the claims, the bins watch list and the
-		// ack's quote of each as they are.
+		// beat is one heartbeat from x and everything it sets moving, until both
+		// sides are quiet. Feeds and Owned are the engine's own (FeedDigests,
+		// OwnedDigests, as cmd/shingoedge wires the heartbeater); the feeds Core
+		// sends back are not applied, which leaves the claims, the watch list
+		// and the ack's quote of each as they are.
 		beat := func(x *twinEdge) {
 			env, err := protocol.NewDataEnvelope(protocol.SubjectEdgeHeartbeat,
 				protocol.Address{Role: protocol.RoleEdge, Station: x.uid}, protocol.Address{Role: protocol.RoleCore},
@@ -221,25 +218,16 @@ func TestScenario_TwoStationsOneProcess_EachSendsOnce(t *testing.T) {
 	})
 }
 
-// Every Edge-owned family on two Edges, both sides real: each Edge's plant
-// claims (its publisher), its bins watch list (a process node: every process
-// node is on the list, shingoedge service withClaimPlaces) and its cell catalog
-// (a reporting point on its process's counter, read as cmd/shingoedge main.go
-// reads it), quoted on its heartbeat (Engine.OwnedDigests) and taken by Core's
-// own handlers (HandleEdgeHeartbeat's owned answer, HandlePlantClaims,
-// HandleBinWatch, HandleEdgeCells), after the register a boot burst sends with
-// the catalog on it. Heartbeats every minute, the second Edge 30 s after the
-// first, for seven minutes: past the Edge's five-minute rebuild of every family
-// (engine ownedFloor).
-//
-// At the first ack Core holds none of an Edge's claims and none of its watch
-// list, and its cells with no digest (the register's: HandleEdgeRegister keeps
-// them unconfirmed), so every family differs and the Edge sends each once: its
-// report, its list, its catalog. From then on Core's digest for every family is
-// the Edge's quote and the answer carries no members, and nothing is sent
-// again, the floor's rebuild included. A family that never converges fails here
-// three ways: the last answer is not the quote, its carrier reaches Core again
-// (the resend guard's two minutes), and the Edge flags it not converging.
+// TestScenario_TwoEdges_EveryOwnedFamilyConverges: every Edge-owned family on
+// two Edges (plant claims, the bins watch list, the cell catalog), quoted on
+// each heartbeat (Engine.OwnedDigests) and taken by Core's own handlers, with
+// heartbeats every minute, the second Edge 30 s after the first, for seven
+// minutes: past the Edge's five-minute rebuild of every family (ownedFloor).
+// At the first ack Core holds none of an Edge's claims or watch list, and its
+// cells undigested (HandleEdgeRegister leaves them unconfirmed), so the Edge
+// sends each once; from then on the answer is the quote and nothing is sent
+// again. A family that never converges fails three ways: the last answer is
+// not the quote, its carrier reaches Core again, or the Edge flags it.
 func TestScenario_TwoEdges_EveryOwnedFamilyConverges(t *testing.T) {
 	t.Parallel()
 

@@ -16,54 +16,37 @@ import (
 	edgeharness "shingoedge/testharness"
 )
 
-// order_projection_drift_test.go — a field Core puts on the wire must reach the
-// Edge, or be named here as deliberately dropped.
-//
-// WHY THIS EXISTS. protocol.OrderProjection is written by
-// dispatch.ProjectionFor on one side of a module boundary and read by
-// engine.ApplyOrderProjection on the other. Nothing connected the two: a field
-// added to the struct and copied by Core, but never added to the Edge's
-// ProjectionRow or its INSERT column list, is dropped in silence. Both sides
-// compile, every existing test passes, and the value simply is not there.
-//
-// That is not hypothetical. payload_desc has been on the wire and dropped on the
-// floor for its whole life, and it took someone reading both files side by side
-// to notice. This test is what that reading would have been.
-//
-// BEHAVIOURAL, NOT A DECLARED LIST. It would be easy — and worthless — to
-// hand-maintain "these are the consumed fields" beside the struct: that is a
-// comment with a test's costume on, and it goes stale exactly when the code
-// does. So this projects a REAL Core order through the REAL ProjectionFor, hands
-// it to the REAL Edge applier against a REAL SQLite database, reads the stored
-// row back, and looks for each field's value. A field that arrives nowhere in
-// the row was dropped, whatever anybody believes.
-//
-// It lives in integration/ because that is the only module importing both
-// shingocore and shingoedge — neither module's own test package can compile the
-// other's code. Same reason loader_parity_test.go lives here.
+// A field Core puts on an order projection must reach the Edge, or be named in
+// knownDropped as dropped on purpose. protocol.OrderProjection is written by
+// dispatch.ProjectionFor on one side of the module boundary and read by
+// engine.ApplyOrderProjection on the other; a field Core copies that the Edge's
+// ProjectionRow or its INSERT never takes is dropped in silence while both
+// sides compile. So this projects a real Core order through ProjectionFor,
+// applies it to a real Edge database, reads the stored row back and looks for
+// each field's value, rather than keeping a declared list of consumed fields.
+// It lives in integration/ because only this module imports both sides.
 
 // knownDropped names every projection field the Edge deliberately does not
-// store, with the reason. A field NOT in this map must survive the round trip.
-//
-// ADDING TO THIS MAP IS A DECISION, and that is the whole point of the map
-// existing: dropping a field becomes something someone typed a reason for,
-// rather than something that happened because two files were edited on different
-// days.
-// PayloadDesc, OriginID and OriginClass were all exempted here and all three
-// entries were DELETED in MG2-8, which is the map working exactly as intended:
-// each was a dropped field somebody had typed a reason for, and each reason
-// named the fix. The Edge now has a column for all three, so an exemption would
-// fail TestOrderProjection_KnownDroppedAreStillDropped rather than sit here
-// describing a state of the world that ended. StationID, the one exemption
-// after that, went with the field itself (the Edge is the station and never
-// stored Core's copy), so the map is empty until a field is dropped on purpose.
+// store, with the reason; a field not in it must survive the round trip.
+// Adding to it is a decision someone types a reason for, and an entry whose
+// field the Edge comes to store fails
+// TestOrderProjection_KnownDroppedAreStillDropped. It is empty: the Edge
+// stores every field the projection carries.
 var knownDropped = map[string]string{}
 
-// TestOrderProjection_NoFieldDropsSilently is the gate.
+// TestOrderProjection_NoFieldDropsSilently fails on any projection field,
+// outside knownDropped, whose value is in no column of the Edge's stored row.
+// Its fixture gives every field a non-zero value and fails first on one left
+// at zero, so a new field on OrderProjection is named here before anyone
+// argues whether the Edge stores it.
+//
+// Scar: payload_desc was on the wire and dropped at the Edge for its whole
+// life, until someone read both files side by side.
 func TestOrderProjection_NoFieldDropsSilently(t *testing.T) {
 	t.Parallel()
-	// A distinct sentinel per field, so "did this value arrive" cannot be
-	// answered by accident from a neighbouring column.
+	// A distinct sentinel per field the type allows (Status and OrderType carry
+	// real values), so "did this value arrive" is not answered by accident from
+	// a neighbouring column.
 	order := &coreorders.Order{
 		EdgeUUID:     "mg1c-drift-uuid",
 		OrderType:    dispatch.OrderTypeRetrieveEmpty,
@@ -83,12 +66,9 @@ func TestOrderProjection_NoFieldDropsSilently(t *testing.T) {
 
 	proj := dispatch.ProjectionFor(order)
 
-	// FIXTURE CHECK FIRST. Every field on the wire type must be non-zero here,
-	// or the round-trip check below is vacuous for it — a field left at its zero
-	// value would "arrive" trivially or fail for the wrong reason. This is what
-	// makes the test notice a NEW field: adding one to OrderProjection fails
-	// here, at the fixture, with the field's name, before anybody gets to argue
-	// about whether the Edge stores it.
+	// The fixture check first: a field left at zero would "arrive" trivially or
+	// fail for the wrong reason, so every field must be non-zero here. This is
+	// what names a new field on OrderProjection.
 	v := reflect.ValueOf(proj)
 	typ := v.Type()
 	var unset []string
@@ -144,14 +124,10 @@ stored row was: %v`, lost, stored)
 	}
 }
 
-// TestOrderProjection_KnownDroppedAreStillDropped is the other direction, and it
-// is what stops knownDropped from rotting into a list of things that used to be
-// true.
-//
-// It has already done its job once. MG2-8 gave the Edge columns for
-// payload_desc, origin_id and origin_class; this test failed on all three
-// entries, and the fix was to DELETE them — which is exactly the moment somebody
-// should be told an exemption is no longer needed.
+// TestOrderProjection_KnownDroppedAreStillDropped is the other direction: it
+// fails on a knownDropped entry whose field the Edge now stores, so the map
+// cannot rot into a list of things that used to be true. With the map empty it
+// skips.
 func TestOrderProjection_KnownDroppedAreStillDropped(t *testing.T) {
 	t.Parallel()
 	if len(knownDropped) == 0 {
@@ -228,18 +204,13 @@ func readOrderRow(t *testing.T, db *sql.DB, uuid string) map[string]string {
 }
 
 // valueLandedInRow reports whether a projection field's value appears in any
-// column of the stored row.
-//
-// BY VALUE, NOT BY COLUMN NAME, because the Edge is free to name its column
-// whatever it likes (and does — RetrieveEmpty lives in retrieve_empty, the
-// delivery node is ALSO resolved into process_node_id). Matching on the value
-// asks the question that matters: did this information survive?
-//
-// The honest limitation: a bool has two possible values, so a dropped bool could
-// match another boolean column by coincidence. Every string field here carries a
-// unique sentinel, so this is exact for 11 of the 14; Quantity uses a value no
-// other column holds; RetrieveEmpty is the one field where the match is by shape
-// rather than by identity. Worth knowing before trusting a pass on a NEW bool.
+// column of the stored row: by value, not column name, as the Edge names its
+// columns as it likes (RetrieveEmpty lives in retrieve_empty, the delivery
+// node is also resolved into process_node_id). A bool can match another
+// boolean column by coincidence: the fixture's strings are sentinels but for
+// Status and OrderType, and its ints are values no other column holds, so
+// RetrieveEmpty alone is matched by shape. Know that before trusting a pass on
+// a new bool.
 func valueLandedInRow(field reflect.Value, row map[string]string) bool {
 	var want []string
 	switch field.Kind() {

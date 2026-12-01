@@ -1,14 +1,11 @@
 // SEND BACK on a produce tote press, carried end to end across the two
 // modules: the operator sends the cart on the press's outside position back,
 // tops & bottoms of the press's tote land in its place, and the next swap
-// indexes them onto the press.
-//
-// The plain press cell (keep_staged_recovery_test.go's ksrCell), its claims
-// mirrored at Core (the pull's fed press and the fed shape are read there),
-// with tote numbers: the part's carts are 5 layers of 8 totes, the market's
-// empties full stacks, a cart 3 high on the outside and tops & bottoms in the
-// market. The outside position has a process node row on the Edge, where SEND
-// BACK's orders are made.
+// indexes them onto the press. The cell is the plain press cell (ksrCell), its
+// claims mirrored at Core, with tote numbers (the part's carts 5 layers of 8
+// totes, the market's empties full stacks, a cart 3 high on the outside, tops
+// & bottoms in the market) and a process node row for the outside position,
+// where SEND BACK's orders are made.
 //
 //go:build docker
 

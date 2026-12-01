@@ -1,20 +1,6 @@
 // A produce keep-staged changeover that changes the carrier type, end to end
 // across the two modules.
 //
-// The spot holds an EMPTY of the carrier type the line is leaving: the
-// outgoing style's spare, which the changeover-start reconcile is sending back.
-// Until it goes, the incoming style's supply must not take it to the line.
-// The supply's spot pickup is Empty and names the incoming part, and Core takes
-// for it only an empty that part may ride (its carrier rule). This drives the Edge
-// builder's real step list through Core's complex intake and dispatch: the
-// supply holds while the old-type empty stands there, and takes the new-type
-// empty once one does.
-//
-// The steady keep-staged builders are used: a changeover's supply for a
-// keep-staged to-claim is the same tail lifting the spare with the same
-// spotPickup (engine changeoverDispatch); only its wait's release purpose
-// differs, and Core's allocator does not read that.
-//
 //go:build docker
 
 package scenarios
@@ -35,6 +21,16 @@ import (
 	"shingoedge/store/processes"
 )
 
+// TestScenario_KeepStagedProduceSupplyNeverTakesTheOldCarrier: a produce
+// keep-staged changeover changing the carrier type. The spot holds an empty of
+// the type the line is leaving, the outgoing style's spare, which the
+// changeover-start reconcile is sending back; until it goes, the incoming
+// supply must not take it. The supply's spot pickup is Empty and names the
+// incoming part, and Core takes for it only an empty that part may ride (its
+// carrier rule): through Core's complex intake and dispatch, the supply holds
+// while the old-type empty stands there and takes the new-type empty once one
+// does. It drives the steady keep-staged builders: a changeover's supply for a
+// keep-staged claim lifts the spare by the same spotPickup (engine refillPickup).
 func TestScenario_KeepStagedProduceSupplyNeverTakesTheOldCarrier(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []protocol.SwapMode{protocol.SwapModeTwoRobot, protocol.SwapModeSingleRobot} {

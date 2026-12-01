@@ -1,32 +1,9 @@
 // Two races between an end the operator asks for at the Edge and an end Core
-// writes on its own, pinned end to end.
-//
-//  1. Cancel against Core's own confirm: CLOSED (final brief 5g). The operator
-//     cancels an order the Edge still reads before delivered, though Core has
-//     it delivered and its notice has not arrived. The cancel asks Core and the
-//     Edge keeps Core's status; Core's stuck-delivered sweep confirms the order
-//     before the cancel lands, so Core refuses it (cancel_refused_ended), and
-//     Core's delivered and confirmed end the Edge's row. Both sides read
-//     confirmed. Until 2026-11-25 the Edge wrote cancelled at the tap and the
-//     two sides disagreed. The Edge refuses the cancel of a row it reads
-//     delivered (final brief 1e).
-//  2. Confirm against Core's own cancel: KNOWN, kept as it is. Core cancels a
-//     delivered order; before its order.cancelled reaches the Edge, the
-//     operator confirms there: the Edge writes confirmed and queues its
-//     receipt (a confirm is the Edge's, final brief Part 5: CONFIRM IS NOT
-//     TOUCHED). Core refuses the receipt on a cancelled order, and the
-//     order.cancelled lands on a confirmed Edge row and changes nothing. Both
-//     end disagreeing. Its ways in are what is left of Core cancelling a
-//     delivered order: the race of final brief 1g (a landing between Core's
-//     read of the trip and its compare-and-swap), a cancel from an older Edge
-//     (it does not ask, and Core follows it, 1f), and a raw order.cancel sent
-//     as the Kafka Direct page sends one. A change to how Core tells the Edge
-//     an order's status must leave this pair where its test finds it.
-//
-// Each race is made deterministic by holding one direction of the Bus at a
-// time: a held side's outbox reads empty to the pump, so nothing it queued is
-// delivered until the test lets it go. Each pair runs in both delivery orders,
-// Core's message first and the Edge's first; the end is the same in both.
+// writes on its own, pinned end to end. Each is made deterministic by holding
+// one direction of the Bus at a time (a held side's outbox reads empty to the
+// pump), and each runs in both delivery orders, Core's message first and the
+// Edge's first, with the same end in both. A change to how Core tells the Edge
+// an order's status must leave each race where its test finds it.
 //
 //go:build docker
 
@@ -389,25 +366,17 @@ var sppDeliveryOrders = []struct {
 }
 
 // TestStatusPairPin_AbortVsCoreAutoConfirm pins the cancel that meets Core's
-// own confirm, in the window it has left: closed since the cancel asks Core
-// (final brief 5g). The robot sets the bin down and Core reads delivered, but
-// its notice is held, so the Edge still reads in_transit; the operator cancels
-// there (Manager.CancelOrder: the cancel asks, OrderCancel.Intent, and the row
-// keeps Core's status with its cancel sent). Before the cancel reaches Core,
-// Core's stuck-delivered sweep confirms the order through lifecycle
-// ConfirmReceipt and queues order.update confirmed. The cancel lands on an
-// order that has ended and Core answers it cannot (order.error
-// cancel_refused_ended, with its sentence), cancelling nothing and sending no
-// order.cancelled. Core's delivered and confirmed end the Edge's row, which
-// never ended on its own; a refusal that lands after the end writes nothing.
+// own confirm. The robot sets the bin down and Core reads delivered, but its
+// notice is held, so the Edge still reads in_transit; the operator cancels
+// there (Manager.CancelOrder asks Core, and the row keeps Core's status).
+// Before the cancel reaches Core, its stuck-delivered sweep confirms the order,
+// so Core refuses the cancel (order.error cancel_refused_ended) and cancels
+// nothing; Core's delivered and confirmed end the Edge's row. Both sides read
+// confirmed. A cancel of a row the Edge reads delivered is refused at the
+// Edge's door (orders.ErrDelivered), which the first case asserts too.
 //
-// End: both sides confirmed. Until 2026-11-25 the Edge wrote cancelled at the
-// tap and the two sides disagreed: Core confirmed, the Edge cancelled, the
-// cancel sent twice (S3t's resend) and answered twice with order.cancelled.
-//
-// The cancel of a row the Edge reads delivered is refused at the Edge's door
-// (final brief 1e: orders.ErrDelivered), so the first case asserts that, and
-// that the sweep's confirm then leaves both sides confirmed.
+// Scar: the Edge wrote cancelled at the tap, so Core read confirmed and the
+// Edge cancelled, the cancel sent twice and answered twice with order.cancelled.
 func TestStatusPairPin_AbortVsCoreAutoConfirm(t *testing.T) {
 	t.Parallel()
 	t.Run("the Edge reads delivered: the abort is refused", func(t *testing.T) {
@@ -548,18 +517,14 @@ func TestStatusPairPin_AbortVsCoreAutoConfirm(t *testing.T) {
 
 // TestStatusPairPin_ConfirmVsCoreCancel pins the confirm that loses to Core's
 // own cancel. Core cancels a delivered order through the lifecycle cancel
-// (LifecycleService.CancelOrder, the door the swap-peer cascade and the fleet
-// stop take; the admin terminate refuses a delivered order), and tells the Edge
-// twice: the cancel's status write queues its order.update cancelled, and the
-// cancellation subscriber its order.cancelled. Before either reaches the Edge, the operator confirms
-// there (Manager.ConfirmDelivery: the Edge writes confirmed and queues
-// order.receipt). Core's ConfirmReceipt refuses cancelled to confirmed and
-// answers nothing. Core's cancelled, told and announced, lands on the Edge's
-// confirmed row and does not move it.
-//
-// End: Core cancelled, the Edge confirmed. A known pair, kept as it is: a
-// confirm is the Edge's (final brief Part 5), and its ways in are named in the
-// file's header.
+// (LifecycleService.CancelOrder, the swap-peer cascade's and fleet stop's door)
+// and tells the Edge twice, order.update cancelled and order.cancelled. Before
+// either arrives the operator confirms (Manager.ConfirmDelivery writes confirmed
+// and queues order.receipt); Core refuses the receipt on a cancelled order, and
+// its cancelled lands on the confirmed row without moving it. The end, Core
+// cancelled and the Edge confirmed, is kept as it is: a confirm is the Edge's.
+// Its ways in: a landing between Core's read of the trip and its
+// compare-and-swap, an older Edge's cancel, and a raw order.cancel (Kafka Direct).
 func TestStatusPairPin_ConfirmVsCoreCancel(t *testing.T) {
 	t.Parallel()
 	for _, order := range sppDeliveryOrders {

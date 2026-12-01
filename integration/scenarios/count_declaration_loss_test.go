@@ -1,30 +1,12 @@
-// Lost and late count declarations: the four rows of the round-3 count table
-// (SYNTH-round3 §2, a design record outside the repo). Core states a count for
-// a carrier at a line seat — a person's count (BinService.RecordCount, fenced
-// by cursorFences, announced by announceCount) or a reset
-// (BinManifestService.bumpEpoch's declaration, fenced by newGenerationFence) —
-// and the station loses it or takes it late. Pinned at the base (v0.18.0),
-// then moved by the info-flow build: its lane C6 fences every count Core
-// states per addressed station (row (d) changed then: both declarers rebase),
-// and lane B2 puts the adjustment and the refresh on the must-arrive list
-// (rows (a) and (b) changed then: both declarations outlive the outage). A
-// changed precondition (the declaration's shape, the loss) is reported and the
-// test runs on, so its books say what the row now does.
-//
-// Real: Core against Postgres (the count and its fence, the reset doors and
-// their declarations, the delta applier with its stale drop and its epoch
-// refresh, the outbox rows) and the outbox drainer both sides run
-// (protocol/outbox.Drainer) over Core's outbox table; the Edge engine against
-// SQLite (the counter-delta handler, the accumulator, HandleUOPAdjustment
-// with its fence, HandleBinEpochRefresh), reached through a protocol ingestor
-// and subject router wired for the two subjects as cmd/shingoedge/main.go
-// wires them (the Edge harness's router does not carry them).
-//
-// Carried by hand: the broker (declBroker: up, down, or refusing one row while
-// the rest go), when the Edge reads what the broker took (in the order it took
-// it), and the Edge's flushed deltas to Core's applier
-// (twoBooks.shipEdgeDeltas). Core's drainer runs only inside an outage or a
-// pass, so nothing is published between the steps a test takes.
+// Lost and late count declarations, in four cases (a) to (d). Core states a
+// count for a carrier at a line seat (a person's count, BinService.RecordCount
+// fenced by cursorFences; or a reset, BinManifestService.bumpEpoch's
+// declaration fenced by newGenerationFence), and the station loses it or takes
+// it late. Real: Core against Postgres with its outbox drainer
+// (protocol/outbox.Drainer), and the Edge engine against SQLite behind an
+// ingestor routing the two subjects as cmd/shingoedge/main.go does. By hand:
+// the broker (declBroker), when the Edge reads what it took, and the Edge's
+// deltas to Core (twoBooks.shipEdgeDeltas).
 //
 //go:build docker
 
@@ -215,7 +197,7 @@ func declText(adj protocol.UOPAdjustment) string {
 }
 
 // fencedAtTheStart reports whether adj is a reset's declaration as Core states
-// it since C6: n at epoch by actor, fenced for the rig's station at net 0,
+// it: n at epoch by actor, fenced for the rig's station at net 0,
 // seq 0 of the generation the reset starts (newGenerationFence).
 func fencedAtTheStart(adj protocol.UOPAdjustment, n int, epoch int64, actor string) bool {
 	return adj.AsOfNet != nil && *adj.AsOfNet == 0 && adj.AsOfSeq != nil && *adj.AsOfSeq == 0 &&
@@ -295,10 +277,10 @@ func (w *declRig) edgeReads(taken [][]byte) {
 }
 
 // declBroker is the broker Core's drainer publishes to: down, or up and
-// refusing the payloads in refused while the rest go (a publish failing on one
-// row while the drainer goes on to the next is the drainer's behaviour, pinned
-// by TestPin_P0c_PartialFailureReordersAScope). It keeps what it took, in
-// order, for the Edge.
+// refusing the payloads in refused while the rest go, and keeps what it took,
+// in order, for the Edge. A publish failing on one row while the drainer goes
+// on to the next is the drainer's own behaviour.
+// PIN: TestPin_P0c_PartialFailureReordersAScope
 type declBroker struct {
 	mu      sync.Mutex
 	down    bool
@@ -386,7 +368,7 @@ var declResets = []struct {
 	}},
 }
 
-// TestScenario_CountDecl_APersonsCountOutlivesTheOutageAndIsRebased is row
+// TestScenario_CountDecl_APersonsCountOutlivesTheOutageAndIsRebased is case
 // (a). The station has counted 3 (both books 97) when a person counts 50 at
 // Core. Core fences the count at the station's cursor (net -3, seq 1) and
 // queues it; an outage longer than the retry budget follows, and Core's
@@ -396,9 +378,8 @@ var declResets = []struct {
 // reaches the Edge late, fenced, and is rebased on the 5 counted since:
 // 50 + (-8 - -3) = 45, both books.
 //
-// It was TestScenario_CountDecl_APersonsCountLostEachSideKeepsItsOwn, pinned
-// at the base, where the drainer dead-lettered the declaration and each side
-// kept its own number (Edge 92, Core 45).
+// Scar: the drainer dead-lettered the declaration after its retries, and each
+// side kept its own number (Edge 92, Core 45).
 func TestScenario_CountDecl_APersonsCountOutlivesTheOutageAndIsRebased(t *testing.T) {
 	t.Parallel()
 	w := newDeclRig(t, "CD-A", 100)
@@ -439,21 +420,18 @@ func TestScenario_CountDecl_APersonsCountOutlivesTheOutageAndIsRebased(t *testin
 	}
 }
 
-// TestScenario_CountDecl_AResetsDeclarationOutlivesTheOutage is row (b), for
+// TestScenario_CountDecl_AResetsDeclarationOutlivesTheOutage is case (b), for
 // each declarer. The station has counted 2 (98 at E) when Core resets the
-// carrier to 60 at E+1; the declaration, fenced at net 0, seq 0 of E+1, is
-// kept through an outage (inventory.uop_adjustment never dead-letters). The
-// station counts 4 under E: Core drops them as stale and queues the epoch
-// refresh behind the declaration. The drainer sends both in id order, so the
-// declaration reaches the Edge while it still holds E; the fence declines on
-// the epoch and the count is written as declared, 60 at E+1, and the refresh
-// then moves nothing. The next 3 land at Core: both books read 57. The 4 parts
-// counted under the ended generation are discarded at Core and gone from the
-// Edge's number too.
+// carrier to 60 at E+1; the declaration, fenced at net 0, seq 0 of E+1, is kept
+// through an outage. The station counts 4 under E: Core drops them as stale
+// and queues the epoch refresh behind the declaration, and the drainer sends
+// both in id order. The declaration reaches the Edge while it still holds E,
+// the fence declines on the epoch and the count is written as declared, 60 at
+// E+1; the refresh then moves nothing. The next 3 land at Core: both books read
+// 57, the 4 parts under the ended generation discarded at both ends.
 //
-// It was TestScenario_CountDecl_AResetsDeclarationLostTheRefreshMovesOnlyTheStamp,
-// pinned at the base, where the declaration was dead-lettered, the Edge got
-// only the refresh and kept its own number (Edge 91, Core 57).
+// Scar: the declaration was dead-lettered, and the Edge got only the refresh
+// and kept its own number (Edge 91, Core 57).
 func TestScenario_CountDecl_AResetsDeclarationOutlivesTheOutage(t *testing.T) {
 	t.Parallel()
 	for _, tc := range declResets {
@@ -499,7 +477,7 @@ func TestScenario_CountDecl_AResetsDeclarationOutlivesTheOutage(t *testing.T) {
 	}
 }
 
-// TestScenario_CountDecl_AFencedCountLateIsRebasedToCores is row (c). The
+// TestScenario_CountDecl_AFencedCountLateIsRebasedToCores is case (c). The
 // station has counted 3 (97) when a person counts 50 at Core, fenced at net
 // -3, seq 1. The broker takes it; the Edge reads it late. Before it does, the
 // station counts 4 (applied at Core: 46), flushes 2 more still on the wire,
@@ -551,7 +529,7 @@ func TestScenario_CountDecl_AFencedCountLateIsRebasedToCores(t *testing.T) {
 	}
 }
 
-// TestScenario_CountDecl_ALateResetIsRebasedToCores is row (d), for each
+// TestScenario_CountDecl_ALateResetIsRebasedToCores is case (d), for each
 // declarer. The station has counted 2 (98 at E) when Core resets the carrier
 // to 60 at E+1, fenced at net 0, seq 0 of E+1 for the station. The broker
 // refuses the declaration's publish while it takes the rest, so the epoch
@@ -560,13 +538,10 @@ func TestScenario_CountDecl_AFencedCountLateIsRebasedToCores(t *testing.T) {
 // late, and is rebased by the 3 counted under E+1: 60 + (-3 - 0) = 57 for both
 // declarers, Core's number.
 //
-// It was TestScenario_CountDecl_AnUnfencedResetLate, pinned at the base, where
-// the declaration went out unfenced: a person's (the bins page's Load Payload)
-// was written as is (the Edge read 60, the 3 parts counted since
-// overwritten), and a press's (lifecycle) named the generation the slot
-// already held and was ignored as already applied (the Edge kept 91, and
-// Core's 60 never reached it). C6 (every count Core states fenced per
-// addressed station) flipped both to 57.
+// Scar: the declaration went out unfenced. A person's was written as is (the
+// Edge read 60, the 3 parts counted since overwritten), and a press's named
+// the generation the slot already held and was ignored as already applied
+// (the Edge kept 91; Core's 60 never reached it).
 func TestScenario_CountDecl_ALateResetIsRebasedToCores(t *testing.T) {
 	t.Parallel()
 	for _, tc := range declResets {
@@ -617,21 +592,18 @@ func TestScenario_CountDecl_ALateResetIsRebasedToCores(t *testing.T) {
 	}
 }
 
-// TestScenario_CountDecl_ALatePersonsLoadRecordsItsPart is row (d)'s person's
-// declaration naming another part. The station has counted 2 (98 at E) when a
-// person loads the carrier at Core's bins page with a part the station's claim
-// does not take, 60 at E+1. The declaration says what the carrier now holds
-// (PayloadKnown) and is fenced at net 0, seq 0 of E+1. The broker refuses it
-// while it takes the rest, the station's 4 strokes under E are stale-dropped
-// and the epoch refresh gives the slot E+1. Then the declaration lands and is
-// taken by the fence (60: nothing counted under E+1 yet), and the station
-// records the carrier as that part, known, by the operator, as the as-is arm
-// always did. The station's next stroke is of its claim's part and the cart is
-// another part's, so it is logged, not charged: both books stay 60.
+// TestScenario_CountDecl_ALatePersonsLoadRecordsItsPart is case (d) with a
+// person's load naming another part. The station has counted 2 (98 at E) when
+// a person loads the carrier at Core's bins page with a part the station's
+// claim does not take, 60 at E+1, declared PayloadKnown and fenced at net 0,
+// seq 0 of E+1. The broker refuses it while it takes the rest, so the epoch
+// refresh gives the slot E+1 first; then the fence takes the declaration (60)
+// and the station records the carrier as that part, known, by the operator.
+// Its next stroke, of the claim's part on another part's cart, is logged, not
+// charged: both books stay 60.
 //
-// C6 left the fenced arm recording no part: the slot kept saying nothing of the
-// load, the stroke was charged to the cart as the claim's part, and Core
-// refused it as a payload mismatch.
+// Scar: the fenced arm recorded no part, so the stroke was charged to the cart
+// as the claim's part and Core refused it as a payload mismatch.
 func TestScenario_CountDecl_ALatePersonsLoadRecordsItsPart(t *testing.T) {
 	t.Parallel()
 	w := newDeclRig(t, "CD-D-PART", 100)
@@ -684,22 +656,16 @@ func TestScenario_CountDecl_ALatePersonsLoadRecordsItsPart(t *testing.T) {
 	}
 }
 
-// TestScenario_CountDecl_CoresEchoOfTheStationsLoadKeepsItsTicks is condor F7
-// end to end, with Core's real echo: the station's own LOAD at the line
-// (BinManifestService.LoadAtLine, the bin.load door's body) resets the carrier
-// to 60 at E+1, and the station seats Core's answer (the count and epoch the
-// reply carries, written as the LOAD's follow-up writes them: Mutator.
-// ManualLoad). It then counts 2 under E+1, one shipped to Core and one still
-// unflushed, before Core's announcement of the same act reaches it through
-// Core's drainer and the Edge's consumer. The announcement is fenced at net 0,
-// seq 0 of E+1 (newGenerationFence), so the Edge rebases it,
-// 60 + (-1 - 0) + (-1) = 58, rather than writing 60 over the two parts; once
-// the second lands, both books read 58.
-//
-// The Edge pins (TestPinF7_LocalLoadThenTickThenUnfencedEchoKeepsTheTick and
-// its CLEAR twin) build an older Core's unfenced echo by hand, which the
-// handler's "already holds" guard ignores; this is the fenced echo the
-// handler's fence takes since C6, which nothing pinned before.
+// TestScenario_CountDecl_CoresEchoOfTheStationsLoadKeepsItsTicks runs Core's
+// real echo of the station's own LOAD at the line (BinManifestService.LoadAtLine,
+// the bin.load door's body), which resets the carrier to 60 at E+1. The station
+// seats Core's answer as the LOAD's follow-up does (Mutator.ManualLoad), then
+// counts 2 under E+1, one shipped and one unflushed, before Core's announcement
+// of the same act reaches it. The announcement is fenced at net 0, seq 0 of E+1
+// (newGenerationFence), so the Edge rebases it, 60 + (-1 - 0) + (-1) = 58,
+// rather than writing 60 over the two parts; both books read 58. The Edge's
+// TestPinF7_LocalLoadThenTickThenUnfencedEchoKeepsTheTick holds an older
+// Core's unfenced echo, which the handler's "already holds" guard ignores.
 func TestScenario_CountDecl_CoresEchoOfTheStationsLoadKeepsItsTicks(t *testing.T) {
 	t.Parallel()
 	w := newDeclRig(t, "CD-F7-LOAD", 100)

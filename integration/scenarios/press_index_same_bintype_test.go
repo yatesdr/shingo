@@ -1,20 +1,8 @@
-// V2 sim gate — same-bin-type press-index changeover, end to end.
-//
-// The case Fix A exists for: a press-index changeover where from- and to-style
-// share a bin type NEVER fans out (binTypesDiffer false → the per-position
-// diff pass skips), so the paired position owns no task, no order, and — before
-// participants — appeared nowhere and was gated by nothing. The index motion
-// then places a bin on a position that unrelated dispatch could also fill: the
-// two-bins-on-one-node family, and the reason HK operators fork-trucked positions.
-//
-// Pass conditions (SYNTH-plan §2 mapping, V2):
-//  1. indexed_over participant rows exist for the paired position;
-//  2. intake is REFUSED at the paired position for the whole changeover window;
-//  3. an unrelated node on the same process still accepts orders — the
-//     Springfield non-regression;
-//  4. the position renders as a CHILD tile (child_of_node set) — the mechanism by
-//     which the board suppresses its release button;
-//  5. cutover completes, and the position's gate REOPENS after it.
+// A same-bin-type press-index changeover, end to end. When the from- and
+// to-style share a bin type the per-position diff pass skips the paired
+// position, so it owns no task and no order; the index motion still places a
+// bin on it, which unrelated dispatch could also fill. The changeover makes the
+// position an indexed_over participant of the press's task instead.
 //
 //go:build docker
 
@@ -35,6 +23,16 @@ import (
 	edgeorders "shingoedge/orders"
 )
 
+// TestScenario_V2_SameBinTypePressIndex_EndToEnd: indexed_over participant
+// rows exist for the paired position; intake is refused there for the whole
+// changeover window; an unrelated node on the same process still accepts
+// orders; the position renders as a child tile (child_of_node set), by which
+// the board suppresses its release button; and the cutover completes and the
+// position's gate reopens after it.
+//
+// Scar: with no participant row the position appeared nowhere and was gated by
+// nothing, and two bins landed on one node: at Hopkinsville operators moved
+// positions by fork truck.
 func TestScenario_V2_SameBinTypePressIndex_EndToEnd(t *testing.T) {
 	t.Parallel()
 	const stationID = "edge.test"
@@ -58,15 +56,14 @@ func TestScenario_V2_SameBinTypePressIndex_EndToEnd(t *testing.T) {
 		CoreNodeName: "PLN-V2-A", Code: "V2A", Name: "V2 Press", Sequence: 1, Enabled: true,
 	})
 	testutil.MustNoErr(t, err, "create press node")
-	// The paired position: a process_nodes row exists (the HK shape after
-	// ensurePressIndexBackNode) but carries NO station of its own.
+	// The paired position: a process_nodes row with NO station of its own.
 	positionID, err := edge.DB.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "PLN-V2-B", Code: "V2B", Name: "V2 Press Position", Sequence: 2, Enabled: true,
 	})
 	testutil.MustNoErr(t, err, "create position node")
-	// The bystander: same process, not in the changeover — the loader class
-	// the Springfield field report is about.
+	// The bystander: same process, not in the changeover (a loader at
+	// Springfield is the case).
 	bystanderID, err := edge.DB.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, OperatorStationID: &opStationID,
 		CoreNodeName: "SMN-V2-L", Code: "V2L", Name: "V2 Loader", Sequence: 3, Enabled: true,
@@ -79,13 +76,11 @@ func TestScenario_V2_SameBinTypePressIndex_EndToEnd(t *testing.T) {
 	testutil.MustNoErr(t, err, "create to style")
 	testutil.MustNoErr(t, edge.DB.SetActiveStyle(processID, &fromStyleID), "set active style")
 
-	// Press-index claims on the press, both styles, DIFFERENT payloads that the
-	// stub Core reports as the SAME bin type — the no-fan-out case. PRODUCE: the
-	// press shifts only when every bin it moves forward is right for the entering
-	// style (rule 9), and a consume press changing part holds a full of the old
-	// part on the back, so it is planned position by position instead
-	// (engine TestChangeoverRules_9_AConsumePressChangingPartDoesNotShift). A
-	// produce press shifts empties, which are right for either part.
+	// Press-index claims on the press, both styles, DIFFERENT payloads the stub
+	// Core reports as the SAME bin type: the no-fan-out case. Produce, as a
+	// produce press shifts empties, right for either part; a consume press
+	// changing part is planned position by position
+	// (TestChangeoverRules_9_AConsumePressChangingPartDoesNotShift).
 	for _, c := range []processes.NodeClaimInput{
 		{
 			StyleID: fromStyleID, CoreNodeName: "PLN-V2-A",

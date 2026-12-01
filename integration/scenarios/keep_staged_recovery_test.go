@@ -1,25 +1,12 @@
-// A keep-staged cell recovering by itself after a cancelled changeover, end to
-// end across the two modules.
-//
-// The cell runs style A with an A spare on its spot. A changeover to B (a
-// different part, carrier and market) starts and is cancelled at one moment of
-// the spot's handover: before A's spare leaves, after it leaves, while B's
-// refill flies, after B's spare lands, while B's refill digs it out of a lane,
-// with the changeover's own swap robots waiting at the cell (where it sends
-// any: not on a sequential cell), and, on a
-// single-robot cell, with the line's bin parked on outbound staging by the
-// changeover's leg. Then nobody touches anything: the fleet carries what it
-// was given, Core's scanner passes, messages flow. After that an operator
-// REQUEST for A must run a normal A swap (or fill a line the cancel left empty)
-// to the end, the level keeper's next ask must run the fast swap from a
-// standing A spare, and at the end there is one A spare on the spot or coming,
-// nothing of B in flight, nothing waiting, no lane held and every B bin back in
-// B's market.
-//
-// Core is the real engine behind its real HTTP router with the fleet simulator
-// as its fleet (startKeepStagedCore); Edge is the real engine; the Bus carries
-// the orders between them. Robots are driven through the simulator's vendor
-// states, the operator through Edge's own release and confirm entry points.
+// A keep-staged cell recovering by itself after a cancelled changeover. The
+// cell runs style A with an A spare on its spot; a changeover to B (another
+// part, carrier and market) is cancelled at one moment of the spot's handover,
+// then nobody touches anything. After that an operator REQUEST for A must run
+// a normal A swap (or fill a line the cancel left empty), the level keeper's
+// next ask must run the fast swap from a standing A spare, and at the end one
+// A spare is on the spot or coming, nothing of B is in flight or waiting, no
+// lane is held and every B bin is back in B's market. Core's real engine on
+// the fleet simulator and the Edge's real engine talk over the Bus.
 //
 //go:build docker
 
@@ -163,7 +150,7 @@ type ksrDig struct {
 
 // startKsrCoreOnDeck is startKeepStagedCore with a fleet that lists robots and
 // their decks (deckFleet): the real engine and simulator, and a robot report
-// the scenario sets. The router comes with Core's composition (NewCore).
+// the scenario sets.
 func startKsrCoreOnDeck(t *testing.T, fl *deckFleet) kscCore {
 	t.Helper()
 	db := coreharness.OpenDB(t)
@@ -240,11 +227,11 @@ type ksrOpts struct {
 	heldBuffers int
 	// stagedAtHome (with home): each claim's inbound staging is its part's home
 	// too, and it names no outbound staging: a two-robot swap with no staging
-	// hop, its supply waiting at the home's full (brief G, Part A).
+	// hop, its supply waiting at the home's full.
 	stagedAtHome bool
 	// nodeList: Core answers the Edge's node-list request, and the cell asks
 	// once after it registers, as a booting Edge does, so the Edge holds Core's
-	// node list (its names, groups and loaders) as a plant's does.
+	// node list (its names, groups and loaders).
 	nodeList bool
 }
 
@@ -500,18 +487,12 @@ func newKsrCell(t *testing.T, o ksrOpts) *ksrCell {
 			}
 			if !o.plain {
 				// The spot is the keep-staged node, and the claim's inbound staging
-				// in every mode: keep staged is a switch on the inbound staging
-				// (owner, 2026-11-28; claimrules.KeptSpotRefused). On the two
-				// staging modes the robot waits under the spare there; the other
-				// two have no staging hop and fetch from it. Until then these two
-				// kept the spot as a node of their own, with no inbound staging.
+				// in every mode (claimrules.KeptSpotRefused): the two staging modes
+				// wait under the spare there; the other two fetch from it.
 				in.KeepStagedNode = domain.Ptr(ksrSpot)
-				// A sequential cell here, unless pair, is one position with no
-				// partner, a one-node line, as the sequential line scenarios run
-				// it. Its changeover is one leg at the line since final brief 2b
-				// (until then the planner asked for the partner and planned none):
-				// it waits there, lifts, drops at the outbound and fetches its
-				// carrier from the spot.
+				// A sequential cell, unless pair, is a one-node line: its changeover
+				// is one leg at the line that waits, lifts, drops at the outbound
+				// and fetches its carrier from the spot.
 			}
 			if s.mode == protocol.SwapModeTwoRobotPressIndex {
 				in.PairedCoreNode = ksrDeck
@@ -661,25 +642,17 @@ func (c *ksrCell) tick() {
 const ksrPasses = 60
 
 // eventually waits until ok, a read of the world that changes nothing, holds:
-// it settles the bus and checks before its first tick, so a condition the
-// messages already in flight make true costs no scan and no second settle, then
-// ticks until ok holds. The settle comes first because the conditions read
-// Core's row for an order the Edge has just made (coreOf fails on a row Core
-// does not have yet): checked before any pump, 20 cells failed on that read
-// (2026-11-23). It gives up only when BOTH of its budgets are spent, because
-// the cell waits on two kinds of thing:
+// it settles the bus and checks before its first tick (the conditions read
+// Core's row for an order the Edge has just made, which a check before any
+// pump fails to find), then ticks until ok holds. It gives up only when both
+// budgets are spent, as the cell waits on two kinds of thing:
 //
-//   - What the cell moves itself. Each pass pumps the bus and runs the scan
-//     (and, in driveUntil, whatever ok drives), so a changeover takes the same
-//     passes however slow the host: 11 alone and 11 beside a fanned-out
-//     `gate.sh full`, in each of the package's 834 waits traced. Only the pass
-//     got slower, ~0.1 s alone to 1.7 s, and a 15 s deadline alone failed
-//     them: it measured the host. So: at least ksrPasses passes.
-//   - What runs on a real timer: Core's 2 s robot poll ("Core's robot poll
-//     reads the dig robot's deck loaded"). There a fast host needs MORE
-//     passes, and a count alone would fail a fast machine. So: at least 15 s.
-//
-// The poll is short so a met condition is seen at once.
+//   - What the cell moves itself: each pass pumps the bus and runs the scan, so
+//     a changeover takes the same passes however slow the host (11 alone and 11
+//     beside a fanned-out gate, while a pass slowed from ~0.1 s to 1.7 s and a
+//     15 s deadline failed). So: at least ksrPasses passes.
+//   - What runs on a real timer: Core's 2 s robot poll. There a fast host needs
+//     more passes, and a count alone would fail it. So: at least 15 s.
 func (c *ksrCell) eventually(what string, ok func() bool) {
 	c.t.Helper()
 	c.wait(what, false, ok)
@@ -689,7 +662,7 @@ func (c *ksrCell) eventually(what string, ok func() bool) {
 // the fleet, drives an order or confirms a delivery): it ticks BEFORE each
 // check, so the drive always follows a pump and a scan. Checking first would
 // move the first drive ahead of them and change the order the cell's orders
-// move in (attack-jade-condor-6267 F2 §4b).
+// move in.
 func (c *ksrCell) driveUntil(what string, ok func() bool) {
 	c.t.Helper()
 	c.wait(what, true, ok)
@@ -1410,9 +1383,7 @@ type ksrMoment struct {
 	// where the changeover legs hold at the spot, their inbound staging.
 	staging bool
 	// swapRobots: the moment exists only where the changeover sends a leg that
-	// works the line (swapLegs). Every cell's does since final brief 2b: until
-	// then a one-position sequential cell's changeover planned no leg, and there
-	// f was d with an empty wait (REMOVAL-CANDIDATES B5, 2026-11-23).
+	// works the line (swapLegs).
 	swapRobots bool
 	// lineEmpty: the cancel leaves the line without a bin, so the operator's
 	// REQUEST is answered by a plain delivery to the line, not a swap: a full on
@@ -1527,19 +1498,14 @@ var ksrMoments = []ksrMoment{
 }
 
 // ksrSpareLifted is moments b and b-dispatched up to their cancel. The spot
-// freeing (a bin-moved event) kicks Core's fulfillment scanner on its own
-// goroutine, which dispatches what waits for the spot. There is no pause
-// between the two to cancel in. So the moment is taken as the station sees it:
-// the robot lifts the spare (its pickup block completes and Core moves the bin
-// to transit) and the cancel follows at once, before any message from Core
-// reaches Edge, while Edge still holds every order bringing B as not yet with
-// the fleet. Where no leg parks on the spot there should be no such order at
-// all: no pump has run since the lift, so no snapshot has told the keeper of
-// it. Core's push for the lift is armed, and the rig runs and delivers it at
-// the end of a pump (harness.BinsFeed); its own timer, firing first, leaves
-// the snapshot in Core's outbox until then. Until 2026-11-24 a 20 ms ticker
-// of the rig's could land it first, and the keeper's refill was then still
-// Edge's own (keepSpotsOnBinsChange).
+// freeing kicks Core's fulfillment scanner on its own goroutine, which
+// dispatches what waits for the spot, with no pause between to cancel in. So
+// the moment is taken as the station sees it: the robot lifts the spare and
+// the cancel follows at once, before any message from Core reaches the Edge,
+// while the Edge holds every order bringing B as not yet with the fleet. Where
+// no leg parks on the spot there should be no such order: no pump has run
+// since the lift, so no snapshot has told the keeper of it (Core's push for
+// the lift waits for the end of a pump, harness.BinsFeed).
 func ksrSpareLifted(c *ksrCell, co ksrCO) {
 	ret := c.coreOf(co.returns[0])
 	if ret.VendorOrderID == "" {
@@ -1561,30 +1527,22 @@ func ksrSpareLifted(c *ksrCell, co ksrCO) {
 }
 
 // ksrStaging is the two staging modes, where the changeover legs hold at the
-// spot (their inbound staging; every mode's spot is that since 2026-11-28, but
-// sequential and the press have no staging hop) and a moment-b cancel races
-// Core's dispatch of them.
+// spot (every mode's inbound staging, but sequential and the press have no
+// staging hop) and a moment-b cancel races Core's dispatch of them.
 func ksrStaging(m protocol.SwapMode) bool {
 	return m == protocol.SwapModeTwoRobot || m == protocol.SwapModeSingleRobot
 }
 
 // The two paths a moment-b cancel takes at Core in the two staging modes. The
 // lift frees the spot, and the bin's update starts a fulfillment scan on a
-// goroutine of Core's own (triggerFulfillment, shingo-core/engine/wiring.go),
-// which dispatches the changeover's legs waiting for the spot; the cancel
-// reaches Core at the cell's next pump. Either may come first, and both are
-// legal: the legs are cancelled while still queued, or Core has made their
-// vendor order and the cancel stops it at the fleet (the recorded runs show the
-// Edge, told "dispatched" after its cancel, sending the cancel again).
-//
-// Moment b leaves the race to itself, and it nearly always goes the first way:
-// over 16 runs per cell (2026-11-23, the T19 probe's recorder bands) the legs
-// queued in 15 or 16, dispatched in 0 or 1, per cell; over 10 runs per cell on
-// 2026-11-24 (the -count=10 pin of the four staging b leaves) queued in all 40.
-// Nothing short of Core's code holds the started scan back, so the first path
-// cannot be forced. The second can, and moment b-dispatched forces it: a scan
-// run before the cancel hands the legs to the fleet first. So both paths run
-// in every run of the family, the second on purpose.
+// goroutine of Core's own (triggerFulfillment, shingo-core/engine/wiring.go)
+// that dispatches the legs waiting for the spot; the cancel reaches Core at the
+// cell's next pump. Either may come first and both are legal: the legs are
+// cancelled while still queued, or the cancel stops their vendor order at the
+// fleet. Moment b leaves the race to itself, and it nearly always goes the
+// first way (queued in 15 or 16 of 16 runs per cell); nothing short of Core's
+// code holds the scan back, so moment b-dispatched forces the second: a scan
+// run before the cancel hands the legs to the fleet first.
 const (
 	ksrCancelledQueued     = "cancelled while queued at Core"
 	ksrCancelledDispatched = "cancelled after Core dispatched it"
@@ -1901,19 +1859,14 @@ func (c *ksrCell) assertRecovered() {
 // ── the table ───────────────────────────────────────────────────────────────
 
 // ksrDigOnTheSpotsRefill reports whether a buried B is dug by the keeper's
-// refill of the spot, which is the dig moment e cancels at. Only the produce
-// press cell has it. In the two staging modes the changeover's legs hold at the
-// spot, so B reaches it on the changeover's own leg (since 2026-10-16 the start
-// orders no refill), and that leg's fetch is not a refill's dig: a produce
-// leg's Empty pickup never digs, and a consume leg digs through its own
-// intake. A consume press changing carrier type sends each position its own
-// leg from B's market, which Core judges by the order's payload and digs ahead
-// of the spot's refill. The one-position sequential cell, a one-node line, had
-// it until final brief 2b, when it had no changeover leg; its leg fetches from
-// the spot, and with no right spare there Core sources B for the leg itself
-// (consume: the leg's own dig, holding B's lane; produce: B's empty claimed for
-// the leg), so the spot's refill waits behind it and never digs (runs of
-// 2026-11-25, f-ab NOTES).
+// refill of the spot, the dig moment e cancels at. Only the produce press cell
+// has it. In the two staging modes B reaches the spot on the changeover's own
+// leg (the start orders no refill), and a leg's fetch is no refill's dig: a
+// produce leg's Empty pickup does not dig, and a consume leg digs through its
+// own intake. A consume press changing carrier type sends each position its
+// own leg from B's market, dug ahead of the spot's refill. The one-position
+// sequential cell's leg fetches from the spot, and with no right spare there
+// Core sources B for the leg itself, so the spot's refill waits behind it.
 func ksrDigOnTheSpotsRefill(role protocol.ClaimRole, mode protocol.SwapMode) bool {
 	switch mode {
 	case protocol.SwapModeTwoRobot, protocol.SwapModeSingleRobot, protocol.SwapModeSequential:
@@ -1925,14 +1878,11 @@ func ksrDigOnTheSpotsRefill(role protocol.ClaimRole, mode protocol.SwapMode) boo
 }
 
 // TestScenario_KeepStagedRecovery_AfterCancelledChangeover cancels a
-// changeover from A to B at each moment of the keep-staged spot's handover and
-// then leaves the cell alone. It must come back by itself: an operator REQUEST
-// for A runs a normal A swap to the end, the level keeper's next ask runs the
-// fast swap from a standing A spare, and nothing of B is left anywhere but B's
-// market.
-// THE SUBTESTS RUN IN PARALLEL, and the test beside the package's others: each
-// cell builds its own Core, Edge, databases and reconciler clock (kickClock),
-// so no two share anything but the Postgres server.
+// changeover from A to B at each moment of the keep-staged spot's handover
+// (ksrMoments) and then leaves the cell alone; it must come back by itself, to
+// the end state the file's header names. Each subtest builds its own Core,
+// Edge, databases and reconciler clock (kickClock), so they run in parallel,
+// sharing only the Postgres server.
 // cost: 56 leaves, a cell and a moment each, each its own Core, Edge and databases driven through a
 // changeover, its cancel and two A cycles, some of its waits on Core's 2 s robot poll (ksrCell.eventually).
 // The recovery is choreography across Core and Edge, which neither module's own tests can drive.
@@ -2120,11 +2070,11 @@ func (c *ksrCell) assertNoTerminalReservations(when string) {
 }
 
 // caseEStore follows the cancel while B's refill is a dig whose first leg is
-// carrying the blocker. Owner, 2026-10-03: "the robot still continues storing
-// the blocker and that's it." The cascade ends the dig parent and every leg that
-// has not lifted; the carrying leg stores the blocker where its dwell puts it;
-// no return is ordered for it, whether or not a claim names its part (e and
-// e-held alike). The cancel-return serves every other lift.
+// carrying the blocker: the robot goes on storing the blocker, and that is
+// all. The cascade ends the dig parent and every leg that has not lifted; the
+// carrying leg stores the blocker where its dwell puts it; no return is
+// ordered for it, whether or not a claim names its part (e and e-held alike).
+// The cancel-return serves every other lift.
 func (c *ksrCell) caseEStore() {
 	c.t.Helper()
 	d := c.dig
@@ -2198,7 +2148,7 @@ func (c *ksrCell) caseEStore() {
 }
 
 // registerEdge sends the Edge's edge.register with the schema version its
-// migrations left, the message a plant's heartbeater sends at startup
+// migrations left, the message the Edge's heartbeater sends at startup
 // (messaging.Heartbeater), over the cell's bus.
 func (c *ksrCell) registerEdge() {
 	c.t.Helper()

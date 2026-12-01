@@ -241,15 +241,11 @@ func TestScenario_KeepStagedWrongSpare_APersonsMoveIsTheExit(t *testing.T) {
 	})
 	t.Logf("EXIT: move %d cleared %s, swap leg %d went from %s", move.ID, spot, supply.ID, supply.SourceNode)
 
-	// THE END, at a named point: the held swap's dispatch reaches the station.
-	// Core dispatches the legs on whichever scan passes first once the spot
-	// clears: the one the move's set-down starts on Core's own goroutine
-	// (triggerFulfillment, shingo-core/engine/wiring.go), whose "dispatched" the
-	// wait's pump delivers when that scan passes before it, or the one the wait
-	// runs after its pump, which no pump followed. So the Edge's last word on
-	// the legs was that race's (the T19 probe, 2026-11-23: "dispatched" reached
-	// the Edge in 1 of 5 runs with the bins ticker off, 0 of 5 with it on) until
-	// this pump.
+	// THE END: the held swap's dispatch reaches the station. Core dispatches
+	// the legs on whichever scan passes first once the spot clears (the one the
+	// move's set-down starts on Core's own goroutine, triggerFulfillment, or the
+	// one the wait runs after its pump), so before this pump the Edge's last
+	// word on the legs is that race's.
 	settle()
 	reached := true
 	for _, o := range legs {

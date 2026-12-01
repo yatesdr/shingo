@@ -1,18 +1,11 @@
 // A two-robot line swapping through its part's home on a dedicated-positions
-// loader, carried end to end across the two modules (brief G, Part A).
-//
-// The line is the one a plant asks for with no staging: a one-node consume line
-// whose inbound source, inbound staging and outbound destination are all the
-// part's pinned home on an operator-driven loader. The supply robot waits at
-// the home's full; the removal robot waits at the line's cart; one RELEASE
-// moves both, and the line's emptied cart goes back onto the home the full has
-// just left, to be loaded.
-//
-// These sit beside the sequential line's pins through the same home
-// (sequential_line_test.go, TestScenario_SequentialLine_SwapsThroughItsOwnHome)
-// and use the same cell (keep_staged_recovery_test.go, ksrOpts.home), in a file
-// of their own because they drive the two-robot pair, its one release and its
-// two robots, which the sequential helpers do not.
+// loader, carried end to end across the two modules: a one-node consume line
+// with no staging, whose inbound source, inbound staging and outbound
+// destination are all the part's pinned home on an operator-driven loader. The
+// supply robot waits at the home's full, the removal robot at the line's cart;
+// one RELEASE moves both, and the line's emptied cart goes back onto the home
+// the full has just left, to be loaded. The cell is ksrCell's (ksrOpts.home),
+// as for TestScenario_SequentialLine_SwapsThroughItsOwnHome.
 //
 //go:build docker
 
@@ -86,15 +79,14 @@ func (c *ksrCell) pairLegs(label string, before int64) (supply, evac domain.Orde
 	return legs[0], legs[1]
 }
 
-// The brief's A0: does the claim save through every door a plant's claim meets,
-// and are the legs the Edge builds and Core stores
-// supply wait(H) pickup(H) dropoff(L) and evac wait(L) pickup(L) dropoff(H)?
-//
-// The claim is saved through the Edge's own save (Engine.SaveFlow: the
-// validator and the store's write) with Core's node list as Core sends it, so
-// the leg rule reads real kinds; a market slot named as the source is refused
-// by the same kinds, so they are live. plantspec validates the sim plant's
-// two-robot home line reshaped to this claim.
+// TestScenario_TwoRobotLine_ThroughItsHome_SavesAndBuildsItsLegs: the claim
+// saves through every door a claim meets, and the legs the Edge builds and Core
+// stores are supply wait(H) pickup(H) dropoff(L) and evac wait(L) pickup(L)
+// dropoff(H). The claim is saved through the Edge's own save (Engine.SaveFlow:
+// the validator and the store's write) with Core's node list as Core sends it,
+// so the leg rule reads real kinds; a market slot named as the source is
+// refused by the same kinds, so they are live. plantspec validates the sim
+// plant's two-robot home line reshaped to this claim.
 func TestScenario_TwoRobotLine_ThroughItsHome_SavesAndBuildsItsLegs(t *testing.T) {
 	t.Parallel()
 	c := newKsrCell(t, homeLine(0, 0))
@@ -140,8 +132,8 @@ func TestScenario_TwoRobotLine_ThroughItsHome_SavesAndBuildsItsLegs(t *testing.T
 	}
 	claim, err := c.edge.DB.GetStyleNodeClaimByNode(c.styleA, ksrLine)
 	mustNil(t, err, "the saved claim")
-	// No staging is stored blank (brief J J1): the cell's seed names the home
-	// as staging too, and the save keeps one stored form of the one choice.
+	// No staging is stored blank: the cell's seed names the home as staging
+	// too, and the save keeps one stored form of the one choice.
 	if claim.SwapMode != protocol.SwapModeTwoRobot || claim.InboundSource != ksrHomeA ||
 		claim.InboundStaging != "" || claim.OutboundDestination != ksrHomeA || claim.OutboundStaging != "" ||
 		claim.KeepStagedNode != "" {
@@ -208,7 +200,8 @@ func TestScenario_TwoRobotLine_ThroughItsHome_SavesAndBuildsItsLegs(t *testing.T
 
 // homeLineStaged presses REQUEST on the line (its cart part-used, 30 of 40)
 // and brings both robots to their waits: the supply at the home's full, the
-// evac at the line's cart. It checks the plans Core stores are A0's.
+// evac at the line's cart. It checks the plans Core stores are the ones
+// TestScenario_TwoRobotLine_ThroughItsHome_SavesAndBuildsItsLegs names.
 func (c *ksrCell) homeLineStaged(label string) (supply, evac domain.Order) {
 	c.t.Helper()
 	mustNil(c.t, c.edge.DB.SetProcessNodeRuntime(c.nodeID, &c.claimA, 30), "count")
@@ -266,13 +259,13 @@ func labels(bs []*corebins.Bin) []string {
 	return out
 }
 
-// The brief's A1: the line swaps through its home on one RELEASE, with the
-// loader holding no buffer, a free buffer, and a buffer holding an empty. The
-// home holds a full, the line a part-used cart, two robots. Pinned as it runs
-// at 9c282051: in every cell the park keeps the old cart's drop on the home
-// (the full standing there is the one its sibling lifts), the one RELEASE sends
-// both legs on at once, and the line ends with the full and the home with the
-// old cart; the buffers are not touched.
+// TestScenario_TwoRobotLine_ThroughItsHome_SwapsOnOneRelease: the line swaps
+// through its home on one RELEASE, the loader holding no buffer, a free buffer,
+// or a buffer holding an empty; the home holds a full and the line a part-used
+// cart, with two robots. In every cell the park keeps the old cart's drop on
+// the home (the full standing there is the one its sibling lifts), the one
+// RELEASE sends both legs on at once, and the line ends with the full and the
+// home with the old cart; the buffers are not touched.
 func TestScenario_TwoRobotLine_ThroughItsHome_SwapsOnOneRelease(t *testing.T) {
 	t.Parallel()
 	for _, lc := range []struct {
@@ -397,25 +390,16 @@ func (c *ksrCell) sentDropAt(o domain.Order, node string) bool {
 	return slices.Contains(blocks, protocol.ActionDropoff+"("+node+")")
 }
 
-// The brief's A2, the missing hold: a cart is not sent to set down on a spot
-// until the cart standing there has been lifted. On the line through its home,
-// the old cart's drop is the home, where the full stands until the supply lifts
-// it. Two ways the lift does not happen: the supply's release never reaches
-// Core, and the supply's robot stands faulted at the home (released, never
-// lifting). In both the evac should not be sent to set the old cart down on
-// the home while the full stands on it.
-//
-// RED at 9c282051 in both, and skipped unless SHINGO_KNOWN_RED=1 (lane g-line's
-// notes have the red output): the park reads the home clear because the
-// sibling's plan picks up there (loader_place.go homeClearForReturn; spotClearAt
-// since brief J J3, plan.Planner.ClearAtStep since the loader model's step 1,
-// still no stamp: this line's supply waits standing on the home, b2, which the
-// owner's ruling Q1 of 2026-11-29 leaves unstamped, where a lift sent at
-// dispatch, b1, is stamped and held: TestLoaderPark_AStampedReturnIsSentOnTheLift
-// in shingo-core/dispatch), the
-// release hold keys on a stamp or a staged sibling's grant (vacate_hold.go
-// vacateHoldsAtRelease), and this line has neither, so the evac's release
-// appends pickup(L) dropoff(H) at once, whatever the supply has done.
+// TestScenario_TwoRobotLine_ThroughItsHome_HoldsTheOldCartOffTheFull asks for a
+// hold the code does not have, and is skipped unless SHINGO_KNOWN_RED=1 (its
+// skip says why): that a cart is not sent to set down on a spot until the cart
+// standing there is lifted. On the line through its home the old cart's drop
+// is the home, where the full stands until the supply lifts it; here the
+// supply's release is lost, or its robot stands faulted at the home. The park
+// reads the home clear because the sibling's plan picks up there
+// (plan.Planner.ClearAtStep), and the release hold keys on a stamp or a staged
+// sibling's grant (vacateHoldsAtRelease), neither of which this line has, so
+// the evac's release appends pickup(L) dropoff(H) at once.
 func TestScenario_TwoRobotLine_ThroughItsHome_HoldsTheOldCartOffTheFull(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -497,19 +481,15 @@ func (c *ksrCell) swapReady() bool {
 	return edgestore.ComputeSwapReady(c.edge.DB, claim, rt, nil)
 }
 
-// The brief's A3: one robot free at REQUEST. Core gives every leg to the fleet
-// (it reads no robot's availability), and the fleet gives its one robot to one
-// leg; the other stands unassigned (CREATED). The docker harness's simulator
-// has no robot pool (the pool is the sim build's Driver), so that is modelled
-// by driving one leg's robot and leaving the other's order alone.
-//
-// Pinned as it runs at 9c282051. The leg with no robot reads dispatched at Core
-// and the Edge, with no cause and no sentence. Nothing is lifted while one
-// robot serves the pair, whichever leg it takes. With the evac parked the
-// station shows RELEASE, and a press is held at the Edge on the home's lift and
-// remembered; with the supply parked it shows none. A second robot reaching its
-// wait frees the swap: the remembered press goes out by itself, or the RELEASE
-// the station now shows runs it.
+// TestScenario_TwoRobotLine_ThroughItsHome_OneRobotFree: one robot free at
+// REQUEST. Core gives every leg to the fleet (it reads no robot's
+// availability), and the fleet gives its one robot to one leg; the docker
+// simulator has no robot pool, so the other leg's order is left alone. That
+// leg reads dispatched at Core and the Edge, with no cause and no sentence, and
+// nothing is lifted. With the evac parked the station shows RELEASE, and a
+// press is held at the Edge on the home's lift and remembered; with the supply
+// parked it shows none. A second robot reaching its wait frees the swap: the
+// remembered press goes out by itself, or the RELEASE now shown runs it.
 func TestScenario_TwoRobotLine_ThroughItsHome_OneRobotFree(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -558,7 +538,7 @@ func TestScenario_TwoRobotLine_ThroughItsHome_OneRobotFree(t *testing.T) {
 			}
 			if ready {
 				// Pressed, it sends nothing: the evac's drop needs the supply's
-				// lift (G7), and the supply has no robot. The press is remembered.
+				// lift, and the supply has no robot. The press is remembered.
 				err := c.edge.Engine.ReleaseStagedOrders(c.nodeID, edgeengine.ReleaseDisposition{CalledBy: "ksr-operator"})
 				t.Logf("one robot: RELEASE answers %v", err)
 				if err == nil || !strings.Contains(err.Error(), "waiting for the bin on "+ksrHomeA+" to be lifted") {
@@ -637,22 +617,14 @@ func TestScenario_TwoRobotLine_ThroughItsHome_OneRobotFree(t *testing.T) {
 	}
 }
 
-// The brief's A4: the part change on the two-robot line through its homes. A's
-// home and B's home stand on one loader; the changeover's pair (the supply
-// fetching B's full from B's home, the evac taking the line's old cart to A's
-// home) runs through them with A's home bare, holding A's spare with a free
-// buffer, and holding it with no buffer; the old cart empty (RELEASE EMPTY) and
-// part-used.
-//
-// Pinned as it runs at 9c282051. The park places the evac's drop before the
-// release, when the old cart still carries A whatever the release will say, so
-// an empty and a part-used cart go alike: A's home when it is bare; the free
-// buffer when A's spare stands on it; with no buffer both legs wait at Core,
-// loader-park-no-slot, nothing lifted, until A's home empties by another door
-// (here a person moves the spare off it), and the pair then runs to A's home.
-// B's home, which the supply empties, is never offered: it is pinned to B and
-// the cart reads A (loader_place.go homeAcceptsCarrier).
-//
+// TestScenario_TwoRobotLine_ThroughItsHome_PartChange: the changeover's pair
+// (the supply fetching B's full from B's home, the evac taking the line's old
+// cart to A's home), with A's home bare, holding A's spare with a free buffer,
+// or holding it with no buffer, and the old cart empty or part-used. The park
+// places the evac's drop before the release, while the cart still carries A, so
+// both carts go alike: A's home when bare, else the free buffer; with no buffer
+// both legs wait (loader-park-no-slot) until a person moves the spare off A's
+// home. B's home is never offered: it is pinned to B (homeAcceptsCarrier).
 // cost: six leaves (three home layouts by two carts), each its own Core, Edge
 // and databases driven through a changeover.
 func TestScenario_TwoRobotLine_ThroughItsHome_PartChange(t *testing.T) {
@@ -879,32 +851,16 @@ func (h homeCard) String() string {
 		h.offersClear())
 }
 
-// The brief's H3 (brief H; the owner, 2026-11-25: "a robot staging should not
-// invite loader interaction"). The line through its home (A1's, no buffer),
-// its home's cart loaded at the Edge's own LOAD as a plant's loader operator
-// loads it, so the Edge's count for the home is the cart's. REQUEST; both
-// robots to their waits, the supply's staged at the home under the cart it
-// holds. What the loader board's card for the home offers, and what Core
-// answers to its CLEAR BIN; then the same once the supply has lifted the cart
-// and gone, and once the swap is done, with nothing staged at the home.
-//
-// The card is read from the board's own JSON (the loader's screen made by its
-// own door, CreateLoaderBoard; the view as the board fetches it) and drawn by
-// the board's rules, named on homeCard. CLEAR BIN is pressed through the door
-// the card posts to (POST /api/process-nodes/{id}/clear-bin: Engine.ClearBin,
-// Core's bin.clear), not the home clear (BRING PARTIAL HOME's, clear_home).
-//
-// The card, as it is at 92351072 and stays (no loader board change in this
-// brief, the owner's word): with the supply's robot under the cart it reads
-// LOADED (40 UoP), lists no order (the supply's row is the line's and carries
-// no source, ListActiveByNodeKeys), says nothing of a robot and offers CLEAR
-// BIN. Core should refuse that clear, saying a robot is staged at the home,
-// and change nothing: the cart keeps its part and count, the supply its hold
-// and its wait, the card its LOADED. At 92351072 Core takes it: the cart is
-// zeroed under the robot and the supply carries an empty to the line. With
-// the cart lifted off the home the card offers no CLEAR BIN and Core answers
-// that there is no bin; with the swap done and the old cart on the home, held
-// by nothing, the card offers CLEAR BIN and Core takes it, as the loader's own.
+// TestScenario_TwoRobotLine_ThroughItsHome_LoaderCardWhileStaged: a robot
+// staged at a home does not invite loader interaction. The home's cart is
+// loaded at the Edge's LOAD; with the supply staged under it, the loader board's
+// card (its JSON from the board's own door, CreateLoaderBoard, drawn by the
+// rules homeCard names) reads LOADED (40 UoP), lists no order and offers CLEAR
+// BIN, and Core refuses that clear (a robot is staged at the home), changing
+// nothing. Once the supply has lifted the cart the card offers no CLEAR BIN
+// and Core answers that there is no bin; with the swap done and the old cart
+// on the home, held by nothing, Core takes the clear. CLEAR BIN goes through
+// the door the card posts to (Engine.ClearBin, Core's bin.clear).
 func TestScenario_TwoRobotLine_ThroughItsHome_LoaderCardWhileStaged(t *testing.T) {
 	t.Parallel()
 	o := homeLine(0, 0)

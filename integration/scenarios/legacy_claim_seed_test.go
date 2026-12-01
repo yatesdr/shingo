@@ -9,20 +9,14 @@ import (
 	"shingoedge/store/processes"
 )
 
-// upsertClaimLegacySimple upserts a style node claim, transparently tolerating
-// the retired "simple" swap mode. The ingress lockdown made the store allowlist
-// reject "simple" as a configurable mode; it survives only as legacy DB rows.
-// Several release scenarios use "simple" as a cheap base mode, so those seeds
-// must still produce a swap_mode='simple' row. (A changeover out of such a row
-// is refused by name: the planner's bare-move default was removed in brief K.)
-//
-// For "simple" it upserts with a configurable placeholder (to pass the
-// allowlist), then rewrites swap_mode directly — exactly the pre-lockdown row
-// shape the read path still tolerates. Every other mode passes straight through
-// to UpsertStyleNodeClaim with identical behavior, including fail-loud on a
-// blank mode. Scenario claim seeds route through this shim instead of calling
-// UpsertStyleNodeClaim directly (a mechanical sed), so a single seam owns the
-// legacy-simple accommodation.
+// upsertClaimLegacySimple upserts a style node claim, tolerating the retired
+// "simple" swap mode: the store's allowlist refuses it as a configurable mode,
+// and it survives only as legacy rows. Several release scenarios seed "simple"
+// as a cheap base mode, so for it this upserts a configurable placeholder and
+// then writes swap_mode='simple' directly, the row shape the read path still
+// tolerates (a changeover plans such a claim on the single-robot arm). Every
+// other mode goes straight to UpsertStyleNodeClaim, a blank mode failing loud;
+// scenario claim seeds route through here so one seam owns the accommodation.
 func upsertClaimLegacySimple(db *store.DB, in processes.NodeClaimInput) (int64, error) {
 	if in.SwapMode != protocol.SwapModeSimple {
 		return db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, in)

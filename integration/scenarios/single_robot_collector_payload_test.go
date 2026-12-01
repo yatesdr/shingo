@@ -1,18 +1,5 @@
 // The single-robot changeover's fetch, end to end across the two modules.
 //
-// A single_robot changeover is one order (since 2026-10-16): it fetches the
-// incoming bin and parks it on the to-claim's inbound staging, evacuates the
-// line, and collects the parked bin by relay to deliver it. The order carries
-// the FROM payload — a pickup lifts the outgoing bin off the line, and
-// filtering that for the incoming part is ALN_001 — so its fetch must name the
-// TO part or Core judges it against the FROM part and finds nothing on a
-// payload change. (Until 2026-10-16 the same question sat on a second order's
-// collect at staging, which named the TO part and so could be given a stray.)
-//
-// This drives the Edge builder's real step list through Core's real complex
-// intake and the dispatch the scanner runs, so neither side's half can drift
-// from the other's without this failing.
-//
 //go:build docker
 
 package scenarios
@@ -32,6 +19,14 @@ import (
 	"shingoedge/store/processes"
 )
 
+// TestScenario_SingleRobotCollectorCollectsTheIncomingPart: a single_robot
+// changeover is one order that fetches the incoming bin, parks it on the
+// to-claim's inbound staging, evacuates the line and collects the parked bin by
+// relay. The order carries the FROM payload (a pickup lifts the outgoing bin
+// off the line, and filtering that for the incoming part is the ALN_001
+// fault), so its fetch must name the TO part, or Core judges it against the
+// FROM part and finds nothing on a payload change. It drives the Edge builder's
+// real step list through Core's real complex intake and the scanner's dispatch.
 func TestScenario_SingleRobotCollectorCollectsTheIncomingPart(t *testing.T) {
 	t.Parallel()
 	coreDB := coreharness.OpenDB(t)

@@ -193,12 +193,11 @@ func newDebugRig(t *testing.T) *debugRig {
 	r.page = srv.URL
 	r.cookie = r.login()
 
-	// The boot burst, as Heartbeater.SendBootBurst sends it but for the node
-	// list and catalog asks: the register as the heartbeater builds it, the
-	// watch list, a heartbeat. Then a heartbeat a minute later, by which every
-	// family Core lacked (the claims; the cells, which the register leaves
-	// unconfirmed) has been sent, and one more, which answers every family at
-	// the Edge's quote.
+	// The boot burst as Heartbeater.SendBootBurst sends it, less the node list
+	// and catalog asks: the register, the watch list, a heartbeat. Then a
+	// heartbeat a minute later, by which every family Core lacked (the claims;
+	// the cells, which the register leaves unconfirmed) has been sent, and one
+	// more, which answers every family at the Edge's quote.
 	cells, err := catalog()
 	mustNil(t, err, "read the cell catalog")
 	r.send(protocol.SubjectEdgeRegister, &protocol.EdgeRegister{Hostname: "debug-host",
@@ -356,13 +355,15 @@ func (r *debugRig) sentToStation(mark int64) (landed, bound int) {
 	return landed, bound
 }
 
-// The page's register carries the Edge's schema version (engine SchemaVersion),
-// so the station keeps its landings. Core keeps the last register's version, and
-// a v0.19.0 Core sends a station below v20 a Bound in place of a
-// set-down's landing and nothing for an order's final drop (service
-// BinService.sendLanding). The page's register used to carry none: Core stored
-// v0, and the station got those until its next real register, which comes at a
-// restart, a reconnect or when Core asks for one.
+// TestScenario_TheDebugPagesRegisterKeepsTheStationsLandings: the page's
+// register carries the Edge's schema version (engine SchemaVersion), so the
+// station keeps its landings. Core keeps the last register's version, and a
+// v0.19.0 Core sends a station below v20 a Bound in place of a set-down's
+// landing and nothing for an order's final drop (service BinService.sendLanding).
+//
+// Scar: the page's register carried no version, so Core stored v0 and the
+// station got Bounds until its next real register, which comes at a restart,
+// a reconnect or when Core asks for one.
 func TestScenario_TheDebugPagesRegisterKeepsTheStationsLandings(t *testing.T) {
 	t.Parallel()
 	r := newDebugRig(t)
@@ -406,18 +407,18 @@ func TestScenario_TheDebugPagesRegisterKeepsTheStationsLandings(t *testing.T) {
 	}
 }
 
-// The page's heartbeat is the heartbeater's own body (engine HeartbeatBody), so
-// Core's ack to it, which goes to the station's Edge as every ack does, answers
-// the Edge's own digests. After it the Edge still asks every kind Core answers
-// and may decide from its bins copy, and Core still holds the station's zone and
-// every family the Edge owns: the next heartbeat sends none of them again.
+// TestScenario_TheDebugPagesHeartbeatLeavesTheStationAsItWas: the page's
+// heartbeat is the heartbeater's own body (engine HeartbeatBody), so Core's ack
+// to it, which goes to the station's Edge as every ack does, answers the Edge's
+// own digests. After it the Edge still asks every kind Core answers and may
+// decide from its bins copy, and Core still holds the station's zone and every
+// family the Edge owns: the next heartbeat sends none of them again.
 //
-// The page used to send a heartbeat naming the station alone, which a v0.19.0 Core took
-// as an older Edge's (HandleEdgeHeartbeat): an ack with no ask kinds and no feed
-// confirmed, the station's watch list forgotten and its zone
-// blanked. On the Edge, OnCoreAck took that ack as Core's last word: every ask
-// refused and every bins decision held until the next real heartbeat, up to a
-// minute, and the watch list sent again then.
+// Scar: the page sent a heartbeat naming the station alone, which a v0.19.0
+// Core took as an older Edge's: an ack with no ask kinds and no feed confirmed,
+// the watch list forgotten and the zone blanked. The Edge's OnCoreAck took that
+// ack as Core's last word: every ask refused and every bins decision held until
+// the next real heartbeat, up to a minute.
 func TestScenario_TheDebugPagesHeartbeatLeavesTheStationAsItWas(t *testing.T) {
 	t.Parallel()
 	r := newDebugRig(t)

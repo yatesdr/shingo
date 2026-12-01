@@ -223,12 +223,15 @@ func (c *ksrCell) runChangeoverTo(label string, after, to int64, bt *corebins.Bi
 	}
 }
 
-// The standby position's removal is with the fleet, on its way to wait at its
+// TestScenario_ChangeoverStart_CancelsALiftOnlyOrderAtAChangingNode: the
+// standby position's removal is with the fleet, on its way to wait at its
 // position, or waiting there, when the operator presses START. Its lift is
 // still ahead and not released: START cancels it at both ends, the bin stays
 // for the changeover's own swap at KSR-PAIR, and the changeover runs to
-// CUTOVER (edge2 run post-edge2c-c8a8cc21: PRS_010B's removal passed START
-// and the changeover's swap waited for its bin for good).
+// CUTOVER.
+//
+// Scar: in one sim run a standby position's removal passed START, and the
+// changeover's swap waited for its bin for good.
 func TestScenario_ChangeoverStart_CancelsALiftOnlyOrderAtAChangingNode(t *testing.T) {
 	t.Parallel()
 	for _, m := range []struct {
@@ -264,12 +267,12 @@ func TestScenario_ChangeoverStart_CancelsALiftOnlyOrderAtAChangingNode(t *testin
 	}
 }
 
-// A changeover started with a changing position already empty: the bin was
-// released off the position from the Material page and lifted before START.
-// The position needs the new style's bin and has nothing to take away, and the
-// changeover runs to CUTOVER with a B bin on it. One case per position shape;
-// single_robot plans the same Add as two_robot (ApplyNodeState's empty rule,
-// pinned per mode by TestApplyNodeState) and is not run here.
+// TestScenario_ChangeoverStart_WithAChangingPositionAlreadyEmpty: the bin was
+// released off a changing position from the Material page and lifted before
+// START. The position needs the new style's bin and has nothing to take away,
+// and the changeover runs to CUTOVER with a B bin on it. One case per position
+// shape; single_robot plans the same Add as two_robot (ApplyNodeState's empty
+// rule, per mode in TestApplyNodeState) and is not run here.
 func TestScenario_ChangeoverStart_WithAChangingPositionAlreadyEmpty(t *testing.T) {
 	t.Parallel()
 	for _, m := range []struct {

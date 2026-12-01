@@ -31,13 +31,12 @@ import (
 )
 
 // deckFleet is the simulator with a robot list the scenario sets: which robots
-// exist, whether each is working, and whether its deck is loaded.
-//
-// The simulator only reports robots in sim builds, and then from its driver,
-// which has no deck. The carried-bin watch runs on the engine's robot poll and
-// reads JackState from it, so the scenario stands in for the vendor's robot
-// report and nothing else. Orders, blocks and terminal states still go through
-// the simulator and the engine's own tracker wiring.
+// exist, whether each is working, and whether its deck is loaded. The
+// simulator is a RobotLister only in sim builds, and this docker build is not
+// one, so the scenario stands in for the vendor's robot report, which the
+// engine's robot poll reads (the carried-bin watch keys on JackState). Orders,
+// blocks and terminal states still go through the simulator and the engine's
+// own tracker wiring.
 type deckFleet struct {
 	*simulator.SimulatorBackend
 
@@ -100,55 +99,23 @@ func (f *deckFleet) SetAvailability(string, bool) error { return nil }
 func (f *deckFleet) RetryFailed(string) error           { return nil }
 func (f *deckFleet) ForceComplete(string) error         { return nil }
 
-// TestScenario_ChangeoverSwapCancelledMidCarry_BothBinsGoHome is the
-// cancel-return feature end to end, on the shape it was built for: a two-robot
-// changeover swap cancelled while BOTH robots have a bin on the deck.
-//
-//	the supply robot has lifted the NEW payload's bin off staging, on its way
-//	to the line; the evac robot has lifted the OLD payload's bin off the line,
-//	on its way out. The operator cancels the evac at the Edge. Core cancels it,
-//	the swap-peer rule cancels the supply, both bins park on their robots'
-//	carrier nodes, and the carried-bin watch sends each one home — the OLD bin
-//	to where the claims source the OLD payload, the NEW bin to where they source
-//	the NEW payload, each on the robot already carrying it. The Edge is told
-//	"returning" for both cancelled orders, then "returned" as each return is
-//	delivered.
-//
-// WHAT IS REAL. Every step runs through the production code path:
-//   - the Edge plans and creates the swap (StartProcessChangeover, two_robot),
-//     publishes its claims (PlantClaimsPublisher), releases the wait
-//     (ReleaseChangeoverWait) and cancels the evac (Manager.CancelOrder);
-//   - every envelope crosses the Bus both ways and is handled by Core's real
-//     CoreHandler / CoreDataService and the Edge's real handlers;
-//   - Core's intake, pair dispatch, release and cancel are the engine's, against
-//     the simulator backend; the robot is assigned by a RUNNING status carrying
-//     the vehicle, and each lift is the simulator's CompleteBlock for the
-//     pickup block Core itself sent — so mission_events, _TRANSIT and the
-//     swap-peer cascade are the engine's own;
-//   - branch B (bin onto _ROBOT:<id>) runs from the real cancel event, and the
-//     return is created by the engine's robot poll, not by calling the sweep;
-//   - each return is delivered by the simulator reporting FINISHED for it.
-//
-// WHAT IS SYNTHESIZED. Only the robot report: deckFleet says which robot is
-// busy and whether its deck is loaded (see deckFleet). The scenario flips each
-// robot to loaded when its pickup block completes and to idle-and-loaded after
-// the cancel — the order the vendor would report them in. The simulator's
-// state transitions are driven by hand (no driver), so timing is the
-// scenario's, not a fleet's.
-//
-// WHAT IT CATCHES that the Core docker tests do not: those seed the carried
-// bin, the cancelled order and its claims by SQL and call the sweep directly.
-// Here the carrier order is whatever Core's intake made of the Edge's real
-// swap (its process/delivery/source nodes, which choose "own" claims), the
-// claims are whatever the Edge publishes for the two styles, the peer's cancel
-// is the cascade's (peer_terminal, which returnEligible must accept), the
-// pickup leg is the one the tracker recorded, and the notices are decoded and
-// stored by the Edge. A crossed return (old bin to the new payload's source)
-// or a missing notice on either leg fails here.
-//
-// WHAT IT DOES NOT CATCH: the vendor's real jack report and its timing against
-// the cancel, a fleet that is slow to stop the cancelled order, and the
-// reconciliation sweep's backstop (only the robot poll triggers the return).
+// TestScenario_ChangeoverSwapCancelledMidCarry_BothBinsGoHome is cancel-return
+// end to end: a two-robot changeover swap cancelled while both robots carry a
+// bin. The operator cancels the evac at the Edge, the swap-peer rule cancels
+// the supply, each bin parks on its robot's carrier node, and the robot poll's
+// watch returns each, on the robot carrying it, to its own payload's claim
+// source; the Edge is told "returning", then "returned", for both orders. Not
+// covered: the vendor's jack report and its timing, a fleet slow to stop a
+// cancelled order, the reconciliation sweep's backstop. Only the robot report
+// is synthesized (deckFleet); unlike Core's docker tests, nothing is seeded by
+// SQL and the sweep is not called:
+//   - the claims are what the Edge publishes, and the carrier orders what
+//     Core's intake made of the Edge's real swap;
+//   - each lift is the simulator completing the pickup block Core sent, so
+//     _TRANSIT, the carrier node and the peer's cancel (peer_terminal, which
+//     returnEligible accepts) are the engine's own;
+//   - the robot poll makes each return, and the Edge decodes and stores the
+//     notices, so a crossed return or a missing notice on either leg fails.
 func TestScenario_ChangeoverSwapCancelledMidCarry_BothBinsGoHome(t *testing.T) {
 	t.Parallel()
 	const (

@@ -1,9 +1,7 @@
-// Decision 55's record half, in both books: a cart the line draws below 0 is
-// released at the count the Edge's seat reads, and Core records the overpack.
-// The release declares the seat's count as the Edge sends it (the clamp to 0
-// is gone); Core writes 0 and its ledger row carries the declared count, the
-// bins page's timeline "released at 0 (overpack N)". RED before: Core refused
-// the negative count.
+// A cart the line draws below 0, in both books: it is released at the count
+// the Edge's seat reads, negative, and Core writes 0 with its ledger row
+// carrying the declared count (the bins page's timeline: "released at 0
+// (overpack N)").
 //
 //go:build docker
 
@@ -17,6 +15,12 @@ import (
 	"shingo/protocol/testutil"
 )
 
+// TestScenario_H_R6_ACartDrawnPastZeroIsReleasedAsAnOverpack: the release
+// declares the seat's count as the Edge holds it, below 0, and Core records
+// the overpack.
+//
+// Scar: the Edge clamped the release's count to 0, and Core refused a
+// negative one.
 func TestScenario_H_R6_ACartDrawnPastZeroIsReleasedAsAnOverpack(t *testing.T) {
 	t.Parallel()
 	w := newTwoBooks(t, "SCN-H-R6", 1)

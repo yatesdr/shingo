@@ -29,33 +29,15 @@ import (
 	edgewww "shingoedge/www"
 )
 
-// delivered_order_test.go: brief D item 2 (docket R92), data only.
-//
-// CHARACTERISATION FOR BRIEF D ITEM 2, NOT A RULING. Two doors that cancel an
-// order that is no dig leg, each run while a line delivery is delivered and
-// not yet confirmed (waiting on its receipt). Brief C recorded the six dig
-// doors on legs (shingo-core dispatch/delivered_leg_docker_test.go,
-// engine/delivered_leg_clear_docker_test.go); these record the two outside the
-// dig, across both modules, because the Edge's row and the operator's screen
-// are part of what each door does. Each asserts what happens today, even where
-// it looks wrong: the order's end, its bin's row and claim, what reaches the
-// fleet and the station, the Edge's row, the line's tile on the station's page
-// and whether anything says what happened. The orc and the owner rule on it; a
-// change that fails one of these changes the behaviour it records, and the
-// test is re-read against that ruling, never loosened to pass.
-//
-// TestDeliveredOrder_WireCancel records its ruling since 2026-11-25 (final
-// brief 1e and 1f); its doc says what changed.
-//
-// The cell is the keep-staged recovery cell (newKsrCell) on a consume line in
-// two_robot with no staged spare: Core's engine on the fleet simulator, the
-// Edge's engine, the bus between them, Core's bins feed and its landings. Each
-// test adds what dloRig adds: the seat's count writer (the harness leaves it
-// unwired), the line on an operator station and the Edge's own web server, so
-// the tile is read as the board fetches it. What the board then draws from the
-// tile (CONFIRM for a delivered order that needs a receipt, www
-// static/operator-station/operator-modal.js cellCardAction) is read from the
-// page's code, not rendered.
+// Two doors that cancel an order that is no dig leg, each run while a line
+// delivery is delivered and waiting on its receipt, across both modules: the
+// order's end, its bin's row and claim, what reaches the fleet and the station,
+// the Edge's row, and the line's tile as the board fetches it (what the board
+// draws from it, operator-modal.js cellCardAction, is read from the page's
+// code, not rendered). Core's dispatch/delivered_leg_docker_test.go and
+// engine/delivered_leg_clear_docker_test.go hold the doors on dig legs. The
+// cell is newKsrCell's consume line in two_robot with no staged spare, and
+// what dloRig adds.
 
 // dloTile is the line's tile on the station's page as GET
 // /api/operator-stations/{id}/view serves it (www apiGetOperatorStationView,
@@ -326,29 +308,18 @@ func (r *dloRig) edgeEnding(id int64) []string {
 }
 
 // TestDeliveredOrder_SwapPeer: resolveSwapPeer (dispatch/swap_peer.go) on a
-// delivered, unconfirmed partner. A steady-state two-robot swap on the line:
-// REQUEST makes the evac and the supply, both robots park at their waits, the
-// operator releases them, the evac lifts the line's bin and sets off for the
-// outbound destination, and the supply sets the new bin down on the line. The
-// supply places a bin on the line, so it is minted needing a receipt
-// (auto_confirm false, engine confirmPolicy), and Core confirms no top-level
-// order in line: it waits for CONFIRM or the reconciliation sweep. Then the
-// fleet stops the evac's job (RDS STOPPED) with the old bin on its robot.
+// delivered, unconfirmed partner. A two-robot swap's supply sets the new bin
+// down, minted needing a receipt (engine confirmPolicy), while the evac carries
+// the old one; the fleet then stops the evac's job. Core cancels the evac with
+// the fleet's words and leaves the delivered supply alone: it stays delivered,
+// waiting for CONFIRM, the half-swap audited (swap_half_completed); the fleet
+// and the station hear nothing of it, the tile still draws its CONFIRM, the new
+// bin stays on the line as the seat's, unclaimed and unsourceable, and the
+// station's one toast and the pause note are the evac's cancel.
 //
-// Final brief 1d: Core cancels the evac with the fleet's words, and the
-// swap-peer rule its cancel runs leaves the delivered supply alone: it has set
-// its bin down, so it stays delivered, waiting for CONFIRM, and the half-swap
-// is audited (swap_half_completed) on it. The fleet is not asked to stop the
-// supply's finished job and the station is told nothing about it; the Edge's
-// row stays delivered; the tile still lists the supply delivered and needing a
-// receipt, so the board draws its CONFIRM; the position's pause note is the
-// evac's cancel. The new bin stays on the line, unclaimed, still the seat's
-// bin with its count, and Core's sourcing predicate refuses it. What the
-// station is shown names the evac alone: the Edge's one announcement (the
-// toast) is the evac's cancel, and no toast names the supply, which was not
-// cancelled. (Before: the supply was cancelled with a sentence saying it had
-// yet to drop, its finished job stopped, the station told, the Edge's row
-// ended, no CONFIRM drawn, the pause note the supply's, no half-swap audit.)
+// Scar: the supply was cancelled with a sentence saying it had yet to drop: its
+// finished job stopped, the station told, the Edge's row ended, no CONFIRM
+// drawn, the pause note the supply's, and no half-swap audit.
 func TestDeliveredOrder_SwapPeer(t *testing.T) {
 	t.Parallel()
 	c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeTwoRobot, plain: true, bareSpot: true})
@@ -486,40 +457,19 @@ func TestDeliveredOrder_SwapPeer(t *testing.T) {
 	}
 }
 
-// TestDeliveredOrder_WireCancel: the wire cancel (dispatch HandleOrderCancel)
-// of a line delivery waiting on its receipt, and the Orders page's cancel of
-// it. The line is bare; REQUEST makes one plain delivery to it
-// (bare_line_fill_test.go's door), minted with auto_confirm false (neither the
-// claim nor the station sets it); the fleet carries it and sets the bin down.
+// TestDeliveredOrder_WireCancel: a bare line's one plain delivery, minted with
+// auto_confirm false and set down by the fleet, then two cancels. The Orders
+// page's (www apiCancelOrder) is refused with orders.ErrDelivered: nothing sent
+// or paused, the tile still drawing its CONFIRM. A raw order.cancel, as the
+// Kafka Direct page or an older Edge sends one, reaches the wire door, recorded
+// as it stands: Core cancels the delivered order with the cancel's reason, asks
+// the fleet to stop the finished job and tells the station three times; the bin
+// stays on the line as the seat's, unclaimed and unsourceable; and the Edge
+// ends its row with Core's cancel, toasts it and pauses the position.
 //
-// The Orders page's cancel (www apiCancelOrder: Manager.CancelOrderByPerson, the
-// one call it makes) refuses the delivered order (final brief 1e, the owner's
-// ruling of 2026-11-25: no cancel on a delivered order or past it): it answers
-// orders.ErrDelivered, sends nothing and pauses nothing; the order stays
-// delivered on both sides, its job finished, and the tile still lists it, so
-// the board draws its CONFIRM. The page no longer offers its cancel on a
-// delivered row (orders-body.html).
-//
-// The wire door is not changed (final brief 1f), and a cancel still reaches it
-// for a delivered order from outside the page: a raw order.cancel, sent as the
-// admin Kafka Direct page sends one (www handlers_manual_message.go:
-// protocol.NewEnvelope, then the engine's SendEnvelope), stands for it here,
-// as an older Edge's abort would. It writes no Edge row.
-//
-// A plain order never reaches the parent's cascade (compound.go
-// cancelCompoundChildren lists no children); the wire cancel of a dig parent
-// does, and that is brief C's TestDeliveredLeg_ParentCancel, not repeated.
-//
-// Recorded: Core cancels the delivered order with the cancel's reason (its only
-// status screen is an order already cancelled), asks the fleet to stop the
-// finished job and tells the station three times; the bin stays on the line,
-// unclaimed, still the seat's bin with its count, and Core's sourcing predicate
-// refuses it. The Edge's row ends with Core's cancel, one row, which the Edge
-// announces (the station's toast) and which pauses the position as Core's; the
-// tile no longer lists the order, so the board draws no CONFIRM for it. Until
-// 2026-11-25 the record came through the page's Abort, which the page drew on
-// a delivered row and which ended the Edge's row itself before Core heard: one
-// row with the abort's reason, nothing announced, the person's pause.
+// Scar: the page drew its Abort on a delivered row, which ended the Edge's row
+// before Core heard: one row with the abort's reason, nothing announced, and
+// the person's pause.
 func TestDeliveredOrder_WireCancel(t *testing.T) {
 	t.Parallel()
 	c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeTwoRobot, plain: true})

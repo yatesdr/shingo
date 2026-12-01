@@ -1,19 +1,14 @@
-// Round-4 press-index scenarios: pair liveness, and the release path.
+// Press-index scenarios: pair liveness and the release path, where the Edge's
+// unit tests cannot reach: the envelope's encode, its outbox row, its decode,
+// and a pair created by one path still being a pair when Core reads it. Each
+// rule here holds end to end only if the wire agrees:
 //
-// The unit tests in shingo-edge already cover each mechanism in isolation.
-// What they cannot cover is the layer this file is for: the envelope encode,
-// the outbox row, the decode, and the fact that a pair created by one code
-// path is still a pair by the time Core would read it. Three of round 4's
-// units meet on that surface —
-//
-//	unit 3  both legs mint their uuids before either create, so NEITHER goes
-//	        out with an empty sibling pointer
-//	unit 2  the RELEASE refuses to send the placing leg while its sibling has
-//	        not cleared the press
-//	unit 5  the full disposition goes to the leg that takes the bin OFF, which
-//	        for press-index is leg A, not the positionally-labelled one
-//
-// — and each of them is only true end to end if the wire agrees.
+//	both legs mint their uuids before either is created, so neither goes out
+//	with an empty sibling pointer;
+//	the RELEASE refuses to send the placing leg while its sibling has not
+//	cleared the press;
+//	the full disposition goes to the leg that takes the bin off, which for
+//	press-index is leg A, not the positionally labelled one.
 //
 //go:build docker
 
@@ -41,10 +36,6 @@ type pressIndexCell struct {
 	claimID   int64
 }
 
-// seedPressIndexCell builds a press-index cell. flipped sets refill_by Robot 2
-// — round 4 unit 1's choreography flip — so the same scenario can run both
-// shapes; role decides whether the press is filling bins or emptying them,
-// which is what makes the release disposition observable or not.
 // refillFor is the refill setting a scenario's flip names: Robot 2 (the index
 // robot) when flipped, Robot 1 otherwise.
 func refillFor(flipped bool) protocol.RefillBy {
@@ -54,6 +45,10 @@ func refillFor(flipped bool) protocol.RefillBy {
 	return protocol.RefillByClearingRobot
 }
 
+// seedPressIndexCell builds a press-index cell. flipped sets refill_by Robot 2,
+// the index robot fetching the replacement, so one scenario runs both shapes;
+// role decides whether the press fills bins or empties them, which decides
+// whether the release disposition shows on the wire.
 func seedPressIndexCell(t *testing.T, edge *edgeharness.Edge, prefix string, role protocol.ClaimRole, flipped bool) pressIndexCell {
 	t.Helper()
 	processID, err := edge.DB.CreateProcess(prefix+"-PROC", "press index scenario", "", "", false)
@@ -106,15 +101,15 @@ func pendingComplexRequests(t *testing.T, edge *edgeharness.Edge) []protocol.Com
 	return out
 }
 
-// PAIR LIVENESS, ON THE WIRE. A swap is only a pair at Core if both envelopes
-// name each other: Core's swap_hold checks sib.SiblingOrderUUID == order.EdgeUUID
-// and fails OPEN when it does not match, which switches off both the starvation
-// hold and the peer-death handler without saying so.
+// TestScenario_PressIndexSwap_BothLegsGoOutMutuallyPaired: a swap is a pair at
+// Core by the sibling link both envelopes carry, and Core reads it to send the
+// legs to the fleet together and to take a leg's sibling when it goes terminal
+// (dispatch complex_pair.go, swap_peer.go). Both shapes of the flip run, as the
+// flip changes which robot fetches the replacement, and a pairing that hung on
+// leg order would show here.
 //
-// Before round 4 the first-created leg went out with the field empty, because a
-// leg could not name a sibling that did not exist yet. Both shapes of the flip
-// are run because the flip changes which robot fetches the replacement, and a
-// pairing that depended on leg order would show the difference here.
+// Scar: the first-created leg went out with the field empty, because a leg
+// could not name a sibling that did not exist yet.
 func TestScenario_PressIndexSwap_BothLegsGoOutMutuallyPaired(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -175,24 +170,15 @@ func TestScenario_PressIndexSwap_BothLegsGoOutMutuallyPaired(t *testing.T) {
 	}
 }
 
-// THE RELEASE PATH, both halves of it, through the engine surface the HTTP
-// handler calls.
-//
-// Half one (unit 2): the supply leg is staged and the evac is not. Releasing
-// now would drop a bin onto a press the other robot has not cleared, so the
-// click is REFUSED — and refused ADVISORILY, because nothing is broken and the
-// operator's only correct action is to click again in a minute.
-//
-// Half two: with both legs staged the click goes through and BOTH legs release
-// with NO disposition — the produce contract. A produce press is pushing a full
-// bin out; the lineside questions are consume framing and
-// ReleaseOrderWithLineside discards remaining_uop for the role. It is asserted
-// here because it is the invariant round 4's disposition re-routing must not
-// have disturbed: unit 5 changed WHICH leg is handed the operator's answer, and
-// on a produce node the answer that reaches the wire is still nothing.
-//
-// The routing itself is asserted in the consume scenario below, which is the
-// only role where it is observable.
+// TestScenario_PressIndexRelease_HoldsThenReleasesBothLegs: the release path,
+// through the engine surface the HTTP handler calls. With the supply leg
+// staged and the evac not, a release would drop a bin onto a press the other
+// robot has not cleared, so the click is refused, advisorily (the operator's
+// one action is to click again soon). With both staged it goes through, and
+// both legs release with no disposition: a produce press pushes a full bin
+// out, and ReleaseOrderWithLineside discards remaining_uop for the role. The
+// routing of the operator's answer is asserted on the consume node, the one
+// role where it shows.
 func TestScenario_PressIndexRelease_HoldsThenReleasesBothLegs(t *testing.T) {
 	t.Parallel()
 	edge := edgeharness.NewEdge(t, "edge.test")
@@ -207,12 +193,10 @@ func TestScenario_PressIndexRelease_HoldsThenReleasesBothLegs(t *testing.T) {
 	legA, legB := res.OrderA, res.OrderB
 	drainOutbox(t, edge)
 
-	// ── Half one: only the PLACING leg is ready. ──
-	//
-	// Leg B (R2) is the one that puts a bin on the press. Stage it and leave
-	// leg A — the evac — queued, which is the state a slow evac robot produces
-	// and which ComputeSwapReady still shows a button for (it accepts EITHER
-	// staged leg for press-index).
+	// ── Half one: only the PLACING leg is ready. ── Leg B (R2) puts a bin on
+	// the press. Stage it and leave leg A, the evac, queued: the state a slow
+	// evac robot produces, which ComputeSwapReady still shows a button for (it
+	// accepts EITHER staged leg for press-index).
 	testutil.MustNoErr(t, edge.DB.UpdateOrderStatus(legB.ID, string(orders.StatusStaged)), "stage leg B")
 	disp := edgeengine.ReleaseDisposition{
 		Mode: edgeengine.DispositionCaptureLineside, CalledBy: "scenario-operator",
@@ -259,19 +243,14 @@ func TestScenario_PressIndexRelease_HoldsThenReleasesBothLegs(t *testing.T) {
 	}
 }
 
-// THE ROUTING ITSELF, on the role where it is visible.
-//
-// A consume press-index node is the shape unit 5's inversion actually bites on:
-// the operator's disposition decides remaining_uop, and remaining_uop decides
-// which bin's manifest Core clears. Positionally the pair is labelled
-// staged→evac / active→supply, which for press-index is backwards — leg A (R1)
-// is the leg that lifts the spent bin off. So the operator's answer must ride
-// leg A, and leg B, which is putting a fresh carrier ON the press, must carry
-// nothing.
-//
-// Driven through RequestNodeMaterial, the consume request the operator station
-// calls, so the pair is built by the real planner rather than by a fixture that
-// could only restate what its author believed the shapes were.
+// TestScenario_PressIndexConsumeRelease_DispositionRidesTheEvacLeg: on a
+// consume press-index node the operator's disposition decides remaining_uop,
+// which decides which bin's manifest Core clears. Positionally the pair is
+// labelled staged→evac / active→supply, which for press-index is backwards:
+// leg A (R1) lifts the spent bin off, so the answer rides leg A, and leg B,
+// putting a fresh carrier on the press, carries nothing. The pair is built by
+// the real planner (RequestNodeMaterial, the station's consume request), not
+// by a fixture restating its author's belief.
 func TestScenario_PressIndexConsumeRelease_DispositionRidesTheEvacLeg(t *testing.T) {
 	t.Parallel()
 	edge := edgeharness.NewEdge(t, "edge.test")

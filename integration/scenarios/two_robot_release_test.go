@@ -1,23 +1,9 @@
-// F' Phase 3 — two-robot changeover release scenario.
-//
-// Exercises a changeover node's release end-to-end through Edge's wire
-// encoding / decoding / dispatch surfaces. The unit tests in shingo-edge
-// already cover the engine logic; this scenario adds the layer they
-// miss: envelope marshal/unmarshal, ingestor routing, and handler
-// dispatch through the EdgeHandler the production binary wires.
-//
-// A two-robot changeover's release goes to both legs at the click: the evac
-// carries the operator's disposition, the supply carries none (the
-// manifest-preservation contract, order 682), and the evac's pickup sends
-// nothing more (S5 deleted the supply-at-pickup chain). Until 2026-10-16 this
-// ran on the "simple" mode, whose single-robot changeover then had a stage
-// leg; that changeover is one order now, with no supply leg to release.
-//
-// Doesn't drive Core. The picked-up signal that production gets from
-// Core's RDS poller is synthesized inline as a BinPickedUp envelope and
-// fed directly to Edge's ingestor — same path Core's published message
-// would take. Core-side coverage of the OrderRelease envelope shape is
-// already in partial_release_test.go.
+// A two-robot changeover's release end to end through the Edge's wire
+// encoding, decoding and dispatch: the release goes to both legs at the click,
+// the evac carrying the operator's disposition and the supply none, and the
+// evac's pickup sends nothing more. Core is not driven: the BinPickedUp Core's
+// lift would send is built inline and fed to the Edge's ingestor;
+// partial_release_test.go holds the OrderRelease's shape at Core.
 //
 //go:build docker
 
@@ -68,7 +54,7 @@ func TestScenario_TwoRobotChangeoverRelease_BothLegsOnTheWire(t *testing.T) {
 	const stationID = "edge.test"
 	edge := edgeharness.NewEdge(t, stationID)
 
-	// ── Seed: process + styles + node + claims for a Phase-3 swap ──
+	// ── Seed: process + styles + node + claims for a two-robot swap ──
 	processID, err := edge.DB.CreateProcess("P3-PROC", "phase3 swap test", "", "", false)
 	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := edge.DB.CreateProcessNode(processes.NodeInput{
@@ -115,7 +101,7 @@ func TestScenario_TwoRobotChangeoverRelease_BothLegsOnTheWire(t *testing.T) {
 	}
 	testutil.MustNoErr(t, edge.DB.SetProcessNodeRuntime(nodeID, &fromClaimID, 50), "set runtime")
 
-	// ── Start changeover; Phase-3 applier creates evac + supply orders ──
+	// ── Start changeover; it creates the evac and supply orders ──
 	changeover, err := edge.Engine.StartProcessChangeover(processID, toStyleID, "test", "scenario two-robot release")
 	testutil.MustNoErr(t, err, "start changeover")
 	task, err := edge.DB.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
@@ -163,8 +149,8 @@ func TestScenario_TwoRobotChangeoverRelease_BothLegsOnTheWire(t *testing.T) {
 	if evacRel == nil || supplyRel == nil {
 		t.Fatalf("step 1: OrderRelease envelopes evac=%v supply=%v, want one each", evacRel != nil, supplyRel != nil)
 	}
-	// The supply's release advances its wait and touches nothing at Core
-	// (order 682, 2026-05-06): no disposition, no count, through the wire.
+	// The supply's release advances its wait and touches nothing at Core: no
+	// disposition, no count, through the wire.
 	if supplyRel.Disposition != nil || supplyRel.RemainingUOP != nil {
 		t.Errorf("step 1 supply OrderRelease carries disposition %+v / remaining %v, want neither",
 			supplyRel.Disposition, supplyRel.RemainingUOP)
@@ -187,11 +173,10 @@ func TestScenario_TwoRobotChangeoverRelease_BothLegsOnTheWire(t *testing.T) {
 	drainOutbox(t, edge)
 
 	// ── Step 2: evac robot picks up old bin and goes in transit. ──
-	// Production: shingo-core/engine/wiring_block_completed.go publishes
-	// a BinPickedUp envelope to the Edge station via SendDataToEdge.
-	// Scenario: synthesize the envelope inline and feed it directly to
-	// Edge's ingestor — same wire path the Kafka subscription would
-	// dispatch into.
+	// Production: Core's lift (service BinService.Lift) queues a BinPickedUp
+	// to the Edge station in its transaction. Scenario: synthesize the
+	// envelope inline and feed it directly to Edge's ingestor — same wire
+	// path the Kafka subscription would dispatch into.
 	bpEnv, err := protocol.NewDataEnvelope(
 		protocol.SubjectBinPickedUp,
 		protocol.Address{Role: protocol.RoleCore},

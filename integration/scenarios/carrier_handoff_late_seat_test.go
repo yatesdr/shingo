@@ -21,15 +21,15 @@ import (
 	edgeuop "shingoedge/uop"
 )
 
-// TestScenario_H_ALateDrawAtTheNextSeatReachesItsEdge — a cart counted at the
-// first seat is lifted while its last window is still on the wire, and lands
-// at a second seat, a process of its own, at the count Core held then. The
-// second seat counts one stroke (flushed, not yet applied). The late window
-// then applies at Core, at the generation the lift ended. Core sends the
-// second seat's Edge its count at the current generation, fenced, so the Edge
-// keeps its in-flight stroke on top: both books read N − k − m − 1, and
-// nothing drops. Before, Core's count moved and the second seat's Edge kept
-// the landing's count for the cart's whole stay, m above Core's.
+// TestScenario_H_ALateDrawAtTheNextSeatReachesItsEdge lifts a cart counted at
+// the first seat while its last window is still on the wire, and lands it at a
+// second seat, a process of its own, at the count Core held then. The second
+// seat counts one stroke (flushed, not yet applied), and the late window then
+// applies at Core at the generation the lift ended. Core sends the second
+// seat's Edge its count at the current generation, fenced, so the Edge keeps
+// its in-flight stroke on top: both books read N - k - m - 1, and nothing
+// drops. Without that count, the second seat's Edge would keep the landing's
+// count for the cart's whole stay, m above Core's.
 func TestScenario_H_ALateDrawAtTheNextSeatReachesItsEdge(t *testing.T) {
 	t.Parallel()
 	const n, k, m = 100, 2, 3

@@ -5,14 +5,15 @@
 //   - AN EDGE THAT HOLDS THE WHOLE PLANT, as every Edge did under an older Core.
 //     Its cache's digest (FeedSourcing) is not the one Core builds for its
 //     station, so Core's heartbeat compare sends it the station's snapshot
-//     (StationReport; the compare itself is pinned in Core's messaging tests).
+//     (StationReport; the compare itself is Core's
+//     TestSourcingFeed_TheHeartbeatSendsTheStationItsSnapshot).
 //     Over the real wire, with the other station's snapshot on it too, the Edge
 //     must end up with exactly its own processes and the unrouted ones, quoting
 //     Core's digest.
 //
 //   - NEW EDGE + OLD CORE. An older Core sends the whole plant to every station
-//     on every full pass. The Edge from this phase must still apply that and
-//     read its own processes from it.
+//     on every full pass. A new Edge must still apply that and read its own
+//     processes from it.
 //
 //go:build docker
 

@@ -1,16 +1,12 @@
-// What every door that lifts a carrier off a produce line does with it today,
-// by what the carrier holds, end to end across the two modules.
-//
-// A produce line's carrier leaves full, partial, empty (its part bound,
-// nothing made) or bare (nothing bound). Each row runs one door on a fresh
-// cell and reads Core afterwards: where the carrier stands, its count and
-// part, the count ledger rows written for it from the door on, and the CMS
-// delta booked for it (the outbound destination is a tagged storeroom and the
-// part's template has one line at two parts a cycle, so a booking is visible).
-//
-// Each row carries two answers. today is the tree before produce partials
-// (contents decide, in Core); after is the answer under it. The test asserts
-// after; every row whose after differs from today names its ruling.
+// What every door that lifts a carrier off a produce line does with it, by what
+// the carrier holds, end to end across the two modules. A produce line's
+// carrier leaves full, partial, empty (its part bound, nothing made) or bare
+// (nothing bound). Each row runs one door on a fresh cell and reads Core after:
+// where the carrier stands, its count and part, the count ledger rows written
+// for it from the door on, and the CMS delta booked for it (the outbound is a
+// tagged storeroom and the template has one line at two parts a cycle, so a
+// booking shows). A row asserts after; today is the answer before produce
+// partials, which only the failure message prints.
 //
 //go:build docker
 
@@ -264,7 +260,7 @@ const (
 	// unconfirmed, and still booked.
 	ppNoIngest40 = "at=KSR-DEST uop=40 part=KSR-PA ledger=- cms=40"
 	ppNoIngest17 = "at=KSR-DEST uop=17 part=KSR-PA ledger=- cms=17"
-	// No leg at all: a one-node line's changeover before final brief 2b.
+	// No leg at all: today's answer for a one-node line's changeover.
 	ppNoLeg = "no leg: the planner asked for the partner"
 )
 
@@ -276,12 +272,11 @@ func ppRows() []ppRow {
 			ppRow{door: "request", mode: mode, class: ppPartial, today: ppAt17, after: ppAt17},
 		)
 		if mode == protocol.SwapModeTwoRobot {
-			// A line with nothing made: the request's no-parts refusal
-			// (produceRequest) reads no swap mode, and nothing but registration
-			// crosses the bus. two_robot carries it end to end for both classes;
-			// the other modes' refusal is pinned at the Edge, by TestRequestCensus'
-			// count-0 rows (single_robot, sequential) and
-			// TestRequest_ColdPressWithFullCell (the press).
+			// A line with nothing made: the no-parts refusal (produceRequest)
+			// reads no swap mode, and only registration crosses the bus, so
+			// two_robot carries it for both classes; the Edge holds the other
+			// modes' (TestRequestCensus' count-0 rows,
+			// TestRequest_ColdPressWithFullCell for the press).
 			rows = append(rows,
 				ppRow{door: "request", mode: mode, class: ppEmpty, today: "refused", after: "refused"},
 				ppRow{door: "request", mode: mode, class: ppBare, today: "refused", after: "refused"},
@@ -295,9 +290,9 @@ func ppRows() []ppRow {
 			today40, today17 = ppNoIngest40, ppNoIngest17
 		}
 		if mode == protocol.SwapModeSequential {
-			// A one-position sequential cell, a one-node line, planned no
-			// changeover leg until final brief 2b (the planner asked for the
-			// partner). Its leg is the active side's now, released at the line.
+			// Today's answer: a one-node sequential line's changeover planned no
+			// leg (the planner asked for the partner). Its leg is the active
+			// side's, released at the line.
 			today40, today17 = ppNoLeg, ppNoLeg
 		}
 		rows = append(rows,
@@ -317,18 +312,11 @@ func ppRows() []ppRow {
 		// a departing produce leg releases with no count (the ingest is the
 		// bin's manifest), so Core keeps the line's 17.
 		ppRow{door: "request-spb9", mode: tr, class: ppPartial, today: ppAt17, after: ppAt17},
-		// The Material page: the Edge sends the line's count on the move. Today
-		// Core's extractRemainingUOP read it from a Data wrapper an order
-		// request's envelope does not have, so the claim was a plain one, no
-		// sync and no clear (FLAT BUG). After: the count lands, synced onto the
-		// carrier at its claim, and a count of 0 clears it. The count of 0 is
-		// carried end to end by TestProducePartialsPin_MaterialPageCountOnAConsumeLine
-		// (a carrier holding 40 of the part, cleared), the produce line's 0 on
-		// the move by the Edge's
-		// TestProducePartials_TheMaterialPageSendsALineCountedAtNothing, and
-		// Core's clear at 0 (a carrier of 100 of its part, cleared) by
-		// shingo-core's TestPhase0_UOPBranch_PostState, its zero-UOP
-		// clear-and-claim case.
+		// The Material page: the Edge sends the line's count on the move, synced
+		// onto the carrier at its claim; a count of 0 clears it (end to end in
+		// TestProducePartialsPin_MaterialPageCountOnAConsumeLine; the Edge's 0 in
+		// TestProducePartials_TheMaterialPageSendsALineCountedAtNothing). Today's
+		// answer: Core read no count (extractRemainingUOP's Data wrapper).
 		ppRow{door: "material", mode: tr, class: ppFull, today: ppNoIngest40,
 			after: "at=KSR-DEST uop=40 part=KSR-PA ledger=sync_uop_and_claim cms=40"},
 		ppRow{door: "material", mode: tr, class: ppPartial, today: ppNoIngest17,
@@ -342,12 +330,11 @@ func ppRows() []ppRow {
 	return rows
 }
 
-// The finish-later claim (ruling: contents decide, in Core). A full leaves for
-// the outbound as it always did; an unfinished carrier goes to the claim's
-// partial home with its count, by every lifting door: the REQUEST swap in every
-// mode, the changeover (curtained or not), the Material page with the count the
-// line holds or the one the operator types. Today each of them sent it to the
-// outbound.
+// The finish-later claim (contents decide, in Core). A full leaves for the
+// outbound; an unfinished carrier goes to the claim's partial home with its
+// count, by every lifting door: the REQUEST swap in every mode, the changeover
+// (curtained or not), the Material page with the count the line holds or the
+// one the operator types. Today's answer for each is the outbound.
 func ppFinishLaterRows() []ppRow {
 	const (
 		home17     = "at=KSR-HOME uop=17 part=KSR-PA ledger=set_for_production,manifest_confirmed cms=0"
@@ -365,7 +352,7 @@ func ppFinishLaterRows() []ppRow {
 		case protocol.SwapModeTwoRobotPressIndex:
 			today = ppNoIngest17
 		case protocol.SwapModeSequential:
-			today = ppNoLeg // a one-node line's changeover, final brief 2b
+			today = ppNoLeg // a one-node line's changeover
 		}
 		rows = append(rows, ppRow{door: "changeover", mode: mode, class: ppPartial, finish: true, today: today, after: home17})
 	}
@@ -393,10 +380,12 @@ func TestProducePartialsPin_LiftDoors(t *testing.T) {
 	}
 }
 
-// The Material page's count on a CONSUME line: the operator releases the
-// line's bin as empty. Today Core never read the count (the Data-wrapper bug)
-// and the bin landed still holding 40 of its part; after, a count of 0 clears
-// it at its claim.
+// TestProducePartialsPin_MaterialPageCountOnAConsumeLine: the operator
+// releases a consume line's bin as empty from the Material page, and the count
+// of 0 clears it at its claim.
+//
+// Scar: Core read the move's count from a Data wrapper an order request's
+// envelope does not have, so the bin landed still holding 40 of its part.
 func TestProducePartialsPin_MaterialPageCountOnAConsumeLine(t *testing.T) {
 	t.Parallel()
 	c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeTwoRobot, plain: true})

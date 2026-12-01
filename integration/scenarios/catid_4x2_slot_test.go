@@ -26,22 +26,15 @@ const (
 )
 
 // TestCatid4x2_S8_CountedSlotStopsASiblingMoves: WELD-6 counts on
-// Prod_Counter_01, the line running six cycles between two passes of the slot
-// watch (which the scenario fires), its positions counted at the load station
-// in one half and at the production counter in the other.
-// Once the Edge's slot watch has read the struct twice (the counter rising
-// between the reads, standing from the second), the PLC's program moves the
-// count to Prod_Counter_02: it ticks from then and CATID_02 reads the part;
-// Prod_Counter_01 stops, CATID_01 stays. At the watch's first pass after the
-// move, and not before it, the strip carries the red counter_slot_idle item naming Prod_Counter_02, and its click
-// (the counter edit POST /api/processes/{id}/counter makes) re-points the
-// counter: the item goes, the identity follows to CATID_02 (nothing is
-// confirmed while WarLink does not publish it, though CATID_01 names the same
-// part), and the point is seeded at _02's count when the PLC moved. Its first
-// counted read waits for the monitor's read of CATID_02 and counts every part
-// made on _02 since the move, under CATID_02's part and RUN: the record has
-// every part, the carts equal the loads inside the window, and every order is
-// confirmed.
+// Prod_Counter_01, its positions counted at the load station in one half and
+// at the cell counter in the other, the scenario firing the slot watch every
+// w6WatchCycles. Once the watch has seen the slot counting, the PLC moves the
+// count to Prod_Counter_02 (CATID_02 reads the part; _01 stops). At the watch's
+// first pass after the move, and not before, the strip carries the red
+// counter_slot_idle item naming _02; its click re-points the counter (click),
+// and the first counted read after the monitor reads CATID_02 counts every
+// part made on _02 since the move, under RUN: the record has every part, the
+// carts equal the loads, and every order is confirmed.
 func TestCatid4x2_S8_CountedSlotStopsASiblingMoves(t *testing.T) {
 	t.Parallel()
 	t.Run("station-counted", func(t *testing.T) {

@@ -1,15 +1,6 @@
 // A keep-staged two-robot consume cell, end to end across the two modules:
 // a call, a payload changeover and the changeover's cancel.
 //
-// Core is the real engine (fleet simulator) behind its real HTTP router, so the
-// spot reads Edge makes on each decision are Core's own answer about the spot.
-// The orders Edge decides travel the Bus to Core's real handler, and Core's
-// replies travel back. The Edge engine tests count what each decision creates;
-// this case asserts that Core takes each of them for what it is: the short
-// swap's spot pickup lifts the spare, a return is a plain order, the
-// changeover's market swap waits behind the return, the cancel reaches what has
-// not flown, and the keeper refills the spot when the flown return lands.
-//
 //go:build docker
 
 package scenarios
@@ -50,6 +41,8 @@ type kscCore struct {
 	sim *simulator.SimulatorBackend
 }
 
+// startKeepStagedCore starts a Core engine on the fleet simulator over its own
+// database, stopped at the test's end.
 func startKeepStagedCore(t *testing.T) kscCore {
 	t.Helper()
 	db := coreharness.OpenDB(t)
@@ -64,6 +57,13 @@ func startKeepStagedCore(t *testing.T) kscCore {
 	return kscCore{eng: eng, sim: sim}
 }
 
+// TestScenario_KeepStagedCell_CallChangeoverCancel runs Core's real engine on
+// the fleet simulator, its handlers over the Bus and its bins feed giving the
+// Edge the spot it reads on each decision. The Edge engine's tests count what
+// each decision creates; this asserts Core takes each for what it is: the short
+// swap's spot pickup lifts the spare, a return is a plain order, the
+// changeover's market swap waits behind the return, the cancel reaches what
+// has not flown, and the keeper refills the spot when the flown return lands.
 func TestScenario_KeepStagedCell_CallChangeoverCancel(t *testing.T) {
 	t.Parallel()
 	core := startKeepStagedCore(t)

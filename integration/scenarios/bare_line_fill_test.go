@@ -1,13 +1,5 @@
 // A line with no bin on it, filled end to end across the two modules by every
-// button, in two_robot and on the press (the other modes: see the mode loop).
-//
-// Every swap opens by lifting the line's bin, so on a bare line the answer is
-// one plain order bringing a bin to it: a full of the part to a consume line,
-// an empty to a produce line, and one more to each bare paired position of a
-// press. This drives each button against the real Core engine and fleet
-// simulator (the keep-staged recovery cell, without a staged spare) and carries
-// what it made to the end: delivered, confirmed at Core and a bin on every
-// position.
+// button, in two_robot and on the press.
 //
 //go:build docker
 
@@ -22,6 +14,13 @@ import (
 	"shingoedge/domain"
 )
 
+// TestScenario_BareLine_EveryButtonFillsIt drives each button on a bare line
+// against the real Core engine and fleet simulator (the keep-staged recovery
+// cell without a staged spare) and carries what it made to the end: delivered,
+// confirmed at Core and a bin on every position. Every swap opens by lifting
+// the line's bin, so a bare line's answer is one plain order bringing a bin to
+// it (planVacantLine): a full to a consume line, an empty to a produce line,
+// and one more to each bare paired position of a press.
 func TestScenario_BareLine_EveryButtonFillsIt(t *testing.T) {
 	t.Parallel()
 	type door struct {
@@ -44,14 +43,11 @@ func TestScenario_BareLine_EveryButtonFillsIt(t *testing.T) {
 		}},
 	}
 	for _, mode := range protocol.ConfigurableSwapModes() {
-		// SEQUENTIAL AND SINGLE_ROBOT ARE NOT CARRIED END TO END HERE. On a bare
-		// line every mode's answer is the one plain delivery (planVacantLine), so
-		// those two modes put the same orders on the bus as two_robot: one
-		// delivered-order transcript for all three in each of the recorder's 11
-		// runs (REMOVAL-CANDIDATES B1, 2026-11-23). The mode is Edge-local; the
-		// Edge's decision per mode and door is pinned by TestRequestCensus's bare
-		// rows for single_robot and sequential. The press makes a second delivery
-		// and stays.
+		// Sequential and single_robot are not carried here: on a bare line every
+		// mode's answer is the one plain delivery (planVacantLine), so they put
+		// two_robot's orders on the bus. The Edge's decision per mode and door is
+		// TestRequestCensus's bare rows. The press makes a second delivery and
+		// stays.
 		if mode == protocol.SwapModeSequential || mode == protocol.SwapModeSingleRobot {
 			continue
 		}

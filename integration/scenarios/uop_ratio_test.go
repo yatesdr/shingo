@@ -1,32 +1,14 @@
+// The count rule's worked example end to end across the two modules
+// (protocol/count.go): a UOP is one assembly cycle's worth. A bin's count is
+// what is physically in the carrier, and UOP is never stored but read, count ÷
+// ratio, with the parts left over beside it. The press is newKsrCell's plain
+// two-robot produce cell with a CMS storeroom outbound, on the catid_4x2 cell's
+// bus; two consume processes join it on the same Edge, an assembly of the
+// press's part and one of a kit. Every count moves by a real door, and at every
+// hop the test reads both books, each side's reading of them under its own
+// template (protocol.SplitUOP, protocol.UOPRatio) and Core's CMS rows (hop).
+//
 //go:build docker
-
-// The owner's example end to end across the two modules, under THE RULE
-// (owner, 2026-11-19; protocol/count.go): a UOP is one assembly cycle's worth.
-// A bin's count is what is physically in the carrier, parts for a payload of
-// one manifest line and kits for a payload of several, and UOP is never
-// stored: it is read, count ÷ ratio, with the parts left over beside it. A
-// press adds parts; an assembly's consume cycle draws step × ratio; a ratio
-// change rewrites no stored number; CMS is booked the count as is for a
-// one-line payload and count × the line's ratio for each line of a kit.
-//
-// One Core and one Edge. The press is newKsrCell's plain two-robot produce
-// cell, its outbound destination a CMS storeroom as ppCellOf tags it, on the
-// catid_4x2 cell's bus (w6Cell.wireBus), which carries the Edge's draws
-// (bin_uop_delta) to Core. Two consume processes join it on the same Edge, an
-// assembly of the press's part and an assembly of a kit, both fed from the
-// storeroom and sending their carriers back to it. Templates are written
-// through Core's payload service, as the Edit Payload page writes them, and
-// reach the Edge by the heartbeat's catalog feed (uopCell.catalogBeat). Every
-// count moves by a real door: the counter's deltas (the Edge's tick handler),
-// the REQUEST swap and its release-time ingest, the plain delivery, the Edge's
-// record-count door (an ask Core answers), the Material page's release and
-// Core's Load Payload door.
-//
-// At every hop the test reads both books, the Edge seat's remaining_uop_cached
-// and Core's bins.uop_remaining, the reading each side's own template makes of
-// them (protocol.SplitUOP over protocol.UOPRatio: no screen runs here), and
-// the rows Core booked for CMS since the hop began (cms_transactions, what the
-// poster posts: one row per manifest line, signed by direction).
 
 package scenarios
 
@@ -92,12 +74,10 @@ func TestUOP_OwnersExample_StoresPartsReadsUOP(t *testing.T) {
 	templates := c.core.eng.PayloadService()
 
 	// The catalog feed, routed as the two composition roots route it: the
-	// Edge's heartbeat to Core's HandleEdgeHeartbeat (the cell's Core routes it
-	// for the bins feed), Core's catalog to the Edge's ApplyCatalog, and the
-	// payload service's writes to the same data service's change door
-	// (cmd/shingocore wires SetFeedsChangedFunc to it). The harness Edge routes
-	// no catalog, so its ingestor takes that one first and hands every other
-	// envelope on as before.
+	// Edge's heartbeat to Core's HandleEdgeHeartbeat, Core's catalog to the
+	// Edge's ApplyCatalog, and the payload service's writes to the data
+	// service's change door (SetFeedsChangedFunc). The harness Edge routes no
+	// catalog, so its ingestor takes that one first and hands the rest on.
 	c.core.eng.SetFeedsChangedFunc(c.side.Data.FeedsChanged)
 	toEdge := router.NewSubject()
 	router.RegisterSubject(toEdge, protocol.SubjectCatalogPayloadsResponse,
@@ -201,12 +181,10 @@ func TestUOP_OwnersExample_StoresPartsReadsUOP(t *testing.T) {
 			"(accepted above the pack, with the note)", got)
 	}
 
-	// 6. The ratio becomes 4 on Core, through the same save. Core first warns
-	// what the change does to the two bins that hold a count, writing nothing;
-	// the engineer's confirmed save writes it. No stored number moves, in
-	// either book, on either bin; the Edge has the ratio on its next heartbeat;
-	// the same 803 reads 200 UOP + 3 and the 800 in the storeroom 200 UOP. The
-	// next cycle draws 4.
+	// 6. The ratio becomes 4 on Core through the same save: a warning first,
+	// writing nothing, then the confirmed save. No stored number moves in either
+	// book; the Edge has the ratio on its next heartbeat; the same 803 reads 200
+	// UOP + 3 and the 800 in the storeroom 200 UOP. The next cycle draws 4.
 	m = c.ppMark()
 	pl, err = templates.GetByCode(ksrPartA)
 	mustNil(t, err, "KSR-PA")
@@ -465,7 +443,7 @@ func (u *uopCell) freeStoreroomSlot() *int64 {
 // catalogBeat is one heartbeat from the Edge quoting the catalog digest it
 // holds, carried to Core, whose answer carries the catalog when the digests
 // differ (CoreDataService.answerFeeds); it waits until the Edge's row of code
-// satisfies ok. A plant's heartbeat quotes every feed and Core answers each key
+// satisfies ok. An Edge's heartbeat quotes every feed and Core answers each key
 // on its own, so quoting the catalog alone leaves the catalog's answer as it is
 // and asks for no feed this Edge is not routed for.
 func (u *uopCell) catalogBeat(label, code string, ok func(*catalog.CatalogEntry) bool) {
@@ -516,13 +494,11 @@ func (u *uopCell) consumeLine(line, part string, pack int) (proc, node, style in
 	})
 	mustNil(t, err, line+": the claim")
 	mustNil(t, edb.SetProcessNodeRuntime(node, &claim, 0), line+": the seat")
-	// The watch list is held by the process-wide node generation
-	// (processes.NodeGeneration), which a claim does not move. A bins push
-	// between the node's write and the claim's holds a list without the claim's
-	// stagings, and a parallel test's node write would rebuild it under the
-	// REQUEST, which then reads "built for another list" as occupied. So the
-	// list is rebuilt here, and the line is returned once the Edge may decide
-	// from a copy that answers its three places.
+	// The watch list keys on the process-wide node generation
+	// (processes.NodeGeneration), which a claim does not move, so a list built
+	// between the node's write and the claim's lacks the claim's stagings. It is
+	// rebuilt here, and the line returned once the Edge may decide from a copy
+	// that answers its three places.
 	edge := u.edge.Engine
 	edge.StationService().InvalidateBinNodes()
 	u.waitFor(line+": the bins copy answers the new line", 15*time.Second, func() bool {

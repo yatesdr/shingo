@@ -1,15 +1,8 @@
-// Lane H's late-lift pin (R4; DECISIONS D11 mechanism (ii)): the ticks counted
-// after the lift time come off the old bin and land on the next bin of the
-// part, in both books. One rule, judged by each side on the same two numbers:
-// a window of the generation that ended at a lift at T is the old bin's if its
-// window_start < T, and not if ≥ T (granularity: one flush window).
-//
-// Enabled at Lane H step 3 (mechanisms (i) and (ii)): the lift-time generation
-// (BinPickedUp.Epoch, bins.lifted_at, the after_lift refusal), the Edge reader of
-// PickedUpAt (Engine.HandleBinPickedUpMessage) and the landing
-// (Engine.HandleBinLanded) exist under the names this file assumed; the
-// laneh_pending tag is gone and no assertion changed. The release passes the
-// stream fence (w.fence), as an Edge with mechanism (i) sends it.
+// The late-lift case in both books: ticks counted after a lift at T come off
+// the old bin. One rule, judged by each side on the same two numbers: a
+// window of the generation that ended at the lift is the old bin's if its
+// window_start < T, and not if >= T (granularity: one flush window). The
+// release passes the stream fence (twoBooks.fence), as an Edge sends it.
 //
 //go:build docker
 
@@ -61,13 +54,14 @@ func (w *twoBooks) shipEdgeDeltas() {
 	}
 }
 
-// TestScenario_H_R4_ALateLiftsTicksAreLoggedTheNextBinLandsFresh — R4.
-// Count release at N (no bump, D11 (i)); k ticks, flushed; the robot lifts at
-// T; m ticks counted after T, flushed while the Edge has not heard; then the
-// pickup reaches the Edge. Old bin: N − k in both books (the m windows are
-// refused at Core as after_lift, and the Edge moves them to the pile, then the
-// ledger: no cart of the part stands there, decision 55). The next bin of the
-// part lands at M; one tick: M − 1 in both books, the m still logged.
+// TestScenario_H_R4_ALateLiftsTicksAreLoggedTheNextBinLandsFresh runs a count
+// release at N (fenced, no bump); k ticks, flushed; the robot lifts at T; m
+// ticks counted after T, flushed while the Edge has not heard; then the pickup
+// reaches the Edge. The old bin ends at N - k in both books: Core refuses the
+// m windows as after_lift, and the Edge moves them to the pile and then to the
+// no-cart ledger (catid_holds), as no cart of the part stands there. The next
+// bin of the part lands at M, and one tick leaves M - 1 in both books with the
+// m still logged.
 func TestScenario_H_R4_ALateLiftsTicksAreLoggedTheNextBinLandsFresh(t *testing.T) {
 	t.Parallel()
 	w := newTwoBooks(t, "SCN-H-R4", 100)

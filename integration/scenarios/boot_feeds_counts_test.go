@@ -1,14 +1,6 @@
 // What one Edge boot costs on the node list and the catalog against a Core
 // that answers feeds: the asks the Edge sends, the values Core sends back, and
-// the identical catalogs the Edge rewrites. The real Core handlers answer over
-// the harness bus, a real Edge engine applies what comes back, and the Edge's
-// own StartupReconcile runs after the burst as main.go runs it (orders only:
-// TestCoreSyncService_StartupReconcileAsksOnlyForOrders); the boot burst is
-// sent as messaging.Heartbeater.SendBootBurst sends it (register, node list,
-// catalog, bins watch, heartbeat: TestHeartbeater_TheBootBurstEndsWithAHeartbeat), and
-// the registered reply asks nothing inside an Edge's first 30 s
-// (TestBootAsks_TheRegisteredReplyAsksOnlyPastThirtySeconds), so it is not
-// routed here.
+// the identical catalogs the Edge rewrites.
 //
 //go:build docker
 
@@ -39,17 +31,16 @@ type bootCount struct {
 	catalogRewrites int
 }
 
-// Two boots of one Edge: the first ever (an empty database) and a restart on
-// the same database, which reloads the catalog digest it persisted. Each is
-// followed by one heartbeat quoting what the Edge then holds, which must move
-// nothing: the boot is over.
-//
-// StartupReconcile asks for no node list or catalog, so the boot burst's are
-// the only asks, and a catalog that carries the digest already held writes
-// nothing (engine ApplyCatalog), so no identical catalog is rewritten.
-//
-// Not parallel: catalog.Generation is process-wide, and another scenario's
-// Edge writing its catalog meanwhile would read as a rewrite here.
+// TestScenario_OneEdgeBootAgainstAFeedsCore_NodeListAndCatalogCounts boots one
+// Edge twice, first on an empty database and then on the same database, which
+// reloads its persisted catalog digest; a heartbeat after each moves nothing.
+// Core's real handlers answer over the bus and a real Edge engine applies the
+// replies. The boot sends what messaging.Heartbeater.SendBootBurst sends, then
+// runs StartupReconcile, which asks for no node list or catalog
+// (TestCoreSyncService_StartupReconcileAsksOnlyForOrders); the registered reply
+// asks nothing in an Edge's first 30 s and is not routed
+// (TestBootAsks_TheRegisteredReplyAsksOnlyPastThirtySeconds).
+// serial: catalog.Generation is process-wide: another scenario's Edge writing its catalog would read as a rewrite here.
 func TestScenario_OneEdgeBootAgainstAFeedsCore_NodeListAndCatalogCounts(t *testing.T) {
 	const station = "edge.boot"
 

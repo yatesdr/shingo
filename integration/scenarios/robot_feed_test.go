@@ -1,16 +1,11 @@
-// The live robot feed end to end across the two modules (shared-map brief step
-// 8): an Edge's robot.watch reaches Core, Core's robot poll answers it with
-// robot.positions built from the fleet and the stored scene, and the Edge holds
-// the latest position per order and hands it to its subscriber.
-//
-// Core is the real engine and its real 2 s robot poll, over a fleet that reports
-// what the simulator cannot (LEAD-NOTES "Sim cannot show a path"): robots at
-// positions, with the route RDS has left them as bare point numbers. The scene
-// they are named from is synthetic. The capability travels as production
-// carries it, on Core's heartbeat ack over the bus; the ephemeral topic is
-// harness.EphemeralTopic, which keeps Kafka's two properties that matter here
-// (one partition; readers with no group open at the last offset) and carries
-// the signed bytes each side's real decode reads.
+// The live robot feed end to end across the two modules: an Edge's robot.watch
+// reaches Core, Core's robot poll answers it with robot.positions built from
+// the fleet and the stored scene, and the Edge holds the latest position per
+// order and hands it to its subscriber. Core is the real engine and its 2 s
+// robot poll, over a fleet reporting what the simulator cannot (robots at
+// positions, the route RDS has left them as bare point numbers); the scene is
+// synthetic. The capability travels on Core's heartbeat ack over the bus, and
+// the ephemeral topic is harness.EphemeralTopic.
 //
 //go:build docker
 
@@ -51,7 +46,7 @@ var feedKey = []byte("feed-test-signing-key")
 
 // feedRoute is a synthetic drive of 22 points, LM101 → LM122, and feedIDs the
 // bare numbers RDS reports the same route as. Invented names on an invented
-// line, the length of a real drive (U4 measured on the same shape).
+// line, the length of a real drive.
 func feedRoute() (names, ids []string) {
 	for i := 101; i <= 122; i++ {
 		names = append(names, fmt.Sprintf("LM%d", i))

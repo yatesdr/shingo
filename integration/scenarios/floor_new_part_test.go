@@ -4,11 +4,6 @@
 // the changeover to that style. Then the same submit again, answered as a
 // repeat with nothing new written.
 //
-// Core is the real engine behind its real ask server (testharness.NewCore), with the
-// catalog read the part.create door answers with and the memo drop after a
-// payload write wired as cmd/shingocore wires them. The ask and its answer
-// travel the Bus.
-//
 //go:build docker
 
 package scenarios
@@ -37,6 +32,10 @@ import (
 	edgeharness "shingoedge/testharness"
 )
 
+// TestScenario_FloorNewPart_SubmitMintStartChangeover runs Core's real engine
+// behind its real ask server (testharness.NewCore), with the catalog row the
+// part.create door answers with and the memo drop after a payload write wired
+// as cmd/shingocore wires them; the ask and its answer travel the Bus.
 func TestScenario_FloorNewPart_SubmitMintStartChangeover(t *testing.T) {
 	t.Parallel()
 	core := startKeepStagedCore(t)
@@ -67,9 +66,8 @@ func TestScenario_FloorNewPart_SubmitMintStartChangeover(t *testing.T) {
 	// Core's tables and hooks as main builds them, less what this cell leaves
 	// out: every subject but the asks, the watch list and the heartbeat (its
 	// Edge also sends a demand origin, never routed here), the release, the
-	// redirect and the ingest, and every hook but the bins feed's (FeedHooks:
-	// the Edge's bins come on Core's own feed), the change door and the catalog
-	// row the floor part answers with.
+	// redirect and the ingest, and every hook but the bins feed's, the change
+	// door and the catalog row the floor part answers with.
 	coreSide := coreharness.NewCore(t, core.eng,
 		coreharness.RoutesOnly(protocol.TypeOrderRequest, protocol.TypeComplexOrderRequest, protocol.TypeOrderCancel,
 			protocol.TypeOrderReceipt, protocol.SubjectEdgeAsk, protocol.SubjectBinsWatch, protocol.SubjectEdgeHeartbeat),

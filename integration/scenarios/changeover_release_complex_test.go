@@ -1,16 +1,9 @@
-// F' Phase 3 — release-is-changeover-independent scenario.
-//
-// During an active changeover, releasing an order that is NOT linked to
-// any changeover_node_task (e.g. a regular production order on a node
-// the changeover left as `unchanged`, or a complex order in flight for
-// a different process) must fire normally — no interaction with
-// HandleBinPickedUp's deferred-supply branch, no interference from the
-// changeover gate, no auto-cutover monitor side effects.
-//
-// Unit-level coverage already exists for the changeover-independent
-// release path (TestHandleBinPickedUp_NoOpForNonChangeoverOrder). This
-// scenario verifies the same invariant end-to-end through Edge's wire
-// encoding, ingestor dispatch, and outbox emission.
+// A release during an open changeover, of an order no changeover_node_task
+// links (one on a node the changeover leaves unchanged), fires as it would with
+// no changeover open: no changeover gate, no chained auto-release at its
+// pickup, no auto-cutover side effect. TestHandleBinPickedUp_NoOpForNonChangeoverOrder
+// holds the pickup arm in the engine; this carries it through the Edge's wire
+// encoding, ingestor and outbox.
 //
 //go:build docker
 
@@ -30,18 +23,10 @@ import (
 	edgeengine "shingoedge/engine"
 )
 
-// TestScenario_ReleaseIsChangeoverIndependent validates that a release
-// on a non-changeover order during an active changeover:
-//
-//  1. Fires through ReleaseOrderWithLineside normally — no engine-side
-//     gate consults the changeover state for the release path.
-//  2. The OrderRelease envelope encodes the operator's disposition
-//     correctly through the wire (matches partial_release_test's
-//     manifest contract for this wire-shape sanity).
-//  3. A subsequent BinPickedUp on that order does NOT trigger any
-//     sibling auto-release — the order isn't linked to a
-//     changeover_node_task as evac, so HandleBinPickedUp's deferred-
-//     supply branch is a no-op.
+// TestScenario_ReleaseIsChangeoverIndependent releases a staged retrieve on
+// the node the changeover leaves unchanged, mid-changeover: exactly one
+// OrderRelease, for that order, reaches the outbox, and a BinPickedUp for it
+// then releases nothing more, as no changeover_node_task names it the evac.
 func TestScenario_ReleaseIsChangeoverIndependent(t *testing.T) {
 	t.Parallel()
 	const stationID = "edge.test"
@@ -66,7 +51,7 @@ func TestScenario_ReleaseIsChangeoverIndependent(t *testing.T) {
 	fromStyleID, _ := edge.DB.CreateStyle("From", "from", processID)
 	toStyleID, _ := edge.DB.CreateStyle("To", "to", processID)
 	testutil.MustNoErr(t, edge.DB.SetActiveStyle(processID, &fromStyleID), "set active style")
-	// Node A: from-claim and to-claim differ → changeover creates Phase-3 swap orders.
+	// Node A: from-claim and to-claim differ → the changeover creates swap orders.
 	if _, err := upsertClaimLegacySimple(edge.DB, processes.NodeClaimInput{
 		StyleID: fromStyleID, CoreNodeName: "NODE-A",
 		Role: "consume", SwapMode: protocol.SwapModeSingleRobot,

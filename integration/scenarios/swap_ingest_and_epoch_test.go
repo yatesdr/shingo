@@ -117,7 +117,7 @@ func TestScenario_SwapFinalizeStampsCoreBinWithoutOrderRow(t *testing.T) {
 	drainOutbox(t, edge)
 
 	// ── The call for parts ships nothing: the produce count splits at the
-	// operator's RELEASE (owner, 2026-09-30), in every mode. ──
+	// operator's RELEASE, in every mode. ──
 	res, err := edge.Engine.RequestProduceSwap(nodeID, 0)
 	testutil.MustNoErr(t, err, "RequestProduceSwap")
 	if n := countEdgeIngests(t, edge); n != 0 {
@@ -130,7 +130,7 @@ func TestScenario_SwapFinalizeStampsCoreBinWithoutOrderRow(t *testing.T) {
 		t.Fatalf("RELEASE queued %d ingest(s), want 1", n)
 	}
 
-	// Edge minted no local ingest order (the phantom is gone).
+	// Edge minted no local ingest order.
 	edgeOrders, err := edge.DB.ListOrders()
 	testutil.MustNoErr(t, err, "list edge orders")
 	for _, o := range edgeOrders {
@@ -157,8 +157,7 @@ func TestScenario_SwapFinalizeStampsCoreBinWithoutOrderRow(t *testing.T) {
 	}
 
 	// Core created NO order row — the manifest-only ingest is a pure stamp,
-	// so a later abort has nothing to cancel (the source of the old
-	// "order not found").
+	// so a later abort has nothing to cancel.
 	var orderCount int
 	testutil.MustNoErr(t, coreDB.QueryRow(`SELECT COUNT(*) FROM orders`).Scan(&orderCount), "count core orders")
 	if orderCount != 0 {
@@ -204,10 +203,8 @@ func TestScenario_StaleEpochDeltaDroppedAndRecordedAfterRelease(t *testing.T) {
 		Status:    "available",
 	}
 	testutil.MustNoErr(t, coreDB.CreateBin(bin), "create bin")
-	// CONVERTED (Lane 0 item 5): a bump's announcement is addressed like the
-	// landing, to the station that claims the seat; LINE-1 was claimed by nobody
-	// on a plant with no registered Edge, so it went to nobody. The station the
-	// release order names claims it.
+	// A bump's announcement is addressed like the landing, to the station that
+	// claims the seat: the station the release order names claims it here.
 	if _, err := coreDB.ReplacePlantClaimsFromStation("SCN-EPOCH-PROC", "edge.test",
 		[]coreplantclaims.StyleRow{{ProcessID: "SCN-EPOCH-PROC", StyleID: "S1", IsActive: true}},
 		[]coreplantclaims.ClaimRow{{ProcessID: "SCN-EPOCH-PROC", StyleID: "S1",
@@ -218,7 +215,7 @@ func TestScenario_StaleEpochDeltaDroppedAndRecordedAfterRelease(t *testing.T) {
 
 	consume := func(epoch int64, delta int, seq int64) error {
 		now := time.Now().UTC()
-		// The station is the envelope source now, not a payload field.
+		// The station is the envelope source, not a payload field.
 		return inv.ApplyBinUOPDelta("ALN_001", &protocol.BinUOPDelta{
 			BinID:       bin.ID,
 			PayloadCode: sd.Payload.Code,

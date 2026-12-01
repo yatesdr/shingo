@@ -1,6 +1,6 @@
-// The common positions through a changeover (decision 41): the request guards
-// refuse by position, so a position whose part both styles run is supplied
-// while a changeover stands open.
+// The common positions through a changeover: the request guards refuse by
+// position, so a position whose part both styles run is supplied while a
+// changeover stands open.
 //
 //go:build docker
 
@@ -25,8 +25,10 @@ const autoCompleted = "auto-catid"
 // swaps land before the cutover, or after it (held at their waits while the
 // program changes and the monitor forces the cutover onto the moved pointer);
 // either way each binds, the counts continue on it, and every ledger is
-// exact. Before, the request guard refused every RUN request while the
-// changeover was open, and a common position that ran out got no cart.
+// exact.
+//
+// Scar: the request guard refused every request of the old style while a
+// changeover stood open, so a common position that ran out got no cart.
 func TestPinChangeover_ACommonPositionIsResuppliedWhileOpen(t *testing.T) {
 	t.Parallel()
 	for _, when := range []string{"before the cutover", "after the cutover"} {

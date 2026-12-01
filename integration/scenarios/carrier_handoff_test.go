@@ -1,15 +1,11 @@
-// Lane H's two-book pins (BRIEF-unification-C2c 2026-10-10, "Lane H", R1 and
-// R5; DECISIONS D11 mechanism (i)). Each runs Core against Postgres and an
-// Edge engine against SQLite and asserts the SAME number in both books:
-// Core's bins.uop_remaining and the Edge's remaining_uop_cached.
-//
-// The wire legs are carried by hand, in the order the r6 race takes them,
-// rather than by the Bus: the Edge's ticks are applied at Core as the deltas
-// the Edge would flush (stamped with the generation the Edge holds at the
-// tick), the release is Core's own SyncOrClearForReleased, and Core's
-// uop_adjustment outbox rows are handed to the Edge's handler after the ticks.
-// That is the ordering the 18 r6 stale drops took (DESIGN-H §11): ticks
-// charged before the release's echo reaches the Edge.
+// Two-book pins for a carrier released at its seat: each runs Core against
+// Postgres and an Edge engine against SQLite and asserts the same number in
+// both books, Core's bins.uop_remaining and the Edge's remaining_uop_cached.
+// The wire legs are carried by hand rather than by the Bus, in the order a
+// release races its ticks: the Edge's ticks are applied at Core as the deltas
+// it would flush (stamped with the generation it holds at the tick), the
+// release is Core's SyncOrClearForReleasedFenced, and Core's uop_adjustment
+// outbox rows reach the Edge's handler after the ticks.
 //
 //go:build docker
 
@@ -131,14 +127,10 @@ func (w *twoBooks) tick() {
 	})
 }
 
-// fence is the release's stream fence (DECISIONS D11 (i); OrderRelease.AsOf)
-// as the wire legs here carry it: the generation the Edge holds, the last seq
-// the test applied in it, and that scope's net (every tick here is -1), as of
-// now. The release envelope's sender is the station.
-//
-// CONVERTED (Lane H step 3): the pins called SyncOrClearForReleased with no
-// fence, which is now an old Edge's release and keeps the bump. Their
-// assertions are unchanged.
+// fence is the release's stream fence (OrderRelease.AsOf) as the wire legs
+// here carry it: the generation the Edge holds, the last seq the test applied
+// in it, and that scope's net (every tick here is -1), as of now. The release
+// envelope's sender is the station.
 func (w *twoBooks) fence() *service.ReleaseFence {
 	w.t.Helper()
 	epoch := w.edgeRuntime().ActiveBinEpoch
@@ -213,20 +205,16 @@ func (w *twoBooks) staleDrops() int {
 	return n
 }
 
-// TestScenario_H_R1_CountReleaseTicksBeforeTheLiftLandInBothBooks — R1: ticks
-// are charged to the bin on the seat until the robot lifts it. D11 (i): the
-// release writes the declared count with no bump and fences the stream; the
-// generation ends at the lift.
+// TestScenario_H_R1_CountReleaseTicksBeforeTheLiftLandInBothBooks pins that
+// ticks are charged to the bin on the seat until the robot lifts it: a fenced
+// release writes the declared count with no bump, and the generation ends at
+// the lift (BinService.MoveToTransit). A count release at N with k ticks
+// before the lift leaves N - k in both books, none stale-dropped.
 //
-// Count release at N, k ticks before the lift: N − k in both books, none
-// stale-dropped.
-//
-// At the base: RED. The release bumps the generation in its own transaction;
-// the k ticks the Edge stamps with the generation it still holds are
-// stale_epoch_dropped at Core (Core stays N), and the release's echo then
-// rewrites the Edge's count to N (handler_uop_adjustment.go absolute arm).
-//
-// Green at Lane H step 3: the release is fenced (no bump), the lift bumps.
+// Scar: the release bumped the generation in its own transaction, so the
+// ticks the Edge stamped with the generation it still held were
+// stale_epoch_dropped at Core (eighteen in one run), and the release's echo
+// then rewrote the Edge's count to N (HandleUOPAdjustment's absolute arm).
 func TestScenario_H_R1_CountReleaseTicksBeforeTheLiftLandInBothBooks(t *testing.T) {
 	t.Parallel()
 	w := newTwoBooks(t, "SCN-H-R1", 100)
@@ -260,19 +248,13 @@ func TestScenario_H_R1_CountReleaseTicksBeforeTheLiftLandInBothBooks(t *testing.
 	}
 }
 
-// TestScenario_H_R5_ReleaseAtOneThenATickLeavesLabelledAtZero — R5: a consume
-// tick alone never clears a label; a bin may leave labelled at 0, and its exit
-// is the loader operator's clear. Release at 1, one tick, lift: the bin
-// leaves labelled at 0 in both books.
-//
-// The loader's refusal text ("confirm it is empty, CLEAR it, then load") is
-// Lane L's change (D8, TestPin_LoaderRefusesALabelledCarrierAtZero); this pin
-// holds the state the refusal reads.
-//
-// At the base: RED. The tick is stale-dropped (Core leaves at 1) and the echo
-// writes 1 back on the Edge.
-//
-// Green at Lane H step 3: the release is fenced (no bump), the lift bumps.
+// TestScenario_H_R5_ReleaseAtOneThenATickLeavesLabelledAtZero pins that a
+// consume tick alone never clears a label: released at 1, one tick and the
+// lift leave the bin labelled at 0 in both books, and its exit is the loader
+// operator's clear. The loader's refusal of such a carrier is
+// TestPin_LoaderRefusesALabelledCarrierAtZero; this pin holds the state it
+// reads. An unfenced release would stale-drop the tick (Core left at 1), and
+// its echo would write 1 back on the Edge.
 func TestScenario_H_R5_ReleaseAtOneThenATickLeavesLabelledAtZero(t *testing.T) {
 	t.Parallel()
 	w := newTwoBooks(t, "SCN-H-R5", 1)

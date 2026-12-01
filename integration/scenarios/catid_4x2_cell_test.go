@@ -8,24 +8,11 @@
 //	W6-P4     MIRROR-L          MIRROR-R
 //	W6-P5     MIRROR-L          MIRROR-R
 //
-// The two styles share three parts and differ at the two mirror positions;
-// both CATIDs are pinned by a person and the cell has run both before (the
-// Edge boots with both observed, as a plant Edge does). The PLC is
-// simwarlink.Line: a load takes one part from the cart at every position
-// (the load station clicks), and the production counter ticks w6Depth loads
-// later. The scenario turns the line one machine cycle at a time and runs one
-// Edge poll pass per cycle (w6Clock hands the scenario the poll's ticker), so
-// it knows every load and every count; the CATID monitor and its windows run
-// on the process clock, which reads the wall here, as at a plant.
-//
-// Each scenario asserts three ledgers against the line: the carts (every
-// cart's count is its stated count less what was drawn from it, and per
-// position the draws, the seat's hold and the holds ledger add up to the parts
-// counted at the position's counter; a cart is drawn for the strokes made
-// under its own part, share), the holds, and the production record
-// (counter_snapshots by CATID is what the PLC made; by style it agrees with
-// hourly and with what Core received). Every order the run placed lands and is
-// confirmed.
+// The styles differ only at the two mirror positions; a person pins both
+// CATIDs, and the Edge boots having observed both. The PLC is simwarlink.Line,
+// turned one machine cycle at a time with one Edge poll pass per cycle
+// (w6LoopClock), while the CATID monitor's windows run on the wall clock. The
+// ledgers each scenario checks against the line are w6Cell.ledger's.
 //
 //go:build docker
 
@@ -879,8 +866,8 @@ func (c *w6Cell) truth(tn *w6Tenure) int64 {
 
 // counts are the counter's counts a cart is charged: the counts made under its
 // own part during its stay (share). A count between carts is logged, never the
-// next cart's (decision 55); the scenarios land carts between cycles, so none
-// falls between them.
+// next cart's; the scenarios land carts between cycles, so none falls between
+// them.
 func (c *w6Cell) counts(tn *w6Tenure) int64 {
 	_, counts := c.plc.strokes()
 	return c.share(tn, counts, func(t *w6Tenure) (int64, int64) {
@@ -891,7 +878,7 @@ func (c *w6Cell) counts(tn *w6Tenure) int64 {
 	})
 }
 
-// share is a cart's strokes (decision 55): over ids (the identity each stroke
+// share is a cart's strokes: over ids (the identity each stroke
 // at the position was made under, its loads or its counts) and the cart's span
 // of them, the strokes of the cart's own part (partOfStroke). Any other stroke
 // in its stay — ALT's part at a cart of RUN's where the two differ, RUN's at a
@@ -1092,7 +1079,7 @@ type w6Ledger struct {
 // ledger reads the three ledgers and fails on the first disagreement with the
 // line: each cart against its own stream (cartStreams) and against the line
 // (cartsAgainstLine), then at each position carts + logged + written off =
-// loads (decision 55); checkCarts is false for a position-by-position check
+// loads; checkCarts is false for a position-by-position check
 // the scenario makes itself.
 func (c *w6Cell) ledger(label string, checkCarts bool) w6Ledger {
 	c.t.Helper()
@@ -1149,18 +1136,14 @@ func (c *w6Cell) ledger(label string, checkCarts bool) w6Ledger {
 // cartsAgainstLine fails unless every cart position i has held drew what the
 // line took from it: the strokes of its own part in its stay (share), loads at
 // the load station, counts at the cell counter. It runs before the position's
-// sum, so a draw on the wrong cart or a count applied twice names its cart.
-//
-// It does not read a position that holds a logged stroke of a part no style
-// pins (a row with no part, open or written off; at the cell counter the
-// node-0 row): share gives that stroke to the standing cart, and the Edge
-// holds it in the ledger until a person charges it there. Pin:
-// TestCatid4x2_S6_MixedCell, whose 1003 strokes are held that way, fails here
-// without this skip. A row of a part a style pins is no cart's in share as
-// it is no cart's draw at the Edge (off-plan, or no cart of its part standing),
-// so it does not stop the read. Until 2026-11-25 any logged row did, and in
-// docket G12's run that skipped the position whose outgoing cart was counted
-// twice (17 rows there).
+// sum, so a draw on the wrong cart or a count applied twice names its cart. It
+// skips a position holding a logged stroke of a part no style pins (a row with
+// no part, open or written off; at the cell counter the node-0 row): share
+// gives that stroke to the standing cart, and the Edge holds it in the ledger
+// until a person charges it there. A row of a part a style pins is no cart's
+// draw at either end, so it does not stop the read.
+// Scar: integration-cart-check-reads-pinned-part-rows
+// PIN: TestCatid4x2_S6_MixedCell, whose 1003 strokes are held that way, fails here without the skip.
 func (c *w6Cell) cartsAgainstLine(label string, h w6Holds, i int) {
 	c.t.Helper()
 	for _, r := range h.rows {
@@ -1227,19 +1210,14 @@ func (c *w6Cell) streams(bin int64) []w6Stream {
 	return out
 }
 
-// cartStreams is the guard under the ledger (docket G12): at ledger time, in
-// every generation of a cart's stream, Core has applied exactly the net the
-// Edge flushed, and the cart's count at Core is its stated count plus that net
+// cartStreams is the guard under the ledger: at ledger time, in every
+// generation of a cart's stream, Core has applied exactly the net the Edge
+// flushed, and the cart's count at Core is its stated count plus that net
 // (every cart here is loaded once, at w6Full: seedCore). The ledger's sum adds
 // a position's carts up, so a count applied twice to one cart shows there only
-// as a sum that is off; this names the cart, at every position.
-//
-// The run it is for (docket G12, synth section 8): a stopped Edge engine's
-// release-intent floor released a cart beside the live engine's click with a
-// fence of net 0, for a seat count that already held the live engine's six
-// unflushed draws; Core wrote the count, then applied the six again on top.
-// Both ends' nets read -6 there, so the count is the read that fails, 12 under
-// full against a stream of 6.
+// as a sum that is off; this names the cart. A release fenced at net 0 over
+// unflushed draws fails it on the count, as both ends' nets agree
+// (TestIntentWorker_AStoppedEngineReleasesNothing tells that run).
 func (c *w6Cell) cartStreams(label string) {
 	c.t.Helper()
 	for i := range w6Pos {
@@ -1361,7 +1339,7 @@ func (c *w6Cell) wantRecord(label string, l w6Ledger, run, alt int64) {
 }
 
 // wantRecordRunOut fails unless the record holds RUN's counts to the landing
-// and past it the run-out at least (decision 55: the run-out is RUN's), every
+// and past it the run-out at least (the run-out is RUN's), every
 // other count ALT's: the counts the cell made before the monitor confirmed the
 // new part are RUN's too, by the CATID it still read.
 func (c *w6Cell) wantRecordRunOut(label string, l w6Ledger, run int64) {
@@ -1527,7 +1505,7 @@ next:
 
 // w6ShortWindow is the stability window of the leaves that wait for a window
 // decision (S2, S4, S7, S9 and the common-position pins). S1, S3, S6 and S8
-// are built at production's window (w6Opts{}) and never wait for one. The
+// are built at production's window (w6Opts{}) and do not wait for one. The
 // orders of events at production's windows (the 60 s declaration, the minute
 // a refused cutover waits, the two-minute post-cutover verify) are the Edge's
 // unit tests on its manual clock, in shingoedge/engine's

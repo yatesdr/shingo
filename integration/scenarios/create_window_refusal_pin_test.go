@@ -1,18 +1,6 @@
-// The station's view of a fleet that refuses an order's create, pinned end to
-// end as it behaves: a real Core engine and a real Edge engine over the Bus, the
-// Core's fleet the simulator wrapped so the test stands inside every create and
-// chooses its answer.
-//
-// Inside each refused create Core's hand holds the order's ask and writes no
-// status, so the station hears nothing: pumped through, the Edge's row reads
-// `queued` with its cause, a changeover START pressed there cancels the order
-// (ChangeoverStartActionFor: cancel), and a refused pass after the first writes
-// no Edge history. The station hears `dispatched` once, at the fleet's yes.
-//
-// A FLEET pin (the dispatch-claim pin list, P11). As built before, the hand
-// wrote `dispatched` and told the station before the fleet was asked: the Edge
-// read `dispatched` inside every refused create, START was refused as if a
-// robot carried the order, and each refused pass wrote two rows of Edge history.
+// The station's view of a fleet that refuses an order's create, end to end: a
+// real Core engine and a real Edge engine over the Bus, Core's fleet the
+// simulator wrapped so the test stands inside every create.
 //
 //go:build docker
 
@@ -69,6 +57,18 @@ func (f *cwrFleet) set(inside func(n int) error) {
 	f.mu.Unlock()
 }
 
+// TestRefusalLoop_TheStationHoldsQueuedInsideEachCreate: inside each refused
+// create Core's hand holds the order's ask and writes no status, so the
+// station hears nothing. Pumped through, the Edge's row reads queued with its
+// cause, a changeover START pressed there cancels the order
+// (ChangeoverStartActionFor: cancel), and a refused pass after the first
+// writes no Edge history; the station hears dispatched once, at the fleet's
+// yes.
+//
+// Scar: the hand wrote dispatched and told the station before the fleet was
+// asked, so the Edge read dispatched inside every refused create, START was
+// refused as if a robot carried the order, and each refused pass wrote two
+// rows of Edge history.
 func TestRefusalLoop_TheStationHoldsQueuedInsideEachCreate(t *testing.T) {
 	t.Parallel()
 	refused := errors.New("RDS error 50001: robot system refused the order")

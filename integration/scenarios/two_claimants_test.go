@@ -1,6 +1,6 @@
-// One seat claimed by two stations, both sides real (owner ruling 2026-11-22:
-// the state is flagged, greyed and corrected, never refused or arbitrated).
-// Two paths follow from it, and each is run here and pinned as it behaves:
+// One seat claimed by two stations, both sides real. The state is flagged,
+// greyed and corrected, never refused or arbitrated, and two paths follow from
+// it, each run here as it behaves:
 //
 //   - DOUBLE COUNT: the second Edge binds the carrier the first holds (its own
 //     record count, or a reseat after a cancelled changeover), and Core applies
@@ -9,11 +9,10 @@
 //   - TWO ORDERS: each level keeper reads only the orders of its own Edge, so
 //     both ask for the one seat. Core refuses neither.
 //
-// Real: the Core engine over Postgres and the fleet simulator, its router and
-// its asks; two Edge engines over SQLite with their level keepers (the test
-// fires each ticker), their claim publishers and their count accumulators.
-// Carried by the Bus: every message, each Edge's bins on Core's own feed
-// (harness.StartBinsFeed). Stood in for: the broker.
+// Real: the Core engine over Postgres and the fleet simulator, two Edge engines
+// over SQLite with their level keepers (the test fires each ticker), claim
+// publishers and count accumulators; the Bus carries every message, each
+// Edge's bins on Core's own feed. Stood in for: the broker.
 //
 //go:build docker
 
@@ -410,17 +409,17 @@ func (c *twoClaimants) whilePumping(what string, act func() error) {
 	}
 }
 
-// THE DOUBLE-COUNT PATH (pewter §9, 5660 §9). A holds the delivered bin. A
-// person counts it on the bins page: a correction alone binds nobody. Of the
-// two doors the reviews read for B to bind the same bin, one does and one does
-// not:
+// TestScenario_TwoClaimants_DoubleCountPath: A holds the delivered bin, and a
+// person's count of it on the bins page binds nobody. Of the two doors for B
+// to bind the same bin, one does and one does not:
 //   - its own count at the line does not bind (setSeatCountLocked writes the
 //     count and leaves the pointer), so only A draws the bin;
 //   - the reseat a cancelled changeover asks binds it, and the two stations
 //     each count five parts of the one line: Core takes ten off for five made.
 //
-// Both corrections reach A, as lifecycle (owner ruling 2026-11-22; at 6bd55616
-// neither did, and A kept a count nobody believed).
+// Both corrections reach A, as lifecycle.
+//
+// Scar: neither correction reached A, which kept a count nobody believed.
 func TestScenario_TwoClaimants_DoubleCountPath(t *testing.T) {
 	t.Parallel()
 	t.Run("the second line records a count", func(t *testing.T) {
@@ -469,7 +468,7 @@ func TestScenario_TwoClaimants_DoubleCountPath(t *testing.T) {
 	})
 }
 
-// THE TWO-ORDER PATH (pewter §9, 5660 §9). The level keeper of each station
+// TestScenario_TwoClaimants_TwoOrderPath: the level keeper of each station
 // reads its own orders only. Asked together at a bare seat, both ask; asked
 // after the delivery to A, the unbound seat of B still reads 0 and asks for a
 // swap of a full bin.

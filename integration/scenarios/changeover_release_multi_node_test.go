@@ -1,15 +1,8 @@
-// F' Phase 3 — multi-node changeover release scenario.
-//
-// Two two-robot nodes simultaneously mid-changeover. Each node has its
-// own paired evac+supply orders; a per-node release goes to that node's evac
-// only, and a pickup on either evac sends nothing for either node's supply
-// (S5 deleted the supply-at-pickup chain). This is the regression lock against
-// crosstalk in GetChangeoverNodeTaskByEvacOrderID's lookup or in
-// HandleBinPickedUp's per-event dispatch.
-//
-// Until 2026-10-16 the claims ran the "simple" mode, whose single-robot
-// changeover had a stage leg; that changeover is one order now, with no supply
-// leg, so the nodes are two-robot as this scenario always said.
+// Two two-robot nodes mid-changeover at once: each node has its own evac and
+// supply, a per-node release goes to that node's evac only, and a pickup on
+// either evac releases neither node's supply. It holds against crosstalk in
+// GetChangeoverNodeTaskByEvacOrderID's lookup and in the pickup handler's
+// per-event dispatch.
 //
 //go:build docker
 
@@ -30,28 +23,18 @@ import (
 	edgeengine "shingoedge/engine"
 )
 
-// TestScenario_MultiNodeChangeover_ReleasesStayOnTheirNode validates that
-// two simultaneous Phase-3 swap pairs don't crosstalk: each per-node release
-// reaches its own evac, and neither evac's pickup releases either supply.
-//
-// What this catches that unit tests miss:
-//   - GetChangeoverNodeTaskByEvacOrderID's `WHERE old_material_release_order_id=? LIMIT 1`
-//     under multi-task pressure (regression risk if the predicate ever
-//     drifted to a wider WHERE that could collide).
-//   - HandleBinPickedUp dispatch under back-to-back BinPickedUp events
-//     for distinct evacs — verifies no shared state leaks between
-//     invocations: each pickup departs its own evac and not the other.
-//   - End-to-end through the wire on both pickup deliveries.
-//
-// The pickups' absences are pinned against two witnesses: each envelope
-// reached the handler (its evac reads departed), and a supply left alone was
-// releasable (the operator's release of supply A sends its envelope).
+// TestScenario_MultiNodeChangeover_ReleasesStayOnTheirNode pins that two swap
+// pairs open at once do not cross: each per-node release reaches its own evac,
+// and neither evac's pickup, delivered over the wire back to back, releases
+// either supply. The absences have two witnesses: each pickup reached the
+// handler (its evac reads departed), and a supply left alone was releasable
+// (the operator's release of supply A sends its envelope).
 func TestScenario_MultiNodeChangeover_ReleasesStayOnTheirNode(t *testing.T) {
 	t.Parallel()
 	const stationID = "edge.test"
 	edge := edgeharness.NewEdge(t, stationID)
 
-	// ── Seed: process + two nodes, full Phase-3 staging on each ──
+	// ── Seed: process + two nodes, a swap pair staged on each ──
 	processID, err := edge.DB.CreateProcess("MULTI-PROC", "multi-node phase3", "", "", false)
 	testutil.MustNoErr(t, err, "create process")
 	nodeA, err := edge.DB.CreateProcessNode(processes.NodeInput{

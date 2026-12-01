@@ -1,23 +1,12 @@
-// Staged tooling changeover, end to end.
-//
-// A press-index cell whose OUTGOING claim marks which NODES hold bins that block
-// the tooling change. Marked nodes are evacuated to the
-// outgoing claim's ordinary destination; the incoming style's bins travel to the staging node
-// and WAIT there; tooling-done is an ordinary production release that moves
-// them into the line positions.
-//
-// Pass conditions:
-//  1. every MARKED position gets its own task and order — one robot per position,
-//     because six orders cannot live on one NodeAction;
-//  2. an UNMARKED position gets nothing — the stated default is that it stays put;
-//  3. each position's steps evacuate to the outgoing claim's
-//     OutboundDestination: a tool change has no destination of its own;
-//  4. the incoming bin waits AT the staging node, not on the press apron;
-//  5. tooling-done releases them exactly like a production release;
-//  6. with no staging picked, START plans and the incoming bin waits at its
-//     source until tooling-done, where the robot waits under the bin it lifts on
-//     the release (the owner's fifth answers, 2026-11-28, rules 1 and 2; engine
-//     toolChangeHoldAt). It was refused before af1ca3dd.
+// Staged tooling changeover, end to end: a press-index cell whose outgoing
+// claim marks which nodes hold bins that block the tool change. Each marked
+// position gets its own task and order (one robot per position: six orders
+// cannot live on one NodeAction) and an unmarked one gets nothing; each
+// evacuates to the outgoing claim's ordinary OutboundDestination (a tool
+// change has no destination of its own); the incoming bin waits at the
+// staging node, not on the press apron; and tooling-done releases it as an
+// ordinary production release. With no staging picked, the incoming bin waits
+// at its source until tooling-done (engine toolChangeHoldAt).
 //
 //go:build docker
 
@@ -185,7 +174,7 @@ func TestScenario_StagedToolingChangeover_EndToEnd(t *testing.T) {
 
 // A tool change with no staging picked for a marked position plans, and the
 // incoming bin waits at its source until tooling-done: the robot waits under the
-// bin it lifts on the release, never on the line's apron (pass condition 6).
+// bin it lifts on the release, never on the line's apron.
 func TestScenario_StagedToolingChangeover_NothingPickedWaitsAtTheSource(t *testing.T) {
 	t.Parallel()
 	s := seedStagedPress(t, []string{"PLN-ST-A"}, "")
