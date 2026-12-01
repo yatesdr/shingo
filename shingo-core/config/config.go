@@ -423,10 +423,9 @@ type RobotConfidenceConfig struct {
 	FailedInterval time.Duration `yaml:"failed_interval"` // clause 5
 
 	// SnapToleranceMetres is how far a sample may sit from a path segment and
-	// still be attributed to it by the nightly roll-up. Generous by
-	// necessity: scene_edges stores only segment endpoints, so a curved path
-	// is snapped against its chord, which on a curve can sit more than a
-	// metre off the driven lane. Read-time only — changing it re-bins
+	// still be attributed to it by the nightly roll-up. A curved segment is
+	// measured along its curve, from the handles scene_edges stores
+	// (robotconfidence.LoadSegments). Read-time only: changing it re-bins
 	// future roll-ups and never touches a stored sample.
 	SnapToleranceMetres float64 `yaml:"snap_tolerance_metres"`
 
