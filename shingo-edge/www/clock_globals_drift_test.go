@@ -12,6 +12,12 @@ import (
 // window.PLANT_TZ and window.SHINGO_CLOCK. The audit lives in
 // shingo/shared/clockglobals because the contract does: clock.js ships from
 // that module to both trees, and one rule implemented twice drifts.
+//
+// Scar: the clock globals were once inlined only in each tree's page chrome,
+// and five full pages with their own head (the Edge's operator display, Core's
+// three dashboard displays and heartbeat) went without them. clock.js fell back
+// to the viewer's zone and clock without failing, so those boards read an hour
+// off at a Central plant and looked normal.
 func TestEveryClockPageCarriesGlobals(t *testing.T) {
 	t.Parallel()
 	// Edge spells inclusion two ways: the partial directly (the operator
