@@ -1,16 +1,14 @@
-// ask-pending.test.js — a desktop page's action that went to Core as an ask
-// and is still out (the Edge answers 202 {pending, notice}) must say so, and
-// never say it was done.
+// ask-pending.test.js, a case of TestJSUnits: a desktop page's action that
+// went to Core as an ask and is still out (the Edge answers 202 {pending,
+// notice}) says so, and does not say it was done. The Production page's LOAD
+// and REQUEST EMPTY and the containment page's hold clear are each lifted out
+// of their file by name and run in a vm with stubbed DOM, toast and
+// transport; postAct (ask-act.js) is loaded the same way and driven with a
+// stubbed fetch.
 //
-// The station's postAction (operator-util.js) has handled the 202 since the
-// asks landed; the Production page's LOAD and REQUEST EMPTY and the
-// containment page's hold clear posted through api.post, which resolves any
-// 2xx, and showed "Bin loaded" / "Empty bin requested" / "Hold cleared" over
-// an act Core had not answered (RULINGS D1).
-//
-// Each page function is lifted out of its file by name and run in a vm with
-// stubbed DOM, toast and transport; postAct itself (ask-act.js) is loaded the
-// same way and driven with a stubbed fetch.
+// Scar: the three posted through api.post, which resolves any 2xx, and showed
+// "Bin loaded" / "Empty bin requested" / "Hold cleared" over an act Core had
+// not answered.
 
 const fs = require('fs');
 const path = require('path');
@@ -48,7 +46,7 @@ function extractFn(src, name) {
 const PENDING = { status: 'pending', pending: true, notice: 'sent — waiting for Core' };
 
 // A transport whose every action is answered 202 pending: api.post resolves
-// the body (handleResponse reads any 2xx as done), postAct returns it.
+// the body (shingoedge.js answered reads any 2xx as done), postAct returns it.
 function pendingTransport(posted) {
     return {
         api: { post: async (url, body) => { posted.push(url); return PENDING; } },

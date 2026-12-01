@@ -1,26 +1,16 @@
-// apply-loop.test.js — the preset apply's two decisions.
+// apply-loop.test.js, a case of TestJSUnits: the preset apply's two
+// decisions. runPresetApply walks every ticked style, saves each one, and
+// reacts to what comes back; the walk needs a DOM and a network, the two
+// decisions inside it do not, so they live in desktop-bodies.js and the page
+// calls them. The order: the running style saves last, as the fingerprint
+// covers both sides (the planner switches on the outgoing claim's mode) and
+// saving the running style moves the from-side under every other row's
+// fingerprint. The retry: a 409 is the ordinary outcome of the row before
+// this one, so a stale row re-previews and saves, once.
 //
-// runPresetApply is the Processes page's only unguarded state machine: it
-// walks every ticked style, saves each one, and reacts to what comes back.
-// The walk needs a DOM and a network. The two DECISIONS inside it do not, and
-// they are the two that were wrong — which is why they live in
-// desktop-bodies.js, the file this page's logic goes to in order to be
-// testable, and why the page calls them rather than repeating them.
-//
-// WHAT THEY COST WHEN THEY WERE WRONG:
-//
-//   - The order. The fingerprint covers BOTH sides, target and running style,
-//     because the planner switches on the outgoing claim's mode. Saving the
-//     running style therefore moves the from-side under every other row's
-//     fingerprint at once. In rail order that 409-cascaded through every row
-//     after it, and a 40-part apply could leave 39 of them unwritten.
-//   - The retry. A 409 is the ORDINARY outcome of the row before this one.
-//     The loop re-previewed and then stopped, so the row sat unwritten under a
-//     sentence about previewing and the engineer re-ran the whole apply.
-//
-// Scar: the running style was saved in rail order, which moved the
-// fingerprint's from-side under every later row and 409-cascaded through them,
-// and a 409 re-previewed and then stopped, leaving the row unwritten.
+// Scar: the running style saved in rail order 409-cascaded through every
+// later row (a 40-part apply could leave 39 unwritten), and a 409
+// re-previewed and then stopped, leaving the row unwritten.
 
 'use strict';
 
@@ -160,10 +150,9 @@ test('the loop: a row that stays stale is reported, and the rest still save', ()
 
 // ── the Save button's own decision ───────────────────────────────────────────
 //
-// saveOutcome was inline in processes-desktop.js's saveFlow, which means the
-// only thing that ever exercised it was the shots harness looking at a
-// .pd-refusal in a PNG — and a screenshot cannot tell "the sentence the server
-// sent" from "a sentence". These are the branches an engineer meets.
+// saveOutcome is the decision saveFlow (processes-desktop.js) takes on a
+// save's answer, here branch by branch: a screenshot cannot tell the server's
+// sentence from a sentence. These are the branches an engineer meets.
 
 test('save: 409 stale re-previews and says so', () => {
     const out = B.saveOutcome(409, { stale: true });
@@ -173,7 +162,7 @@ test('save: 409 stale re-previews and says so', () => {
 
 test('save: 409 that is a RULE keeps the server sentence', () => {
     // The running-position move. Flattening this into "checking it again" tells
-    // the engineer to wait for something that will never resolve itself.
+    // the engineer to wait for something that does not resolve itself.
     const msg = 'PRESS-2-RUN is running on PLN_03 — move it to PLN_04 after the next changeover';
     const out = B.saveOutcome(409, { error: msg });
     assert.strictEqual(out.kind, 'refused');
@@ -188,8 +177,8 @@ test('save: 422 is findings on the rows, not a bar message', () => {
 
 test('save: every other refusal arrives by name', () => {
     // 403 is the flow-composer gate, 400 an unknown station or a half-written
-    // preset provenance, 500 the rest. All three used to redraw the bar saying
-    // nothing, which reads as a button that does not work.
+    // preset provenance, 500 the rest. A bar redrawn saying nothing reads as a
+    // button that does not work.
     for (const [status, msg] of [
         [403, 'the flow composer is off for this process'],
         [400, 'unknown station 91'],

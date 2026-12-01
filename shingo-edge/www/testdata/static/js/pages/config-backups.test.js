@@ -1,16 +1,11 @@
-// config-backups.test.js — E5 pinned through delegateActions: a click on a
-// listed backup's Restore button posts exactly the listed key. Run under node
-// by config_backups_js_test.go.
+// config-backups.test.js, a case of TestJSUnits: a click on a listed backup's
+// Restore button, through delegateActions, posts exactly the listed key, which
+// rides in data-key. It loads the real shared/dom.js (el, delegateActions) and
+// config-backups.js into one VM with a small DOM stub; nothing else.
 //
-// Before U3 the button was built as data-action="stageRestore:"<key>")", so
-// the handler got the key wrapped in quotes with a stray bracket and posted a
-// key matching no backup. The key now rides in data-key.
-//
-// Loads the real shared/dom.js (el, delegateActions) and config-backups.js
-// into one VM with a small DOM stub; nothing else.
-//
-// Scar: a key built into the action string arrived wrapped in quotes with a
-// stray bracket.
+// Scar: a key built into the action string (data-action="stageRestore:...")
+// arrived wrapped in quotes with a stray bracket, and the restore posted a key
+// matching no backup.
 
 'use strict';
 
@@ -95,8 +90,8 @@ vm.runInContext(load(path.join(SRC_DIR, 'config-backups.js'), ['backupRow', 'mak
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 (async () => {
-    // Keys with the characters the old string-built action mangled: quotes,
-    // a bracket, a colon (delegateActions splits verb:args on it), spaces.
+    // Keys with the characters an action string mangles: quotes, a bracket,
+    // a colon (delegateActions splits verb:args on it), spaces.
     const keys = [
         'edge/stn-0001/2026-10-07T10:00:00Z.tar.gz',
         'edge/stn-0001/"quoted") odd:key.tar.gz',

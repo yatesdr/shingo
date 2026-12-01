@@ -1,17 +1,14 @@
-// containment.feedspin.test.js — the Quality Containment page's refresh, now
-// that the page builds from the Edge's held copy of Core's containment feed.
+// containment.feedspin.test.js, a case of TestJSUnits: the Quality
+// Containment page builds from the Edge's held copy of Core's containment
+// feed, so it polls nothing and reloads on the bus's `containment` event;
+// while a dialog is open the reload is held and applied when it closes. The
+// module runs through vm.runInContext with the import line stripped and its
+// imports supplied as globals, as changeover.refresh.test.js loads its target;
+// setInterval, onSSE (shared/bus.js), delegateActions, confirm and layerDepth
+// are captured, so the test drives the SSE handler and the verbs directly.
 //
-// Before F2: a 5 s poll of /api/containment/state that reloaded the page when
-// the text changed, skipping the first poll (baseline), a hidden tab, a failed
-// poll, and an open modal — which swallowed the change rather than deferring
-// it. Each check below carries that base value beside it and asserts the F2
-// value: no poll; a reload on the SSE `containment` event; while a dialog is
-// open the reload is held and applied when the dialog closes.
-//
-// Loaded like changeover.refresh.test.js: the module run through
-// vm.runInContext with the import line stripped and its imports supplied as
-// globals. setInterval, onSSE (shared/bus.js), delegateActions, confirm and
-// layerDepth are captured, so the test drives the SSE handler and the verbs directly.
+// Scar: a 5 s poll of /api/containment/state reloaded on changed text, and a
+// change seen under an open modal was swallowed, never reloaded after it.
 
 const fs = require('fs');
 const path = require('path');
@@ -92,16 +89,13 @@ function makeContext() {
     // --- no poll; one SSE subscription ---------------------------------------
     {
         const t = makeContext();
-        // base: 1 interval at 5000 ms (F2: none)
         check('no interval is registered', t.intervals.length === 0, 0, t.intervals.length);
-        // base: no SSE subscription (F2: one on /events with onContainment;
-        // since the bus, the containment type on the page's one stream; the
-        // new-build banner is the hub's)
+        // The containment type on the page's one stream; the new-build banner
+        // is the hub's.
         const types = t.state.sse.map((s) => s.type).join(',');
         check('the page subscribes containment on the bus', types === 'containment', 'containment', types);
         check('the containment subscription is a function',
             t.state.sse.length > 0 && typeof t.state.sse[0].fn === 'function', true, false);
-        // base: the source polled /api/containment/state (F2: it does not)
         check('the source no longer polls /api/containment/state',
             SRC.indexOf("fetch('/api/containment/state')") < 0, true, false);
         check('nothing is fetched', t.state.fetches === 0, 0, t.state.fetches);
@@ -110,18 +104,12 @@ function makeContext() {
     // --- nothing reloads without an event; each event reloads once ------------
     {
         const t = makeContext();
-        // base: the first poll was the baseline and unchanged text never
-        // reloaded (F2: no reload without a containment event)
         check('no reload without an event', t.state.reloads === 0, 0, t.state.reloads);
         t.fire();
-        // base: changed text reloaded once (F2: the event reloads once)
         check('a containment event reloads once', t.state.reloads === 1, 1, t.state.reloads);
     }
 
     // --- an open dialog holds the reload; cancel applies it -------------------
-    //
-    // base: the change seen under the modal was consumed and never reloaded
-    // after it closed. F2: held, then applied when the dialog closes.
     {
         const t = makeContext();
         const pending = t.state.actions.unholdHeldBin({ dataset: { binId: '5' } });

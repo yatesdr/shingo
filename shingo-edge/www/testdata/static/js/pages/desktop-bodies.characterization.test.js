@@ -1,34 +1,12 @@
-// desktop-bodies.characterization.test.js — every request body the page's
-// surviving sheets send, frozen.
-//
-// The list-row Edit sheet is coming out: its four facts each already have
-// their own editor (the name/description/group on Settings, the positions on
-// Operator screens, the routing set on Settings' routing tab, the part set on
-// the flows tab and Add process). One fact, one editor; a second door onto
-// the same PUT is a second place to disagree with the first.
-//
-// THIS PIN EXISTS SO THE DELETION CANNOT DRIFT THE SURVIVORS. Before the
-// sheet goes, the exact bytes every surviving write sends are frozen here —
-// processSettings (Settings' PUT), stationNodes (the screens sheet's set-to),
-// routingEnable/routingAdd (the routing tab's POST/PATCH), processPayloads
-// (the flows tab's part set) — over inputs drawn from the sheet's own calls.
-// After the deletion the bodies must read the same. If a body had to change
-// for any reason, that is a ruling to write down, not a silent edit.
-//
-// The builders are pure functions of their arguments, so the pin needs no
-// DOM, no fetch, no page module — just the file and its documented inputs.
-//
-// EVERY BUILDER NOW, NOT ONLY THE SURVIVORS (U0 of the process-setup UX run,
-// 2026-11-11). That run reworks the sheets that call the rest of this file, so
-// the second half below freezes every other builder the same way, before any
-// source moves: each input copies the shape its caller in
-// processes-desktop.js passes, named by function and file:line at the base
-// (8e076d27). Line numbers drift; the function names are what to search for.
-// Where a caller hands over a value raw (an untrimmed sheet field, a style
-// read that lacks a column), the pin records what the body does with it
-// today, because that is exactly what a rework changes without noticing.
-//
-// Run by www/desktop_bodies_characterization_test.go, like apply-loop.test.js.
+// desktop-bodies.characterization.test.js, a case of TestJSUnits: every
+// request body the Processes page's builders (desktop-bodies.js) send, frozen
+// over inputs shaped as their callers in processes-desktop.js pass them, each
+// caller named by function. The builders are pure functions of their
+// arguments, so the pin needs no DOM, no fetch and no page module. Where a
+// caller hands over a value raw (an untrimmed sheet field, a style read that
+// lacks a column), the pin records what the body does with it, as a rework of
+// a sheet changes that without noticing. One fact has one editor, and a body
+// that changes for any reason is a decision to write down, not a silent edit.
 
 'use strict';
 
@@ -57,11 +35,10 @@ function check(name, got, want) {
     checks++;
 }
 
-// ── the PUT the Settings tab sends (and the Edit sheet used to send) ─────────
+// ── the PUT the Settings tab sends ───────────────────────────────────────────
 // Inputs = settingsDraftFor(p)'s shape: the process row as the list carries it
-// plus the draft the settings form holds. The counter rides untouched; the
-// Edit sheet leaned on that exact property — "the fields this sheet does not
-// ask about must survive it".
+// plus the draft the settings form holds. The counter rides untouched: the
+// fields a sheet does not ask about survive it.
 check('processSettings: the counter rides untouched, the name and group are the draft\'s',
     B.processSettings(
         { id: 3, name: 'Press 1', counter_plc_name: 'PLC1', counter_tag_name: 'CNT1', counter_enabled: true },
@@ -115,11 +92,8 @@ check('processPayloads: an empty set is a real answer',
     B.processPayloads([]),
     { payloads: [] });
 
-// ── the bodies the OTHER sheets in this deletion's blast radius send ─────────
-// Add process keeps processCreate (its first write) and routingSet (its whole-
-// list write). They are frozen here because the Edit sheet's deletion shares
-// this file's subject — the page's write vocabulary — and a drift in either
-// would be the same class of accident.
+// ── Add process's first write and its whole-list routing write ──────────────
+// processCreate and routingSet.
 check('processCreate: the defaults are decisions, spelled',
     B.processCreate({ name: 'Press 2', description: '', group_id: 0 }),
     { name: 'Press 2', description: '', counter_plc_name: '', counter_tag_name: '', counter_enabled: false, changeover_auto_arm: 'auto', group_id: null });
@@ -141,9 +115,8 @@ check('routingSet: the list order is the sequence, and the body does not number 
     ] });
 
 // ═════════════════════════════════════════════════════════════════════════════
-// U0 (process-setup UX, 2026-11-11): the rest of the builders, and the caller
-// shapes the checks above do not reach. Every line cites the caller its input
-// copies, at the base tree.
+// The rest of the builders, and the caller shapes the checks above do not
+// reach. Every block names the caller its input copies.
 // ═════════════════════════════════════════════════════════════════════════════
 
 // A station row as stationsOf(S.processID) holds it: domain.Station's JSON,
@@ -414,7 +387,7 @@ check('processActiveStyle: the style id, as a number',
     [B.processActiveStyle(12), B.processActiveStyle('12')],
     [{ style_id: 12 }, { style_id: 12 }]);
 
-// ── processGroupCreate: P0's Add group ───────────────────────────────────────
+// ── processGroupCreate: Add group ────────────────────────────────────────────
 // openNewGroup (processes-desktop.js): processGroupCreate(name,
 // sheetValue('description')), the name trimmed and the description raw.
 check('processGroupCreate: the name and the description',
@@ -452,8 +425,8 @@ check('processSettings: the process argument is not read (process() may be null)
     SETTINGS_BODY);
 
 // submitAddProcess (processes-desktop.js): processCreate({ name,
-// description: sheetValue('description'), group_id: S.add.groupID }) — the
-// name trimmed, the description raw, groupID 0 until the picker sets one.
+// description: '', group_id: S.add.groupID }), the name trimmed and groupID 0
+// until the picker sets one; the builder keeps a description as given.
 check('processCreate: a picked group rides, the description untrimmed',
     B.processCreate({ name: 'Press 2', description: '  a press  ', group_id: 5 }),
     { name: 'Press 2', description: '  a press  ', counter_plc_name: '', counter_tag_name: '',
@@ -488,7 +461,7 @@ check('stationNodes: nothing at all is the empty set',
     [{ nodes: [] }, { nodes: [] }]);
 
 // desktop_write_paths_test.go calls routingAdd with no `after`; the page
-// always passes the role's row count (addAndUse, processes-desktop.js).
+// passes the role's row count (addAndUse, processes-desktop.js).
 check('routingAdd: no count is the first in its role',
     B.routingAdd('SMN_010', 'source'),
     { core_node_name: 'SMN_010', role: 'source', label: 'SMN_010', enabled: true, sequence: 1 });
@@ -510,7 +483,7 @@ check('routingSet: a row missing a field sends it empty, and no list is the empt
     [{ nodes: [{ core_node_name: 'GRP_1', role: '' }, { core_node_name: '', role: 'staging' }] }, { nodes: [] }]);
 
 // writePartSet and submitAddProcess (processes-desktop.js):
-// every caller de-duplicates before it calls, so the builder never has to.
+// each caller de-duplicates before it calls, so the builder does not.
 check('processPayloads: the builder keeps duplicates and order as given',
     B.processPayloads(['PART-B', 'PART-A', 'PART-B']),
     { payloads: ['PART-B', 'PART-A', 'PART-B'] });

@@ -1,14 +1,11 @@
-// changeover.advisory.test.js — does the unresolved-participants advisory
-// actually RENDER?
-//
-// The question this answers is "what appears on the page", and only rendering
-// it can answer that. Asserting that changeover.js contains the string
-// 'changeover-advisory' would be a true answer to a narrower question: it would
-// pass with the element hidden, the list empty, or the node names dropped.
-//
-// Loaded the same way composer-fields.characterization.test.js loads its target: an
-// ES module run through vm.runInContext with the import lines stripped and the
-// imported names supplied as bare globals.
+// changeover.advisory.test.js, a case of TestJSUnits: the unresolved-
+// participants advisory renders, names every node, and is not hidden. Only
+// rendering it answers what appears on the page: a check that changeover.js
+// holds the string 'changeover-advisory' passes with the element hidden, the
+// list empty or the node names dropped. The module runs through
+// vm.runInContext with its import lines stripped and the imported names
+// supplied as globals, as composer-fields.characterization.test.js loads its
+// target.
 
 const fs = require('fs');
 const path = require('path');
@@ -94,7 +91,7 @@ function makeContext() {
     check('advisory says these positions own no task',
         /owns? no changeover task/i.test(advisory.innerHTML),
         'explains the positions own no task', advisory.innerHTML);
-    // The owner's general names (seventh answers A3): the line indexes them.
+    // The general names: the line indexes them, not a press.
     check('advisory says the line indexes them, never a press',
         advisory.innerHTML.includes('indexed over by the line') && !/\bpress\b/i.test(advisory.innerHTML),
         'indexed over by the line', advisory.innerHTML);

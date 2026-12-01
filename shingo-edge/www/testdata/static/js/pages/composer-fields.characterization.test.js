@@ -1,23 +1,12 @@
-// composer-fields.characterization.test.js — the claim editor's field rules,
-// on the surface that replaced it.
-//
-// REPLACES processes.characterization.test.js. That suite pinned, for every
-// (role, swap_mode), which of the claim modal's twenty-seven controls were on
-// screen and what saveClaim POSTed. The modal is gone (U9d); the questions it
-// answered are not, and they are answered now by the desktop composer — the
-// positions table for the fields the picture draws, the Advanced sheet for the
-// twelve it does not, and toCells + Expand for the write.
-//
-// SAME MATRIX, SAME ORACLE, NEW SUBJECT. Two roles by six modes, walked in
-// full, against the flowspec block — which is the same bytes
+// composer-fields.characterization.test.js, run by
+// TestComposerFieldsCharacterization: the claim fields' rules as the desktop
+// composer's model holds them, for every (role, swap_mode): the positions
+// table for the fields the picture draws, the Advanced sheet for the twelve it
+// does not, and toCells + Expand for the write. Two roles by six modes, walked
+// in full, against the flowspec block, the bytes
 // TestStationFlowspecFileMatchesGo holds to flowspec.ExportJSON(), so the
-// expectations are Go's table and never a second copy of it. What changed is
-// that the old suite asserted about element ids and this one asserts about the
-// model, which is where the rule now lives and is the reason the modal could
-// go at all.
-//
-// The old suite's own count is the floor: it is printed at the end and the Go
-// runner refuses a run that pins fewer facts than the editor's did.
+// expectations are Go's table and not a second copy of it. The retired claim
+// editor's suite pinned 528 facts; a run that pins fewer exits 1.
 
 'use strict';
 
@@ -32,9 +21,8 @@ const assert = require('assert');
 const SRC_DIR = path.join(__dirname, '..', '..', '..', '..', 'static', 'js', 'pages');
 const STATION = path.resolve(SRC_DIR, '..', '..', 'operator-station');
 
-// The count the retired suite reported at the commit it was deleted:
-//   go test ./www -run TestProcessesJSClaimEditorCharacterization
-//   characterization: PASS: 528 assertions across 12 (role,swap) cells
+// The count the retired claim editor's suite pinned: 528 assertions across 12
+// (role, swap) cells.
 const RETIRED_SUITE_ASSERTIONS = 528;
 
 // runInThisContext, not createContext: a fresh vm context is a fresh realm and
@@ -48,8 +36,7 @@ function loadModel() {
     return factory(mod, mod.exports, console);
 }
 
-// The flowspec the composer actually reads: window.FLOWSPEC, from the
-// generated file. One copy on this tree since the admin page retired.
+// The flowspec the composer reads: window.FLOWSPEC, from the generated file.
 function loadFlowspec() {
     const src = fs.readFileSync(path.join(STATION, 'flowspec-data.js'), 'utf8');
     const sandbox = { window: {} };
@@ -109,8 +96,8 @@ const CELL_FIELDS = {
 
 // Every flowspec field the composer authors on one surface or the other. What
 // is NOT here is the third assertion of every cell: a column no screen offers
-// must never reach the wire, because Expand's carry-through is what keeps it,
-// and a value the composer invents would overwrite an engineer's.
+// stays off the wire, because Expand's carry-through is what keeps it, and a
+// value the composer invents would overwrite an engineer's.
 const AUTHORED = new Set(
     Object.keys(CELL_FIELDS).map(k => CELL_FIELDS[k])
         .concat(Object.keys(ADVANCED_FIELDS).map(k => ADVANCED_FIELDS[k]))
@@ -153,8 +140,8 @@ function advancedDefaults() {
 
 // ── 1. WHICH ADVANCED FIELDS THE SHEET DRAWS ────────────────────────────────
 //
-// The old suite's expectedVisibility table, for the twelve that moved into the
-// sheet. A field this choreography FORBIDS is one the server refuses, so
+// The visibility table for the twelve fields the sheet draws. A field this
+// choreography FORBIDS is one the server refuses, so
 // offering it is offering a save that cannot land; a field it does not READ is
 // a control with no effect. Neither is drawn, and flowspec draws the line.
 function runAdvancedVisibility() {
@@ -173,8 +160,8 @@ function runAdvancedVisibility() {
 
 // ── 2. WHAT A MODE CHANGE CLEARS ─────────────────────────────────────────────
 //
-// The drop list the deleted claim modal's claimForbiddenFields held by hand,
-// now derived in the model from the same flowspec row. Forbidden is cleared — a
+// The drop list, derived in the model from the flowspec row. Forbidden is
+// cleared — a
 // value left behind is a 422 the engineer did not ask for. UNUSED IS NOT: a
 // column cleared at save because a screen stopped drawing it is a data change
 // made by a UI decision, which is the argument flowspec.go makes about
@@ -215,8 +202,8 @@ function runForbiddenClearing() {
 
 // ── 3. WHAT A MODE CHANGE CLEARS ON THE CELL ────────────────────────────────
 //
-// The same rule over the fields the PICTURE draws. These were the claim
-// modal's fieldsets; they are the positions table's columns now.
+// The same rule over the fields the PICTURE draws, the positions table's
+// columns.
 function runCellForbiddenClearing() {
     const empty = { part: null, paired: '', staging: '', parkOld: '', source: '', dest: '', evacNodes: [], keyRoute: [] };
     for (const role of ROLES) {
@@ -245,11 +232,9 @@ function runCellForbiddenClearing() {
 
 // ── 4. WHAT REACHES THE WIRE ─────────────────────────────────────────────────
 //
-// saveClaim's body, as toCells now writes it. The old suite pinned a POST to
-// /api/style-node-claims with twenty keys; the composer's write goes through
-// flow/save and carries a cell, and the difference is the point of the whole
-// stream: the wire says what the picture shows and nothing else, and every
-// other column comes back off the prior claim through Expand.
+// The write, as toCells makes it for flow/save: a cell that says what the
+// picture shows and nothing else; every other column comes back off the prior
+// claim through Expand.
 function runWireShape() {
     for (const role of ROLES) {
         for (const swap of SWAPS) {
@@ -280,7 +265,7 @@ function runWireShape() {
 
 // ── 5. WHAT THE COMPOSER NEVER AUTHORS ───────────────────────────────────────
 //
-// The other half of the old suite's visibility table: every field flowspec
+// The other half of the visibility table: every field flowspec
 // knows about that no composer screen offers. Each one is a column an engineer
 // or the store owns, and the composer's silence about it is what makes it
 // survive a save.
@@ -304,8 +289,8 @@ function runUnauthoredFields() {
 
 // ── 6. THE SAVE'S SHAPE FOR ONE CONCRETE CLAIM ───────────────────────────────
 //
-// The old suite's runSaveClaimSchemaCase, as the composer writes it: a
-// consume / single_robot cell with every field the picture draws filled in.
+// One concrete claim as the composer writes it: a consume / single_robot cell
+// with every field the picture draws filled in.
 function runSaveShapeCase() {
     let s = stateFor('consume', 'single_robot', 'PLN_01');
     s = M.reduce(s, { type: 'setPart', node: 'PLN_01', payloadCode: 'PIA26' });
@@ -325,14 +310,11 @@ function runSaveShapeCase() {
         outbound_destination: 'Supermarket Area',
     };
     for (const k of Object.keys(want)) check('save shape ' + k, cell[k], want[k]);
-    // Absent, each for its own reason. The three partner/routing fields this
-    // cell does not use are absent because blank IS absent on both sides now
-    // (Go's FlowCell carries omitempty on all six; Expand reads a missing
-    // key and a blank one as the same blank column) — a third of every cell's
-    // bytes were empty keys. An empty list is an absent key for the same
-    // reason. And advanced is absent because the sheet was never opened,
-    // which is the one of these whose absence carries meaning: it is Expand's
-    // carry-through rather than an opinion.
+    // Absent, each for its own reason: the partner and routing fields this
+    // cell does not use, and an empty list, because blank is absent on both
+    // sides (FlowCell's omitempty; Expand reads a missing key as blank); and
+    // advanced, because the sheet was never opened, the one absence with a
+    // meaning: Expand carries those columns through.
     for (const k of ['paired_core_node',
         'changeover_evac_nodes', 'key_route', 'advanced']) {
         check('save shape ' + k + ' is absent', k in cell, false);
