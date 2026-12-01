@@ -54,15 +54,6 @@ shingo-core/engine/stage2_pull_docker_test.go comment-outside-refs 1
 shingo-core/engine/subscriber_census_test.go comment-dates 1
 shingo-core/engine/subscriber_census_test.go comment-length 16
 shingo-core/engine/subscriber_census_test.go comment-outside-refs 2
-shingo-core/messaging/bins_feed.go comment-dates 1
-shingo-core/messaging/bins_feed_docker_test.go comment-dates 1
-shingo-core/messaging/client.go comment-outside-refs 3
-shingo-core/messaging/client_readloop_test.go comment-outside-refs 2
-shingo-core/messaging/core_handler_test.go comment-dates 1
-shingo-core/messaging/core_handler_test.go comment-outside-refs 1
-shingo-core/messaging/middleware/dedup.go comment-dates 1
-shingo-core/messaging/middleware/dedup.go comment-outside-refs 1
-shingo-core/messaging/node_feed_test.go comment-dates 1
 shingo-core/www/handlers_release_points_test.go comment-dates 1
 shingo-core/www/handlers_telemetry_test.go comment-dates 3
 shingo-core/www/handlers_telemetry_test.go comment-outside-refs 2
