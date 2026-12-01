@@ -11,17 +11,10 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// The fixtures below are VERBATIM advanced curves from Springfield's live
-// scene (GET /scene on the plant RDS host, 2026-07-26), with only `property`
-// and `devices` emptied — property carries one key, bindRobotMap, listing
-// twelve robot/map bindings and no geometry at all.
-//
-// They are here because the field names were asserted from a brief once
-// before and the brief was wrong: it placed the control points inside
-// `property`. Property does exist and the adapter does discard it, both true
-// and both beside the point. A fixture cut from the real payload is the only
-// thing that settles where SEER actually writes the handles, and pinning it
-// means the next reader does not have to re-open a VPN to find out.
+// The fixtures below are advanced curves cut verbatim from Springfield's
+// /scene, with only `property` (one key, bindRobotMap, no geometry) and
+// `devices` emptied. A fixture cut from the real payload settles where SEER
+// writes the handles: top level, not inside `property`.
 const (
 	// A real curved lane. Free handles, both off the chord.
 	sprBezierPath = `{"className":"BezierPath","controlPos1":{"x":-0.287,"y":22.094,"z":0},"controlPos2":{"x":0.303,"y":22.142,"z":0},"desc":"","devices":[],"endPos":{"className":"","desc":"","dir":0,"ignoreDir":false,"instanceName":"PP224","pos":{"x":0.986,"y":22.169,"z":0},"property":[]},"instanceName":"LM9-PP224","property":[],"startPos":{"className":"","desc":"","dir":0,"ignoreDir":false,"instanceName":"LM9","pos":{"x":-0.604,"y":22.449,"z":0},"property":[]}}`
@@ -52,10 +45,9 @@ func decodeCurve(t *testing.T, raw string) AdvancedCurve {
 	return c
 }
 
-// TestAdvancedCurve_ControlPointsSurviveDecode is the assertion the whole
-// change rests on: the handles reach the struct with their VALUES intact.
-// Before this field existed they were dropped silently at decode, and every
-// consumer downstream drew the chord.
+// TestAdvancedCurve_ControlPointsSurviveDecode pins that the handles reach the
+// struct with their values intact, and the endpoints unmoved: dropped at
+// decode, every consumer downstream draws the chord.
 func TestAdvancedCurve_ControlPointsSurviveDecode(t *testing.T) {
 	t.Parallel()
 
@@ -79,9 +71,9 @@ func TestAdvancedCurve_ControlPointsSurviveDecode(t *testing.T) {
 	}
 }
 
-// TestAdvancedCurve_ControlPointsUsability walks the four shapes Springfield
-// actually emits. The two StraightPath cases are the ones that matter: both
-// mean "no handles", and only one of them says so by omission.
+// TestAdvancedCurve_ControlPointsUsability walks the four shapes Springfield's
+// scene holds. The StraightPath cases matter most: both mean "no handles",
+// and only one says so by omission.
 func TestAdvancedCurve_ControlPointsUsability(t *testing.T) {
 	t.Parallel()
 
@@ -105,25 +97,20 @@ func TestAdvancedCurve_ControlPointsUsability(t *testing.T) {
 	}
 }
 
-// TestAdvancedCurve_MixedHandlesAnnounceThemselves covers the one pair
-// Springfield's scene does not contain: one all-zero sentinel, one real
-// handle. The behaviour is unchanged — the segment is drawn straight — and
-// that is exactly why it needs a test. A branch that is safe, untaken and
-// silent is indistinguishable from a branch that is wrong, and "no plant
-// scene has ever produced this" is a statement about two scenes on one day.
-//
-// The second half is the half that keeps the log worth reading: the six
-// shapes the scene DOES produce must pass through without a word, or 377
-// curves a sync would bury the one line that matters.
+// TestAdvancedCurve_MixedHandlesAnnounceThemselves covers the one pair no
+// plant scene has held: one all-zero sentinel, one real handle. The segment is
+// drawn straight and the arrival is logged, since a branch that is safe,
+// untaken and silent cannot be told from a wrong one. The six shapes the
+// scene does hold must pass without a word, or a sync's hundreds of curves
+// would bury the one line that matters.
 func TestAdvancedCurve_MixedHandlesAnnounceThemselves(t *testing.T) {
-	// Deliberately NOT parallel: it swaps the process-wide log writer.
+	// Not parallel: it swaps the process-wide log writer.
 	var buf bytes.Buffer
 	prevOut, prevFlags := log.Writer(), log.Flags()
 	log.SetOutput(&buf)
 	log.SetFlags(0)
-	// Restore the REAL writer. log.SetOutput(nil) turns the next write in the
-	// process into a nil dereference — that is the plant.claims docker
-	// SIGSEGV of 2026-07-20, and it was a deferred restore that caused it.
+	// Restore the real writer, not nil: log.SetOutput(nil) makes the next log
+	// write in the process a nil dereference.
 	defer func() { log.SetOutput(prevOut); log.SetFlags(prevFlags) }()
 
 	for _, tc := range []struct {
@@ -167,12 +154,10 @@ func TestAdvancedCurve_MixedHandlesAnnounceThemselves(t *testing.T) {
 	}
 }
 
-// TestAdvancedCurve_ZeroSentinelIsNotGeometry states the consequence in metres
-// rather than in booleans. If the sentinel ever starts reading as geometry,
-// this fails with the size of the error rather than with a false.
-//
-// LM197-LM137 is a 1.4 m aisle. Its zero handles put the cubic's midpoint 26 m
-// away, near the origin, and the drawn lane sweeps 52 m off the chord.
+// TestAdvancedCurve_ZeroSentinelIsNotGeometry states the consequence in metres:
+// if the sentinel reads as geometry, it fails with the size of the error.
+// LM197-LM137 is a 1.4 m aisle whose zero handles would sweep the drawn lane
+// 52 m off its chord, through the origin.
 func TestAdvancedCurve_ZeroSentinelIsNotGeometry(t *testing.T) {
 	t.Parallel()
 

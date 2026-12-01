@@ -2,7 +2,7 @@ package rds
 
 import "log"
 
-// --- Scene types (full-fidelity, matches real /scene API) ---
+// --- Scene types (the /scene API's shape) ---
 
 type SceneResponse struct {
 	Response
@@ -58,15 +58,12 @@ type CurveEnd struct {
 // instance name is conventionally "<from>-<to>").
 //
 // ControlPos1/ControlPos2 are the segment's two cubic-Bezier control handles,
-// in the start→end direction. SEER writes them as TOP-LEVEL siblings of
-// startPos/endPos, NOT inside Property — Property carries exactly one key on
-// every one of Springfield's curves (bindRobotMap; re-checked 2026-11-14) and
-// no geometry whatsoever. Some segments omit the two keys entirely, so they are pointers:
-// absent stays absent instead of collapsing into a coordinate at the origin.
-//
-// Vendor properties beyond the endpoints and these handles are still not
-// modeled. shingo needs the connectivity, the endpoint coordinates, and the
-// shape the robot actually drives between them.
+// in the start→end direction. SEER writes them as top-level siblings of
+// startPos/endPos, not inside Property, which carries no geometry. Some
+// segments omit both keys, so they are pointers: absent stays absent instead
+// of collapsing into a coordinate at the origin. Vendor properties beyond the
+// endpoints and the handles are not modeled.
+// PIN: TestAdvancedCurve_ControlPointsSurviveDecode
 type AdvancedCurve struct {
 	ClassName    string          `json:"className"`
 	InstanceName string          `json:"instanceName"`
@@ -78,33 +75,15 @@ type AdvancedCurve struct {
 }
 
 // ControlPoints returns the curve's two cubic-Bezier handles and whether they
-// describe real geometry.
+// describe real geometry. The scene says "no handles" two ways: the keys
+// omitted, or {0,0,0} twice. The origin is a real map coordinate, but an
+// all-zero pair read as geometry drags a straight aisle through (0,0), so the
+// pair reads as absent. PIN: TestAdvancedCurve_ZeroSentinelIsNotGeometry
 //
-// ABSENT IS NOT THE ONLY WAY THE SCENE SAYS "NO HANDLES". Of Springfield's 111
-// StraightPath segments, 57 omit the keys and the other 54 carry {0,0,0}
-// twice — one meaning, two encodings. The origin is a real coordinate on a
-// SEER map (Springfield has scene points within a metre of it), so an all-zero
-// pair cannot be read as geometry: honouring it drags a straight aisle through
-// (0,0), which on LM197-LM137 is 52 m of error on a 1.4 m segment. The
-// all-zero pair is the vendor's sentinel and reads here as absent.
-//
-// The sentinel test is deliberately asymmetric — EITHER handle being all-zero
-// disqualifies the pair, not both. A one-zero-one-real pair has never appeared
-// in a plant scene, and the two ways of being wrong about it are not the same
-// size: mistaking a real handle for a sentinel costs sub-metre accuracy on a
-// single segment, while mistaking a sentinel for a real handle is the 52 m bug
-// this function exists to prevent.
-//
-// SO THE ASYMMETRY STAYS, AND IT ANNOUNCES ITSELF. "Has never appeared in a
-// plant scene" is a claim about two scenes on one date, and the only two
-// futures for it are that it stays true silently or stops being true silently.
-// The mixed pair is therefore logged loudly and still drawn straight — the
-// accept-and-log posture HandleDemandOrigin takes on an unparseable episode
-// key, for the same reason: the safe behaviour is not the interesting part,
-// the arrival is, and a rule nobody can observe holding is a rule nobody will
-// notice breaking. If this line ever prints, the assumption is wrong and the
-// log says so at the segment that broke it, with both handles, rather than
-// surfacing weeks later as a lane drawn through the origin.
+// Either handle all-zero disqualifies the pair: taking a real handle for the
+// sentinel costs sub-metre accuracy, the reverse tens of metres. A mixed pair
+// (no plant scene has produced one) is drawn straight and logged, so the
+// assumption breaking is seen. PIN: TestAdvancedCurve_MixedHandlesAnnounceThemselves
 func (c AdvancedCurve) ControlPoints() (Pos3D, Pos3D, bool) {
 	if c.ControlPos1 == nil || c.ControlPos2 == nil {
 		return Pos3D{}, Pos3D{}, false

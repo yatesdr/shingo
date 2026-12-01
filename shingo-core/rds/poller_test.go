@@ -225,16 +225,10 @@ func TestPollerEmptyActiveSetIsNoOp(t *testing.T) {
 	}
 }
 
-// TestPollerEmitsBlockCompletedOnTransition is the core regression test
-// for the bin-transit-state Phase 2 wiring. The poll snapshot already
-// included per-block state pre-Phase-2 (see rds.OrderDetail.Blocks), but
-// the poller never diffed it. This test asserts: when a block transitions
-// to FINISHED on a subsequent poll, EXACTLY one EmitBlockCompleted fires
-// for that block, with the BlockID/Location/BinTask passed through.
-//
-// Why this is load-bearing: the entire Phase 2 design rests on this
-// being the per-pickup signal. If the diff misses transitions, queued
-// orders never unblock and source slots stay stuck.
+// TestPollerEmitsBlockCompletedOnTransition pins that a block reaching
+// FINISHED on a later poll fires exactly one EmitBlockCompleted, with its
+// BlockID, Location and BinTask passed through: the per-pickup signal, without
+// which source slots stay held and queued orders never unblock.
 func TestPollerEmitsBlockCompletedOnTransition(t *testing.T) {
 	t.Parallel()
 	var hits atomic.Int64
@@ -292,11 +286,8 @@ func TestPollerEmitsBlockCompletedOnTransition(t *testing.T) {
 	}
 }
 
-// TestPollerBlockCompletedFiresOnce locks down idempotence: even if we
-// poll the same FINISHED state repeatedly, we don't re-emit. The
-// vendor's poll cadence is short (~500ms typical), so a sticky FINISHED
-// state would otherwise flood the engine handler with duplicates and
-// log lines on every cycle.
+// TestPollerBlockCompletedFiresOnce pins idempotence: a FINISHED block read
+// on poll after poll is emitted once, not again on every cycle.
 func TestPollerBlockCompletedFiresOnce(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -471,7 +462,7 @@ func TestPollerGraceExpiry(t *testing.T) {
 		t.Errorf("ActiveCount after FAILED = %d, want 1 (grace period)", p.ActiveCount())
 	}
 
-	// KEEP: timing test — verifying grace-period expiry.
+	// The grace expiry is a wall-clock deadline: wait past it.
 	time.Sleep(10 * time.Millisecond)
 
 	// Second poll: still FAILED, grace should have expired
@@ -490,11 +481,16 @@ func TestPollerGraceExpiry(t *testing.T) {
 	}
 }
 
-// TestPollerReportsNextWaitAfterRelease is order 112 at the poller: a release
-// appends a segment and the robot drives it and parks again between two polls,
-// so both reads say WAITING. The second WAITING is reported once the appended
-// segment's last block is FINISHED, and only once. A WAITING read while that
-// block is still pending is the old wait and is not reported.
+// TestPollerReportsNextWaitAfterRelease pins ExpectNextWait: a release appends
+// a segment and the robot drives it and parks again between two polls, so both
+// reads say WAITING. The second WAITING is reported once the appended
+// segment's last block is FINISHED, and only once; a WAITING read while that
+// block is pending is the old wait and is not reported.
+//
+// Scar: order 112's robot drove a short released segment between two polls
+// and parked at its next wait. Both reads said WAITING, so nothing was
+// emitted: Core kept the order in_transit, the Edge got no OrderStaged, and
+// no one could release the robot.
 func TestPollerReportsNextWaitAfterRelease(t *testing.T) {
 	t.Parallel()
 	var appendedState atomic.Value
@@ -542,15 +538,13 @@ func TestPollerReportsNextWaitAfterRelease(t *testing.T) {
 	}
 }
 
-// TestPollerRestartAfterRelease is order 112 across a Core restart (S3).
-// Core restarts in the seconds after a release, before the robot moves off:
-// RDS still reads WAITING at the old wait, and the appended block has not run.
-//
-// A plain Track (a new order) seeds CREATED, so that first WAITING is a
-// transition and Core would stage the order at its NEXT wait while the robot
-// still stands at the old one. TrackReleased, which boot uses for an open
-// order already released past a wait, seeds WAITING and arms the last block
-// RDS holds: the read counts only once that block is FINISHED.
+// TestPollerRestartAfterRelease pins TrackReleased: Core restarts in the
+// seconds after a release, before the robot moves off, so RDS still reads
+// WAITING at the old wait and the appended block has not run. A plain Track
+// seeds CREATED, so that first WAITING would be a transition staging the order
+// at its next wait while the robot stands at the old one. TrackReleased seeds
+// WAITING and arms the last block RDS holds: the read counts once it is
+// FINISHED.
 func TestPollerRestartAfterRelease(t *testing.T) {
 	t.Parallel()
 	var appendedState atomic.Value
@@ -601,10 +595,12 @@ func (r *flakyResolver) ResolveRDSOrderID(string) (int64, error) {
 	return 100, nil
 }
 
-// TestPollerBlockFinishedSurvivesAResolveFailure (R4-9): a block that reached
-// FINISHED while the order could not be resolved is reported on the next
-// cycle that resolves it, once. It was recorded as seen and then dropped, so
-// the pickup it carries (the bin's move to _TRANSIT, BinPickedUp) never came.
+// TestPollerBlockFinishedSurvivesAResolveFailure pins that a block that
+// reached FINISHED while the order could not be resolved is reported on the
+// next poll that resolves it, once.
+//
+// Scar: such a block was recorded as seen and its event dropped, so the pickup
+// it carries (the bin's move to _TRANSIT, BinPickedUp) never came.
 func TestPollerBlockFinishedSurvivesAResolveFailure(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -644,12 +640,15 @@ func (r *switchResolver) ResolveRDSOrderID(string) (int64, error) {
 	return 100, nil
 }
 
-// TestPollerReportsARobotSwapWithinOneState: RDS moves a RUNNING order from one
-// robot to another and the state never changes. The poller emitted only on a
-// state change, so Core heard of the new robot at the order's next transition
-// and named the old one until then. The swap is reported once, on its own
-// event (never as a status change), and a read that names no robot is not
-// one. A swap whose order cannot be resolved is reported by the next read.
+// TestPollerReportsARobotSwapWithinOneState pins reportRobotSwap: RDS moves a
+// RUNNING order from one robot to another and the state does not change. The
+// swap is reported once, on its own event (not as a status change); a read
+// that names no robot is not one; a swap whose order cannot be resolved is
+// reported by the next read.
+//
+// Scar: the poller emitted only on a state change, so Core heard of a new
+// robot at the order's next transition: orders.robot_id, the board and
+// mission_events named the old robot for the rest of the state.
 func TestPollerReportsARobotSwapWithinOneState(t *testing.T) {
 	t.Parallel()
 	var vehicle atomic.Value
@@ -693,8 +692,9 @@ func TestPollerReportsARobotSwapWithinOneState(t *testing.T) {
 	}
 }
 
-// The first robot read with no transition — an order a restart seeded WAITING
-// (TrackReleased) — is recorded, not reported: the poller cannot tell it from
+// TestPollerRecordsTheFirstRobotItReadsWithoutATransition pins that the first
+// robot read with no transition (an order a restart seeded WAITING through
+// TrackReleased) is recorded, not reported: the poller cannot tell it from
 // the robot Core already holds. A later change from it is a swap.
 func TestPollerRecordsTheFirstRobotItReadsWithoutATransition(t *testing.T) {
 	t.Parallel()

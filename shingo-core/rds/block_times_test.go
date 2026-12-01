@@ -11,11 +11,8 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// startTime / terminateTime have been on the /orderDetails wire the whole
-// time — verified against live Springfield RDS on 2026-07-25 — and
-// BlockDetail simply had no fields to hold them, which is why leg
-// decomposition was recorded as blocked on a vendor limitation for two years.
-// These pin the parse and the hand-off.
+// These pin the parse of a block's startTime / terminateTime off the
+// /orderDetails wire, and their hand-off to the emitter.
 
 func TestBlockDetail_ParsesVendorTimes(t *testing.T) {
 	t.Parallel()

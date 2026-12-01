@@ -151,8 +151,8 @@ func TestGetRobotsStatus(t *testing.T) {
 	}
 }
 
-// robotsStatusDriving is a synthetic /robotsStatus body shaped like the
-// shared-map study's capture (2026-11-14): a driving robot carries
+// robotsStatusDriving is a synthetic /robotsStatus body shaped like a live
+// capture: a driving robot carries
 // finished_path, unfinished_path and area_resources_occupied[].path_occupied[],
 // and the point it stands on (7) closes finished_path and opens
 // unfinished_path. The ids are invented; the shape is the capture's. The
@@ -171,8 +171,7 @@ const robotsStatusDriving = `{"code":0,"report":[
 
 // TestGetRobotsStatus_UnfinishedPath pins the decode of the planned route:
 // unfinished_path arrives in order, current point first, and is the only
-// route array kept. Before it was declared, encoding/json discarded it on
-// every poll.
+// route array kept.
 func TestGetRobotsStatus_UnfinishedPath(t *testing.T) {
 	t.Parallel()
 	srv, client := testServer(func(w http.ResponseWriter, r *http.Request) {
@@ -213,10 +212,9 @@ func TestHTTPError(t *testing.T) {
 	requireHTTPError(t, err, http.StatusInternalServerError)
 }
 
-// TestAPIError pins that a refusal RDS ANSWERED is typed — dispatch tells "the
-// fleet refused" from "the fleet is not responding" by it (fleet.VendorError) —
-// while Error() stays the exact text these paths produced as plain strings, so
-// log lines and anything matching on them read the same.
+// TestAPIError pins that a refusal RDS answered is typed (dispatch tells "the
+// fleet refused" from "the fleet is not responding" by fleet.VendorError),
+// with Error()'s exact text, which log lines and tests match on.
 func TestAPIError(t *testing.T) {
 	t.Parallel()
 
@@ -443,11 +441,9 @@ func TestPollerRemovesTerminal(t *testing.T) {
 	}
 }
 
-// TestLogResponse_BodySuppressedOnFastSuccess pins the gate that makes
-// /robotsStatus and other hot success-path traces compact. Fast 200
-// responses log URL + status + timing only — body is suppressed because
-// it's pure noise at poll-tick volume. A future refactor that drops
-// the gate would re-introduce the multi-KB-per-tick log spam.
+// TestLogResponse_BodySuppressedOnFastSuccess pins the gate that keeps
+// /robotsStatus and other hot success-path traces compact: a fast 200 logs
+// URL, status and timing only, as the body is noise at poll-tick volume.
 func TestLogResponse_BodySuppressedOnFastSuccess(t *testing.T) {
 	t.Parallel()
 	var captured []string

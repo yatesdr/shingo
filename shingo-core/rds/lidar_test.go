@@ -8,8 +8,8 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// laserFixture is a SYNTHETIC robot_status_laser body in the live shape (DATA
-// §10): an h100-shaped nav lidar, a c200-shaped obstacle lidar, and a lidar
+// laserFixture is a synthetic robot_status_laser body in the live shape: an
+// h100-shaped nav lidar, a c200-shaped obstacle lidar, and a lidar
 // with no valid beam. Robokit omits a beam's empty keys, so two of the h100's
 // invalid beams carry only angle and rssi, and the c200 has no use_forLoc key.
 const laserFixture = `{"create_on":"2026-10-15T00:00:00Z","ret_code":0,"lasers":[
@@ -46,8 +46,8 @@ func approx(t *testing.T, name string, got *float64, want float64) {
 // TestReduceLaserFrame pins the reduction against a fixture carrying both h100
 // shapes (valid whole+0.06 values, exactly-30.0 invalid fills with keys
 // omitted) and a VALID c200 beam at exactly 30.0 that must be kept: exclusion
-// is by the valid flag, never by the rssi value. Quartiles are linear
-// interpolation (the wipe probes' pct()).
+// is by the valid flag, not by the rssi value. Quartiles are linear
+// interpolation.
 func TestReduceLaserFrame(t *testing.T) {
 	t.Parallel()
 	var f LaserFrame

@@ -30,9 +30,12 @@ func (u *unreadableEmitter) EmitOrderReadable(_ int64, rdsID string) {
 
 // TestPollerReportsAnOrderRDSCannotReportOn pins the rule: one order whose reads
 // keep failing while others read fine is reported once, in RDS's words, and
-// cleared when it reads again; a pass where EVERY read fails (RDS down) reports
-// nothing per order. Before 2026-11-05 a failed read was a log line and the
-// order kept "in transit" on every screen indefinitely.
+// cleared when it reads again; a pass where every read fails (RDS down) reports
+// nothing per order.
+//
+// Scar: at Hopkinsville RDS answered "order details is empty" for an order it
+// no longer held, and a failed read was a log line and a continue: the order
+// read "in transit" on every screen, with nothing to end it and nobody told.
 func TestPollerReportsAnOrderRDSCannotReportOn(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
@@ -65,9 +68,8 @@ func TestPollerReportsAnOrderRDSCannotReportOn(t *testing.T) {
 
 	p.poll() // the first failed read starts rds-lost's clock
 	// A minute has passed: the clock is backdated, not slept on. A nanosecond
-	// threshold over two back-to-back polls read 0 elapsed whenever both polls
-	// saw the same instant (Windows' clock is coarse): red in 18 and 29 of 200
-	// runs alone (2026-11-24).
+	// threshold over two back-to-back polls reads 0 elapsed when both polls
+	// see the same instant, as Windows' coarse clock often does.
 	p.mu.Lock()
 	u := p.unreadable["rds-lost"]
 	if u == nil {

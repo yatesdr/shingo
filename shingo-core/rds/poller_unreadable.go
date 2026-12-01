@@ -13,15 +13,12 @@ import (
 // robot shingo cannot see.
 const UnreadableAfter = 5 * time.Minute
 
-// UnreadableEmitter is the OPTIONAL half of PollerEmitter: an order RDS cannot
-// report on. Optional so the emitters that do not care (test fakes) need not
-// grow it.
-//
-// WHY IT EXISTS. A failed GetOrderDetails used to be a log line and a
-// `continue`: the order kept its last status — "in transit" on every screen —
-// for as long as RDS failed to answer about it, and nothing ends an in_transit
-// order on a timer. RDS answers "order details is empty" for an id it does not
-// hold (HK, 2026-11-04). Nothing told anyone.
+// UnreadableEmitter is the optional half of PollerEmitter: an order RDS cannot
+// report on, and its read coming back. Optional so the emitters that do not
+// care (test fakes) need not grow it. Unreported, an order whose reads fail
+// keeps its last status on every screen, and nothing ends an in_transit order
+// on a timer; RDS answers "order details is empty" for an id it does not hold.
+// PIN: TestPollerReportsAnOrderRDSCannotReportOn
 type UnreadableEmitter interface {
 	EmitOrderUnreadable(orderID int64, rdsOrderID string, since time.Time, reason string)
 	EmitOrderReadable(orderID int64, rdsOrderID string)
@@ -81,7 +78,7 @@ func (p *Poller) noteReadable(rdsID string) {
 }
 
 // reportUnreadable reports, once each, the orders that have been unreadable for
-// UnreadableAfter — but only on a pass where OTHER orders read fine. A pass
+// UnreadableAfter, but only on a pass where other orders read fine. A pass
 // where every read failed is RDS down or unreachable: one fleet-wide condition
 // that the connection health check reports, not one alert per order.
 func (p *Poller) reportUnreadable(failed, total int) {

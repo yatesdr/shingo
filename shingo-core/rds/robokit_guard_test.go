@@ -11,11 +11,15 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// The proxy guard, against the bodies Springfield RDS actually returns.
+// TestGeneralRobokitAPI_RejectsWhatRDSActuallyReturns pins the proxy guard
+// against the bodies Springfield's RDS returned: a refusal in `code`, one in
+// the documented `ret_code`, and a status-ok envelope that relayed nothing.
 //
-// Both cases were MEASURED on 2026-08-07, and both used to pass through as
-// success: the status probe read `ret_code`, which RDS never sends, and
-// nothing at all checked for a relay that succeeded and returned no payload.
+// Scar: the status probe read only `ret_code`, which RDS does not send, and
+// nothing checked for a relay that returned no payload, so every failed relay
+// came back as success. Only the map parse refused those bodies, by luck: an
+// error body that parsed as an empty map would have versioned every area and
+// reflector to gone in one sync.
 func TestGeneralRobokitAPI_RejectsWhatRDSActuallyReturns(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -24,8 +28,7 @@ func TestGeneralRobokitAPI_RejectsWhatRDSActuallyReturns(t *testing.T) {
 		want string
 	}{
 		{
-			// The real error shape. `code`, not `ret_code` -- the whole reason
-			// the old guard never fired.
+			// The error shape RDS sends: `code`, not `ret_code`.
 			name: "non-zero code",
 			body: `{"code":50001,"create_on":"2026-08-07T19:14:26Z","msg":"generalRobokitAPI error: cmd is not json object"}`,
 			want: "code 50001",
@@ -38,9 +41,8 @@ func TestGeneralRobokitAPI_RejectsWhatRDSActuallyReturns(t *testing.T) {
 			want: "ret_code 1001",
 		},
 		{
-			// THE ONE A STATUS FIELD CANNOT CATCH. RDS accepts the call, does
-			// not reach the robot, and reports success in 56 bytes. Every valid
-			// call at Springfield returns exactly this.
+			// The one a status field cannot catch: RDS accepts the call, does
+			// not reach the robot, and reports success in 56 bytes.
 			name: "status ok but nothing relayed",
 			body: `{"code":0,"create_on":"2026-08-07T19:13:26Z","msg":"ok"}`,
 			want: "relayed no payload",
@@ -70,8 +72,8 @@ func TestGeneralRobokitAPI_RejectsWhatRDSActuallyReturns(t *testing.T) {
 	}
 }
 
-// A real payload still passes. The size floor must not reject a short but
-// genuine response.
+// TestGeneralRobokitAPI_AcceptsARelayedPayload pins that a short but genuine
+// payload passes the size floor, unaltered.
 func TestGeneralRobokitAPI_AcceptsARelayedPayload(t *testing.T) {
 	t.Parallel()
 	body := `{"code":0,"msg":"ok","current_map":"SPRAMRMAP","current_map_md5":"a54877","map_files_info":[{"name":"SPRAMRMAP","size":7654321}],"padding":"` +
@@ -92,9 +94,10 @@ func TestGeneralRobokitAPI_AcceptsARelayedPayload(t *testing.T) {
 	}
 }
 
-// A command is judged by the robot's ret_code, not by the size floor: the
-// robot's whole answer to #3057 is 57 bytes, which the payload floor refuses
-// every time. Measured at Hopkinsville 2026-11-10 (turn3057_145043.log).
+// TestRobokitCommand_AcceptsTheRobotsAckAndNothingElse pins that a command is
+// judged by the robot's ret_code, not by the size floor: the robot's whole
+// answer to #3057 (its fixture, as a Hopkinsville robot sent it) is 57 bytes,
+// which the payload floor would refuse every time.
 func TestRobokitCommand_AcceptsTheRobotsAckAndNothingElse(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

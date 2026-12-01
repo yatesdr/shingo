@@ -23,16 +23,17 @@ const (
 )
 
 // IsTerminal reports whether the vendor is done with the order in the sense
-// Core's dispatch state machine keys on: FINISHED and STOPPED. FAILED is NOT
-// terminal here — it maps to Core's faulted, a non-terminal grace state with a
-// recovery timer. (Callers asking "does the FLEET still have work on this" add
-// FAILED themselves: the simulator's eviction, the chapter floor.)
+// Core's dispatch state machine keys on: FINISHED and STOPPED. FAILED is not
+// terminal here: it maps to Core's faulted, a grace state with a recovery
+// timer. Callers asking "does the fleet still have work on this" add FAILED
+// themselves (dispatch's isTerminalVendorState, the simulator's
+// isEvictableTerminal).
 func (s OrderState) IsTerminal() bool {
 	return s == StateFinished || s == StateStopped
 }
 
-// CoreStatus is the ONE vendor→Core status map (CW#25). The SEER adapter and
-// the simulator both read it; each keeps its own answer for a state it does
+// CoreStatus maps a vendor state to Core's status, the map the SEER adapter
+// and the simulator both read. Each keeps its own answer for a state it does
 // not recognise, which is why this reports ok=false instead of choosing one.
 func (s OrderState) CoreStatus() (protocol.Status, bool) {
 	switch s {

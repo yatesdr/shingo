@@ -1,3 +1,7 @@
+// Package rds is Core's client for SEER's RDS fleet manager: its HTTP API, the
+// Robokit relay through it, and the Poller that turns order reads into state
+// events. fleet/seerrds adapts it to fleet.Backend; docs/rds-api-reference.md
+// lists the endpoints it calls.
 package rds
 
 import (

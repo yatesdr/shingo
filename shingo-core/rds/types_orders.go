@@ -116,21 +116,13 @@ type BlockDetail struct {
 	ScriptArgs    map[string]any `json:"script_args"`
 	ScriptName    string         `json:"script_name"`
 
-	// Per-block timing, epoch SECONDS, the same unit as the order-level
-	// createTime/terminalTime on OrderDetail (the vendor's RDSCore HTTP API
-	// examples are ten-digit seconds, e.g. "createTime": 1648553468).
-	// 0 means the vendor did not report it.
-	//
-	// These are what makes leg decomposition possible: without them a nine-
-	// minute mission is one number, and travel-to-source, load, travel-to-dest
-	// and unload are indistinguishable. They have been on the wire the whole
-	// time — verified on a live Springfield /orderDetails, 2026-07-25 — and
-	// this struct simply had no fields to park them in, which is why the work
-	// was recorded as blocked on a vendor limitation for two years.
-	//
-	// CAVEAT: the live sample was a SINGLE-block order. Whether every block of
-	// a MULTI-block order carries times is unverified; if they don't, capture
-	// still works and the leg maths just has fewer legs to work with.
+	// Per-block timing, epoch seconds, the unit of the order-level
+	// createTime/terminalTime on OrderDetail; 0 means the vendor did not
+	// report it. They make leg decomposition possible: without them a mission
+	// is one number, its travel and its load and unload indistinguishable.
+	// Whether every block of a multi-block order carries them is unverified
+	// (the live sample was a single-block order); a block without them gives
+	// the leg maths one leg fewer.
 	StartTime     int64 `json:"startTime"`
 	TerminateTime int64 `json:"terminateTime"`
 }
