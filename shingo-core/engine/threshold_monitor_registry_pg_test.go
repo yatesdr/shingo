@@ -24,14 +24,14 @@ import (
 	"shingocore/store/payloads"
 )
 
-// TestThresholdMonitor_OnThresholdChanges_FiresImmediatelyWhenBelowThreshold
-// pins the Springfield 6883 fix: when a demand-registry sync newly adds
-// (or raises) a threshold for a payload whose current system UOP is
-// already below the new value, the monitor must fire
-// LoopBelowThresholdSignal during OnThresholdChanges — not wait for the
-// next bin/bucket delta. Before the fix, OnThresholdChanges only rebuilt
-// the cache and reset the debounce; a zero-stock payload (no upcoming
-// delta) stayed silent until Core restart.
+// TestThresholdMonitor_OnThresholdChanges_FiresImmediatelyWhenBelowThreshold:
+// when a demand-registry sync adds (or raises) a threshold for a payload whose
+// system UOP is already below the new value, the monitor makes its
+// replenishment decision (fireSignalCached) during OnThresholdChanges, not on
+// the next bin or bucket delta, which a zero-stock payload never gets.
+//
+// Scar: at Springfield a zero-stock payload stayed silent until a Core restart
+// while OnThresholdChanges only reset the debounce.
 func TestThresholdMonitor_OnThresholdChanges_FiresImmediatelyWhenBelowThreshold(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -56,10 +56,9 @@ func TestThresholdMonitor_OnThresholdChanges_FiresImmediatelyWhenBelowThreshold(
 		t.Fatalf("seed initial registry: %v", err)
 	}
 
-	// Snapshot outbox state pre-OnThresholdChanges so the assertion
-	// below distinguishes the new signal from anything the test engine
-	// emitted at startup. The 3s startup-sweep gate keeps the sweep
-	// out of this test's window, but we belt-and-brace anyway.
+	// Count the decisions before OnThresholdChanges, so the assertion below
+	// tells the new one from anything the startup sweep decided (its 3 s gate
+	// should keep it out of this window anyway).
 	fires := captureThresholdFires(t, eng)
 	preCount := fires.count(stationID)
 
@@ -75,9 +74,8 @@ func TestThresholdMonitor_OnThresholdChanges_FiresImmediatelyWhenBelowThreshold(
 		NewThreshold: 50,
 	}})
 
-	// SendDataToEdge is synchronous to the outbox (DB write inside
-	// SendDataToEdge), so a single re-read should suffice. Allow a
-	// small retry window for the rare CI scheduling jitter.
+	// OnThresholdChanges evaluates synchronously (evaluatePayloads), so one
+	// read should suffice; a small retry window covers CI scheduling jitter.
 	deadline := time.Now().Add(2 * time.Second)
 	var hit *firedBinding
 	for time.Now().Before(deadline) {
