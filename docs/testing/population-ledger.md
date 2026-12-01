@@ -5150,3 +5150,21 @@ No assertion read any of the twelve.
 - coverage Δ: none (no Go code under test; the same script runs)
 - citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
 - verified at: the commit that adds this row
+
+### DEAD — `TestClient_HandlerRegistration`
+- test: `TestClient_HandlerRegistration` · pkg `shingocore/messaging` · run `-run '^TestClient_HandlerRegistration$'` · `shingo-core/messaging/client_test.go:215` @ `9ab6851d` · tags `none`
+- code: DEAD (it wrote two handlers into `Client.handlers` itself and asserted the map held two: it called no code of the package, so no change to `Subscribe` could fail it)
+- assertion map: that Subscribe records a handler while disconnected, for the restore: kept by `TestClient_Subscribe_NotConnected`, which goes through `Subscribe`
+- mutation: none run for this row: the test reached no package code, so no mutant of the package could reach it
+- coverage Δ: none (it covered no statement of the package)
+- citations rewritten: none (`git grep` finds the name only here)
+- verified at: the commit that adds this row
+
+### DEAD — `TestClient_BackoffCalculation`
+- test: `TestClient_BackoffCalculation` · pkg `shingocore/messaging` · run `-run '^TestClient_BackoffCalculation$'` · `shingo-core/messaging/client_test.go:379` @ `9ab6851d` · tags `none`
+- code: DEAD (its doc said it tested readLoop's backoff; it doubled a local constant ten times and checked its own cap, calling neither `readLoop` nor `protocol/backoff`)
+- assertion map: the cap: kept by `TestNext_CapsAtMax` in `protocol/backoff`. The base and cap `readLoop` passes to `backoff.New`: none, never pinned
+- mutation: none run for this row: the test reached no code outside itself
+- coverage Δ: none (it covered no statement outside the test)
+- citations rewritten: none (`git grep` finds the name only here)
+- verified at: the commit that adds this row

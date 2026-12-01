@@ -225,30 +225,6 @@ func TestClient_Reconfigure(t *testing.T) {
 	}
 }
 
-func TestClient_HandlerRegistration(t *testing.T) {
-	t.Parallel()
-	cfg := &config.MessagingConfig{
-		Kafka:         config.KafkaConfig{Brokers: []string{"localhost:9092"}},
-		OrdersTopic:   "shingo.orders",
-		DispatchTopic: "shingo.dispatch",
-	}
-	client := NewClient(cfg)
-
-	// Register multiple handlers directly
-	handler1 := func(topic string, payload []byte) {}
-	handler2 := func(topic string, payload []byte) {}
-
-	// Note: actual subscription requires connection
-	// This test verifies handler storage logic
-
-	client.handlers["topic1"] = handler1
-	client.handlers["topic2"] = handler2
-
-	if len(client.handlers) != 2 {
-		t.Errorf("handlers len = %d, want 2", len(client.handlers))
-	}
-}
-
 func TestClient_EnvelopeEncoding(t *testing.T) {
 	t.Parallel()
 	// Test that envelope encoding works correctly
@@ -377,29 +353,6 @@ func TestClient_DebugLog(t *testing.T) {
 	}
 	if logs[0] != "test message %s" {
 		t.Errorf("log = %q, want %q", logs[0], "test message %s")
-	}
-}
-
-// Test readLoop backoff logic
-func TestClient_BackoffCalculation(t *testing.T) {
-	t.Parallel()
-	const (
-		baseBackoff = 500 * time.Millisecond
-		maxBackoff  = 5 * time.Second
-	)
-
-	backoff := baseBackoff
-
-	// Simulate multiple failures
-	for i := 0; i < 10; i++ {
-		backoff *= 2
-		if backoff > maxBackoff {
-			backoff = maxBackoff
-		}
-	}
-
-	if backoff != maxBackoff {
-		t.Errorf("backoff = %v, want %v (capped)", backoff, maxBackoff)
 	}
 }
 
