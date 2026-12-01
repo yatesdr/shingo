@@ -14,8 +14,8 @@ import (
 )
 
 // TestArch_NoDirectRecordBinOrRecordBucket asserts that no production file
-// outside shingo-edge/uop calls a raw .RecordBin( or .RecordBucket( (the
-// sink's old record methods, deleted): every emission goes through a verb
+// outside shingo-edge/uop calls the sink's deleted .RecordBin( or .RecordBucket(
+// record methods: every emission goes through a verb
 // named for its plant event (Consumed, Produced, Fallthrough,
 // CaptureToLineside, PilesChanged, ResendLevels), not a raw call with a
 // hand-picked reason. Test files are exempt; so is uop, whose accumulator
