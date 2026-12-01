@@ -258,6 +258,18 @@ a click on a lane selected nothing. The rule forbids setPointerCapture on the bo
 mousemove/mouseup, as dashboard-map.js does. Owes a test: a click on a lane after a pan selects it (createBoard over
 a recording SVG, as localization-board.test.js mounts it).
 
+### www-bin-label-node-collision
+At Hopkinsville a batch of 94 carriers was created with a prefix typed from the node list (ALN_017...), labels that
+looked like a carrier fleet on the form and like node names everywhere else. The rule forbids a carrier label that is
+an existing node's name: bins.js confirmBinCreate refuses the batch on the page, which is the one place that checks.
+Owes a test: confirmBinCreate with a generated label equal to a PAGE_NODES name does not submit the form.
+
+### www-node-station-picker-registry-id
+The node pop-up's station picker fed raw edge rows into a list that speaks {id, label}, so it saved each Edge's
+numeric registry id into node_stations, which stores station_uid strings. The rule forbids a raw row in the
+pickers: nodes-detail.js pageList normalises each list at the source (an edge's id is its station_uid). Owes a test:
+the node pop-up, saving a station pick, posts the Edge's station_uid.
+
 ### store-occupied-lane-leaves-the-parking-pool
 In a closing sim run the four-slot lane LS_C4 came out X X . X: the release-time resolver offered
 a slot in a lane a robot was driving into, was refused (lane-occupied), and walked on to the next
