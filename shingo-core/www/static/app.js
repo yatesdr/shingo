@@ -1,19 +1,13 @@
 // app.js — Core admin's own page verbs, loaded by layout.html on every admin
-// page. The kiosk displays (dashboard display, map, node report, heartbeat)
-// have their own templates and do not load it.
-//
-// ES module. What every Core page shares with the Edge lives in shared/, and a
-// page imports each helper from the file that defines it (style guide §17):
-// escapeHtml, h``, el, delegateActions, debounce from dom.js; the clock from
-// clock.js; the modals, confirm and prompt from layer.js (Core's pages call
-// confirm and prompt uiConfirm and uiPrompt); toast from notice.js; the live
-// bus from bus.js. This file re-exports none of them.
-//
-// What is left here is Core's own: the door verbs Core's pages were written
-// to (apiGet / apiPost / apiPut / apiDelete), a few page verbs (timeAgoHTML,
+// page; the kiosk displays (dashboard display, map, node report, heartbeat)
+// have their own templates and do not load it. It holds the door verbs
+// (apiGet, apiPost, apiPut, apiDelete), a few page verbs (timeAgoHTML,
 // setText, openFromQuery, enterSubmits, the submit gates), and what every
 // admin page does at load: table sort, the bus subscription and its two
-// banners (a new build, a lost connection), the submit gate on document.body.
+// banners (a new build, a lost connection), the submit gates on
+// document.body. A page imports each helper it shares with the Edge from the
+// shared/ file that defines it (docs/ui-style-guide/17-javascript-primitives.md);
+// this file re-exports none of them.
 
 import { delegateActions, escapeHtml } from '/static/shared/dom.js';
 import { formatTime, timeAgo } from '/static/shared/clock.js';
@@ -26,26 +20,21 @@ import {
 import { send } from '/static/shared/http.js';
 document.addEventListener('DOMContentLoaded', function() { installTableSort(); });
 
-// The hub's door verbs keep the contract Core's pages were written to: they
-// resolve the answer's body and reject on anything else. Behind them is the
-// one HTTP door (shared/http.js) with its notice off, because each page says
-// a refusal in its own words ('Save failed: ' + e). So a 204 or an empty 2xx
-// resolves null, a 4xx whose body is null is still a refusal with a sentence,
-// a lapsed session is "Signed out", and an answer that does not come within
-// the door's deadline is a refusal too.
-//
-// THE REJECTION IS AN ERROR WHOSE STRING IS THE SENTENCE. Pages catch it the
-// way they caught the string this file used to throw: 'Save failed: ' + e,
-// e.message || e, toast(e). An Error prints as "Error: <sentence>", so this
-// one prints the sentence alone. Its name is 'ApiError', so a page that shows
-// the door's sentence and a fallback for its own failures tells them apart
-// (where it used to ask whether the rejection was a string).
+// apiRequest is the door verbs' one request: shared/http.js send with its
+// notice off, because each page says a refusal in its own words ('Save
+// failed: ' + e); a 401 still goes on the notice, which alone carries Sign in.
+// It resolves the answer's body (null for a 204 or an empty 2xx) and rejects
+// with apiError's Error on anything else: a refusal, a lapsed session
+// ("Signed out"), or no answer within the door's deadline.
 function apiRequest(method, url, body) {
   return send(method, url, body, { notice: false }).then(function(res) {
     if (res.ok) return res.body;
     throw apiError(res.error);
   });
 }
+// apiError is the rejection: an Error named 'ApiError' that prints as the
+// sentence alone, so 'Save failed: ' + e, e.message || e and toast(e) all
+// show the door's words, and a page tells them from its own failures by name.
 function apiError(sentence) {
   var err = new Error(sentence);
   err.name = 'ApiError';
@@ -72,41 +61,21 @@ export function setText(id, v) {
   if (e) e.textContent = (v === null || v === undefined) ? '—' : v;
 }
 
-// ─── SSE bus: the subscription every page has ───────────────────────────
-//
-// The shared onSSE bus (shared/bus.js) maintains ONE EventSource per tab,
-// handles reconnect/backoff, and dispatches 'build-changed' on a Core
-// redeploy, which the subscription below turns into the new-build banner — so
-// this file no longer opens its own EventSource. app.js loads on
-// every page, and because the bus opens its connection on the first
-// subscription, subscribing here keeps build-id detection running on every
-// page. Page-specific events
-// (order-update, bin-update, robot-update, mission-event, cms-transaction,
-// debug-log, fire-alarm) are subscribed via onSSE in their own page modules.
-// This replaces the legacy auto-connecting SSE IIFE (Q-002) so each tab holds
-// a single EventSource. node-update is subscribed by the pages that want it,
-// not here. inventory-update no longer exists at all — its only producer was
-// the correction path, which was removed; the two pages that subscribed to it
-// stay live on their bin-update subscriptions.
-//
-// The handler is empty on purpose (RM4): the nav pills it used to paint
-// (#fleet-status, #msg-status, #redis-status) are in no template. The
-// SUBSCRIPTION is what matters: it is the one every layout page has, so
-// without it _busSync (shared/bus.js) never connects on a page with no
-// handler of its own and the new-build banner stops there. Do not swap it for
-// 'connected': that is one of the bus's own frames, never a topic, and a page
-// that subscribes only those opens no stream at all (shared/bus.js, "NO SERVER
-// TOPIC, NO STREAM"), so it would see no new build.
+// The bus subscription every admin page has. shared/bus.js holds one
+// EventSource per tab and opens it on the first server topic, so this one
+// keeps the stream, and the build check on it, running on a page with no
+// topic of its own; the handler is empty because the subscription is the
+// point. It is a server topic, not 'connected': the bus's own frames open no
+// stream (shared/bus.js, "NO SERVER TOPIC, NO STREAM"). Page topics
+// (order-update, bin-update, ...) are subscribed by their page modules.
+// PIN: TestPinWire_W4_DashboardActiveOrdersLive (system-status is app.js's one topic)
 onSSE('system-status', function() {});
 
-// The bus only says the build changed; a Core admin page shows the notice's
-// new-build banner (ruling 4). A kiosk (the dashboards) sets
-// setSSEReloadOnBuild and never dispatches this. The bus says when the
-// stream drops and when it is back; the page says so on the notice's
-// lost-connection banner, with the time Core last answered on it. All three
-// are the bus's own frames, so they add no topic and open nothing: the
-// banners ride the system-status stream above. The words are notice.js's,
-// the same on the Edge.
+// The bus's own frames drive the two banners, riding the stream above:
+// build-changed shows the notice's new-build banner (a kiosk sets
+// setSSEReloadOnBuild and reloads instead), and disconnected and connected
+// show and clear the lost-connection banner with the time Core last answered.
+// The words are notice.js's, the same on the Edge.
 onSSE('build-changed', showNewBuildBanner);
 onSSE('disconnected', function() { showLostConnectionBanner('core', sseStatus().lastFrameAt); });
 onSSE('connected', clearLostConnectionBanner);
@@ -121,14 +90,14 @@ export function openFromQuery(open) {
   if (v) open(v);
 }
 
-// enterSubmits — used as data-action-keydown="enterSubmits:targetFn"
-// on form-input elements that should submit on Enter (and ignore
-// other keys). The page maps enterSubmits in its delegateActions map,
-// and targetFn is a verb in the page's click map (the one its Create
-// button names): a page module's functions are never on window, so the
-// target is looked up in the handler map delegateActions keeps on the
+// enterSubmits is data-action-keydown="enterSubmits:targetFn" on an input
+// that submits on Enter and ignores other keys. The page maps enterSubmits in
+// its delegateActions map, and targetFn is a verb in the page's click map (the
+// one its Create button names). A page module's functions are not on window,
+// so the target is looked up in the handler map delegateActions keeps on the
 // root (shared/dom.js, '__delegateActionsMap_' + sentinel; the click
-// sentinel is 'delegated'). This helper calls it after preventDefault.
+// sentinel is 'delegated') and called after preventDefault.
+// PIN: TestJSUnits/app.entersubmits.test.js, TestPinWire_W5_EnterSubmitsMappedAndMapResolved
 export function enterSubmits(targetFnName, el, evt) {
   if (!evt || evt.key !== 'Enter') return;
   evt.preventDefault();
@@ -175,11 +144,9 @@ export async function containmentForm(el, evt) {
     msg += ' WARNING: ' + el.dataset.unrouted +
       ' also produce this part with no containment route — their FG deliveries keep flowing until their holds are enabled.';
   }
-  // A form declaring data-confirm-input gets the confirm dialog WITH a text
-  // field inside it, and the typed value rides the POST as `reason` — set
-  // unconditionally: the form itself no longer carries a reason input (it
-  // lives in the dialog now), so a has() guard would never fire and the
-  // typed value would be silently dropped.
+  // A form declaring data-confirm-input gets the confirm dialog with a text
+  // field inside it, and the typed value rides the POST as `reason`, set
+  // whatever the form holds: the form carries no reason input of its own.
   if (el.dataset.confirmInput !== undefined) {
     var answer = await uiConfirmWithInput(msg, { placeholder: el.dataset.confirmInput || 'Reason (optional)' });
     if (!answer.ok) return;
@@ -202,10 +169,9 @@ export async function containmentForm(el, evt) {
   }
 }
 
-// Register the shared submit-gate handler on document.body once, here in the
-// always-loaded module, so every page's data-action-submit="confirmDeleteForm"
-// delete form is actually guarded. delegateActions merges per (root, event), so
-// page modules still add their own handlers on top. Previously each page had to
-// remember to register confirmDeleteForm and most didn't, so destructive delete
-// forms (payloads, bin-types) submitted with no confirmation at all.
+// The submit gates are registered on document.body here, in the module every
+// admin page loads, so a data-action-submit="confirmDeleteForm" form is
+// guarded on whatever page holds it; delegateActions merges per (root,
+// event), so a page module adds its own handlers on top.
+// Scar: www-delete-forms-unconfirmed
 delegateActions(document.body, { confirmDeleteForm, containmentForm }, { events: ['submit'] });
