@@ -31,11 +31,6 @@ integration/scenarios/status_pair_pin_test.go comment-dates 2
 integration/scenarios/two_robot_home_test.go comment-dates 2
 integration/scenarios/two_robot_home_test.go comment-length 42
 integration/scenarios/two_robot_home_test.go comment-outside-refs 9
-shared/claimrules/claimrules.go comment-dates 11
-shared/claimrules/claimrules.go comment-length 122
-shared/claimrules/claimrules.go comment-outside-refs 5
-shared/claimrules/claimrules.go pin-claims 6
-shared/claimrules/claimrules_test.go comment-outside-refs 1
 shared/parkvectors/parkvectors.go comment-length 10
 shared/parkvectors/parkvectors.go pin-claims 1
 shared/saverules/saverules.go comment-length 26

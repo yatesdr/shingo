@@ -67,3 +67,4 @@ shingo-core/cmd/defaultssnapshot
 shingo-edge/uop
 shingo-edge/orders/...
 shingo-edge/service
+shared/claimrules
