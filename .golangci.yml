@@ -854,7 +854,6 @@ linters:
       - {path: '^shingo-core/store/internal/helpers/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
       - {path: '^shingo-core/www/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
       - {path: '^shingo-edge/engine/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
-      - {path: '^shingo-edge/messaging/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
 
       # No ratcheted www-no-direct-store exemptions remain.
       #

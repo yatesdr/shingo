@@ -106,3 +106,4 @@ shingo-edge/release
 shingo-edge/config
 shingo-edge/plc/simwarlink
 shingo-edge/plc
+shingo-edge/messaging
