@@ -8,19 +8,10 @@ import (
 	"shingocore/fleet"
 )
 
-// The scene gate's read-modify-write, under the concurrency the call graph
-// actually permits.
-//
-// WHY THIS TEST EXISTS. engine.go used to assert that lastSceneSync was
-// "touched only from the scene-sync path, which is serialised by
-// e.sceneSyncing". Neither half held: SceneSync computes the gate BEFORE
-// handing the atomic to scenesync.Sync, and SyncScenePoints reaches sceneGate
-// without touching the atomic at all. Three goroutines can arrive together —
-// handleNodeSyncFleet, handleSceneSync, and the reconnect goroutine in
-// checkConnectionStatus.
-//
-// Named TestRace_ to match the convention scripts/gate.sh points its targeted
-// race recipe at.
+// The scene gate's read-modify-write under the concurrency the call graph
+// permits: two HTTP handlers and the reconnect goroutine can be in sceneGate
+// together (its doc says why). Named TestRace_ to match the convention
+// scripts/gate.sh points its targeted race recipe at.
 
 // fakeSceneGateFleet is the reconnect fake plus a scene envelope whose
 // observation time ADVANCES on every read, so a lost update is visible as a
@@ -41,18 +32,12 @@ func (f *fakeSceneGateFleet) GetSceneState() (fleet.SceneState, bool) {
 	return fleet.SceneState{SceneMD5: "scene-hash", ObservedAt: f.tick}, true
 }
 
-// TestRace_SceneGate_EveryCallerGetsADistinctPredecessor pins the property the
-// lock actually buys, which is stronger than race-freedom.
-//
-// previousSync is the LOWER BOUND of the window a diff row claims an edit
-// happened in. If two callers read the same lastSceneSync before either writes,
-// both diff rows claim the same lower bound and one of them is describing a
-// window that another sync already consumed — a wrong "when" on a row whose
-// entire purpose is to say when.
-//
-// Asserted by VALUE as well as under -race, deliberately: a value assertion
-// fails on a plain `go test` too, so this does not depend on anyone remembering
-// to run the race mode.
+// TestRace_SceneGate_EveryCallerGetsADistinctPredecessor pins what the lock
+// buys beyond race-freedom. previousSync is the lower bound of the window a
+// diff row claims an edit happened in, so two callers reading the same
+// lastSceneSync before either writes would give one row a window another sync
+// already consumed: a wrong "when" on a row whose purpose is to say when. It
+// asserts by value as well as under -race, so a plain `go test` fails too.
 func TestRace_SceneGate_EveryCallerGetsADistinctPredecessor(t *testing.T) {
 	e := &Engine{
 		fleet: &fakeSceneGateFleet{

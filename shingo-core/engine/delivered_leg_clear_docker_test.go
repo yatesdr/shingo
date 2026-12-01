@@ -14,17 +14,12 @@ import (
 	"shingocore/fleet/simulator"
 )
 
-// delivered_leg_clear_docker_test.go: brief C item 5 (docket R87), ruled in the
-// final brief's 1c (docket section 25, B21).
-//
 // The home clear's end (dispatch.EndClear) run while the clear's empty's move
 // is delivered and not confirmed. EndClear cancels every live child whose bin
-// has not left its pickup (splitLiftedLegs), and the parent with them when
-// none is kept. It was a characterisation of the door cancelling the delivered
-// move; the ruling (a leg that has put its bin down is finished, and it
-// confirms) turned it into a pin of the door keeping it. The dig's doors are
-// beside their fixtures in dispatch/delivered_leg_docker_test.go; this door
-// needs a clear, and a clear is born here (clearRig).
+// has not left its pickup (splitLiftedLegs), and the parent with them when none
+// is kept; a leg that has put its bin down is finished, and it confirms. The
+// dig's doors are beside their fixtures in dispatch/delivered_leg_docker_test.go;
+// this door needs a clear, and a clear is born here (clearRig).
 
 // stopRecorder is the simulator with a record of the jobs Core asked it to
 // stop.
@@ -49,23 +44,14 @@ func (s *stopRecorder) stops() []string {
 
 // TestDeliveredLeg_EndClear: a home clear on the spot arm. The empty's move
 // lifts the empty off the home, which sends the partial's move, and sets it
-// down at the spot. Core records the delivery as the engine's delivered arm
-// does up to its delivered write (handleOrderDelivered, then MarkDelivered,
-// which runs the engine's own subscribers), and stops before the arm's
-// confirm: a delivered order is not re-tracked on restart, so the empty's move
-// stays delivered until the reconciliation sweep. Meanwhile the partial's move
-// fails at the fleet (handleFleetOrderFailed's Fail), and the engine's failure
-// subscriber ends the clear (clearLegFailed -> EndClear).
-//
-// Final brief 1c: the clear's end keeps the empty's move, which has set the
-// emptied carrier down at the spot; its confirm lands, the fleet is not asked
-// to stop its finished job, and the station is told the move confirmed. The
-// carrier stays at the spot, unclaimed; the clear's parent is then cancelled by
-// the clear's own chapter end, "the partial's move ended failed"; no order is
-// made. (The move was cancelled from delivered with "clear ended: the
-// partial's move failed", its finished job stopped, the station told it
-// cancelled, a confirm after it refused, and the parent cancelled by EndClear
-// with "the partial's move failed".)
+// down at the spot. Core records the delivery as handleOrderDelivered then
+// MarkDelivered do and stops before the confirm, so the empty's move stays
+// delivered. The partial's move then fails at the fleet, and the failure
+// subscriber ends the clear (dispatch's clearLegFailed -> EndClear). The end
+// keeps the empty's move: its confirm lands, the fleet is not asked to stop its
+// finished job, the station is told it confirmed, and the carrier stays at the
+// spot, unclaimed; the clear's own chapter end then cancels the parent ("the
+// partial's move ended failed"), and no order is made.
 func TestDeliveredLeg_EndClear(t *testing.T) {
 	t.Parallel()
 	var flt *stopRecorder

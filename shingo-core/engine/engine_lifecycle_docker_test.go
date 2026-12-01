@@ -18,12 +18,12 @@ import (
 
 // TestEngineStop_WaitsForItsGoroutines: Engine.Stop returns only once the
 // goroutines Start launched have finished, here a piece of after-queue work
-// already running when Stop is called. Stop used to return at once and leave
-// the work running against a database the test's cleanup then dropped, logging
-// through the finished test's t.Logf: a data race under -race that failed every
-// engine test running beside it (CI run 43042514760, 2026-11-11: the threshold
-// monitor's handleBinUpdated, handed to the after-queue, logging after
-// TestHandleStoreBlockCompleted_IntermediateDropoffCarriesRealFromNode ended).
+// already running when Stop is called.
+//
+// Scar: Stop once returned at once and left the work running against a database
+// the test's cleanup then dropped, logging through the finished test's t.Logf:
+// a data race under -race (the threshold monitor's handleBinUpdated, on the
+// after-queue) that failed every engine test running beside it in CI.
 func TestEngineStop_WaitsForItsGoroutines(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -48,7 +48,7 @@ func TestEngineStop_WaitsForItsGoroutines(t *testing.T) {
 	}
 }
 
-// TestEngineStop_WaitsForTheAdvanceAfterALastLegFails is docket B4: when the
+// TestEngineStop_WaitsForTheAdvanceAfterALastLegFails: when the
 // fleet fails a dig's last live leg, nothing is left to cancel, so the chapter's
 // end is handed to another goroutine, and that one writes (the order's restart,
 // the lane's release). Stop must not return before it has finished: the caller
@@ -114,10 +114,10 @@ func TestEngineStop_WaitsForTheAdvanceAfterALastLegFails(t *testing.T) {
 }
 
 // TestEngineStop_AnEventAfterStop pins what a stopped engine does with an event
-// on its bus, in counted statements. Today it still answers: Stop leaves every
+// on its bus, in counted statements. It still answers: Stop leaves every
 // subscription in place, so a bin event runs the synchronous subscribers (the
-// audit row, at least) against a database the caller is about to close. Docket
-// D1 turns this to 0, and changes this test in the same commit.
+// audit row, at least) against a database the caller is about to close. A
+// change that makes a stopped engine answer nothing changes this test to 0.
 func TestEngineStop_AnEventAfterStop(t *testing.T) {
 	t.Parallel()
 	db, cfg := testdb.OpenWithConfig(t)

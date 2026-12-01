@@ -12,17 +12,12 @@ import (
 	"shingocore/internal/testdb"
 )
 
-// Simulates the production bug where a bin (Core_Testing30001) shows as "claimed"
-// on the Nodes and Bins pages but has no visible active orders. Root cause:
-// UpdateOrderStatus(failed) and UnclaimOrderBins are separate SQL statements.
-// If unclaim fails silently (connection drop, deadlock), the bin stays claimed
-// forever by a terminal order.
-//
-// The fix adds FailOrderAtomic / CancelOrderAtomic that wrap status + unclaim
-// in a single transaction. This test verifies:
-//  1. Reconciliation anomalies detect orphaned claims
-//  2. ReleaseOrphanedClaims sweep fixes them
-//  3. FailOrderAtomic prevents the leak in the first place
+// TestOrphanedBinClaim_ReconciliationDetectsAndFixes: a bin claimed by a
+// terminal order shows "claimed" on the Nodes and Bins pages with no visible
+// active order. The test checks that reconciliation's anomalies detect the
+// orphaned claim, that the ReleaseOrphanedClaims sweep releases it, and that
+// FailOrderAtomic (TerminalizeOrder: the status and the release in one
+// transaction) leaves none in the first place.
 func TestOrphanedBinClaim_ReconciliationDetectsAndFixes(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

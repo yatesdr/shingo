@@ -71,18 +71,13 @@ func TestRegression_BinMovesOnDelivered(t *testing.T) {
 	testdb.AssertBinAtNode(t, db, *testdb.OnlyCart(t, order), lineNode.ID)
 }
 
-// TestRegression_OrderFailedNotifiesEdge regression-tests the fix that adds
-// sendToEdge(TypeOrderError) to the EventOrderFailed handler in wiring.go.
+// TestRegression_OrderFailedNotifiesEdge: the EventOrderFailed handler
+// (wireEventHandlers) sends the station a TypeOrderError when StationID and
+// EdgeUUID are set. Fleet-driven, scanner-driven and compound-parent failures
+// all flow through it.
 //
-// Before the fix, the EventOrderFailed handler only logged + audited + called
-// maybeCreateReturnOrder. It never sent a message to Edge. Fleet-driven
-// failures, scanner-driven failures, and compound-parent failures all flowed
-// through this handler — so Edge never learned about any of them, and the
-// operator's UI showed orders as still active even after Core had marked them
-// failed.
-//
-// The fix mirrors the EventOrderCancelled handler's pattern: when StationID
-// and EdgeUUID are populated, send a TypeOrderError envelope to the outbox.
+// Scar: the handler once only logged and audited, so the Edge never learned of
+// any failure and the operator's screen showed failed orders as still active.
 func TestRegression_OrderFailedNotifiesEdge(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

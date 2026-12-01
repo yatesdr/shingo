@@ -14,23 +14,14 @@ import (
 	"shingocore/store/bins"
 )
 
-// TestBuriedBin_MustNotBypassDropoffCapacity pins the gate a buried retrieve
-// shares with a plain one: a retrieve to an OCCUPIED line must be queued, never
-// dispatched — burial does not earn an exemption.
-//
-// The subtlety is that a simple-retrieve reshuffle compound IS the delivery.
-// PlanReshuffle's step 2 is "Retrieve the target (this is the actual order
-// delivery)" and leaves ToNode nil so compound.go defaults it to the parent's
-// DeliveryNode. Compound children are dispatched by AdvanceCompoundOrder, which
-// never consults CheckDropoffCapacity (the scanner skips them — it only gates
-// orders with no ParentOrderID). So the moment a reshuffle is planned, its
-// delivery leg is committed to the destination with no capacity check anywhere
-// in the path.
-//
-// That makes the ORDER of the two gates in planTransport load-bearing: the
-// dropoff gate must run BEFORE source resolution, or a buried source plans a
-// compound that delivers into a line another order is (correctly) queued behind
-// — the deadlock_gate_test invariant, laundered through a compound.
+// TestBuriedBin_MustNotBypassDropoffCapacity: a buried retrieve shares a plain
+// one's dropoff gate: a retrieve to an OCCUPIED line is queued, never
+// dispatched, and burial earns no exemption. A reshuffle compound's retrieve leg
+// is the delivery itself (it defaults to the parent's DeliveryNode), and a
+// compound child is advanced by AdvanceCompoundOrder, not gated by the scanner,
+// so the dropoff gate must run before source resolution: otherwise a buried
+// source plans a compound that delivers into a line another order is correctly
+// queued behind.
 func TestBuriedBin_MustNotBypassDropoffCapacity(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

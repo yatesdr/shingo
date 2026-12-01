@@ -21,21 +21,13 @@ import (
 // away and the order has to be read by a downstream guard that was built to
 // exempt exactly this class and cannot recognise it.
 
-// TestCreateBinMove_StampsItsSourceIntent pins the field the bin-move door was
-// missing.
-//
-// THE COST OF THE GAP, end to end: the door stamps BinID and no PayloadCode,
-// which is correct — a move relocates a physical bin and has no payload key to
-// match on. The scanner's empty-payload guard knows that, and exempts a move by
-// reading order.SourceIntent == "local" (fulfillment/scanner.go). But this door
-// never stamped SourceIntent, so the exemption built to protect moves could not
-// see one. While the order kept its bin_id the guard was never reached
-// (scanner.go routes a held bin straight to dispatch), and the day a dig took
-// the bin and cleared the pointer, the order fell through to a guard that
-// called a person's move a construction bug: "order has empty payload_code".
-//
-// Every other door stamps it — lifecycle intake, compound children, loader
-// replenish — through the same SourceIntentForType. This one is now the fourth.
+// TestCreateBinMove_StampsItsSourceIntent: the bin-move door's order carries
+// SourceIntent local. A move stamps its bin and no PayloadCode, as it relocates
+// a physical bin, and the scanner's empty-payload guard exempts a move by its
+// SourceIntent (fulfillment's scanner). The guard is reached only once a dig
+// takes the bin and clears the pointer; without the stamp it then fails a
+// person's move as "order has empty payload_code". Every door stamps it through
+// dispatch.SourceIntentForType.
 func TestCreateBinMove_StampsItsSourceIntent(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -64,20 +56,12 @@ func TestCreateBinMove_StampsItsSourceIntent(t *testing.T) {
 	}
 }
 
-// TestRecoverCarriedBin_StampsItsOriginClass pins the recovery door's class.
-//
-// A recovery order landed with a BLANK origin_class — not attached, not
-// no_demand, not orphan, but the empty-string vacuum the column defaults to. That is
-// invisible in both directions: the no_demand bucket does not count it, and the
-// orphan surface — the one place a lost demand link is supposed to show up —
-// does not either. Its siblings at the same kind of door (the bin move, the
-// spot orders) all stamp no_demand at the literal, for the stated reason that
-// leaving it blank puts a deliberate action in the bucket that means "we lost
-// something".
-//
-// A recovery is Core tidying physics, so no_demand is the true answer, and
-// stamping it at birth is the only way it is ever true: nothing downstream may
-// reconstruct whether a call happened.
+// TestRecoverCarriedBin_StampsItsOriginClass: a recovery order is born
+// no_demand. A blank origin_class, the column's default, is invisible both to
+// the no_demand bucket and to the orphan surface, the one place a lost demand
+// link should show. A recovery is Core tidying physics, so no_demand is the
+// true answer, and stamping it at birth is the only way it is true: nothing
+// downstream reconstructs whether a call happened.
 func TestRecoverCarriedBin_StampsItsOriginClass(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

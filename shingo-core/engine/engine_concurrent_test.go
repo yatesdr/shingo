@@ -27,19 +27,13 @@ import (
 // find→acquire window, so a test can force a claim race there.
 // =============================================================================
 
-// --- TestConcurrent_ClaimSerialized_NoDoubleClaim ---
-// Post the claim-move to the scanner the bin claim happens in the fulfillment
-// scanner under scanMu (a door's acquire, or a pass). So two
-// concurrent orders for the SAME bin can never both be in the find→claim window:
-// scanMu serializes
-// their scans. Exactly one claims + dispatches; the other scans, finds no bin, and
-// re-queues (a WAIT, never a double-claim, never a terminal fail).
-//
-// This REPLACES the old two-goroutine "TOCTOU at intake" race this file used to
-// force with a PostFindHook: that race is architecturally gone because intake no
-// longer claims (only the scanner does, serialized). The deterministic
-// claim-fail→requeue path is now covered at the scanner by its soft-reserve
-// analog, fulfillment.TestScannerSimpleSoftReserveFailStaysQueued.
+// TestConcurrent_ClaimSerialized_NoDoubleClaim: the bin claim happens in the
+// fulfillment scanner under scanMu (a door's acquire, or a pass), so two
+// concurrent orders for the SAME bin can never both be in the find→claim
+// window. Exactly one claims and dispatches; the other scans, finds no bin, and
+// re-queues (a wait, never a double claim, never a terminal fail). Intake does
+// not claim. The deterministic claim-fail→requeue path is the scanner's
+// fulfillment.TestScannerSimpleSoftReserveFailStaysQueued.
 func TestConcurrent_ClaimSerialized_NoDoubleClaim(t *testing.T) {
 	t.Parallel()
 
@@ -275,24 +269,14 @@ func TestComplexOrder_ZeroQuantity(t *testing.T) {
 // Redirect mid-transit
 // =============================================================================
 
-// TestRedirect_MidTransit — REPURPOSED 2026-08-08. It now pins the CIRCUIT
-// BREAKER, not the redirect.
-//
-// It used to assert "old vendor order cancelled, new one dispatched, bin claim
-// intact" — but the only thing it actually checked after the redirect was the bin
-// CLAIM. It never checked the robot reached the new destination and never
-// inspected the re-issued blocks, and it runs against the simulator, which does
-// not model the bin having left its source slot.
-//
-// So it was green over a path that cannot work: RDS has no modify-destination
-// call, Core fakes redirect by terminating the live order and creating a new one
-// from [pickup@ORIGINAL source, dropoff@new dest], and mid-transit that tells a
-// loaded robot to fetch a bin from a slot it already emptied.
-//
-// Mid-transit redirect is now REFUSED at the handler (dispatcher.go). This test
-// asserts the refusal and — the part that matters operationally — that the
-// refusal is INERT: the live vendor order is NOT terminated and the bin claim is
-// untouched, so a robot mid-job keeps doing its job.
+// TestRedirect_MidTransit holds the refusal of a mid-transit redirect
+// (Dispatcher.HandleOrderRedirect): RDS has no modify-destination call, so a
+// redirect terminates the live order and creates one from the original source,
+// which mid-transit would send a loaded robot to fetch from the slot it
+// emptied. The refusal is inert: the live vendor order is not terminated and the
+// bin claim is untouched, so a robot mid-job keeps doing its job. The simulator
+// does not model the bin having left its slot, so this test does not check a
+// redirect's new plan.
 func TestRedirect_MidTransit(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -451,20 +435,12 @@ func TestFulfillmentScanner_QueueToDispatch(t *testing.T) {
 	}
 }
 
-// --- TC-28: Two lines request the same part at the same time ---
-// Scenario: verifies that concurrent retrieve orders for the same payload
-// each get a different bin, with no double-assignment.
-//
-// Two storage nodes each hold one PART-A bin (one bin per node — physical
-// constraint). Two retrieve orders fire back-to-back for the same payload.
-// Expected: each order claims a different bin. No bin is double-claimed.
-//
-// Risk: FindSourceBinFIFO returns the oldest unclaimed bin. If both orders
-// SELECT the same bin before either calls ClaimBin, the second ClaimBin
-// fails (WHERE claimed_by IS NULL). planRetrieve (since replaced by
-// planTransport, which leaves the claim to the scanner) did not retry — it
-// returned claim_failed and the order died. This test checks whether the
-// system handles this correctly or whether we need retry logic.
+// TestConcurrentRetrieve_SamePart: two lines request the same part at the same
+// time. Two storage nodes each hold one PART-A bin (one bin per node, a
+// physical constraint), and two retrieve orders fire back-to-back for the same
+// payload: each claims a different bin, and no bin is double-claimed. The
+// claim is the scanner's, under scanMu, so the second order's find already
+// sees the first one's claim.
 func TestConcurrentRetrieve_SamePart(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

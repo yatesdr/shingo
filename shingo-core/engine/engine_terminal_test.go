@@ -11,24 +11,15 @@ import (
 	"shingocore/internal/testdb"
 )
 
-// --- TC-38: Cancel delivered order must not create return order / receipt on cancelled order ---
-// Scenario (reproduces production incident from 2026-03-30):
-//  1. Retrieve order dispatched, robot runs and finishes → status = "delivered"
-//  2. Admin cancels the order (before operator confirms receipt) → status = "cancelled"
-//  3. Operator confirms receipt on the already-cancelled order → status = "confirmed"
+// TestCancelDeliveredOrder_NoReturnCreated: a retrieve is delivered, an admin
+// cancels it before the operator confirms receipt, and the operator then
+// confirms the cancelled order. The cancel creates no auto_return order and
+// leaves the bin unclaimed, and the late confirm does not turn the cancelled
+// order back into a confirmed one.
 //
-// Two bugs exposed:
-//
-//	Bug A: maybeCreateReturnOrder fires on the cancelled event and creates a return order
-//	        that claims the bin, even though the bin was already delivered to lineside.
-//	        The return order has SourceNode = warehouse (wrong — bin is physically at lineside).
-//	Bug B: ConfirmReceipt does not guard against cancelled orders. It overwrites status
-//	        from "cancelled" back to "confirmed" and calls BinService.ApplyArrival, moving the bin
-//	        in the DB to lineside while it's claimed by the return order.
-//
-// Result: bin is at lineside in DB, claimed by a return order that thinks it's at the
-// warehouse. Return order can't dispatch. Bin is permanently locked. Team can't release
-// lineside or run new orders against that bin.
+// Scar: in production the cancel created a return claiming the delivered bin
+// from the warehouse, and the confirm then moved the bin to lineside under that
+// claim: a return that could not dispatch and a bin locked for good.
 func TestCancelDeliveredOrder_NoReturnCreated(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

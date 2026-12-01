@@ -91,15 +91,13 @@ func refillAcquired(t *testing.T, eng *Engine, window *nodes.Node) {
 	}
 }
 
-// TestDoorPin_ASwapRequestUnderTheLoaderLevelDoesNotFreezeCore is the freeze of
-// carry-edge2 (RULINGS-carry-and-core-freeze §2), with the real scanner wired.
-// A complex order arrives for a part under its loader's reorder level, with no
-// refill outstanding and the debounce open. Its door emits OrderReceived; the
-// threshold monitor's recheck fires the loader's refill, whose acquire needs the
-// scan lock the door is holding.
-//
-// The intake must return, and the refill must still be born and asked for its
-// hand once the door has let go. RED at 545b8b57: the intake never returns.
+// TestDoorPin_ASwapRequestUnderTheLoaderLevelDoesNotFreezeCore, with the real
+// scanner wired: a complex order arrives for a part under its loader's reorder
+// level, with no refill outstanding and the debounce open. Its door emits
+// OrderReceived; the threshold monitor's recheck fires the loader's refill,
+// whose acquire needs the scan lock the door is holding. The intake must
+// return, and the refill must still be born and asked for its hand once the
+// door has let go.
 func TestDoorPin_ASwapRequestUnderTheLoaderLevelDoesNotFreezeCore(t *testing.T) {
 	t.Parallel()
 	eng, part, window := loaderUnderItsLevel(t, "DOOR-PIN")
@@ -116,12 +114,12 @@ func TestDoorPin_ASwapRequestUnderTheLoaderLevelDoesNotFreezeCore(t *testing.T) 
 	refillAcquired(t, eng, window)
 }
 
-// TestDoorPin_ABinUpdateInsideTheScanLockDoesNotFreezeCore is the census's F3
-// (LOCKS.md): a terminal event under the scan lock infers a stranded bin's
-// place and evicts a ghost, and the eviction emits BinUpdated. Its threshold
-// subscriber fires the refill, whose acquire needs the scan lock. The emit is
-// forced inside the lock here; the path that reaches it at a plant needs a
-// stranded bin on _TRANSIT and a ghost to evict. RED at 545b8b57.
+// TestDoorPin_ABinUpdateInsideTheScanLockDoesNotFreezeCore: a terminal event
+// under the scan lock infers a stranded bin's place and evicts a ghost, and the
+// eviction emits BinUpdated. Its threshold subscriber fires the refill, whose
+// acquire needs the scan lock. The emit is forced inside the lock here; the
+// path that reaches it at a plant needs a stranded bin on _TRANSIT and a ghost
+// to evict.
 func TestDoorPin_ABinUpdateInsideTheScanLockDoesNotFreezeCore(t *testing.T) {
 	t.Parallel()
 	eng, part, window := loaderUnderItsLevel(t, "BINUPD-PIN")
@@ -133,12 +131,11 @@ func TestDoorPin_ABinUpdateInsideTheScanLockDoesNotFreezeCore(t *testing.T) {
 	refillAcquired(t, eng, window)
 }
 
-// TestDoorPin_AResumeInsideTheScanLockDoesNotFreezeCore is the census's F4: a
-// lane gate evaluated under the scan lock re-drives a held compound, a race
-// empties its legs, and its chapter end resumes the parent. OrderResumed's
-// subscriber asks for the parent's acquire, which needs the scan lock. The emit
-// is forced inside the lock here (the order id is one no row has: the lock is
-// what is under test). RED at 545b8b57.
+// TestDoorPin_AResumeInsideTheScanLockDoesNotFreezeCore: a lane gate evaluated
+// under the scan lock re-drives a held compound, a race empties its legs, and
+// its chapter end resumes the parent. OrderResumed's subscriber asks for the
+// parent's acquire, which needs the scan lock. The emit is forced inside the
+// lock here (the order id is one no row has: the lock is what is under test).
 func TestDoorPin_AResumeInsideTheScanLockDoesNotFreezeCore(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -150,12 +147,11 @@ func TestDoorPin_AResumeInsideTheScanLockDoesNotFreezeCore(t *testing.T) {
 	})
 }
 
-// TestDoorPin_AFailureEmailDoesNotHoldTheScanLock is the census's F9: a fail
-// under the scan lock (the scanner's failFn, a door's failOrder) emits
-// OrderFailed, and its alert subscriber spoke SMTP on the emitter's goroutine
-// over a dial with no deadline. A mail server that accepts and never answers held
-// the scan lock for as long as it stayed silent: no deadlock, and the same
-// frozen Core. RED at 545b8b57.
+// TestDoorPin_AFailureEmailDoesNotHoldTheScanLock: a fail under the scan lock
+// (the scanner's failFn, a door's failOrder) emits OrderFailed, and its alert
+// subscriber must not speak SMTP on the emitter's goroutine: a mail server that
+// accepts and never answers would hold the scan lock for as long as it stayed
+// silent, no deadlock and the same frozen Core.
 func TestDoorPin_AFailureEmailDoesNotHoldTheScanLock(t *testing.T) {
 	t.Parallel()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
