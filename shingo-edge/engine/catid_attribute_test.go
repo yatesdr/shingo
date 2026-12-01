@@ -86,6 +86,48 @@ func TestTick_RunOutAfterAnEarlyCutoverIsTheOutgoingPart(t *testing.T) {
 	}
 }
 
+// TestTick_FirstStrokeAfterAnOutageIsThePartReadNow: the identity tag goes
+// unreadable while the PLC is on A's part, the process is marked running on B
+// during the outage, and the tag comes back on B's part. The first stroke after
+// it is B's: the tracker forgot A's part once the outage passed
+// tickIdentityFresh, so the read that ends it is a fresh baseline, not a change
+// debounced against A (TestApplyCatidEdge_OutageForgetsAndRebaselines). Scar:
+// HOP P400, that stroke carried the PLC counter's whole reset delta and was
+// booked as today's under A, the style running out.
+func TestTick_FirstStrokeAfterAnOutageIsThePartReadNow(t *testing.T) {
+	t.Parallel()
+	eng, db, pid, _, from, to := runOutRig(t)
+	testutil.MustNoErr(t, db.SetStyleExpectedCATID(from, "1001"), "pin A")
+	testutil.MustNoErr(t, db.SetStyleExpectedCATID(to, "1002"), "pin B")
+	cm := &catidMonitor{eng: eng, states: map[int64]*catidState{
+		pid: {processName: "CO-PROC", plcName: "plc", tagName: "MES_Cell.CATID_01"},
+	}}
+	eng.catidMon = cm
+	eng.tickMonitor.Store(cm)
+	st := onPart(cm, pid, "1001", time.Now().Add(-21*time.Hour), "1001", "1002")
+	// read runs one monitor read as the tick does (evaluateProcess): the edge,
+	// then the snapshot on a good read.
+	read := func(v string, ok bool, at time.Time) {
+		cm.mu.Lock()
+		defer cm.mu.Unlock()
+		confirmed, _ := applyCatidEdge(st, v, ok, at)
+		if ok {
+			cm.publishRead(pid, st, at, confirmed)
+		}
+	}
+	now := time.Now()
+	cm.mu.Lock()
+	st.lastOKAt = now.Add(-20 * time.Hour) // the last good read, before the outage
+	cm.mu.Unlock()
+	read("", false, now.Add(-time.Second))
+	testutil.MustNoErr(t, eng.SetProcessActiveStyle(pid, &to), "mark B as running during the outage")
+	read("1002", true, now)
+
+	if id := strokeAt(eng, pid, to, 2583); id.StyleID != to {
+		t.Errorf("first stroke after the outage: attribution %+v, want style B (%d), the part read now", id, to)
+	}
+}
+
 // TestTick_NoIdentityAttributesAsToday: with no monitor, or a process it does
 // not hold, every tick is its point's style, as before the part was read.
 func TestTick_NoIdentityAttributesAsToday(t *testing.T) {

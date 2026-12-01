@@ -47,7 +47,7 @@ func (e *Engine) openPostCutoverVerify(processID, changeoverID int64) {
 }
 
 // liveIdentity is the monitor's confirmed CATID for the process when it names
-// a part.
+// a part and its last good read is fresh (identityFresh).
 func (e *Engine) liveIdentity(processID int64) (string, bool) {
 	if e.catidMon == nil {
 		return "", false
@@ -56,14 +56,15 @@ func (e *Engine) liveIdentity(processID int64) (string, bool) {
 }
 
 // confirmedCATID is liveIdentity read from the monitor's published snapshot,
-// "" when it names no part: lock-free, for a caller under countMu, which
-// ranks above the monitor's lock (the lift's logged strokes).
+// "" when it names no part or its last good read is not fresh
+// (identityFresh): lock-free, for a caller under countMu, which ranks above
+// the monitor's lock (the lift's logged strokes).
 func (e *Engine) confirmedCATID(processID int64) string {
 	if e.catidMon == nil {
 		return ""
 	}
 	snap, ok := e.catidMon.snapshot(processID)
-	if !ok || !isIdentity(snap.value) {
+	if !ok || !isIdentity(snap.value) || !identityFresh(snap.lastOK, clock.Now()) {
 		return ""
 	}
 	return snap.value

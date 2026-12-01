@@ -116,6 +116,13 @@ Deploy: Core v191–v193; Edge v61–v64 (v61 the order's cancel sent to Core); 
 - On the Processes page's Styles tab and Setup's First style, the bar warns of a position whose old cart can only go back to a loader's home that still holds its next cart, on a loader with no buffer and no second home for the part: "‹line›'s old bin goes back to ‹home›, which still holds the next bin, and that loader has no buffer and no second home for ‹part›. Each swap waits until someone frees a spot". The style still saves. A 2-Robot Swap through its home gets no note: its other robot lifts the next cart first. The warning is drawn apart from the bar's notes, with its amber mark, on both screens; First style says a position has no partner once, under its partner pick, and not again on the "Ready" line
 - Core refuses a complex order with a set-down that names no node, saying which step ("step 10 of 10 sets the cart down but names no node"), and keeps no order for it; it used to send the robot a set-down with no location. Core's Test Orders complex forms answer this when Outgoing is left blank
 
+## v0.20.2 — 2026-12-01
+
+Deploy: no migration. Edge only; Core is unchanged and needs no install.
+
+- When a press's part ID can't be read from the PLC, the Edge no longer refuses material requests or flags a cutover on the part it read before
+- When the part ID can be read again, the first parts counted go to the part the press is on now, not to the part it was on before the outage
+
 ## v0.20.1 — 2026-11-24
 
 Deploy: no migration. Edge only; Core is unchanged and needs no install.

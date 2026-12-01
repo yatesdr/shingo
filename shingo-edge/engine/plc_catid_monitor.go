@@ -104,7 +104,11 @@ type catidState struct {
 	processName string
 	// lastConfirmed is the debounced part-identity value the guard reads.
 	lastConfirmed string
-	seenValue     bool // false until the first successful read
+	seenValue     bool // false until the first successful read, and again after an outage
+	// lastOKAt is the last good read of the identity tag. identityFresh reads
+	// it: a value whose last good read is older is not known (liveCATID), and
+	// past that the tracker forgets it (applyCatidEdge).
+	lastOKAt time.Time
 	// pending / pendingSince hold a candidate new value while it settles for
 	// plcEdgeDebounce before being confirmed. nil outside a change window.
 	pending      *string
@@ -613,16 +617,22 @@ func (cm *catidMonitor) recordEndCATID(pv *postCutoverVerify, st *catidState) {
 // when that replaced a different confirmed value (false for the first read's
 // baseline). A new value confirms once it has held for plcEdgeDebounce. cur is
 // read only when ok; ok false is an unreadable value (a PLC disconnect, a
-// missing tag, an unexpected type), which cancels a pending change and keeps
-// the confirmed value: the last known part stays the guard's answer. It
-// mutates st only; no I/O.
-// PIN: TestApplyCatidEdge_Debounce
+// missing tag, an unexpected type), which cancels a pending change. A blip no
+// longer than tickIdentityFresh keeps the confirmed value; blind for longer, the
+// tracker forgets it, and the first good read after is a fresh baseline, not a
+// change that out-waits the debounce. It mutates st only; no I/O.
+// PIN: TestApplyCatidEdge_Debounce, TestApplyCatidEdge_OutageForgetsAndRebaselines
 func applyCatidEdge(st *catidState, cur string, ok bool, now time.Time) (confirmed, isChange bool) {
 	if !ok {
 		st.pending = nil
 		st.pendingSince = nil
+		if st.seenValue && !identityFresh(st.lastOKAt, now) {
+			st.seenValue = false
+			st.lastConfirmed = ""
+		}
 		return false, false
 	}
+	st.lastOKAt = now
 	if !st.seenValue {
 		st.lastConfirmed = cur
 		st.seenValue = true
@@ -1091,14 +1101,16 @@ func (e *Engine) processChangeoverAutoArm(processID int64) string {
 }
 
 // liveCATID returns the debounced part-identity value for a process, or
-// ("", false) when nothing has been observed yet (startup, unreadable tag,
-// process not monitored) or the value names no part (isIdentity). The guard
-// reads this; ok=false ⇒ guard stays inert.
+// ("", false) when nothing has been observed yet (startup, process not
+// monitored), the last good read is not fresh (identityFresh: an unreadable
+// tag, an outage, a stalled monitor), or the value names no part (isIdentity).
+// The guard reads this; ok=false ⇒ guard stays inert.
+// PIN: TestGuardCatidMismatch_UnreadableTagIsInert.
 func (cm *catidMonitor) liveCATID(processID int64) (string, bool) {
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
 	st, ok := cm.states[processID]
-	if !ok || !st.seenValue || !isIdentity(st.lastConfirmed) {
+	if !ok || !st.seenValue || !isIdentity(st.lastConfirmed) || !identityFresh(st.lastOKAt, clock.Now()) {
 		return "", false
 	}
 	return st.lastConfirmed, true

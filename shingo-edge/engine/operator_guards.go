@@ -230,13 +230,13 @@ func (e *Engine) guardChangeover(g *guardReads, node *processes.Node, claim *pro
 // guardCatidMismatch refuses a material request for a line claim when the
 // press's live PLC part identity (CATID) is none of the active style's
 // part-identity set (its pin, else its parts' catalog CATIDs): a sibling of the
-// changeover gate keyed on the part physically on the press. It is inert
-// unless both sides are known: an empty set never blocks, and no debounced
-// live CATID fails open. Loaders are exempt. It refuses by position: one whose
-// claim names the same parts under the style the live part belongs to
-// (samePartUnder) is supplied. It reads the Edge DB and the monitor only, and
-// never cancels an existing order.
-// PIN: TestGuardCatidMismatch_InertAndBlocking, TestGuardCatidMismatch_NeverFiresWhenExpectedCATIDBlank, TestGuardCatidMismatch_TwoPartMembership
+// changeover gate keyed on the part physically on the press. Inert unless both
+// sides are known: an empty set never blocks, and no live CATID debounced and
+// read within tickIdentityFresh (catidMonitor.liveCATID) fails open, so an
+// outage does not refuse relief on the part from before it. Loaders are exempt;
+// a position whose claim names the same parts under the live part's style
+// (samePartUnder) is supplied. Edge DB and monitor only; never cancels an order.
+// PIN: TestGuardCatidMismatch_InertAndBlocking, TestGuardCatidMismatch_NeverFiresWhenExpectedCATIDBlank, TestGuardCatidMismatch_TwoPartMembership, TestGuardCatidMismatch_UnreadableTagIsInert
 func (e *Engine) guardCatidMismatch(node *processes.Node, claim *processes.NodeClaim) error {
 	return e.guardCatidMismatchIn(nil, node, claim)
 }

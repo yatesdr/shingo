@@ -19,8 +19,20 @@ import (
 )
 
 // tickIdentityFresh is how old the monitor's last good identity read may be
-// for a tick to be attributed by it.
+// for anything to act on the value it confirmed (identityFresh).
 const tickIdentityFresh = 5 * time.Second
+
+// identityFresh is the one rule for "the press's part is known": the last good
+// read of the identity tag is at most tickIdentityFresh old at now. A failed
+// read, an outage and a stalled monitor all fail it the same way. Every reader
+// of the confirmed value asks it: the tick's attribution (attributeTick), the
+// request guard and the changeover's start CATID (catidMonitor.liveCATID), the
+// post-lift log (confirmedCATID), the health strip (identityItems), and the
+// tracker itself, which forgets a value it has been blind to for longer
+// (applyCatidEdge).
+func identityFresh(lastOK, now time.Time) bool {
+	return !lastOK.IsZero() && now.Sub(lastOK) <= tickIdentityFresh
+}
 
 // attributeTick is the poll's AttributeTick. With no monitor, no snapshot, a
 // stale read or a value that names no part, the tick is the point's style.
@@ -35,7 +47,7 @@ func (e *Engine) attributeTick(processID, pointStyleID int64) plc.TickIdentity {
 		return today
 	}
 	snap, ok := cm.snapshot(processID)
-	if !ok || snap.lastOK.IsZero() || clock.Now().Sub(snap.lastOK) > tickIdentityFresh || !isIdentity(snap.value) {
+	if !ok || !identityFresh(snap.lastOK, clock.Now()) || !isIdentity(snap.value) {
 		return today
 	}
 	return attributeCATID(snap.value, pointStyleID, withAssumed(e.processStyleCATIDSets(processID), snap.value), snap.observed, snap.runningOut())
