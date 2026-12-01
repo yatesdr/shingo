@@ -128,3 +128,4 @@ shingo-core/dispatch
 shingo-core/dispatch/binresolver
 shingo-core/dispatch/plan
 shingo-core/service
+shingo-core/store
