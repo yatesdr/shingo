@@ -625,3 +625,10 @@ reads catid, so every seeded bin parsed to one nameless part; handed the payload
 code, every sim bin then counted to zero against payload_manifest. It marshals
 domain.Manifest and names seedPartNumber's part, which ensurePayloadTemplate seeds.
 Owes a test: a seeded bin's manifest decodes to its payload's part number, not the code, and that part has its payload_manifest line.
+
+### integration-cart-check-reads-pinned-part-rows
+cartsAgainstLine skipped any position that held a logged row, and in one W6
+run that hid the position whose outgoing cart was counted twice (17 logged
+rows there; the double count is TestIntentWorker_AStoppedEngineReleasesNothing's
+story). Only a row with no part, which share gives the standing cart, stops it.
+Owes a test: a W6 cell with a pinned-part row logged where a cart is charged twice fails cartsAgainstLine.
