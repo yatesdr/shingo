@@ -1,6 +1,6 @@
 # Seer RDS HTTP API Reference
 
-Verified against: 720454d8
+Verified against: c5e85be2
 
 Reference for the Seer RDS Core HTTP API endpoints used by Shingo. Extracted from the RDS Core HTTP API PDF and the shingo-core/rds client implementation.
 

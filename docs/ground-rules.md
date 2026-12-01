@@ -1,6 +1,6 @@
 # Ground rules
 
-Verified against: 720454d8
+Verified against: c5e85be2
 
 The rules every change to shingo is held to, each with the guard that holds it. A rule here without a guard is a
 hypothesis; a test listed as **predicted red** is committed in `testdb.VerifyRed`'s form (green while the named

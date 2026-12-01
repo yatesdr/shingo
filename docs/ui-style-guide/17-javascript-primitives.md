@@ -1,6 +1,6 @@
 ## JavaScript primitives
 
-Verified against: 720454d8
+Verified against: c5e85be2
 
 ### Use these helpers
 

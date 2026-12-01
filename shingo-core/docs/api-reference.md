@@ -1,6 +1,6 @@
 # API Reference
 
-Verified against: 720454d8
+Verified against: c5e85be2
 
 The `/api` endpoints return JSON; the routes outside `/api` are pages and form posts. Protected endpoints require authentication via session cookie (log in through the web UI).
 

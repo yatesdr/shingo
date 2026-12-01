@@ -1,6 +1,6 @@
 # When code may be promoted to a shared layer
 
-Verified against: 720454d8
+Verified against: c5e85be2
 
 The rule for moving code into `protocol/` or `shared/`. It is deliberately the
 strict version: a shared layer is far cheaper to decline than to reverse.

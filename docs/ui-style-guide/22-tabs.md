@@ -1,6 +1,6 @@
 ## Tabs
 
-Verified against: 720454d8
+Verified against: c5e85be2
 
 One implementation. Every tab bar in Core and the Edge is `.tabs` / `.tab`,
 with `.tab-panel` siblings, defined once in `shared/components.css`; no page

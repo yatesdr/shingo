@@ -1,6 +1,6 @@
 # plants/ — the one plant
 
-Verified against: 720454d8
+Verified against: c5e85be2
 
 `plants/master.yaml` is the plant spec the dev stack seeds (`docker-compose.dev.yml`
 mounts this directory at `/plants`), the rig scripts drive, the planner golden is cut
