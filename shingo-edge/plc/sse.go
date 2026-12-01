@@ -12,30 +12,20 @@ import (
 	"time"
 )
 
-// sseReconcileInterval is how often SSE mode re-runs the level-triggered
-// warlinkPollTick while a stream is up, so a stale per-PLC status cannot
-// persist indefinitely. See the rationale at its use site in sseConnect.
-//
-// 60s is chosen against the failure it bounds, not against load: the cost is
-// one REST call a minute, and the alternative observed in the field was three
-// and a half days of a cell not counting.
-//
-// A CONST, and the per-Manager field sseReconcileInterval is what the loop
-// actually reads. It was a var "so tests can shorten it", which is how a
-// package-level global came to be written by one parallel test while another
-// test's leaked poller goroutine read it — a real data race, caught by CI on
-// 2026-08-22. Per-Manager state has no such failure mode: a test shortening its
-// own manager's interval cannot be seen by anybody else's.
+// defaultSSEReconcileInterval is how often SSE mode re-runs the
+// level-triggered warlinkPollTick while a stream is up, so a stale per-PLC
+// status cannot persist (the rationale is at its use site in sseConnect). 60s
+// is chosen against the failure it bounds, not against load: one REST call a
+// minute. A const: the loop reads the per-Manager override (Manager's SSE
+// timing fields), which a test sets for its own manager alone.
 const defaultSSEReconcileInterval = 60 * time.Second
 
-// sseStallTimeout is how long an SSE stream may deliver nothing (no events,
-// no keepalives) before it is declared dead and reconnected. WarLink sends a
-// keepalive comment every 30s, so a healthy stream resets this constantly; a
-// genuine 120s of silence means the TCP path is dead — typically a silent
-// WiFi drop on the edge Pi — and blocking on it forever is the alternative.
-//
-// A const for the same reason as defaultSSEReconcileInterval, and read through
-// the same per-Manager field.
+// defaultSSEStallTimeout is how long an SSE stream may deliver nothing (no
+// events, no keepalives) before it is declared dead and reconnected. WarLink
+// sends a keepalive comment every 30s, so a healthy stream resets it
+// constantly; 120s of silence means the TCP path is dead, typically a silent
+// WiFi drop on the edge Pi. A const for the same reason as
+// defaultSSEReconcileInterval, and overridden the same way.
 const defaultSSEStallTimeout = 120 * time.Second
 
 // --- SSE event payload types (from WarLink) ---
@@ -160,21 +150,11 @@ func (m *Manager) sseConnect() error {
 		m.emitter.EmitWarLinkConnected()
 	}
 
-	// Stall detection: cancel the SSE context if no data arrives within 120s.
-	// This catches silent TCP drops that leave the reader blocked forever.
-	//
-	// Note this does NOT catch the failure sseReconcileInterval addresses: a
-	// stream that is healthy and delivering value-change events, while the
-	// per-PLC connection statuses it carries are stale. Springfield's stream
-	// was never stalled — it was talking the whole weekend.
-	//
-	// stalled is set BEFORE cancel() so the read loop below can tell this
-	// cancellation apart from a shutdown. That distinction is load-bearing:
-	// a context error normally means "we are stopping" (return nil, exit
-	// cleanly), but a stall means "reconnect". Returning nil here is what
-	// wedged Springfield on 2026-08-19 — the stall fired, the loop treated
-	// its own recovery as a shutdown, and the edge spent five hours
-	// "connected" to a stream that no longer existed.
+	// Stall detection: cancel the SSE context if no data arrives within the
+	// stall timeout (a silent TCP drop). stalled closes before cancel() so the
+	// read loop tells this cancellation from a shutdown: a stall returns an
+	// error and reconnects, a stop returns nil.
+	// PIN: TestSSE_StallReconnects
 	stallTimeout := m.stallTimeout()
 	stalled := make(chan struct{})
 	stallTimer := time.NewTimer(stallTimeout)
@@ -189,27 +169,12 @@ func (m *Manager) sseConnect() error {
 		}
 	}()
 
-	// Periodic reconciliation — the self-healing half of SSE mode.
-	//
-	// status-change is EDGE-triggered: WarLink emits it on a transition, not
-	// as a standing truth. The bootstrap warlinkPollTick above is level-
-	// triggered, but it runs exactly ONCE per connection. When WarLink and
-	// this edge come back at the same time — a core-box reboot, a WarLink
-	// relocation — that single poll lands while WarLink is still opening its
-	// own PLC connections, so the cache captures "Connecting" for most of
-	// them. The transitions that would promote them then either predate our
-	// subscription or are missed on the stream, and nothing ever re-asks.
-	// IsConnected keeps returning false, pollReportingPoint early-returns,
-	// and the cell silently stops counting until a human restarts the service.
-	//
-	// Observed at Springfield 2026-07-24: WarLink held 49/50 PLCs Connected
-	// while the edge showed 10/50, for three and a half days, across a
-	// weekend. Counting only resumed on a manual restart.
-	//
-	// Poll mode never had this failure, because warlinkPollTick runs every
-	// PollRate. Re-running the same proven reconcile on a slow timer bounds
-	// the wedge to one interval instead of "until somebody notices", and
-	// costs one REST call a minute.
+	// Periodic reconciliation: status-change is edge-triggered and the
+	// bootstrap poll above runs once per connection, so a status cached as
+	// "Connecting" while WarLink was still opening its PLCs is re-derived
+	// within one interval rather than never. A stall cannot see this: the
+	// stream is healthy while the statuses it carries are stale.
+	// PIN: TestSSEReconcileLoop_PromotesStaleConnecting
 	go m.sseReconcileLoop(ctx)
 
 	reader := NewSSEReader(stream)
@@ -234,11 +199,9 @@ func (m *Manager) sseConnect() error {
 			return fmt.Errorf("SSE read: %w", err)
 		}
 
-		// Both events and keepalive comments are stream activity — reset the
-		// stall timer on either. (Before the reader reported comments, a
-		// keepalive-only stream would still trip the stall timer and churn
-		// reconnects every interval; the health ticker's real events masked
-		// this in production.)
+		// Both events and keepalive comments are stream activity: either
+		// resets the stall timer, so a keepalive-only stream does not churn
+		// reconnects.
 		if !stallTimer.Stop() {
 			select {
 			case <-stallTimer.C:
@@ -293,13 +256,10 @@ func (m *Manager) handleSSEValueChange(data string) {
 		return
 	}
 
-	// Single WLock check-and-insert. Pre-fix had RLock→Unlock→WLock
-	// which raced on concurrent first-event-for-new-PLC: two
-	// goroutines could both observe 'not in map' under RLock, both
-	// grab WLock, both insert — the loser's ManagedPLC was orphaned
-	// and subsequent writes to mp.Values landed on the orphan.
-	// Pattern mirrors handleSSEStatusChange:226-234 which already
-	// uses single-WLock.
+	// One write lock for the check and the insert, as handleSSEStatusChange
+	// does: under a read-then-write lock two first events for a new PLC both
+	// insert, and the loser's writes land on an orphaned ManagedPLC.
+	// PIN: TestRace_HandleSSEValueChangeMapInsert
 	m.mu.Lock()
 	mp, ok := m.plcs[change.PLC]
 	if !ok {

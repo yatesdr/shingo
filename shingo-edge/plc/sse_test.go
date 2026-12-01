@@ -131,13 +131,13 @@ func TestSSE_RESTBootstrapAndValueChange(t *testing.T) {
 			flusher := w.(http.Flusher)
 
 			// Wait for REST bootstrap to complete, then send value-change
-			// KEEP: localhost server-side event pacing — deterministic, not async wait.
+			// Server-side event pacing on localhost: deterministic, not an async wait.
 			time.Sleep(100 * time.Millisecond)
 
 			fmt.Fprintf(w, "event: value-change\ndata: {\"plc\":\"PLC1\",\"tag\":\"Counter1\",\"value\":42,\"type\":\"DINT\"}\n\n")
 			flusher.Flush()
 
-			// KEEP: localhost server-side event pacing — deterministic, not async wait.
+			// Server-side event pacing on localhost: deterministic, not an async wait.
 			time.Sleep(200 * time.Millisecond)
 		},
 	)
@@ -184,14 +184,14 @@ func TestSSE_StatusChange(t *testing.T) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			flusher := w.(http.Flusher)
 
-			// KEEP: localhost server-side event pacing — deterministic, not async wait.
+			// Server-side event pacing on localhost: deterministic, not an async wait.
 			time.Sleep(100 * time.Millisecond)
 
 			// PLC disconnects
 			fmt.Fprintf(w, "event: status-change\ndata: {\"plc\":\"PLC1\",\"status\":\"disconnected\",\"error\":\"timeout\"}\n\n")
 			flusher.Flush()
 
-			// KEEP: localhost server-side event pacing — deterministic, not async wait.
+			// Server-side event pacing on localhost: deterministic, not an async wait.
 			time.Sleep(200 * time.Millisecond)
 		},
 	)
@@ -231,28 +231,28 @@ func TestSSE_HealthEvent(t *testing.T) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			flusher := w.(http.Flusher)
 
-			// KEEP: localhost server-side event pacing — deterministic, not async wait.
+			// Server-side event pacing on localhost: deterministic, not an async wait.
 			time.Sleep(100 * time.Millisecond)
 
 			// First health: online
 			fmt.Fprintf(w, "event: health\ndata: {\"plc\":\"PLC1\",\"driver\":\"ab-eip\",\"online\":true,\"status\":\"ok\",\"error\":\"\",\"timestamp\":\"2025-01-01T00:00:00Z\"}\n\n")
 			flusher.Flush()
 
-			// KEEP: localhost server-side event pacing — deterministic, not async wait.
+			// Server-side event pacing on localhost: deterministic, not an async wait.
 			time.Sleep(50 * time.Millisecond)
 
 			// Second health: offline
 			fmt.Fprintf(w, "event: health\ndata: {\"plc\":\"PLC1\",\"driver\":\"ab-eip\",\"online\":false,\"status\":\"error\",\"error\":\"connection refused\",\"timestamp\":\"2025-01-01T00:00:10Z\"}\n\n")
 			flusher.Flush()
 
-			// KEEP: localhost server-side event pacing — deterministic, not async wait.
+			// Server-side event pacing on localhost: deterministic, not an async wait.
 			time.Sleep(50 * time.Millisecond)
 
 			// Third health: back online
 			fmt.Fprintf(w, "event: health\ndata: {\"plc\":\"PLC1\",\"driver\":\"ab-eip\",\"online\":true,\"status\":\"ok\",\"error\":\"\",\"timestamp\":\"2025-01-01T00:00:20Z\"}\n\n")
 			flusher.Flush()
 
-			// KEEP: localhost server-side event pacing — deterministic, not async wait.
+			// Server-side event pacing on localhost: deterministic, not an async wait.
 			time.Sleep(200 * time.Millisecond)
 		},
 	)
@@ -434,13 +434,13 @@ func TestSSE_ValueChangeCreatesUnknownPLC(t *testing.T) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			flusher := w.(http.Flusher)
 
-			// KEEP: localhost server-side event pacing — deterministic, not async wait.
+			// Server-side event pacing on localhost: deterministic, not an async wait.
 			time.Sleep(100 * time.Millisecond)
 
 			fmt.Fprintf(w, "event: value-change\ndata: {\"plc\":\"NewPLC\",\"tag\":\"Tag1\",\"value\":99,\"type\":\"INT\"}\n\n")
 			flusher.Flush()
 
-			// KEEP: localhost server-side event pacing — deterministic, not async wait.
+			// Server-side event pacing on localhost: deterministic, not an async wait.
 			time.Sleep(200 * time.Millisecond)
 		},
 	)
@@ -476,19 +476,15 @@ func TestSSE_ValueChangeCreatesUnknownPLC(t *testing.T) {
 	m.Stop()
 }
 
-// TestSSE_StallReconnects pins the Springfield 2026-08-19 failure.
+// TestSSE_StallReconnects: a silent stream (a half-open TCP path) triggers a
+// reconnect, a second connection that comes back up, never a permanent loop
+// exit.
 //
-// The edge Pi's WiFi path to the core died silently overnight. TCP stayed
-// half-open, so the SSE reader blocked forever and no keepalive arrived. The
-// stall timer correctly detected 120s of silence and cancelled the stream
-// context — and the read loop then treated that cancellation as a clean
-// shutdown and returned nil, permanently exiting sseLoop while
-// warlinkConnected stayed true. The edge spent five hours "online" with no
-// event stream and no reconcile loop, until a human re-saved the WarLink
-// config in the HMI (the only path that restarts the poller).
-//
-// The guarantee under test: a silent stream triggers a RECONNECT (a second
-// connection attempt), never a permanent loop exit.
+// Scar: a Springfield Pi's WiFi path died silently overnight; the stall timer
+// cancelled the stream and the read loop took that for a shutdown, returned
+// nil and exited sseLoop with warlinkConnected still true. The Edge spent five
+// hours "online" with no stream and no reconcile, until a human re-saved the
+// WarLink config.
 func TestSSE_StallReconnects(t *testing.T) {
 	t.Parallel()
 
@@ -552,24 +548,11 @@ func TestSSE_StallReconnects(t *testing.T) {
 
 	emitter.waitFor(t, "warlink_connected", 2*time.Second)
 
-	// THE TWO HALVES ARE WAITED ON TOGETHER, and that is the whole of this
-	// test's flakiness history. The guarantee is "a stall reconnects and comes
-	// back UP", so the wait is for the reconnected-and-connected state, not
-	// for a second connection and then a read of a flag that is not set yet.
-	//
-	// Split, it is a race the test loses under load (3/100 locally, 7/100 at
-	// the premerge tip, and a red houseserver gate run). connectCount++ is the
-	// FIRST statement of the server's handler; the client sets
-	// warlinkConnected only after sseConnect's REST bootstrap
-	// (warlinkSync(false), in sseConnect, sse.go) has been there and back. So between the
-	// two there is a whole round-trip in which the old assertion read false
-	// and called a live loop dead.
-	//
-	// Waiting on the conjunction still fails the Springfield wedge: a loop
-	// that exited on its own stall-cancel never reaches a second connection at
-	// all, so connectCount stays at 1 and the deadline passes. The sentence
-	// below says which half was missing, which is the diagnostic this test
-	// exists to print.
+	// The two halves are waited on together: the server counts a connection
+	// first, and the client sets warlinkConnected only after its REST
+	// bootstrap, so split they race under load. Together they still fail the
+	// wedge (a loop that exited never reconnects), and the message below says
+	// which half was missing.
 	reconnected := testutil.AssertEventually(t, 50*time.Millisecond, 5*time.Second, func() bool {
 		mu.Lock()
 		n := connectCount

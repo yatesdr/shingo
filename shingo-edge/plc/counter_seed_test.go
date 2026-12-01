@@ -6,14 +6,15 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// A reporting point that has never been read SEEDS from its first read. The
-// PLC's counter is a running total the reporting point has never seen, so the
-// first read is the point it starts counting from, not parts made since the
-// last read: Springfield Press 6, 2026-10-21, charged its whole total (8938)
-// onto two bound bins at first wiring. Read off the real poll pass.
+// A reporting point that has never been read seeds from its first read: the
+// PLC's counter is a running total the point has never seen, so the first
+// read is where it starts counting. Read off the real poll pass.
 
 // TestCounterSeed_FirstReadChargesNothing: the first read of a new reporting
 // point emits no delta, ships no tick, and stores the count and the poll time.
+//
+// Scar: at first wiring a Springfield press point charged its counter's whole
+// running total (8938) onto its two bound bins.
 func TestCounterSeed_FirstReadChargesNothing(t *testing.T) {
 	t.Parallel()
 	em := &deltaRecorder{}

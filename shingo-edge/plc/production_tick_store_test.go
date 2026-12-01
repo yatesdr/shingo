@@ -53,8 +53,7 @@ func TestProductionTick_NoOutboxRow(t *testing.T) {
 // TestProductionTick_PollPassStatementBudget pins the Pi cost of a poll pass,
 // counted at the driver seam: the reporting-point list, the snapshot INSERT,
 // the reporting-point UPDATE, and the station-counter list (one per pass,
-// whether or not the plant has one). Nothing per tick for the heartbeat feed —
-// it was an outbox INSERT here, plus a drain SELECT and an Ack UPDATE behind it.
+// whether or not the plant has one). Nothing per tick for the heartbeat feed.
 func TestProductionTick_PollPassStatementBudget(t *testing.T) {
 	t.Parallel()
 	db, qc, err := store.OpenCounting(filepath.Join(t.TempDir(), "count.db"))

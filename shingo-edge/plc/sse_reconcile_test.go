@@ -10,21 +10,16 @@ import (
 	"shingoedge/config"
 )
 
-// TestSSEReconcileLoop_PromotesStaleConnecting pins the Springfield
-// 2026-07-24 failure.
+// TestSSEReconcileLoop_PromotesStaleConnecting: while an SSE stream is up, a
+// per-PLC status gone stale ("Connecting", cached by the one-shot bootstrap
+// poll while WarLink was still opening its PLCs) is re-derived from WarLink's
+// list within one interval. status-change is edge-triggered, so nothing else
+// re-asks.
 //
-// status-change is edge-triggered. When WarLink and the edge restart
-// together, the one-shot bootstrap poll in sseConnect lands while WarLink is
-// still opening its own PLC connections, so the edge caches "Connecting". The
-// transitions that would promote those PLCs either predate the subscription
-// or are missed, and before this fix nothing re-asked — IsConnected stayed
-// false, pollReportingPoint early-returned, and the cell stopped counting
-// until a human restarted the service. It ran that way for three and a half
-// days across a weekend while WarLink itself held 49 of 50 PLCs Connected.
-//
-// The guarantee under test is narrow and is the whole fix: while an SSE
-// stream is up, a per-PLC status that has gone stale is re-derived from
-// WarLink's authoritative list within one interval.
+// Scar: WarLink and a Springfield Edge restarted together; the Edge cached
+// most PLCs "Connecting", IsConnected stayed false and the cells stopped
+// counting, for three and a half days across a weekend, while WarLink held
+// 49 of 50 Connected. Only a manual restart cleared it.
 func TestSSEReconcileLoop_PromotesStaleConnecting(t *testing.T) {
 	cfg := config.Defaults()
 	mgr := newTestManager(nil, cfg, &mockEmitter{}, nil)
@@ -35,8 +30,7 @@ func TestSSEReconcileLoop_PromotesStaleConnecting(t *testing.T) {
 		tags: map[string]map[string]WarlinkTag{},
 	}
 
-	// The edge's stale view: caught mid-startup and never corrected. This is
-	// the exact state 40 of Springfield's 50 PLCs were wedged in.
+	// The edge's stale view: caught mid-startup and never corrected.
 	mgr.plcs["P42_SNF1_PLC"] = &ManagedPLC{
 		Name:   "P42_SNF1_PLC",
 		Status: "Connecting",
@@ -105,19 +99,12 @@ func (f *failingWarlinkClient) ListPLCs(ctx context.Context) ([]WarlinkPLC, erro
 	return f.plcs, nil
 }
 
-// TestSSEReconcile_RESTFailureDoesNotFlapConnection pins the fix to a defect
-// the reconcile itself introduced.
-//
-// warlinkSync's failure path marks the WarLink CONNECTION down and emits a
-// disconnect. That is correct in poll mode, where REST is the transport. It is
-// wrong under SSE, where the stream is the transport and REST is only a
-// reconciliation channel — there, one 8s timeout would flap the indicator and
-// fire a spurious alert once a minute on a stream that is healthy and
-// delivering events. Before the reconcile existed this could not happen,
-// because the bootstrap poll ran exactly once per connection.
-//
-// A phantom outage is precisely what this whole mechanism exists to stop
-// people chasing, so the reconcile must not manufacture one.
+// TestSSEReconcile_RESTFailureDoesNotFlapConnection: under SSE a failed
+// reconcile leaves the WarLink connection up and emits no disconnect.
+// warlinkSync's failure path marks the connection down, which is right in
+// poll mode, where REST is the transport; under SSE the stream is the
+// transport and REST only reconciles, so one 8s timeout would flap the
+// indicator and fire a phantom alert once a minute on a healthy stream.
 func TestSSEReconcile_RESTFailureDoesNotFlapConnection(t *testing.T) {
 	cfg := config.Defaults()
 	mgr := newTestManager(nil, cfg, &mockEmitter{}, nil)
@@ -132,12 +119,9 @@ func TestSSEReconcile_RESTFailureDoesNotFlapConnection(t *testing.T) {
 	// REST goes away; the stream does not.
 	fc.fail.Store(true)
 
-	// Drive it through sseReconcileLoop rather than calling warlinkSync
-	// directly. Calling directly would pin the MECHANISM but not the WIRING —
-	// an earlier draft of this test did exactly that, and passed even when the
-	// loop was edited to pass ownsConnState=true. The bug this guards against
-	// is a wrong argument at the call site, so the call site has to be in the
-	// path under test.
+	// Driven through sseReconcileLoop, not warlinkSync: the bug this guards
+	// against is a wrong ownsConnState at the call site, so the call site is
+	// in the path (a direct call passed with the loop passing true).
 	mgr.SetSSETimingsForTest(0, 10*time.Millisecond)
 
 	ctx, cancel := context.WithCancel(context.Background())

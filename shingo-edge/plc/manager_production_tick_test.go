@@ -7,27 +7,16 @@ import (
 	"shingo/protocol/clock"
 )
 
-// TestProductionTick_PreservesPerTickAcrossBinSwapGap (P1) proves the
-// PRESERVING half of the §8 #13 / §12 premise: the heartbeat feed carries
-// exactly one wire event per shippable counter tick, each with its own
-// recorded_at and count value, regardless of bin-binding state — because it is
-// taken in the PLC poll UPSTREAM of the engine's inventory hold-and-replay.
-//
-// It drives the real poll pass, so the snapshot INSERT, the style gate and the
-// ship filter are all on the path. The sequence has three ticks "while bin A is
-// bound", two in "the finalize→new-empty-bin gap" (the engine is not involved
-// here, which is the point: nothing upstream of hold-and-replay can lump them),
-// a tick carrying three strokes, and a jump — which ships like any tick, its
-// anomaly on it: the PLC is the truth (close-out 2b).
-//
-// Each wire event carries all seven fields; recorded_at is stamped in Go at
-// poll time with sub-second precision.
-//
-// The DESTRUCTIVE half (the BinUOPDelta stream lumping the gap ticks) is proven
-// in engine/wiring_counter_delta_holdreplay_test.go.
-//
-// Survived the move off the outbox unchanged: the assertion is on the wire
-// event, and only shippedTicks changed with the transport.
+// TestProductionTick_PreservesPerTickAcrossBinSwapGap: the heartbeat feed
+// carries one wire event per shippable counter tick, each with its own
+// recorded_at and count, whatever the bin binding, because it is taken in the
+// PLC poll upstream of the engine's hold-and-replay. It drives the real poll
+// pass (the snapshot INSERT, the style gate, the ship filter) over three ticks
+// while bin A is bound, two in the finalize-to-new-bin gap, a tick of three
+// strokes and a jump, which ships like any tick with its anomaly on it. Each
+// event carries all seven fields, recorded_at stamped in Go at poll time. The
+// lumping half (the BinUOPDelta stream) is
+// engine/wiring_counter_delta_holdreplay_test.go's.
 func TestProductionTick_PreservesPerTickAcrossBinSwapGap(t *testing.T) {
 	t.Parallel()
 	r := newTickRig(t)
@@ -98,7 +87,7 @@ func TestProductionTick_PreservesPerTickAcrossBinSwapGap(t *testing.T) {
 	}
 }
 
-// TestProductionTick_ShipFilter (P2) pins what does NOT reach the wire: a
+// TestProductionTick_ShipFilter pins what does not reach the wire: a
 // pass with no change, a reset to zero (its row is written, with delta 0),
 // and a reporting point with no style (manager.go: the early return on
 // delta == 0, the StyleID gate, and the `delta > 0` guard). A reset to a
@@ -129,16 +118,11 @@ func TestProductionTick_ShipFilter(t *testing.T) {
 	}
 }
 
-// TestProductionTick_ReachesTransportWithinThePass (P10) guards the live
-// display: a tick must reach the transport within the poll pass that saw it,
-// with no flush interval in between. A 5 s coalescing hold would make every
-// cell with a sub-6 s target read "slowed" or "micro-stop" on the tile
-// (heartbeat.go state thresholds), so the hold is the regression this blocks.
-//
-// The transport is now the shipper goroutine, rung by the pass: the running
-// shipper, woken by the pass's ring and nothing else, has published the tick
-// well inside one poll interval. (It used to be the outbox row, written inside
-// the pass.)
+// TestProductionTick_ReachesTransportWithinThePass guards the live display: a
+// tick reaches the transport (the shipper goroutine, woken by the pass's ring
+// and nothing else) well inside one poll interval, with no flush interval in
+// between. A 5 s coalescing hold would make every cell with a sub-6 s target
+// read "slowed" or "micro-stop" on the tile (heartbeat.go state thresholds).
 func TestProductionTick_ReachesTransportWithinThePass(t *testing.T) {
 	t.Parallel()
 	r := newTickRig(t)

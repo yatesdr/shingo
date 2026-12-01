@@ -6,29 +6,16 @@ import (
 	"shingoedge/config"
 )
 
-// ---------------------------------------------------------------------------
-// The tags a poll fetched must reach mp.Values.
+// TestReconcilePLC_FetchedTagsReachValues: a connected PLC whose fetch returns
+// tags ends the poll with those tags readable. Status is not the assertion:
+// the status path never broke, and the connection tests passed with and
+// without the bug; mp.Values is what moved.
 //
-// 076e1fee extracted reconcilePLC out of warlinkSync. In warlinkSync the fetch
-// was `tags, err = m.fetchTags(...)` — a plain assignment onto the tags
-// declared above it, reusing the enclosing err. Inside the extracted function
-// err was no longer in scope, so it became `tags, err := m.fetchTags(...)`,
-// which declares a SECOND tags local to the if-block. The fetched map was
-// discarded when the block ended and applyTags was handed the outer nil.
-//
-// Every PLC then reported Connected with zero tags, and every reporting point
-// failed "tag X not found on Y" on every poll. No counter climbs, so nothing
-// produces, so no swap, changeover or loader loop runs. At a plant that is
-// every reporting point going silent while the PLC page stays green.
-//
-// STATUS IS NOT THE ASSERTION. The whole reason ./plc passed with and without
-// the bug is that the status path never broke — the connection tests here
-// exercise exactly the transitions that stayed correct. The observable that
-// moved is mp.Values, so that is what these pin.
-// ---------------------------------------------------------------------------
-
-// TestReconcilePLC_FetchedTagsReachValues is the regression pin: a connected
-// PLC whose fetch returns tags must end the poll with those tags readable.
+// Scar: extracting reconcilePLC turned the fetch's `tags, err =` into
+// `tags, err :=`, declaring a second tags in the if-block, so applyTags got
+// nil. Every PLC read Connected with zero tags and every reporting point
+// failed "tag X not found on Y": nothing counted, while the PLC page stayed
+// green.
 func TestReconcilePLC_FetchedTagsReachValues(t *testing.T) {
 	t.Parallel()
 	mgr := newTestManager(nil, config.Defaults(), &mockEmitter{}, nil)

@@ -172,8 +172,8 @@ func (c *httpWarlinkClient) SetTagPublishing(ctx context.Context, plcName, tagNa
 	return nil
 }
 
-// ReadTagValue calls GET /<plc>/tags/<tag> and returns the decoded value.
-// Per Derek's WarLink REST API: response is {"plc","name","value","type","timestamp"}.
+// ReadTagValue calls GET /<plc>/tags/<tag> and returns the decoded value. The
+// WarLink REST API's response is {"plc","name","value","type","timestamp"}.
 func (c *httpWarlinkClient) ReadTagValue(ctx context.Context, plcName, tagName string) (any, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET",
 		c.baseURL+"/"+url.PathEscape(plcName)+"/tags/"+url.PathEscape(tagName), nil)
@@ -197,8 +197,8 @@ func (c *httpWarlinkClient) ReadTagValue(ctx context.Context, plcName, tagName s
 	return body.Value, nil
 }
 
-// WriteTagValue calls POST /<plc>/write with body {"plc","tag","value"}.
-// Per Derek's WarLink REST API:
+// WriteTagValue calls POST /<plc>/write with body {"plc","tag","value"}. The
+// WarLink REST API answers:
 //   - 200 on success
 //   - 400 invalid JSON or PLC name in body doesn't match URL path
 //   - 403 tag not marked writable

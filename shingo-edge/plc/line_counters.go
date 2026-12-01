@@ -1,17 +1,13 @@
 package plc
 
-// line_counters.go — the poll's station-counter arm. A station counter clicks
-// once per assembly where the part leaves the cart; its delta charges the
-// positions bound to it (the engine's walk), in place of the production
-// counter. It writes no snapshot, no hourly row and nothing to Core: the
-// production counter is the cell's record. Read in the same pass as the
-// reporting points, after them.
-//
-// A counter may read two tags (a station with one fixture per hand, one hand
-// running at a time) and counts their sum. Each tag is read as a one-tag
-// counter's is: it seeds on its own first read, and its reset or jump is its
-// own (CalculateDelta); the counter emits the sum of the two tags' counted
-// differences, once.
+// The poll's station-counter arm. A station counter clicks once per assembly
+// where the part leaves the cart; its delta charges the positions bound to it
+// (the engine's walk), in place of the production counter. It writes no
+// snapshot, no hourly row and nothing to Core: the production counter is the
+// cell's record. Read in the same pass as the reporting points, after them. A
+// counter may read two tags (one fixture per hand, one hand running at a time)
+// and counts their sum: each tag seeds on its own first read and its reset or
+// jump is its own (CalculateDelta), and the counter emits the sum once.
 
 import (
 	"fmt"

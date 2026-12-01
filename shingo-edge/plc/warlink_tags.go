@@ -2,13 +2,14 @@ package plc
 
 import "context"
 
-// All five delegate methods take m.mu.RLock() for the duration of the
-// underlying call. ReplaceClient (manager.go) swaps m.wl under
-// m.mu.Lock(); without the read-lock the swap races every concurrent
-// caller — the CATID monitor reaches EnableTagPublishing when it starts
-// (catidMonitor.prime, engine/plc_catid_monitor.go), and a counter edit
-// reaches it at any time (engine/process_counter_edit.go). ManagedPLC's own mp.mu
-// is not involved here — the swap is on the Manager-level client pointer.
+// The five delegate methods read the WarLink client under m.mu's read lock
+// (client) and call it outside: ReplaceClient swaps m.wl under the write
+// lock, so an unlocked read races it, and each call is an HTTP round trip of
+// up to its context's deadline that a reconcile queued for the write lock
+// would wait out behind a held read lock. The CATID monitor reaches
+// EnableTagPublishing when it starts (catidMonitor.prime) and a counter edit
+// at any time (engine/process_counter_edit.go).
+// PIN: TestRace_WarlinkClientSwap
 
 // ReadTagValue returns the current value of a single PLC tag via a live
 // WarLink read. Delegates to the underlying WarlinkClient; kept as a
@@ -38,11 +39,6 @@ func (m *Manager) WriteTagValue(ctx context.Context, plcName, tagName string, va
 }
 
 // EnableTagPublishing tells WarLink to start publishing a tag.
-//
-// The client is read under m.mu and called outside it, as are the two calls
-// below: each is an HTTP round trip of up to its context's deadline, and a
-// reconcile queued for the write lock behind a held read lock stalls the poll
-// and the CATID tick for that long.
 func (m *Manager) EnableTagPublishing(ctx context.Context, plcName, tagName string) error {
 	wl := m.client()
 	if wl == nil {

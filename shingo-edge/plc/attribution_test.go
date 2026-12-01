@@ -6,9 +6,9 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// attribution_test.go — the poll stamps a counted tick with the identity the
-// engine decides (EventEmitter.AttributeTick) before the snapshot INSERT, so
-// the row, the event and the shipped tick all carry it.
+// The poll stamps a counted tick with the identity the engine decides
+// (EventEmitter.AttributeTick) before the snapshot INSERT, so the row, the
+// event and the shipped tick all carry it.
 
 // attributingEmitter answers every AttributeTick with id.
 type attributingEmitter struct {

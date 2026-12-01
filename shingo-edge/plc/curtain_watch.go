@@ -1,18 +1,13 @@
 package plc
 
-// curtain_watch.go — the boards' half of the FG light-curtain cache.
-//
-// A station view stamps each curtained tile's CurtainOK from this manager's
-// cache at build time (www stampViewCurtainState). The board does not poll, so
-// a curtain that opens or closes must say so: the view registers every curtain
-// tag it reads (WatchCurtainTag), and a cache write that changes one of their
-// readings emits EmitCurtainChanged, which the engine turns into the boards'
-// nudge. Every other tag — the counters move on every poll — is not watched,
-// and a repeated reading is not news.
-//
-// The set only grows: it holds what some view has drawn since the process
-// started, a handful of tags. A tag no view reads any more costs a nudge only
-// when it changes.
+// The boards' half of the FG light-curtain cache. A station view stamps each
+// curtained tile's CurtainOK from this manager's cache at build time (www
+// stampViewCurtainState), and the board does not poll, so the view registers
+// every curtain tag it reads (WatchCurtainTag), and a cache write that changes
+// one of their readings emits EmitCurtainChanged, which the engine turns into
+// the boards' nudge. Other tags (the counters move on every poll) are not
+// watched, and a repeated reading is not news. The set only grows: a handful
+// of tags some view has drawn since the process started.
 
 // curtainKey is the watch set's key for one tag.
 func curtainKey(plcName, tagName string) string { return plcName + "\x00" + tagName }
