@@ -1,15 +1,14 @@
 // Command schemabaseline writes the committed baseline,
 // store/schema/baseline.sql: the Edge's whole schema and its schema_migrations
-// rows, which store.migrate applies to a file with no tables.
+// rows, which store.migrate applies to a file with no tables. It builds the
+// boot path of store.RetiredChainRelease from git, boots an empty file with it
+// (the retired chain, by the code the plants ran), runs this tree's migrations
+// above it, and writes sqlite_master out (schemadump.GenerateBaseline). Run it
+// with `make schema-baseline` from the module root; it needs the release's tag
+// in this clone, and no Docker.
 //
-// It builds the boot path of store.RetiredChainRelease from git and boots an
-// empty file with it (the retired chain, by the code the plants ran), runs this
-// tree's migrations above it, and writes sqlite_master out
-// (schemadump.GenerateBaseline). The file is never edited by hand;
-// TestBaselineIsCurrent regenerates it and compares.
-//
-// Run via `make schema-baseline` from the shingo-edge module root. Requires
-// the release's tag in this clone; no Docker.
+// The file is never edited by hand: a stale one fails its regeneration.
+// PIN: TestBaselineIsCurrent
 package main
 
 import (
