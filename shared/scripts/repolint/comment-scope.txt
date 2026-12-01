@@ -123,3 +123,4 @@ protocol/backoff
 protocol/debuglog
 protocol/eventbus
 protocol/outbox
+protocol/types
