@@ -111,3 +111,4 @@ shingo-edge/cmd/shingoedge
 shingo-core/messaging
 shingo-core/messaging/middleware
 shingo-core/cmd/seeddev
+shingo-core/fleet/simulator
