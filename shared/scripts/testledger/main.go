@@ -1,28 +1,13 @@
 // Command testledger fails when a test present at the merge base is gone at
-// the tip and docs/testing/population-ledger.md carries no row for it.
-//
-// WHY. A deleted test takes its assertions with it, and a diff that removes
-// one reads like any other cleanup. The ledger is where a removal says what
-// it was (DUP, FOLD, DEAD, ...), which assertion survives it and the mutation
-// that proves so; this check makes the row the price of the removal.
-//
-// WHAT IS COMPARED. Top-level test functions without a receiver (go test's
-// naming rule, so not TestMain and not a Testable helper), build tags
-// ignored, keyed by package directory and name. The base is
-// `git merge-base HEAD origin/main` unless -base or TEST_LEDGER_BASE names
-// another ref. The tip is the working tree, so an uncommitted deletion counts.
-// Only the _test.go files that differ between the two are read at the base;
-// at the tip every _test.go file in their directories is, so a test moved to
-// another file of its package has not vanished, and one moved to another
-// package has.
-//
-// WHAT A ROW IS. A `- test:` line in the ledger: its first backticked token is
-// the test's name, and `pkg` followed by a backticked import path names its
-// package (the import path, as go test prints it, not the directory).
+// the tip and docs/testing/population-ledger.md carries no row for it: a
+// deleted test takes its assertions with it, and the row says which survive.
+// Tests are top-level test functions without a receiver, build tags ignored,
+// keyed by package directory and name; the base is the merge base with
+// origin/main (-base or TEST_LEDGER_BASE names another), the tip the working
+// tree. A row is a `- test:` line naming the test and `pkg` its import path.
 //
 // Usage: go run ./scripts/testledger [-root DIR] [-base REF] [-ledger PATH]
-// (exit 1 when a test vanished without a row; the missing rows are printed as
-// skeletons to fill in)
+// (exit 1 when a test vanished without a row; prints the rows to fill in)
 package main
 
 import (
