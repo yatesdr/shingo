@@ -173,6 +173,11 @@ async function robotForceComplete() {
 // out-of-service flag and closes the call.
 function maintenanceCallOver(btn) {
   var vehicle = btn.dataset.vehicle;
+  if (!vehicle) {
+    // The form's CALL OVER: the robot is the dropdown's, not the row's.
+    var sel = document.getElementById('maintenance-robot');
+    vehicle = sel ? sel.value : '';
+  }
   var point = document.getElementById('maintenance-point');
   btn.disabled = true;
   robotControlPost('/api/robots/maintenance/call-over',
