@@ -1946,3 +1946,53 @@ body.os-pc-active #os-footer { display: none; }
 .os-rp-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--os-text-muted); }
 .os-rp-row.is-lost .os-rp-dot { opacity: 0.55; }
 .os-rp-row.is-lost .os-rp-words { color: var(--status-faulted-ink); }
+
+/* ===== Stage-2 running banner (buildBanner) ===== */
+.os-s2b {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 10px 16px;
+    background: #0d1117;
+    border-bottom: 1px solid var(--os-border);
+}
+.os-s2b-label {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+    color: var(--os-text-dim);
+    margin-right: 4px;
+    flex-shrink: 0;
+}
+.os-s2b-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--os-surface);
+    border: 1px solid var(--os-border);
+    border-radius: 999px;
+    padding: 7px 16px;
+    min-height: 34px;
+    font-size: 15px;
+    white-space: nowrap;
+}
+.os-s2b-chip-line { font-weight: 700; }
+.os-s2b-chip-dot { color: var(--os-text-dim); }
+.os-s2b-chip-type { color: var(--os-text-muted); font-weight: 600; }
+.os-s2b-chip-wait {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    color: var(--os-amber-bright, #ffd98a);
+    background: rgba(184, 134, 11, 0.18);
+    border: 1px solid var(--os-amber);
+    border-radius: 999px;
+    padding: 2px 9px;
+    margin-left: 2px;
+    animation: os-s2b-pulse 1.6s ease-in-out infinite;
+}
+@keyframes os-s2b-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.55; }
+}
