@@ -1159,8 +1159,9 @@ func (s *StationService) BuildView(ctx context.Context, stationID int64) (*store
 	if process.AutoReorderSwitchHMI {
 		view.AutoReorderSwitch = &domain.StationAutoReorderSwitch{On: !domain.SwitchedOffOnTiles(view.Nodes)}
 	}
-	view.Serves = s.servedRows(view.Nodes)
-	view.StageTwoBanner = s.stageTwoBannerRows(view.Nodes, view.Serves)
+	rows, claims := s.servedPass(view.Nodes)
+	view.Serves = rows
+	view.StageTwoBanner = s.stageTwoBannerRows(view.Nodes, rows, claims)
 	view.Family = s.familiesForBoard(view.Nodes)
 	// After the served pass: it stamps a stage 2's partial and full parts.
 	view.LoadTemplates = s.loadTemplatesForBoard(view.Nodes)

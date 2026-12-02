@@ -1996,3 +1996,16 @@ body.os-pc-active #os-footer { display: none; }
     0%, 100% { opacity: 1; }
     50% { opacity: 0.55; }
 }
+.os-s2b-label--changing { color: var(--os-orange); }
+.os-s2b-chip--incoming { border-style: dashed; }
+.os-s2b-chip-in {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    color: #9ec2f5;
+    background: rgba(41, 112, 214, 0.16);
+    border: 1px solid var(--os-blue);
+    border-radius: 999px;
+    padding: 2px 9px;
+    margin-left: 2px;
+}

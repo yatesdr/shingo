@@ -616,20 +616,19 @@ type ServedRow struct {
 	// verdict for an incoming style lists it missing (incoming consume rows).
 	// See StationService.markWaiting.
 	Waiting bool `json:"waiting"`
-	// Inbound is the claim's inbound source, the place the line takes the part
-	// from. The stage-2 banner matches it against a stage-2's windows; nothing
-	// else on the board reads it.
-	Inbound string `json:"inbound_source,omitempty"`
 }
 
 // StageTwoBannerRow is one chip of the stage-2 running banner: the line and
 // the bin type its running payload uses, and whether the line waits (a queued
 // order parked at Core). Built in the served pass from the rows whose claim's
-// inbound source names the stage-2's windows or a group holding one.
+// inbound source names the stage-2's windows or a group holding one. A chip of
+// the incoming style (a changeover in flight) rides Incoming: the board shows
+// it beside the running chips, and the banner's label reads the changeover.
 type StageTwoBannerRow struct {
 	Line    string `json:"line"`
 	Carrier string `json:"carrier"`
 	Waiting bool   `json:"waiting"`
+	Incoming bool  `json:"incoming,omitempty"`
 }
 
 // stationBinState is a tile's bin as the station's JSON carries it:

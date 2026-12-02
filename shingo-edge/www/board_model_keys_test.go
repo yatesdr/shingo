@@ -105,7 +105,7 @@ func boardFixture() domain.OperatorStationView {
 		}},
 		Serves: []domain.ServedRow{{Cell: "PRESS-1", Part: "PART-A", Role: "produce", Carrier: "TOTE-1",
 			HaveUOP: &have, CapacityUOP: 10, Incoming: true, Node: "PLN_1", ProcessID: 2, ProcessNodeID: 3,
-			ReorderUOP: 5, Waiting: true, Inbound: "Test · stage 2"}},
+			ReorderUOP: 5, Waiting: true}},
 		// The running banner's chips: the stage-2 board reads them (stageTwoBanner).
 		StageTwoBanner: []domain.StageTwoBannerRow{{Line: "PRESS-1", Carrier: "TOTE-1", Waiting: true}},
 		Family:      map[string]string{"TOTE-1": "45x48"},

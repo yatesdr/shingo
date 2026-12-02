@@ -1156,6 +1156,10 @@ WIDTHS.forEach(function (w) {
     const mixed = [plain, s2Tile];
     eq(M.stageTwoBanner({ stage_two_banner: [chip('SNF3')] }, mixed),
         [chip('SNF3')], 'banner: a stage-2 tile beside others still banners');
+    eq(M.stageTwoBanner({ stage_two_banner: [chip('SNF3'),
+        { line: 'SNF3', carrier: 'SM', waiting: false, incoming: true }] }, mixed),
+        [chip('SNF3'), { line: 'SNF3', carrier: 'SM', waiting: false, incoming: true }],
+        'banner: an incoming chip rides beside the running one for the changeover');
 }
 
 if (failed) { console.error(passed + ' passed, ' + failed + ' FAILED'); process.exit(1); }

@@ -147,15 +147,19 @@ function lessCard(key, acts) {
 
 // buildBanner draws the stage-2 running banner (stageTwoBanner): one chip per
 // line and the bin type its running payload uses, a waiting line's tag amber
-// at its chip's edge. Display-only: nothing here taps.
+// at its chip's edge. A changeover in flight rides as incoming chips beside
+// the running ones, and the label names it. Display-only: nothing here taps.
 function buildBanner(rows) {
     const bar = el('div', { className: 'os-s2b' });
-    bar.appendChild(el('span', { className: 'os-s2b-label', textContent: 'RUNNING' }));
+    const changing = rows.some(function (r) { return r.incoming; });
+    bar.appendChild(el('span', { className: 'os-s2b-label' + (changing ? ' os-s2b-label--changing' : ''),
+        textContent: changing ? 'CHANGE OVER IN PROGRESS' : 'RUNNING' }));
     rows.forEach(function (r) {
-        const chip = el('span', { className: 'os-s2b-chip' });
+        const chip = el('span', { className: 'os-s2b-chip' + (r.incoming ? ' os-s2b-chip--incoming' : '') });
         chip.appendChild(el('span', { className: 'os-s2b-chip-line', textContent: r.line }));
         chip.appendChild(el('span', { className: 'os-s2b-chip-dot', textContent: '·' }));
         chip.appendChild(el('span', { className: 'os-s2b-chip-type', textContent: r.carrier }));
+        if (r.incoming) chip.appendChild(el('span', { className: 'os-s2b-chip-in', textContent: 'incoming' }));
         if (r.waiting) chip.appendChild(el('span', { className: 'os-s2b-chip-wait', textContent: 'waiting' }));
         bar.appendChild(chip);
     });

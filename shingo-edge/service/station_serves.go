@@ -35,28 +35,37 @@ import (
 // A stage-2 tile's bare-cart card (stampStageTwoCard) comes from the same
 // claims read: no statement more, and no read of Core.
 func (s *StationService) servedRows(tiles []store.StationNodeView) []domain.ServedRow {
+	rows, _ := s.servedPass(tiles)
+	return rows
+}
+
+// servedPass is servedRows with the claims back: the banner builds its chips
+// from the claims directly, because the rows carry only the parts the board's
+// loaders stage, and a line sourcing from this stage 2 can run a part the
+// loader does not (an incoming style's, mid-changeover).
+func (s *StationService) servedPass(tiles []store.StationNodeView) ([]domain.ServedRow, []processes.ServedClaim) {
 	parts, roles := boardServes(tiles)
 	if len(roles) == 0 {
-		return nil
+		return nil, nil
 	}
 	claims, err := processes.ListServedClaims(s.db.DB)
 	if err != nil {
 		log.Printf("station view: served pass: list claims: %v", err)
-		return nil
+		return nil, nil
 	}
 	claims = slices.DeleteFunc(claims, func(c processes.ServedClaim) bool { return s.isLoaderClaim(c.Claim) })
 	s.stampStageTwoCard(tiles, claims)
 	if len(claims) == 0 {
-		return []domain.ServedRow{}
+		return []domain.ServedRow{}, claims
 	}
 	nodes, err := processes.ListNodes(s.db.DB)
 	if err != nil {
 		log.Printf("station view: served pass: list nodes: %v", err)
-		return nil
+		return nil, nil
 	}
 	rows, styleOf := s.rowsOf(claims, nodes, parts, roles)
 	if len(rows) == 0 {
-		return rows
+		return rows, claims
 	}
 	nodeIDs := make([]int64, 0, len(rows))
 	for _, r := range rows {
@@ -64,10 +73,10 @@ func (s *StationService) servedRows(tiles []store.StationNodeView) []domain.Serv
 	}
 	if err := s.countServed(rows, nodeIDs, runningParts(claims)); err != nil {
 		log.Printf("station view: served pass: %v", err)
-		return nil
+		return nil, nil
 	}
 	s.markWaiting(rows, styleOf, nodeIDs)
-	return rows
+	return rows, claims
 }
 
 // stampStageTwoCard sets each stage-2 tile's bare-cart card (StageTwoSide,
@@ -134,7 +143,6 @@ func (s *StationService) rowsOf(claims []processes.ServedClaim, nodes []processe
 					Carrier: s.binTypeForPayload(part), CapacityUOP: c.UOPCapacity,
 					Incoming: sc.Incoming, Node: c.CoreNodeName, ProcessID: sc.ProcessID,
 					ProcessNodeID: n.ID, ReorderUOP: c.DemandLevel(),
-					Inbound: c.InboundSource,
 				})
 				styleOf = append(styleOf, sc.StyleName)
 			}
@@ -241,15 +249,22 @@ func servedHave(rt *processes.RuntimeState, piles []lineside.Bucket, part, runni
 }
 
 // stageTwoBannerRows is the running banner's chips (domain.StageTwoBannerRow):
-// the served produce rows whose claim's inbound source names a stage-2 window
-// of the board — the lines this stage 2 feeds — one per line and running bin
-// type, the row's Waiting riding. The same relationship StageTwoParts draws
-// the bare-cart card from: the loader's windows, and every group holding one.
-// Deduped per line and type, a later waiting row marking the chip. Nil when
-// the board has no stage-2 tile or no row matches: no banner, not an empty
-// bar. No Core read the served pass does not already pay: the groups come
-// from the same node list the tiles came from.
-func (s *StationService) stageTwoBannerRows(tiles []store.StationNodeView, rows []domain.ServedRow) []domain.StageTwoBannerRow {
+// the served produce claims whose inbound source names a stage-2 window of the
+// board — the lines this stage 2 feeds — one per line and the bin type the
+// claim's payload uses. The chips build from the CLAIMS, not the rows: a line
+// sourcing from this stage 2 can run a part the board's loader does not stage
+// (an incoming style's, mid-changeover), and that line must still show. The
+// rows give a running chip its Waiting (markWaiting's verdict, by cell and
+// part); an incoming chip carries none. A row of the incoming style rides as
+// an incoming chip, so the banner shows what is about to take over while the
+// running chips still show what feeds the lines now. The same relationship
+// StageTwoParts draws the bare-cart card from: the loader's windows, and every
+// group holding one. Deduped per line, type and side, a later waiting row
+// marking the chip. Nil when the board has no stage-2 tile or no claim
+// matches: no banner, not an empty bar. No Core read the served pass does not
+// already pay: the claims are the pass's, the groups come from the same node
+// list the tiles came from.
+func (s *StationService) stageTwoBannerRows(tiles []store.StationNodeView, rows []domain.ServedRow, served []processes.ServedClaim) []domain.StageTwoBannerRow {
 	if s.loaders == nil {
 		return nil
 	}
@@ -279,24 +294,40 @@ func (s *StationService) stageTwoBannerRows(tiles []store.StationNodeView, rows 
 			}
 		}
 	}
-	var out []domain.StageTwoBannerRow
-	seen := map[string]*domain.StageTwoBannerRow{}
+	waiting := map[string]bool{}
 	for _, r := range rows {
-		if r.Role != string(protocol.ClaimRoleProduce) || r.Incoming || r.Carrier == "" {
+		if !r.Incoming {
+			waiting[r.Cell+"\x00"+r.Part] = r.Waiting
+		}
+	}
+	var out []domain.StageTwoBannerRow
+	seen := map[string]bool{}
+	for _, sc := range served {
+		c := sc.Claim
+		if c.IsLoaderNode() || c.Role != protocol.ClaimRoleProduce {
 			continue
 		}
-		if !places[strings.TrimSpace(r.Inbound)] {
+		if !places[strings.TrimSpace(c.InboundSource)] {
 			continue
 		}
-		key := r.Cell + " " + r.Carrier
-		if seen[key] != nil {
-			if r.Waiting {
-				seen[key].Waiting = true
+		for _, part := range c.AllowedPayloads() {
+			carrier := s.binTypeForPayload(part)
+			if carrier == "" {
+				continue
 			}
-			continue
+			side := "run"
+			if sc.Incoming {
+				side = "in"
+			}
+			key := sc.ProcessName + " " + carrier + " " + side
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, domain.StageTwoBannerRow{
+				Line: sc.ProcessName, Carrier: carrier, Waiting: waiting[sc.ProcessName+"\x00"+part], Incoming: sc.Incoming,
+			})
 		}
-		seen[key] = &domain.StageTwoBannerRow{Line: r.Cell, Carrier: r.Carrier, Waiting: r.Waiting}
-		out = append(out, *seen[key])
 	}
 	return out
 }
