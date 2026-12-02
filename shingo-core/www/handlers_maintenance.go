@@ -1,6 +1,9 @@
 package www
 
 import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"sort"
@@ -169,14 +172,67 @@ func (h *Handlers) apiRobotMaintenanceSetup(w http.ResponseWriter, r *http.Reque
 	}
 }
 
+// maintenanceActor answers WHO is writing: the session's person, or the
+// kiosk key's wall (v193). ok is false when neither — the doors refuse with
+// 401. An empty stored key is no key: a wall cannot write until someone
+// Regenerates one.
+func (h *Handlers) maintenanceActor(r *http.Request, kioskKey string) (string, bool) {
+	if u := h.getUsername(r); u != "" {
+		return u, true
+	}
+	if kioskKey == "" {
+		return "", false
+	}
+	stored, err := h.engine.NodeService().MaintenanceKioskKeyNow()
+	if err != nil || stored == "" {
+		return "", false
+	}
+	if subtle.ConstantTimeCompare([]byte(kioskKey), []byte(stored)) != 1 {
+		return "", false
+	}
+	return "kiosk", true
+}
+
+// apiRobotMaintenanceKioskKey is the kiosk key as the signed-in page reads
+// it: to build the Kiosk link and to show it. Never on the tab's public
+// read — a public payload that carried the key would make the key public.
+// GET /api/robots/maintenance/kiosk-key
+func (h *Handlers) apiRobotMaintenanceKioskKey(w http.ResponseWriter, r *http.Request) {
+	key, err := h.engine.NodeService().MaintenanceKioskKeyNow()
+	if err != nil {
+		h.jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	h.jsonOK(w, map[string]string{"key": key})
+}
+
+// apiRobotMaintenanceKioskKeyRegenerate writes a fresh kiosk key and answers
+// it, so the page can update its link and display in one round trip.
+// POST /api/robots/maintenance/kiosk-key/regenerate
+func (h *Handlers) apiRobotMaintenanceKioskKeyRegenerate(w http.ResponseWriter, r *http.Request) {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		h.jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	key := hex.EncodeToString(buf)
+	if err := h.engine.NodeService().SetMaintenanceKioskKey(key, h.getUsername(r)); err != nil {
+		h.jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	h.jsonOK(w, map[string]string{"key": key})
+}
+
 // apiRobotCallOver sends one robot to a move point and takes it out of
 // service. No confirmation on the page (§11: nothing is deleted or lost); the
-// refusal is CallRefusal's.
-// POST /api/robots/maintenance/call-over {vehicle_id, point}
+// refusal is CallRefusal's. A signed-out wall writes with the kiosk key and
+// the audit row reads "kiosk" for the actor.
+// POST /api/robots/maintenance/call-over {vehicle_id, point, kiosk_key?}
 func (h *Handlers) apiRobotCallOver(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		VehicleID string `json:"vehicle_id"`
 		Point     string `json:"point"`
+		KioskKey  string `json:"kiosk_key"`
 	}
 	if !h.parseJSON(w, r, &req) {
 		return
@@ -189,7 +245,12 @@ func (h *Handlers) apiRobotCallOver(w http.ResponseWriter, r *http.Request) {
 		h.jsonError(w, "point is required", http.StatusBadRequest)
 		return
 	}
-	if err := h.orchestration.CallOver(req.VehicleID, req.Point, h.getUsername(r)); err != nil {
+	actor, ok := h.maintenanceActor(r, req.KioskKey)
+	if !ok {
+		h.jsonError(w, "Sign in, or give the kiosk key", http.StatusUnauthorized)
+		return
+	}
+	if err := h.orchestration.CallOver(req.VehicleID, req.Point, actor); err != nil {
 		h.jsonError(w, err.Error(), http.StatusConflict)
 		return
 	}
@@ -197,11 +258,12 @@ func (h *Handlers) apiRobotCallOver(w http.ResponseWriter, r *http.Request) {
 }
 
 // apiRobotMaintenanceRelease returns a robot to service, closing its open
-// call.
-// POST /api/robots/maintenance/release {vehicle_id}
+// call. Session or kiosk key, as the call-over's.
+// POST /api/robots/maintenance/release {vehicle_id, kiosk_key?}
 func (h *Handlers) apiRobotMaintenanceRelease(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		VehicleID string `json:"vehicle_id"`
+		KioskKey  string `json:"kiosk_key"`
 	}
 	if !h.parseJSON(w, r, &req) {
 		return
@@ -210,7 +272,12 @@ func (h *Handlers) apiRobotMaintenanceRelease(w http.ResponseWriter, r *http.Req
 		h.jsonError(w, "vehicle_id is required", http.StatusBadRequest)
 		return
 	}
-	if err := h.orchestration.ReleaseMaintenance(req.VehicleID, h.getUsername(r)); err != nil {
+	actor, ok := h.maintenanceActor(r, req.KioskKey)
+	if !ok {
+		h.jsonError(w, "Sign in, or give the kiosk key", http.StatusUnauthorized)
+		return
+	}
+	if err := h.orchestration.ReleaseMaintenance(req.VehicleID, actor); err != nil {
 		h.jsonError(w, err.Error(), http.StatusConflict)
 		return
 	}

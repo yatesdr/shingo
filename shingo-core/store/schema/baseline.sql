@@ -1,4 +1,4 @@
--- Core's schema at v192 with its seed rows: GENERATED, never edited by hand.
+-- Core's schema at v193 with its seed rows: GENERATED, never edited by hand.
 -- cmd/schemabaseline boots v0.17.1's chain (v1..v184) on an empty database, runs this
 -- tree's migrations above it (which apply store/schema/comments.sql), and dumps the result with
 -- pg_dump --inserts. Regenerate: make schema-baseline (go run ./cmd/schemabaseline), then make schema-snapshot.
@@ -803,6 +803,7 @@ CREATE TABLE public.maintenance_setup (
     points text[] NOT NULL,
     min_battery smallint DEFAULT 25 NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    kiosk_key text DEFAULT ''::text NOT NULL,
     CONSTRAINT maintenance_setup_id_check CHECK ((id = 1))
 );
 
@@ -2059,6 +2060,7 @@ INSERT INTO public.schema_migrations VALUES (189, now());
 INSERT INTO public.schema_migrations VALUES (190, now());
 INSERT INTO public.schema_migrations VALUES (191, now());
 INSERT INTO public.schema_migrations VALUES (192, now());
+INSERT INTO public.schema_migrations VALUES (193, now());
 
 SELECT pg_catalog.setval('public.admin_users_id_seq', 1, false);
 

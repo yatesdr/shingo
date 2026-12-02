@@ -233,6 +233,7 @@ func migrationList() []migration {
 		{190, "the plants' schema leftovers, each removed where the catalog shows it; down puts back what up recorded", v190Up, v190Verify, v190Down},
 		{191, "bin_loaders.hold_loaded and dwell_minutes, bins.hold_push_at - a stage-2 loader can hold its loaded carts until the operator pushes them, with the dwell as the safety net", v191Up, v191Verify, v191Down},
 		{192, "cleaning becomes maintenance: the schedule dies (frequency, hours, opt-outs dropped), the setup keeps its move points and battery floor, and the mission record becomes a call-over log with who called and who released", v192Up, v192Verify, v192Down},
+		{193, "maintenance_setup.kiosk_key: the kiosk wall's write credential, accepted by the call-over and release doors as a session's alternative; empty is no key", v193Up, v193Verify, v193Down},
 	}
 }
 

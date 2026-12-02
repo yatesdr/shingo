@@ -20,10 +20,14 @@ import (
 const Retention = 90 * 24 * time.Hour
 
 // Setup is the plant's call-over pick list: the move points a call-over may
-// name, and the battery floor under which a robot is not called over.
+// name, the battery floor under which a robot is not called over, and the
+// kiosk key the wall page's writes present instead of a session. KioskKey is
+// the setup's secret: it reaches the wall page once, via the Kiosk link, and
+// never rides a public read.
 type Setup struct {
 	Points     []string
 	MinBattery int
+	KioskKey   string
 	UpdatedAt  time.Time
 }
 
@@ -38,9 +42,9 @@ func GetSetup(db *sql.DB) (Setup, bool, error) {
 		s      Setup
 		points string
 	)
-	err := db.QueryRow(`SELECT array_to_json(points)::text, min_battery, updated_at
+	err := db.QueryRow(`SELECT array_to_json(points)::text, min_battery, kiosk_key, updated_at
 		FROM maintenance_setup WHERE id = 1`).
-		Scan(&points, &s.MinBattery, &s.UpdatedAt)
+		Scan(&points, &s.MinBattery, &s.KioskKey, &s.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Setup{}, false, nil
 	}
@@ -73,6 +77,20 @@ func SaveSetup(db *sql.DB, s Setup) error {
 		points, s.MinBattery)
 	if err != nil {
 		return fmt.Errorf("maintenance setup save: %w", err)
+	}
+	return nil
+}
+
+// SetKioskKey writes the kiosk key, creating the setup row if it does not
+// exist yet (a plant can rotate a key before ever saving points). An empty
+// key is no key: the doors then demand a session.
+func SetKioskKey(db *sql.DB, key string) error {
+	_, err := db.Exec(`INSERT INTO maintenance_setup (id, points, min_battery, kiosk_key, updated_at)
+		VALUES (1, '{}'::text[], 25, $1, now())
+		ON CONFLICT (id) DO UPDATE SET kiosk_key = EXCLUDED.kiosk_key, updated_at = EXCLUDED.updated_at`,
+		key)
+	if err != nil {
+		return fmt.Errorf("maintenance kiosk key save: %w", err)
 	}
 	return nil
 }

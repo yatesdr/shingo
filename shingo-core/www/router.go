@@ -324,6 +324,11 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 			// and each robot's call-over refusal).
 			r.Get("/robots/hours", h.apiRobotHours)
 			r.Get("/robots/maintenance", h.apiRobotMaintenance)
+			// The kiosk wall's two writes sit here, PUBLIC, because the wall
+			// has no session: the doors themselves demand a person's session
+			// or the kiosk key (v193), and audit which.
+			r.Post("/robots/maintenance/call-over", h.apiRobotCallOver)
+			r.Post("/robots/maintenance/release", h.apiRobotMaintenanceRelease)
 			// The Device Config tab: the fleet matrix over stored pulls.
 			r.Get("/robots/device-config", h.apiRobotDeviceConfig)
 
@@ -550,8 +555,10 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 				r.Post("/robots/control", h.apiRobotControl)
 				r.Post("/robots/move", h.apiRobotMoveTo)
 				r.Post("/robots/maintenance/setup", h.apiRobotMaintenanceSetup)
-				r.Post("/robots/maintenance/call-over", h.apiRobotCallOver)
-				r.Post("/robots/maintenance/release", h.apiRobotMaintenanceRelease)
+				// The kiosk key: read to build the Kiosk link, regenerate to
+				// rotate it. Signed-in only; the key never rides a public read.
+				r.Get("/robots/maintenance/kiosk-key", h.apiRobotMaintenanceKioskKey)
+				r.Post("/robots/maintenance/kiosk-key/regenerate", h.apiRobotMaintenanceKioskKeyRegenerate)
 				// One robot's Device Config pull end-to-end: it drives real
 				// relay traffic, so it sits with the robot controls.
 				r.Post("/robots/device-config/pull", h.apiRobotDeviceConfigPull)

@@ -49,6 +49,41 @@ func TestSetup_RoundTrip(t *testing.T) {
 	}
 }
 
+// TestKioskKey_RoundTrip pins the wall's write credential: absent until set
+// (an empty key is no key), a set surviving a setup save (the setup save
+// never clobbers it), and a rotation replacing it — including on a plant
+// that never saved a setup, where the upsert mints the row.
+func TestKioskKey_RoundTrip(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+
+	// No setup row at all: SetKioskKey mints one.
+	if err := maintenance.SetKioskKey(db.DB, "k1"); err != nil {
+		t.Fatalf("SetKioskKey fresh: %v", err)
+	}
+	s, ok, err := maintenance.GetSetup(db.DB)
+	testutil.MustNoErr(t, err, "GetSetup")
+	if !ok || s.KioskKey != "k1" || len(s.Points) != 0 {
+		t.Fatalf("after fresh SetKioskKey: ok=%v setup=%+v, want minted row with the key", ok, s)
+	}
+
+	// A setup save keeps the key.
+	if err := maintenance.SaveSetup(db.DB, maintenance.Setup{Points: []string{"AP102"}, MinBattery: 30}); err != nil {
+		t.Fatalf("SaveSetup: %v", err)
+	}
+	if s, _, err := maintenance.GetSetup(db.DB); err != nil || s.KioskKey != "k1" {
+		t.Errorf("after SaveSetup: key=%q err=%v, want k1 kept", s.KioskKey, err)
+	}
+
+	// Rotation replaces it.
+	if err := maintenance.SetKioskKey(db.DB, "k2"); err != nil {
+		t.Fatalf("SetKioskKey rotate: %v", err)
+	}
+	if s, _, err := maintenance.GetSetup(db.DB); err != nil || s.KioskKey != "k2" || len(s.Points) != 1 {
+		t.Errorf("after rotation: key=%q points=%d err=%v, want k2 and the points kept", s.KioskKey, len(s.Points), err)
+	}
+}
+
 // TestCalls_Lifecycle pins a call: recorded open with who called and where,
 // in-maintenance until released, released once with who released, and a second
 // release changing nothing.

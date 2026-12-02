@@ -126,3 +126,27 @@ func callViews(calls []maintenance.Call) []MaintenanceCallView {
 func (s *NodeService) InMaintenanceNow(vehicleID string) (bool, error) {
 	return maintenance.InMaintenance(s.db.DB, vehicleID)
 }
+
+// MaintenanceKioskKeyNow is the setup's kiosk key, "" when none is set. It is
+// the wall page's write credential: the signed-in page reads it to build the
+// Kiosk link, and the two write doors compare against it when a request
+// carries no session. It never rides the tab's public read.
+func (s *NodeService) MaintenanceKioskKeyNow() (string, error) {
+	setup, _, err := s.db.MaintenanceSetup()
+	if err != nil {
+		return "", err
+	}
+	return setup.KioskKey, nil
+}
+
+// SetMaintenanceKioskKey writes a new kiosk key and audits the rotation. The
+// key is 32 hex characters of crypto/rand; the caller stores what it is given,
+// so tests can pin the round trip.
+func (s *NodeService) SetMaintenanceKioskKey(key, actor string) error {
+	if err := s.db.SetMaintenanceKioskKey(key); err != nil {
+		return err
+	}
+	// Entity id 0 is the fire-alarm shape for a string-keyed entity; the key
+	// itself is the value and is not echoed.
+	return s.db.AppendAudit("maintenance", 0, "kiosk_key", "", "rotated", actor)
+}

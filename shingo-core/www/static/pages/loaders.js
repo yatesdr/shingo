@@ -7,9 +7,9 @@ import { partChoices, partSource } from '/static/shared/part-picker.js';
 
 // Core-owned bin loaders ("stations"), drawn as boxes on the Nodes page.
 //
-// THE BOX IS THE FORM. The create card asks three things â€” a name, what the
+// THE BOX IS THE FORM. The create card asks three things — a name, what the
 // station does, and (for an unloader) whether the full bin comes off at one
-// station or two â€” and nothing else. Every place the station uses is then
+// station or two — and nothing else. Every place the station uses is then
 // filled in on its box: each slot is labelled in plant words, noun first
 // ("Windows", "Fulls come from", "Empties go to"), and a required slot that is
 // still empty is red and says what it needs. Everything that has a sensible
@@ -25,7 +25,7 @@ import { partChoices, partSource } from '/static/shared/part-picker.js';
 //
 // Coexistence with the supermarket drag code: every drop handler here calls
 // stopPropagation so the drop never falls through to #nodes-drop-area's
-// onDropGrid (which would reparent the node in topology). Member â ¿-grips and
+// onDropGrid (which would reparent the node in topology). Member ⠿-grips and
 // group headers set ONLY custom drag types (not text/plain), so dragging one
 // onto the grid is a no-op there. Membership is an overlay
 // (bin_loader_homes), never a topology move, so boxes render their own tiles
@@ -81,7 +81,7 @@ function setPressed(id, on) {
   if (e.setAttribute) e.setAttribute('aria-pressed', on ? 'true' : 'false');
 }
 
-/* â”€â”€ Form state â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+/* ── Form state ───────────────────────────────────────────────────────────
    Written to the form-state convention in docs/ui-style-guide.md: the state
    lives in ONE object, what is on screen is DERIVED from it by formShape, and
    the rules are pure functions of it. The same state shape serves the create
@@ -102,7 +102,7 @@ function blankForm() {
 
 // STAGE_SUFFIX is how Core names the two loaders of a pair; the box shows the
 // station under its own name, without it.
-const STAGE_SUFFIX = [' Â· stage 1', ' Â· stage 2'];
+const STAGE_SUFFIX = [' · stage 1', ' · stage 2'];
 function baseName(name) {
   const n = name || '';
   for (let i = 0; i < STAGE_SUFFIX.length; i++) {
@@ -180,7 +180,7 @@ function formShape(state) {
   };
 }
 
-// validateForm is a pure function of state â€” no DOM reads â€” so it can be
+// validateForm is a pure function of state — no DOM reads — so it can be
 // tested. The backend checks the same rules; this one is for immediate
 // feedback, under the field it is about.
 function validateForm(state) {
@@ -231,7 +231,7 @@ function pickStationStages(stages) {
   setText(ERROR_SLOTS['loader-stages'], '');
 }
 
-// createRequest is the create card's wire shape â€” the one place a new station
+// createRequest is the create card's wire shape — the one place a new station
 // becomes a request, so the three kinds cannot drift on what they send.
 // "Pull the next full automatically" defaults ON for a new unloader; every
 // other setting starts at the column default and lives in Settings.
@@ -257,7 +257,7 @@ function openLoaderModal() {
 }
 
 // Closing discards the card (style guide: clear-on-close), whichever way it
-// was closed: Ã—, Cancel or Escape (the layer's, which asks first when a field
+// was closed: ×, Cancel or Escape (the layer's, which asks first when a field
 // was typed in). The backdrop does not close it.
 function closeLoaderModal() {
   hideModal('loader-modal');
@@ -294,7 +294,7 @@ async function submitLoader() {
   }
 }
 
-/* â”€â”€ Saved station â†’ state â†’ update body â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ── Saved station → state → update body ──────────────────────────────── */
 
 // fedDirectlyOf reads "fed directly by the process" from its own field. A blank
 // source is not the answer: a new station has a blank source too, and that one
@@ -354,7 +354,7 @@ function homesAndBuffer(homes) {
 }
 
 // loaderPayload is the update body of a state. /api/loader/update is a
-// full-row write, so every stored field is sent back â€” a field this screen
+// full-row write, so every stored field is sent back — a field this screen
 // does not show is carried through unchanged rather than flattened.
 function loaderPayload(state) {
   const unloader = state.role === 'consume';
@@ -447,13 +447,13 @@ function edgeUpdates(loaderID, uid) {
 // waitGroupUpdates names (or, with '', clears) the group a pair's carts wait
 // in: stage 2 pulls from it and stage 1 sends to it. STAGE 2 FIRST: stage 2
 // having a source is what puts the pair in pull mode, and in direct mode Core
-// derives stage 1's destination from stage 2's windows itself â€” so stage 1's
+// derives stage 1's destination from stage 2's windows itself — so stage 1's
 // write only means what it says once stage 2's has landed.
 function waitGroupUpdates(stage1, stage2, group) {
   return [placeUpdate(stage2, 'inbound', group), placeUpdate(stage1, 'outbound', group)];
 }
 
-/* â”€â”€ The box: slots in plant words â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ── The box: slots in plant words ────────────────────────────────────── */
 
 function loaderItem(loaderID) {
   const id = Number(loaderID || 0);
@@ -571,31 +571,31 @@ function countNeeds(groups) {
 
 function statusText(n) {
   if (!n) return '';
-  return 'Not running yet â€” ' + n + (n === 1 ? ' slot needs a place' : ' slots need a place');
+  return 'Not running yet — ' + n + (n === 1 ? ' slot needs a place' : ' slots need a place');
 }
 
 function kindText(l, pair) {
   if (l.role !== 'consume') return 'Fills bins';
-  return 'Empties bins Â· ' + (pair ? 'two stations' : 'one station');
+  return 'Empties bins · ' + (pair ? 'two stations' : 'one station');
 }
 
 const STAGE_TITLE = {
-  1: 'Stage 1 Â· takes the full bin off',
-  2: 'Stage 2 Â· puts an empty bin on',
+  1: 'Stage 1 · takes the full bin off',
+  2: 'Stage 2 · puts an empty bin on',
 };
 
 // HTML is built with h`` (style guide, HTML construction): interpolations are
 // escaped, arrays are joined as they are. A nested h`` result that is not in an
-// array would be escaped again, so it goes through raw() â€” the helper's own
-// opt-out â€” and every function here returns markup already built that way.
+// array would be escaped again, so it goes through raw() — the helper's own
+// opt-out — and every function here returns markup already built that way.
 function raw(html) { return { __html: true, value: html || '' }; }
 
 // thresholdGapHtml surfaces payloads a THRESHOLD loader serves that carry no UOP
-// threshold â€” the ones nothing will ever order for.
+// threshold — the ones nothing will ever order for.
 //
 // PARTIAL COVERAGE IS THE CASE THAT HIDES. A loader with thresholds on three of
-// its five payloads passes every check that asks whether a threshold exists â€”
-// one does â€” while the other two are ordered by nobody, silently. Saying "3 of 5
+// its five payloads passes every check that asks whether a threshold exists —
+// one does — while the other two are ordered by nobody, silently. Saying "3 of 5
 // set" is not enough either; the operator needs the count that is WRONG and
 // somewhere to go and fix it.
 //
@@ -618,16 +618,16 @@ function thresholdGapHtml(item) {
   const names = missing.map(function (p) { return p.payload_code; })
     .concat(homeMissing.map(function (hm) { return hm.payload_code; }));
   const label = none
-    ? 'no threshold set â€” nothing will order for this loader'
+    ? 'no threshold set — nothing will order for this loader'
     : n + ' of ' + total + ' payloads need a threshold';
-  return h`<a class="loader-threshold-gap${none ? ' loader-threshold-gap-none' : ''}" href="/inventory" title="${names.join(', ') + ' â€” set a UoP threshold on the Inventory page'}">${label}</a>`;
+  return h`<a class="loader-threshold-gap${none ? ' loader-threshold-gap-none' : ''}" href="/inventory" title="${names.join(', ') + ' — set a UoP threshold on the Inventory page'}">${label}</a>`;
 }
 
 // configGapHtml surfaces the refusals the EDGE MAKES that are not an empty
-// slot â€” on the screen where the loader is configured, which is the only
+// slot — on the screen where the loader is configured, which is the only
 // screen that can say so.
 //
-// The Edge checks every loader in projectCoreLoader â†’ the C0 constructors, and
+// The Edge checks every loader in projectCoreLoader → the C0 constructors, and
 // a loader that fails is SKIPPED: logged once, left out of the snapshot, no
 // operator board. It cannot warn about a loader it has discarded, so this
 // screen is the only witness. Springfield 2026-08-26 lost 70 minutes to a
@@ -649,7 +649,7 @@ function configGapHtml(item) {
   }
   if (homes.some(function (hm) { return !hm.position_node_id; })) missing.push('a position with no node');
   if (missing.length === 0) return '';
-  return h`<span class="loader-config-gap" title="The Edge refuses a loader in this shape and renders no operator board for it.">${'incomplete â€” ' + missing.join(', ')}</span>`;
+  return h`<span class="loader-config-gap" title="The Edge refuses a loader in this shape and renders no operator board for it.">${'incomplete — ' + missing.join(', ')}</span>`;
 }
 
 // gridHtml renders every station, drawing a two-stage unloader as ONE station
@@ -734,7 +734,7 @@ function slotHtml(slot, group) {
   } else if (slot.key === 'parts') {
     body = (needed ? h`<div class="loader-slot-need">${slot.need}</div>` : '') + payloadChipsHtml(group.item);
   } else if (slot.readonly) {
-    body = h`<div class="loader-place is-readonly">${slot.value || 'â€”'}${raw(placeKindHtml(slot.value))}</div>`;
+    body = h`<div class="loader-place is-readonly">${slot.value || '—'}${raw(placeKindHtml(slot.value))}</div>`;
   } else {
     return h`<div class="${cls} loader-slot-place" data-slot="${slot.key}" data-loader-id="${slot.loaderID}">${raw(label)}${raw(placeBodyHtml(slot))}</div>`;
   }
@@ -747,9 +747,9 @@ function slotHtml(slot, group) {
 function placeKindHtml(name) {
   if (!name) return '';
   const id = nodesByName[name];
-  if (id == null) return Object.keys(nodesByName).length ? h` <span class="loader-place-kind is-warn">Â· not found</span>` : '';
+  if (id == null) return Object.keys(nodesByName).length ? h` <span class="loader-place-kind is-warn">· not found</span>` : '';
   const n = nodeInfo[id];
-  return n && n.synthetic ? h` <span class="loader-place-kind">Â· group</span>` : '';
+  return n && n.synthetic ? h` <span class="loader-place-kind">· group</span>` : '';
 }
 
 function placeBodyHtml(slot) {
@@ -769,7 +769,7 @@ function placeBodyHtml(slot) {
   if (!isAuth) return h`<div class="loader-place${state}">${raw(inner)}</div>`;
   const shown = isArmed(slot) ? h`<span>Tap a group or node below</span>` : inner;
   const clear = slot.empty ? ''
-    : h`<button type="button" class="loader-place-x" title="Remove" aria-label="${'Remove ' + slot.label}" data-action="clearSlot" data-loader-id="${slot.loaderID}" data-slot="${slot.key}">Ã—</button>`;
+    : h`<button type="button" class="loader-place-x" title="Remove" aria-label="${'Remove ' + slot.label}" data-action="clearSlot" data-loader-id="${slot.loaderID}" data-slot="${slot.key}">×</button>`;
   return h`<div class="loader-place-row"><button type="button" class="loader-place${state}" data-action="armSlot" data-loader-id="${slot.loaderID}" data-slot="${slot.key}">${raw(shown)}</button>${raw(clear)}</div>`;
 }
 
@@ -777,7 +777,7 @@ function windowsBodyHtml(item, slot) {
   const dedicated = item.loader.layout === 'dedicated_positions';
   const on = isArmed(slot);
   const add = isAuth
-    ? h`<button type="button" class="loader-slot-add${on ? ' is-armed' : ''}" data-action="armSlot" data-loader-id="${slot.loaderID}" data-slot="windows">${on ? '+ add â€” tap a node below' : '+ add'}</button>`
+    ? h`<button type="button" class="loader-slot-add${on ? ' is-armed' : ''}" data-action="armSlot" data-loader-id="${slot.loaderID}" data-slot="windows">${on ? '+ add — tap a node below' : '+ add'}</button>`
     : '';
   const need = slot.empty ? h`<span class="loader-slot-need">${slot.need}</span>` : '';
   return h`<div class="loader-members${dedicated ? ' loader-members-zoned' : ''}">${raw(nodeMembersHtml(item, dedicated, need + add))}</div>`;
@@ -786,7 +786,7 @@ function windowsBodyHtml(item, slot) {
 // nodeMembersHtml renders a loader's node members (bin_loader_homes). Shared
 // window = a flat list of windows. dedicated_positions = members split into two
 // zones by home_kind: HOME positions (payload pinned, or awaiting one) and
-// BUFFER slots (kept partials, no payload). The zone IS the discriminator â€”
+// BUFFER slots (kept partials, no payload). The zone IS the discriminator —
 // dropping a tile into Buffer marks it home_kind=buffer; an unpinned HOME stays
 // a home (inert until a payload is picked).
 function nodeMembersHtml(item, dedicated, tail) {
@@ -799,14 +799,14 @@ function nodeMembersHtml(item, dedicated, tail) {
   const buffer = homes.filter(isBuffer);
   const bufTiles = buffer.length
     ? buffer.map(function (hm) { return loaderMemberTile(hm, true); })
-    : raw(h`<span class="loader-members-empty">no buffer slots â€” drag a tile into this zone</span>`);
+    : raw(h`<span class="loader-members-empty">no buffer slots — drag a tile into this zone</span>`);
   return h`<div class="loader-zone-label">Positions</div>`
     + h`<div class="loader-zone">${positions.map(function (hm) { return loaderMemberTile(hm, true); })}${raw(tail)}</div>`
-    + h`<div class="loader-zone-label">Buffer <span class="loader-zone-sub">kept partials Â· no payload</span></div>`
+    + h`<div class="loader-zone-label">Buffer <span class="loader-zone-sub">kept partials · no payload</span></div>`
     + h`<div class="loader-zone loader-zone-buffer">${bufTiles}</div>`;
 }
 
-// loaderMemberTile draws one member slot â€” reused for windows, home positions and
+// loaderMemberTile draws one member slot — reused for windows, home positions and
 // buffer slots. A HOME shows its per-spot payload picker; a BUFFER shows a static
 // "buffer" badge; a shared window shows name only. data-kind carries home_kind so
 // a drag can tell a within-zone reorder from a cross-zone re-kind.
@@ -816,21 +816,21 @@ function loaderMemberTile(home, dedicated) {
   let badge = '';
   if (dedicated) {
     if (kind === 'buffer') {
-      badge = h`<span class="loader-pc-badge loader-buffer-badge" title="kept-partial buffer slot â€” pins no payload">buffer</span>`;
+      badge = h`<span class="loader-pc-badge loader-buffer-badge" title="kept-partial buffer slot — pins no payload">buffer</span>`;
     } else if (isAuth) {
       badge = payloadSelect(home.payload_code);
     } else if (home.payload_code) {
       badge = h`<span class="loader-pc-badge">${home.payload_code}</span>`;
     }
   }
-  const grip = isAuth ? h`<span class="loader-grip" title="drag the tile to reorder / move">â ¿</span>` : '';
-  const x = isAuth ? h`<span class="loader-member-x" title="remove" draggable="false">Ã—</span>` : '';
+  const grip = isAuth ? h`<span class="loader-grip" title="drag the tile to reorder / move">⠿</span>` : '';
+  const x = isAuth ? h`<span class="loader-member-x" title="remove" draggable="false">×</span>` : '';
   return h`<div class="node-tile loader-member" data-id="${home.position_node_id}" data-kind="${kind}"${raw(isAuth ? ' draggable="true"' : '')}>${raw(grip)}<span class="tile-loc" title="${nm}">${nm}</span>${raw(badge)}${raw(x)}</div>`;
 }
 
 // payloadSelect draws a position's payload picker AT REST: "+ payload" and the
 // picked payload, nothing else. The whole catalogue used to be copied into
-// every picker â€” 2,962 <option>s across 29 pickers at Springfield â€” for lists
+// every picker — 2,962 <option>s across 29 pickers at Springfield — for lists
 // that are opened one at a time. It is built once per refresh
 // (payloadOptionsHtml) and filled into a picker when the picker is opened
 // (fillPayloadSelect). A picked code no longer in the catalogue renders as
@@ -857,7 +857,7 @@ function fillPayloadSelect(s) {
 
 // payloadChipsHtml renders a shared-window loader's part set as chips, with a
 // collapsible whole-catalog checklist to edit it. Ticking boxes only updates
-// local state â€” nothing round-trips until "Save parts" commits the diff.
+// local state — nothing round-trips until "Save parts" commits the diff.
 function payloadChipsHtml(item) {
   const set = new Set((item.payloads || []).map(function (p) { return p.payload_code; }));
   const chips = Array.from(set).map(function (c) { return h`<span class="loader-chip">${c}</span>`; });
@@ -872,7 +872,7 @@ function payloadChipsHtml(item) {
     + h`</details></div>`;
 }
 
-/* â”€â”€ Settings (behind the box's one link; saves as ticked) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ── Settings (behind the box's one link; saves as ticked) ────────────── */
 
 function settingCheck(loaderID, field, on, text) {
   const id = 'loader-set-' + loaderID + '-' + field;
@@ -1020,7 +1020,7 @@ function mixEditorHtml(loaderID, noun) {
   const rows = mix.map(function (q) {
     return h`<div class="loader-mix-line"><span class="loader-chip">${q.bin_type_code}</span>`
       + h`<input type="number" class="form-input loader-mix-want" min="0" value="${Number(q.want)}" aria-label="${'How many ' + q.bin_type_code + ' to keep on hand'}" data-action-change="setLoaderQuota" data-loader-id="${lid}" data-bin-type="${q.bin_type_code}">`
-      + h`<button class="btn btn-sm" title="Remove" data-action="removeLoaderQuota" data-loader-id="${lid}" data-bin-type="${q.bin_type_code}">Ã—</button></div>`;
+      + h`<button class="btn btn-sm" title="Remove" data-action="removeLoaderQuota" data-loader-id="${lid}" data-bin-type="${q.bin_type_code}">×</button></div>`;
   }).join('');
   const rest = binTypeOptions(declared, false);
   const add = rest
@@ -1053,7 +1053,7 @@ function windowCapHtml(item, heading) {
     const name = nodesById[nodeID] || ('node ' + nodeID);
     const set = caps[nodeID] || [];
     const chips = set.map(function (code) {
-      return h`<span class="loader-chip">${code}<span class="loader-chip-x" title="Remove" data-action="removeWindowBinType" data-loader-id="${loaderID}" data-node-id="${nodeID}" data-bin-type="${code}">Ã—</span></span>`;
+      return h`<span class="loader-chip">${code}<span class="loader-chip-x" title="Remove" data-action="removeWindowBinType" data-loader-id="${loaderID}" data-node-id="${nodeID}" data-bin-type="${code}">×</span></span>`;
     });
     const rest = binTypeOptions(set, false);
     const add = rest
@@ -1064,7 +1064,7 @@ function windowCapHtml(item, heading) {
   }).join('');
 }
 
-// binTypeCatalog is the carrier-type list, fetched once â€” the pickers need
+// binTypeCatalog is the carrier-type list, fetched once — the pickers need
 // codes to show and ids to save.
 let binTypeCatalog = [];
 
@@ -1160,7 +1160,7 @@ function toggleStationSettings(el) {
 
 // saveStationSetting saves ONE ticked row: the stored loader with that field
 // changed. Nothing else on the row moves, which is what keeps a setting this
-// screen does not show â€” or one the person did not touch â€” as it was.
+// screen does not show — or one the person did not touch — as it was.
 async function saveStationSetting(el) {
   const lid = elLoaderID(el);
   const field = el.getAttribute('data-field') || '';
@@ -1181,7 +1181,7 @@ async function saveStationSetting(el) {
     const homes = item.homes || [];
     const pls = item.payloads || [];
     if (homes.length + pls.length > 0) {
-      if (!await uiConfirm('This drops the stationâ€™s ' + homes.length + ' window(s) and ' + pls.length + ' part(s). Continue?')) {
+      if (!await uiConfirm('This drops the station’s ' + homes.length + ' window(s) and ' + pls.length + ' part(s). Continue?')) {
         renderGrid();
         return;
       }
@@ -1217,7 +1217,7 @@ async function deleteStation(el) {
   await refresh();
 }
 
-/* â”€â”€ Tap-to-assign â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ── Tap-to-assign ────────────────────────────────────────────────────── */
 
 // windowOwners maps each node that is some station's window to that station.
 function windowOwners() {
@@ -1253,7 +1253,7 @@ function armContext(a) {
   };
 }
 
-const GROUP_NOT_A_WINDOW = 'a group canâ€™t be a window';
+const GROUP_NOT_A_WINDOW = 'a group can’t be a window';
 
 // assignReason says whether the armed slot can take a target, and the few
 // words the tile shows either way. Pure: {ok, current?, note}.
@@ -1305,11 +1305,11 @@ function armText(a) {
   if (!ctx) return '';
   if (a.slot === 'windows') {
     const what = ctx.stage ? 'a Stage ' + ctx.stage + ' window' : 'a window';
-    return 'Adding ' + what + ' â€” tap a node. Greyed nodes canâ€™t go here.';
+    return 'Adding ' + what + ' — tap a node. Greyed nodes can’t go here.';
   }
   const slot = [].concat.apply([], stationSlots(ctx.s1, ctx.s2).map(function (g) { return g.slots; }))
     .find(function (s) { return s.key === a.slot && Number(s.loaderID) === Number(a.loaderID); });
-  return (slot ? slot.label : 'Place') + ' â€” tap a group or node. Greyed ones canâ€™t go here.';
+  return (slot ? slot.label : 'Place') + ' — tap a group or node. Greyed ones can’t go here.';
 }
 
 function assignBarHtml() {
@@ -1434,7 +1434,7 @@ function assignToArmed(target) {
   assignPlace(a.loaderID, a.slot, target.name);
 }
 
-// appendWindow adds a window at the end of the station's arranged order â€” the
+// appendWindow adds a window at the end of the station's arranged order — the
 // same two calls a drop onto the box makes.
 function appendWindow(lid, nodeId) {
   const item = loaderItem(lid);
@@ -1494,7 +1494,7 @@ function toggleWaitGroup(el) {
   renderGrid();
 }
 
-/* â”€â”€ Data load + grid render â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ── Data load + grid render ──────────────────────────── */
 
 async function refresh() {
   try {
@@ -1544,7 +1544,7 @@ function renderGrid() {
   host.innerHTML = loaderData.length
     ? stationsHeadHtml(loaderData) + gridHtml(loaderData)
     : loadError
-      ? h`<div class="loader-empty">Could not load stations â€” ${String(loadError.message || loadError)}</div>`
+      ? h`<div class="loader-empty">Could not load stations — ${String(loadError.message || loadError)}</div>`
       : (isAuth ? h`<div class="loader-empty">No stations yet. Use <strong>+ Station</strong> to add one.</div>` : '');
   bar.innerHTML = assignBarHtml();
   bar.classList.toggle('is-hidden', !armed);
@@ -1555,8 +1555,8 @@ function renderGrid() {
 
 // markLinkedTiles mirrors each window's CANONICAL grid tile state onto its
 // tile in the box, so a node shows the same live colour (loaded / empty /
-// staged / claimed â€¦) everywhere it appears. The canonical tile is not always
-// in #tile-grid â€” buildHierarchy moves a group's children into the group card â€”
+// staged / claimed …) everywhere it appears. The canonical tile is not always
+// in #tile-grid — buildHierarchy moves a group's children into the group card —
 // so the lookup excludes the box tiles instead of scoping by container.
 function markLinkedTiles() {
   const STATE = ['tile-has-payload', 'tile-empty-bin', 'tile-staged', 'tile-maintenance', 'tile-claimed', 'tile-disabled', 'tile-synthetic'];
@@ -1568,7 +1568,7 @@ function markLinkedTiles() {
   });
 }
 
-/* â”€â”€ Wiring â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ── Wiring ───────────────────────────────────────────── */
 
 function wireAll(host) {
   host.querySelectorAll('.loader-box').forEach(function (box) {
@@ -1622,7 +1622,7 @@ function onMemberDragStart(e) {
   draggingMemberNode = tile ? tile.dataset.id : null;
   if (tile) tile.classList.add('dragging');
   e.dataTransfer.effectAllowed = 'move';
-  // Custom type ONLY â€” leaving text/plain unset makes supermarket's onDropGrid
+  // Custom type ONLY — leaving text/plain unset makes supermarket's onDropGrid
   // no-op if a member is dragged out onto the grid (no accidental reparent).
   e.dataTransfer.setData('application/x-loader-member', draggingMemberNode || '');
 }
@@ -1680,7 +1680,7 @@ function onBoxDrop(e) {
   const homeKind = inBuffer ? 'buffer' : 'home';
 
   // Reorder-only when an existing member is dragged within its own zone (kind
-  // unchanged). A cross-zone drag (homeâ†”buffer) falls through to set-home to re-kind.
+  // unchanged). A cross-zone drag (home↔buffer) falls through to set-home to re-kind.
   const draggedTile = tiles.find(function (t) { return parseInt(t.dataset.id, 10) === nodeId; });
   const curKind = draggedTile ? (draggedTile.dataset.kind || 'home') : null;
   if (already && curKind === homeKind) { reorder(); return; }
@@ -1738,7 +1738,7 @@ function onPlaceDrop(e) {
   assignPlace(lid, slot, target.name);
 }
 
-/* â”€â”€ Mutations â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ── Mutations ────────────────────────────────────────── */
 
 // setMemberPayload saves a spot's part; a refusal is read again, so the
 // picker goes back to the saved part.
@@ -1750,7 +1750,7 @@ function setMemberPayload(lid, nodeId, pc) {
     uop_threshold: home ? home.uop_threshold : 0,
   }).then(refresh).catch(function (err) { toast('' + err, 'error'); refresh(); });
 }
-// removeMember is the Ã— on a member tile. Edits on this page save on change
+// removeMember is the × on a member tile. Edits on this page save on change
 // and ask first only when the change loses data (docs/ui-style-guide.md): a
 // position with a payload or a threshold loses them when it goes, so it asks;
 // an empty position or a buffer slot goes at once.
@@ -1789,8 +1789,8 @@ function refreshPayloadStatus(lid, box) {
   btn.classList.toggle('is-dirty', dirty);
   if (status) {
     status.textContent = dirty
-      ? d.checked.length + ' selected Â· +' + d.toAdd.length + ' / âˆ’' + d.toRemove.length + ' unsaved'
-      : d.checked.length + ' selected Â· saved';
+      ? d.checked.length + ' selected · +' + d.toAdd.length + ' / −' + d.toRemove.length + ' unsaved'
+      : d.checked.length + ' selected · saved';
   }
 }
 
@@ -1800,7 +1800,7 @@ function refreshPayloadStatus(lid, box) {
 async function savePayloads(lid, box, btn) {
   const d = loaderPayloadDiff(lid, box);
   if (!d.toAdd.length && !d.toRemove.length) return;
-  if (btn) { btn.disabled = true; btn.textContent = 'Savingâ€¦'; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
   const writes = d.toAdd.map(function (pc) {
     return ['/api/loader/set-payload', { loader_id: Number(lid), payload_code: pc, uop_threshold: 0 }];
   }).concat(d.toRemove.map(function (pc) {
@@ -1828,7 +1828,7 @@ function findHomeAnyLoader(nodeId) {
   return null;
 }
 
-/* â”€â”€ Init â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ── Init ─────────────────────────────────────────────── */
 
 delegateActions(document.body, {
   openLoaderModal, closeLoaderModal, submitLoader, pickStationRole, pickStationStages,
@@ -1855,7 +1855,7 @@ document.addEventListener('keydown', function (e) {
 // suppresses the mouse WHEEL entirely, so the only way to scroll mid-drag is to
 // push the cursor toward the top/bottom edge. A 16ms timer (started on
 // dragstart, stopped on dragend/drop) scrolls the window while the cursor sits
-// in the edge band â€” speed scales with how deep into the band it is.
+// in the edge band — speed scales with how deep into the band it is.
 let _dragY = null;
 let _dragScrollTimer = null;
 function startDragScroll() {

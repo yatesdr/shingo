@@ -26,3 +26,9 @@ func (db *DB) MaintenanceCalls(since time.Time, limit int) ([]maintenance.Call, 
 func (db *DB) MaintenanceOpenCalls() ([]maintenance.Call, error) {
 	return maintenance.OpenCalls(db.DB)
 }
+
+// SetMaintenanceKioskKey writes the kiosk wall's write credential, creating
+// the setup row if it does not exist yet.
+func (db *DB) SetMaintenanceKioskKey(key string) error {
+	return maintenance.SetKioskKey(db.DB, key)
+}

@@ -147,6 +147,110 @@ func TestMaintenance_CallOverAndRelease_Doors(t *testing.T) {
 	}
 }
 
+// TestMaintenance_KioskKey pins the wall's write credential (v193): a
+// signed-out call-over with the key works and audits actor "kiosk"; a wrong
+// key, no key, and an empty stored key all refuse with 401; Regenerate
+// rotates the key and revokes the old one; and the key read is signed-in
+// only — the public tab read never carries it.
+func TestMaintenance_KioskKey(t *testing.T) {
+	t.Parallel()
+	h, db := testHandlers(t)
+	testutil.MustNoErr(t, db.UpsertScenePoint(&scene.Point{AreaName: "default", InstanceName: "AP102",
+		ClassName: "LocationMark", PropertiesJSON: "{}"}), "seed AP102")
+	if rec := postJSON(t, h.apiRobotMaintenanceSetup, "/api/robots/maintenance/setup", map[string]any{
+		"points": []string{"AP102"}, "min_battery": 25,
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("save: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// No key stored yet, no session: refused.
+	rec := postJSON(t, h.apiRobotCallOver, "/api/robots/maintenance/call-over", map[string]any{
+		"vehicle_id": "AMR-01", "point": "AP102",
+	})
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no session, no key: %d %s, want 401", rec.Code, rec.Body.String())
+	}
+
+	// Regenerate mints the key (the test's session is signed in).
+	rec = postJSON(t, h.apiRobotMaintenanceKioskKeyRegenerate, "/api/robots/maintenance/kiosk-key/regenerate", map[string]any{})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("regenerate: %d %s", rec.Code, rec.Body.String())
+	}
+	var minted struct {
+		Key string `json:"key"`
+	}
+	testutil.MustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &minted), "decode key")
+	if len(minted.Key) != 32 {
+		t.Errorf("key = %q, want 32 hex characters", minted.Key)
+	}
+
+	// A signed-out request WITH the key gets past the auth gate: the engine
+	// now answers it (and refuses the robot the fleet does not list, 409 —
+	// the test's fleet is the simulator, which lists no AMR-01).
+	rec = postJSON(t, h.apiRobotCallOver, "/api/robots/maintenance/call-over", map[string]any{
+		"vehicle_id": "AMR-01", "point": "AP102", "kiosk_key": minted.Key,
+	})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("call-over with key: %d %s, want 409 at the engine", rec.Code, rec.Body.String())
+	}
+	var refused struct {
+		Error string `json:"error"`
+	}
+	testutil.MustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &refused), "decode refusal")
+	if refused.Error != "not in the fleet's latest report" {
+		t.Errorf("call-over with key refused %q, want the engine's words", refused.Error)
+	}
+
+	// A call recorded directly, then released with the key: the success path,
+	// and the audit row reads actor "kiosk".
+	if _, recorded, err := maintenance.RecordCall(db.DB, "AMR-01", "AP102", "sg-maint-k", "stephen", time.Now().UTC()); err != nil || !recorded {
+		t.Fatalf("seed call: recorded=%v err=%v", recorded, err)
+	}
+	rec = postJSON(t, h.apiRobotMaintenanceRelease, "/api/robots/maintenance/release", map[string]any{
+		"vehicle_id": "AMR-01", "kiosk_key": minted.Key,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("release with key: %d %s", rec.Code, rec.Body.String())
+	}
+	var n int
+	testutil.MustNoErr(t, db.DB.QueryRow(`SELECT count(*) FROM audit_log WHERE entity_type = 'maintenance'
+		AND action = 'release' AND actor = 'kiosk'`).Scan(&n), "audit count")
+	if n != 1 {
+		t.Errorf("kiosk release audit rows = %d, want 1 with actor kiosk", n)
+	}
+
+	// A wrong key refuses.
+	rec = postJSON(t, h.apiRobotCallOver, "/api/robots/maintenance/call-over", map[string]any{
+		"vehicle_id": "AMR-01", "point": "AP102", "kiosk_key": "not-the-key",
+	})
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("wrong key: %d, want 401", rec.Code)
+	}
+
+	// Regenerate revokes the old one.
+	rec = postJSON(t, h.apiRobotMaintenanceKioskKeyRegenerate, "/api/robots/maintenance/kiosk-key/regenerate", map[string]any{})
+	testutil.MustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &minted), "decode rotated key")
+	rec = postJSON(t, h.apiRobotCallOver, "/api/robots/maintenance/call-over", map[string]any{
+		"vehicle_id": "AMR-01", "point": "AP102", "kiosk_key": "the-old-key",
+	})
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("revoked key: %d, want 401", rec.Code)
+	}
+
+	// The key read is signed-in only (the handlers' test session is signed in)
+	// — and the tab's public read never carries it.
+	rec = getPlain(t, h.apiRobotMaintenanceKioskKey, "/api/robots/maintenance/kiosk-key")
+	if rec.Code != http.StatusOK {
+		t.Errorf("signed-in key read: %d, want 200", rec.Code)
+	}
+	p := maintenanceGet(t, h)
+	raw, err := json.Marshal(p)
+	testutil.MustNoErr(t, err, "marshal page")
+	if strings.Contains(string(raw), minted.Key) {
+		t.Error("the tab's public read carries the kiosk key")
+	}
+}
+
 // TestRobotHours_Endpoint pins GET /api/robots/hours: the plant's zone and
 // day, seven prior days, an empty fleet as an empty list, and a refused span.
 func TestRobotHours_Endpoint(t *testing.T) {

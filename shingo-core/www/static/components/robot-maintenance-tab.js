@@ -27,6 +27,15 @@ const pointsBox = () => document.getElementById('maintenance-points');
 // A setup never saved starts at the column's 25 % floor.
 const NEVER_SAVED = { points: [], min_battery: '25' };
 
+// The kiosk key, as this browser holds it. The Kiosk link carries it once
+// (?key=); the wall page stashes it in localStorage and writes with it from
+// then on — no session, nothing to expire. Empty on a signed-in page (the
+// session speaks) and on a wall that was never handed the key.
+export const KIOSK_KEY_STORAGE = 'shingo-maintenance-kiosk-key';
+function kioskKey() {
+  try { return localStorage.getItem(KIOSK_KEY_STORAGE) || ''; } catch (e) { return ''; }
+}
+
 let page = null;
 
 function timeHTML(ts) {
@@ -149,8 +158,9 @@ export function callOver(btn) {
     (document.getElementById('maintenance-robot') || {}).value || '';
   const pointSel = document.getElementById('maintenance-point');
   btn.disabled = true;
-  return send('POST', '/api/robots/maintenance/call-over',
-    { vehicle_id: vehicle, point: pointSel ? pointSel.value : '' })
+  const body = { vehicle_id: vehicle, point: pointSel ? pointSel.value : '' };
+  if (kioskKey()) body.kiosk_key = kioskKey();
+  return send('POST', '/api/robots/maintenance/call-over', body)
     .then((r) => {
       btn.disabled = false;
       if (r.ok) {
@@ -164,12 +174,40 @@ export function callOver(btn) {
 export function release(btn) {
   const vehicle = btn.dataset.vehicle;
   btn.disabled = true;
-  return send('POST', '/api/robots/maintenance/release', { vehicle_id: vehicle })
+  const body = { vehicle_id: vehicle };
+  if (kioskKey()) body.kiosk_key = kioskKey();
+  return send('POST', '/api/robots/maintenance/release', body)
     .then((r) => {
       btn.disabled = false;
       if (r.ok) {
         toast(vehicle + ' released — dispatchable again', 'success');
         loadMaintenance();
+      }
+      return r.ok;
+    });
+}
+
+// ── the kiosk key (signed-in page only) ──
+//
+// drawKioskKey shows the key and points the Kiosk link at the wall page WITH
+// it (?key=), so the monitor is handed its credential in one click. The key
+// endpoint is signed-in only: signed out, the fetch 401s and the link stays
+// plain — the wall stays read-only, as before.
+function drawKioskKey(key) {
+  const code = document.getElementById('maintenance-kiosk-key');
+  const link = document.getElementById('maintenance-kiosk-link');
+  if (link && key) link.href = '/maintenance-kiosk?key=' + encodeURIComponent(key);
+  if (code) code.textContent = key || 'none — Regenerate to give the wall a key';
+}
+
+export function regenerateKioskKey(btn) {
+  btn.disabled = true;
+  return send('POST', '/api/robots/maintenance/kiosk-key/regenerate')
+    .then((r) => {
+      btn.disabled = false;
+      if (r.ok) {
+        drawKioskKey((r.body && r.body.key) || '');
+        toast('New kiosk key — monitors holding the old one are revoked', 'success');
       }
       return r.ok;
     });
@@ -275,6 +313,12 @@ export function loadMaintenance() {
       drawCallForm(d);
       drawRobots(d);
       drawCalls(d.calls || [], d.since);
+      // The kiosk key is the signed-in page's extra read; a 401 (signed out)
+      // leaves the display and the link as they were.
+      fetch('/api/robots/maintenance/kiosk-key')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((b) => { if (b) drawKioskKey(b.key || ''); })
+        .catch(() => {});
       return d;
     });
 }
